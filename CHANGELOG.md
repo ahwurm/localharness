@@ -4,6 +4,18 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Changed
+- **each MCP server runs in an agent of its own** — `mcp-<server>` holds that server's tools and `skill`, and no other agent resolves or runs them, by any spelling; ask as usual and the coding agent delegates to it. `/mcp add` asks once and ends with a line such as `context7: 2 tools, held by agent mcp-context7; ask as usual.` A server whose agent does not fit the session's window is not loaded, and `/mcp` says why.
+- **agent files that list MCP tools stop working** — a specialist whose `tools.add` names an MCP tool, as `mcp:TOOL` or by its bare name, is refused when delegated to: `agent '<name>' lists MCP tool '<tool>'; remove it and ask agent mcp-<server>, which holds it.` An MCP entry in the root agent's own `tools.add` is dropped so the session starts, and `/mcp` names it. A root file whose `tools.mcp_servers` names servers still starts.
+
+### Security
+- **MCP tools no longer share an agent with web, shell or file tools** — 0.28.3 declared every MCP tool `host: safe` and offered it to every agent, so a file-writing MCP server could sit beside outside content. A reply from a server's agent is fenced and stored as outside content.
+
+### Known limitations
+- **a server's agent can still carry an injection in its summary** — the fence, its role and the approval gate limit it; isolation does not remove it. Each server call costs a delegation hop, and the model must pick the right agent unprompted.
+
 ## [0.28.3] — 2026-11-18
 
 **A reviewed reply draws one critic by default.** The fact check joins only when the turn fetched from outside the machine, and `jtbd` checks each "I did X" against what the turn did.
