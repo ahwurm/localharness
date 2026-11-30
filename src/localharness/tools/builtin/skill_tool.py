@@ -8,6 +8,7 @@ from localharness.config.skills import Skill, SkillSet, Skipped, shown
 from localharness.core.caps import Caps
 from localharness.core.fence import fence_project_text
 from localharness.tools.base import Tool, ToolResult, ToolSchema
+from localharness.tools.builtin.read_tool import cut_lines
 from localharness.tools.registry import cut_output
 
 LISTING_HEADER = "## Skills\nProcedures. When a request matches one, call skill(name) before starting the work it covers."
@@ -140,7 +141,11 @@ class SkillTool(Tool):
             return f"{header}\n\n{fence_project_text(SKILLS_FENCE_HEADER, part) if record.untrusted else part}"
 
         budget = max(self._result_cap() - len("\n\n" + STEP_FULL_TAIL) - len(compose("x")) + 1, 0)
-        cut = cut_output(body, budget)
+        first = len(text[:text.rindex(body)].splitlines()) + 1
+        cut = body if len(body) <= budget else (
+            cut_lines(body.splitlines(), first, len(text.splitlines()), budget, str(record.path.absolute()))
+            or cut_output(body, budget)
+        )
         source = f"skill {name}"
         step, fits = self._store.room(source)
         final = compose(cut) + ("" if fits else "\n\n" + STEP_FULL_TAIL)

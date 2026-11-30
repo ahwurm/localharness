@@ -1,6 +1,7 @@
 """The skill tool and its seams: schema, results, retention, taint and task references."""
 import ast
 import inspect
+import re
 import textwrap
 from types import SimpleNamespace
 from typing import get_args
@@ -17,6 +18,7 @@ from localharness.config.models import AgentConfig, ToolConfig
 from localharness.config.skills import SkillSet
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin.chunk_tool import ChunkTool
+from localharness.tools.builtin.read_tool import ReadTool
 from localharness.tools.builtin.cruncher_exec import UntrustedHandleError, bind_clean_origin_bodies
 from localharness.core.fence import TAG
 from localharness.tools.builtin.skill_tool import SKILLS_FENCE_HEADER, STEP_FULL_TAIL, SkillTool, skill_schema
@@ -442,6 +444,21 @@ async def test_an_over_cap_project_body_keeps_its_closing_marker_and_the_step_ta
     fenced = out[: -len(STEP_TAIL)]
     assert fenced.endswith(closing) and fenced.count(closing) == 1
     assert fenced.index("[output cut:") < fenced.index(closing)
+
+
+async def test_skill_cut_ends_with_next_offset(tmp_path, dirs):
+    path = _skill(dirs.bundled, "long", "---\nname: long\ndescription: Use it.\n---\n" + "".join(
+        f"step {i}: do the thing this step describes\n" for i in range(1, 601)))
+    out = (await skill_tool(tmp_path, discovered(dirs), cap=2000).run(name="long")).output
+    assert len(out) <= 2000
+    *rows, last_row = out.split("\n")
+    m = re.fullmatch(rf"\[lines 5-(\d+) of 604; read {re.escape(str(path.absolute()))} with offset=(\d+)\]", last_row)
+    assert m is not None
+    last, offset = int(m.group(1)), int(m.group(2))
+    assert offset == last + 1
+    assert rows[-1] == f"step {last - 4}: do the thing this step describes"
+    nxt = (await ReadTool().run(path=str(path), offset=offset)).output.split("\n")[0]
+    assert nxt == f"{last + 1}\tstep {last - 3}: do the thing this step describes"
 
 
 async def test_lengths_count_code_points_and_the_handle_is_the_hash_of_the_delivered_text(tmp_path, dirs):
