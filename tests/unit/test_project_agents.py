@@ -35,6 +35,7 @@ from localharness.config.paths import discover_workspace_dir
 from localharness.orchestrator.cards import AgentCardRegistry
 from localharness.orchestrator.workflow import AgentCreationWorkflow
 from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES, INVALID_AGENT_NAME, AgentTool
+from localharness.tools.registry import ToolRegistry
 from tests.unit.test_start_cmd import _capture_err_console, _stub_start_boundaries, _write_agent
 from tests.unit.test_skills_listing import _start_world
 from tests.unit.test_start_floor import _capture_agent
@@ -322,7 +323,7 @@ def _runner(registry, monkeypatch, seen: list | None = None):
 
     monkeypatch.setattr(subagent, "dispatch_config_subagent", stub)
     return make_explore_agent_runner(
-        llm=object(), bus=object(), base_registry=object(), permission_evaluator=object(),
+        llm=object(), bus=object(), base_registry=ToolRegistry(), permission_evaluator=object(),
         get_parent_session_id=lambda: "sid", load_agent=registry.load, available_agents=registry)
 
 

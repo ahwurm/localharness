@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from localharness.config.models import (
-    AgentConfig, BudgetConfig, ChildBudget, ChildrenBudgetConfig, PermissionConfig, ToolConfig,
+    AgentConfig, BudgetConfig, ChildBudget, ChildrenBudgetConfig, PermissionConfig, ServerAgentConfig, ToolConfig,
 )
 from localharness.core.run_folder import current, is_private
 from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES, INVALID_AGENT_NAME, DelegationArgError
@@ -965,7 +965,9 @@ async def dispatch_config_subagent(
     from localharness.tools.registry import ToolRegistry
 
     allowed = _config_child_allowed(agent_config)
-    child_registry = ToolRegistry.from_allowed(allowed, base_registry=base_registry)
+    child_registry = ToolRegistry.from_allowed(
+        allowed, base_registry=base_registry,
+        agent_id=agent_config.name if isinstance(agent_config, ServerAgentConfig) and not narrowed else None)
     agent_config = _without_unoffered_optional_tools(agent_config, child_registry, narrowed)
     child_bus = _ParentIdBus(bus, parent_session_id) if parent_session_id is not None else bus
     # A config child takes the `default` rung (a writable agents/chunk-summarizer.yaml must not inherit that built-in's rung by name) unless the caller gives a row budget.
@@ -2146,11 +2148,20 @@ def make_explore_agent_runner(
         shape: str | None = None, pipeline: Any = None,
     ) -> DelegationResult:
         """Run one config child on `task`: narrowed by `tools`, granted `grant_handles` only when its toolset is host-safe."""
+        holder = isinstance(config, ServerAgentConfig)
+        if not holder:
+            try:
+                entries = _config_child_allowed(config)
+            except Exception:  # an unreadable toolset keeps failing where it did: the grant check or the dispatch
+                entries = []
+            for entry in entries:
+                base_registry.refuse_mcp_entry(entry, config.name)
         reg, held = base_registry, None
         if tools:
             from localharness.tools.registry import ToolRegistry
             wanted = _validated_narrowing(config.name, tools, base_registry, config, False)
-            reg = ToolRegistry.from_allowed([t for t in wanted if t != "agent"], base_registry=base_registry)
+            reg = ToolRegistry.from_allowed([t for t in wanted if t != "agent"], base_registry=base_registry,
+                                            agent_id=config.name if holder else None)
             held = [t for t in wanted if t != "agent" and reg.has(t)]
         if grant_handles:
             from localharness.tools.capabilities import (
@@ -2226,7 +2237,8 @@ def make_explore_agent_runner(
         if tools:
             from localharness.tools.registry import ToolRegistry
             wanted = _validated_narrowing(name, tools, base_registry, None, child_agent_tool is not None)
-            reg = ToolRegistry.from_allowed([t for t in wanted if t != "agent"], base_registry=base_registry)
+            reg = ToolRegistry.from_allowed([t for t in wanted if t != "agent"], base_registry=base_registry,
+                                            agent_id=name)
             if "agent" not in wanted:
                 child_agent_tool = None
             held = [t for t in wanted if t != "agent" and reg.has(t)] + (["agent"] if child_agent_tool else [])

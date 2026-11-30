@@ -435,7 +435,7 @@ async def test_runner_dispatches_yaml_defined_agent(monkeypatch):
         raise FileNotFoundError(name)
 
     runner = subagent.make_explore_agent_runner(
-        llm=object(), bus=object(), base_registry=object(),
+        llm=object(), bus=object(), base_registry=ToolRegistry(),
         permission_evaluator=object(), get_parent_session_id=lambda: "sid",
         load_agent=_load_agent,
     )

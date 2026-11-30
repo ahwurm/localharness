@@ -11,12 +11,14 @@ from pydantic.fields import FieldInfo
 from localharness.tools.base import GateFamily, StoreBound, StoreReleasing, Tool, ToolProtocol, ToolResult, ToolSchema, ToolVetoed
 from localharness.tools.capabilities import (
     IngestViaExecError,
+    MCPIsolationError,
     assert_mcp_isolation,
     assert_no_coresidence,
     assert_no_ingest_via_exec,
     floor_enabled,
     ingests_untrusted,
     is_exec,
+    mcp_agent_id,
 )
 
 _JSON_SCHEMA_TYPE_MAP: dict[str, type] = {
@@ -277,6 +279,20 @@ class ToolRegistry:
         assert_mcp_isolation([t.info() for t in held.values()], group)
         return held
 
+    def mcp_server_of(self, entry: str) -> str | None:
+        """The server an MCP entry names, read off a declaration, or None when the entry names no MCP tool; resolves nothing."""
+        name = _bare_name(entry)
+        if tool := self._tools["mcp"].get(name):
+            return tool.info().group.removeprefix("mcp/")
+        if name in self._tools["global"] or not entry.startswith("mcp:"):
+            return None
+        return name.partition("__")[0]
+
+    def refuse_mcp_entry(self, entry: str, agent_id: str) -> None:
+        if (server := self.mcp_server_of(entry)) is not None:
+            raise MCPIsolationError(
+                f"agent '{agent_id}' lists MCP tool '{entry}'; remove it and ask agent {mcp_agent_id(server)}, which holds it.")
+
     def get_tools_for_agent(
         self,
         agent_id: str,
@@ -296,6 +312,7 @@ class ToolRegistry:
         for name in (tool_config.add or []):
             tool = self._find_tool_by_name(name, agent_id)
             if tool is None:
+                self.refuse_mcp_entry(name, agent_id)
                 import warnings
                 warnings.warn(
                     f"Agent '{agent_id}' tool_config.add contains unknown tool '{name}'",
@@ -680,6 +697,8 @@ class ToolRegistry:
                 or held.get(entry)
             )
             if tool is None:
+                if agent_id is not None:
+                    base_registry.refuse_mcp_entry(entry, agent_id)
                 if entry.startswith(("mcp:", "plugin:")):
                     unresolved_external.append(entry)
                 continue

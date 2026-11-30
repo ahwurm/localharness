@@ -4,9 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from localharness.config.models import ToolConfig
+from localharness.agent.subagent import _config_child_allowed
+from localharness.config.models import AgentConfig, ToolConfig
 from localharness.tools.builtin import register_builtin_tools
-from localharness.tools.capabilities import apply_root_capability_floor
+from localharness.tools.capabilities import MCPIsolationError, apply_root_capability_floor
 from localharness.tools.mcp import MCPToolWrapper
 from localharness.tools.registry import ToolRegistry
 
@@ -51,3 +52,22 @@ async def test_from_allowed_without_agent_id_holds_no_mcp_tool():
     reg = await _registry()
     child = ToolRegistry.from_allowed(["read", "ctx__a", "mcp:ctx__a"], base_registry=reg)
     assert child.has("read") and not child.knows("ctx__a")
+
+
+@pytest.mark.asyncio
+async def test_bare_name_and_add_forms_refused():
+    reg = await _registry()
+    line = "agent 'scribe' lists MCP tool '{}'; remove it and ask agent {}, which holds it."
+    for entry, tool in (("ctx__a", "ctx__a"), ("mcp:ctx__a", "mcp:ctx__a")):
+        cfg = AgentConfig(name="scribe", role="r", tools=ToolConfig(add=["read", entry]))
+        with pytest.raises(MCPIsolationError) as exc:
+            ToolRegistry.from_allowed(_config_child_allowed(cfg), base_registry=reg, agent_id="scribe")
+        assert str(exc.value) == line.format(tool, "mcp-ctx")
+        with pytest.raises(MCPIsolationError) as exc:
+            reg.get_tools_for_agent("scribe", "", cfg.tools)
+        assert str(exc.value) == line.format(tool, "mcp-ctx")
+    gone = AgentConfig(name="scribe", role="r", tools=ToolConfig(add=["read", "mcp:gone__x"]))
+    with pytest.raises(MCPIsolationError) as exc:
+        ToolRegistry.from_allowed(_config_child_allowed(gone), base_registry=reg, agent_id="scribe")
+    assert str(exc.value) == line.format("mcp:gone__x", "mcp-gone")
+    ToolRegistry.from_allowed(["read", "mcp:ctx__a"], base_registry=reg)

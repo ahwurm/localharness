@@ -1426,6 +1426,10 @@ class AgentConfig(BaseModel):
     # both have been contradicted by a config object that looked authoritative.
 
 
+class ServerAgentConfig(AgentConfig):
+    """An agent generated for one MCP server; no agent file can produce one."""
+
+
 class DivisionConfig(BaseModel):
     """
     Configuration for a division (group of related agents).

@@ -154,7 +154,7 @@ async def test_runner_custom_agent_unaffected_by_override_wiring(monkeypatch):
 
     custom = AgentConfig(name="data-analyst", role="Analyze data.")
     runner = subagent.make_explore_agent_runner(
-        llm=object(), bus=object(), base_registry=object(),
+        llm=object(), bus=object(), base_registry=ToolRegistry(),
         permission_evaluator=object(), get_parent_session_id=lambda: "sid",
         load_agent=lambda n: custom,
         load_builtin_override=lambda n, base: base,  # present, but must not touch customs

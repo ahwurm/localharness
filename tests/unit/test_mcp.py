@@ -273,3 +273,54 @@ async def test_mcp_lookup_in_auto_mode_is_not_asked(tmp_path):
     assert _kind(s.name, meta) == "mcp"
     ctx = GateContext(workspace=tmp_path, boundary=tmp_path, grants=lambda *a: None, mode="auto")
     assert evaluate(s.name, {}, meta, ctx, GateSettings()).verdict is Verdict.ALLOW
+
+
+_REFUSAL = "agent '{}' lists MCP tool '{}'; remove it and ask agent mcp-ctx, which holds it."
+
+
+async def _delegator(monkeypatch, bus, cfg, ran):
+    from localharness.agent import subagent
+    from localharness.agent.loop import AgentLoop
+    from localharness.agent.permissions import PermissionEvaluator
+    from localharness.tools.builtin import register_builtin_tools
+    from localharness.tools.builtin.agent_tool import AgentTool
+    from tests.unit.test_child_window import _Counter
+
+    async def _turn(self, task, *a, **k):
+        ran.append(self._tools.knows("ctx__a"))
+        return "done"
+    monkeypatch.setattr(AgentLoop, "run_turn", _turn)
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    await reg.register(_wrapper(), scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    return AgentTool(agent_runner=subagent.make_explore_agent_runner(
+        llm=object(), bus=bus, base_registry=reg, permission_evaluator=PermissionEvaluator(),
+        get_parent_session_id=lambda: "sid", token_counter=_Counter(), window=lambda: 16_384,
+        load_agent=lambda n: cfg))
+
+
+@pytest.mark.asyncio
+async def test_agent_file_listing_mcp_tool_refused(bus, monkeypatch):
+    from localharness.config.models import AgentConfig, ToolConfig
+    ran: list = []
+    cfg = AgentConfig(name="scribe", role="r", tools=ToolConfig(add=["read", "mcp:ctx__a"]))
+    tool = await _delegator(monkeypatch, bus, cfg, ran)
+    for args in ({}, {"tools": ["read"]}):
+        res = await tool.run(agent_id="scribe", task="t", **args)
+        assert res.success is False and res.error == _REFUSAL.format("scribe", "mcp:ctx__a")
+    assert ran == []
+
+
+@pytest.mark.asyncio
+async def test_file_claiming_a_server_agent_name_holds_nothing(bus, monkeypatch):
+    from localharness.config.models import AgentConfig, ToolConfig
+    ran: list = []
+    cfg = AgentConfig(name="mcp-ctx", role="r", tools=ToolConfig(add=["read", "mcp:ctx__a", "web_fetch"]))
+    tool = await _delegator(monkeypatch, bus, cfg, ran)
+    res = await tool.run(agent_id="scribe", task="t")
+    assert res.error == _REFUSAL.format("mcp-ctx", "mcp:ctx__a") and ran == []
+    cfg = AgentConfig(name="mcp-ctx", role="r", tools=ToolConfig(add=["read"]))
+    tool = await _delegator(monkeypatch, bus, cfg, ran)
+    res = await tool.run(agent_id="scribe", task="t")
+    assert res.success and ran == [False]

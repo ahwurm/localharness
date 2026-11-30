@@ -100,7 +100,7 @@ async def test_no_grant_means_no_parent_store(monkeypatch):
 
     monkeypatch.setattr(subagent, "dispatch_config_subagent", _spy_config)
     runner = subagent.make_explore_agent_runner(
-        llm=object(), bus=object(), base_registry=object(),
+        llm=object(), bus=object(), base_registry=ToolRegistry(),
         permission_evaluator=object(), get_parent_session_id=lambda: "sid",
         load_agent=lambda n: AgentConfig(name="leaf", role="r", tools=ToolConfig(add=["tool_result_get"])),
         parent_store=parent,
