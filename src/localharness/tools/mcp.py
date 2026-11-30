@@ -67,6 +67,10 @@ CALL_TIMED_OUT = (
     "raise timeout_seconds in the server's entry if it needs longer."
 )
 
+CONNECT_TIMED_OUT = (
+    "{name}: no answer within {seconds:g} s while connecting; "
+    "check the server starts, or raise timeout_seconds in its entry."
+)
 SERVER_EXITED = "{name}: `{command}` exited ({stderr}); check the command runs by hand."
 NEEDS_OAUTH = "{name}: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one."
 
@@ -265,6 +269,7 @@ class MCPServerClient:
         self._session: ClientSession | None = None
         self._task: asyncio.Task | None = None
         self._stop: asyncio.Event | None = None
+        self._ready: asyncio.Future | None = None
         self._tools: list[MCPToolWrapper] = []
         self._connected: bool = False
         self._lock = asyncio.Lock()
@@ -316,15 +321,25 @@ class MCPServerClient:
             else:
                 raise ValueError(f"Unsupported MCP transport: {self._config.transport!r}")
 
-            ready: asyncio.Future = asyncio.get_running_loop().create_future()
+            ready = self._ready = asyncio.get_running_loop().create_future()
             self._stop = asyncio.Event()
             self._task = asyncio.create_task(self._serve(transport, ready, errlog, tail))
             try:
-                await ready
+                done, _ = await asyncio.wait({ready}, timeout=self._config.timeout_seconds)
             except asyncio.CancelledError:
-                self._task.cancel()
-                await asyncio.wait({self._task})
+                await self._cancel_serving()
                 raise
+            if not done:
+                await self._cancel_serving()
+                raise MCPConnectionError(CONNECT_TIMED_OUT.format(
+                    name=self._config.name, seconds=self._config.timeout_seconds))
+            await ready
+
+    async def _cancel_serving(self) -> None:
+        self._task.cancel()
+        await asyncio.wait({self._task})
+        if self._ready.done() and not self._ready.cancelled():
+            self._ready.exception()
 
     async def _serve(
         self, transport: Any, ready: asyncio.Future, errlog: TextIO | None, tail: Callable[[], list[str]] | None,
@@ -376,7 +391,10 @@ class MCPServerClient:
         """End the connection's task; a cancellation of the caller still passes."""
         self._connected = False
         if self._task is not None:
-            self._stop.set()
+            if self._ready.done():
+                self._stop.set()
+            else:
+                self._task.cancel()
             await asyncio.shield(self._task)
             self._task = None
         self._session = None

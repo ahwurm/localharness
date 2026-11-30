@@ -394,6 +394,64 @@ async def test_connect_cancelled_from_outside_ends_the_server(monkeypatch):
     assert client.connected is False
 
 
+def _quick(name="s", command="x", timeout=0.2) -> MCPServerClient:
+    config = MCPServerConfig(name=name, transport="stdio", command=command)
+    config.timeout_seconds = timeout
+    return MCPServerClient(config)
+
+
+class _Mute(_Transport):
+    async def __aenter__(self):
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_connect_gives_up_on_a_server_that_never_answers(monkeypatch):
+    line = ("s: no answer within 0.2 s while connecting; "
+            "check the server starts, or raise timeout_seconds in its entry.")
+    _use(monkeypatch, _Mute())
+    client = _quick()
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(client.connect(), 5)
+    assert str(caught.value) == line
+    assert client._task.done() and client.connected is False
+
+    transport = _Transport()
+    _use(monkeypatch, transport)
+    _fake_session(monkeypatch, initialize=asyncio.Event().wait)
+    client = _quick()
+    with pytest.raises(mcp_mod.MCPConnectionError, match="no answer within 0.2 s"):
+        await asyncio.wait_for(client.connect(), 5)
+    assert transport.exited == [True] and client._task.done()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_ends_a_connect_that_is_still_waiting(monkeypatch):
+    _use(monkeypatch, _Mute())
+    client = _quick(timeout=60)
+    connecting = asyncio.create_task(client.connect())
+    await asyncio.sleep(0.05)
+    await asyncio.wait_for(client.disconnect(), 2)
+    with pytest.raises(mcp_mod.MCPConnectionError, match="closed while connecting"):
+        await asyncio.wait_for(connecting, 2)
+    assert client.connected is False and client.tools == []
+
+
+@pytest.mark.asyncio
+async def test_one_silent_server_does_not_stop_the_others_connecting(monkeypatch):
+    monkeypatch.setattr(mcp_mod, "stdio_client", lambda params, errlog=None: _Mute() if params.command == "mute" else _Transport())
+    _fake_session(monkeypatch, pages=lambda c: _page("a"))
+    manager = MCPClientManager(ToolRegistry())
+    silent, fine = _quick("silent", "mute")._config, _quick("fine", "ok")._config
+    results = await asyncio.wait_for(manager.startup([silent, fine]), 5)
+    try:
+        assert results == {"silent": 0, "fine": 1}
+        assert manager.said["silent"].startswith("silent: no answer within 0.2 s while connecting;")
+        assert "fine" not in manager.said
+    finally:
+        await asyncio.wait_for(manager.shutdown(), 5)
+
+
 @pytest.mark.asyncio
 async def test_a_server_error_mid_call_ends_only_that_server(monkeypatch):
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
