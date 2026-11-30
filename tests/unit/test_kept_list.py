@@ -180,6 +180,15 @@ def test_goes_lists_scratch_files_named_in_a_reply_pictures_pages_and_task_docs_
     assert goes(run) == (("file", "out.csv"), ("file", "chart.png"), ("saved page", "p.html"), ("task doc", "notes.md"))
 
 
+def test_goes_counts_a_saved_mcp_result_as_a_saved_page(world):
+    run = world.run
+    for rel in (".localharness/downloads/p.html", ".localharness/downloads/mcp/ctx/1-docs"):
+        (run.state / rel).parent.mkdir(parents=True, exist_ok=True)
+        make(run.state / rel)
+    assert goes(run) == (("saved page", "p.html"), ("saved page", "1-docs"))
+    assert "2 saved pages" in arm_lines(run, world.ws)[0]
+
+
 def test_the_arm_line_names_what_goes_and_what_stays(world):
     run = world.run
     assert arm_lines(run, world.ws) is None

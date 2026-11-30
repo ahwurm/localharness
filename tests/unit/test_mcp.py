@@ -1235,6 +1235,19 @@ async def _start_with_files_server(tmp_path, monkeypatch, add=()):
 
 
 @pytest.mark.asyncio
+async def test_start_saves_mcp_results_where_web_pages_go(tmp_path, monkeypatch):
+    from localharness.tools.builtin.web_tool import WebFetchTool
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    manager, config, registry = await _start_with_files_server(tmp_path, monkeypatch)
+    web = next(t for t in registry.global_tools() if isinstance(t, WebFetchTool))
+    assert web.save_root is not None
+    assert manager._save_root == web.save_root
+
+
+@pytest.mark.asyncio
 async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
     manager, config, registry = await _start_with_files_server(tmp_path, monkeypatch)
 

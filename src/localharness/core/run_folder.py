@@ -177,6 +177,7 @@ def goes(run: RunFolder) -> tuple[tuple[str, str], ...]:
     found = [("file", n.rsplit("/", 1)[-1]) for n in sorted(run.told) if os.path.lexists(run.scratch / n)]
     state = run.state
     for kind, pattern in (("file", f"{ARTIFACTS_DIR_NAME}/*/*"), ("saved page", "/".join((*DOWNLOADS, "*"))),
+                          ("saved page", "/".join((*DOWNLOADS, "mcp", "*", "*"))),
                           ("task doc", str(task_doc(Path(), "*", "*", "**/*")))):
         found += [(kind, p.name) for p in sorted(state.glob(pattern)) if p.is_file() and not p.is_symlink()]
     return tuple(found)

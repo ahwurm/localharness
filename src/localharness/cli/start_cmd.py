@@ -2799,6 +2799,10 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         boundary=_boundary,
         run=run,
     )
+    from localharness.tools.builtin.web_tool import WebFetchTool
+
+    downloads_root = getattr(next((t for t in tool_registry.global_tools() if isinstance(t, WebFetchTool)), None),
+                             "save_root", None)
 
     # --- 3. Hook system (soft) ---
     hook_system: HookSystem | None = None
@@ -2927,7 +2931,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 # Imported only for a configured server: the MCP client pulls mcp, starlette and
                 # uvicorn, which a stock start never needs.
                 from localharness.tools.mcp import MCPClientManager
-                mcp_manager = MCPClientManager(tool_registry)
+                mcp_manager = MCPClientManager(tool_registry, save_root=downloads_root)
                 results = await mcp_manager.startup(mcp_configs)
                 mcp_connected = sum(1 for v in results.values() if v > 0)
                 mcp_failed = sum(1 for v in results.values() if v == 0)
@@ -3280,7 +3284,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             nonlocal mcp_manager
             if mcp_manager is None:
                 from localharness.tools.mcp import MCPClientManager
-                mcp_manager = MCPClientManager(tool_registry)
+                mcp_manager = MCPClientManager(tool_registry, save_root=downloads_root)
                 await mcp_manager.bind(card_registry.register_generated, _mcp_fit)
             return mcp_manager
 
