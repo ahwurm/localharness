@@ -71,3 +71,19 @@ async def test_bare_name_and_add_forms_refused():
         ToolRegistry.from_allowed(_config_child_allowed(gone), base_registry=reg, agent_id="scribe")
     assert str(exc.value) == line.format("mcp:gone__x", "mcp-gone")
     ToolRegistry.from_allowed(["read", "mcp:ctx__a"], base_registry=reg)
+
+
+@pytest.mark.asyncio
+async def test_reply_of_a_removed_server_agent_stays_untrusted():
+    from localharness.tools.builtin.agent_tool import AgentTool
+
+    async def runner(agent_id, task, grant_handles=None, **kw):
+        return ""
+
+    reg = await _registry(builtins=False)
+    await reg.register(AgentTool(agent_runner=runner), scope="global")
+    assert reg.result_origin("agent", {"agent_id": "scribe"}) == "trusted"
+    reg.own("mcp-ctx", None)
+    assert reg.result_origin("agent", {"agent_id": "mcp-ctx"}) == "untrusted"
+    assert reg.result_origin("agent", {"agent_id": "mcp_ctx"}) == "untrusted"
+    assert reg.mcp_tools_for("mcp-ctx") == {}

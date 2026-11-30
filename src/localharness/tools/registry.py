@@ -165,6 +165,7 @@ class ToolRegistry:
         self._division_tools: dict[str, dict[str, ToolProtocol]] = {}
         self._agent_tools: dict[str, dict[str, ToolProtocol]] = {}
         self._own: dict[str, str] = {}
+        self._once_owned: set[str] = set()
         self._default_timeout_s = default_timeout_s
         # The cap is a SOURCE (an int, or a callable resolved on every read), so a context
         # window that changes mid-session reaches the next dispatch; see result_size_cap_chars.
@@ -269,6 +270,7 @@ class ToolRegistry:
             self._own.pop(agent_id, None)
         else:
             self._own[agent_id] = group
+            self._once_owned.add(agent_id)
 
     def mcp_tools_for(self, agent_id: str | None) -> dict[str, ToolProtocol]:
         """The MCP tools of the group `agent_id` owns; selected on the group each declared at registration, then checked against its live declaration."""
@@ -358,8 +360,8 @@ class ToolRegistry:
 
     def result_origin(self, name: str, arguments: dict | None = None) -> Literal["untrusted", "trusted"]:
         """What the context store marks an evicted body: untrusted for a reply of an agent that holds an MCP server, else the tool's declared origin; an unknown name fails closed."""
-        # the dispatcher maps "_" to "-" in an agent id (_sanitize_agent_name), so either spelling reaches the same agent
-        if name == "agent" and isinstance(arguments, dict) and str(arguments.get("agent_id", "")).replace("_", "-") in self._own:
+        # an id that once held a server stays untrusted after removal: its earlier replies are still stored; "_" maps to "-" as in _sanitize_agent_name
+        if name == "agent" and isinstance(arguments, dict) and str(arguments.get("agent_id", "")).replace("_", "-") in self._once_owned:
             return "untrusted"
         schema = self.schema_of(name)
         return schema.result_origin if schema is not None else "untrusted"
