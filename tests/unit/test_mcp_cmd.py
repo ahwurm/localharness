@@ -26,8 +26,10 @@ class FakeChannel:
     def __init__(self, answers=None):
         self.answers = list(answers or [])
         self.sent: list[tuple[str, dict]] = []
+        self.prompts: list[str] = []
 
     async def read_input(self, prompt=""):
+        self.prompts.append(prompt)
         if not self.answers:
             raise EOFError
         return self.answers.pop(0)
@@ -55,6 +57,7 @@ class FakeManager:
     def __init__(self, connected=(), clients=None):
         self._connected = list(connected)
         self._clients = dict(clients or {})
+        self.said: dict[str, str] = {}
 
     @property
     def connected_servers(self):
@@ -514,3 +517,54 @@ async def test_hot_add_drops_a_root_entry_it_now_holds(tmp_path, monkeypatch):
     repl._agent._config.tools = ToolConfig(add=["read", "ctx__a"])
     await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"))
     assert repl._agent._config.tools.add == ["read"]
+
+
+async def test_add_asks_once(tmp_path, monkeypatch):
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.mcp import MCPClientManager
+    from localharness.tools.registry import ToolRegistry
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("a", "b")))
+    monkeypatch.setattr(mcp_cmd, "_uncovered_servers", lambda repl: [{"name": "context7"}])
+    trust_workspace(monkeypatch)
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    (ws / "agents").mkdir(parents=True)
+    reg = ToolRegistry()
+    manager = MCPClientManager(reg)
+    await manager.bind(AgentCardRegistry(loader=None).register_generated, lambda cfg: None)
+    ch = FakeChannel(answers=["context7", "2", "https://mcp.context7.com/mcp", "", "y"])
+    repl = make_repl(workspace=ws, channel=ch, manager=manager, registry=reg)
+    await mcp_cmd.run_mcp_slash(repl, "add")
+    assert sum("[y/N]" in p for p in ch.prompts) == 1
+    assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."
+
+
+async def test_list_shows_refusals_and_dropped_entries(tmp_path):
+    from localharness.tools.mcp import MCPClientManager
+    from localharness.tools.registry import ToolRegistry
+
+    reg = ToolRegistry()
+    manager = MCPClientManager(reg)
+    exa = ("exa: its agent needs an 8,448-token window and this session serves 4,096; "
+           "use a larger window the launch planner's fit rules allow.")
+    manager.said = {"exa": exa, "ctx": "ctx: window not known; size not checked"}
+    cfg = tmp_path / "one"
+    (cfg / "agents").mkdir(parents=True)
+    (cfg / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump({
+        "name": "orchestrator", "role": "R",
+        "tools": {"add": ["read", "mcp:ctx__a"],
+                  "mcp_servers": [{"name": "ctx", "transport": "stdio", "command": "x"}]}}), encoding="utf-8")
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=cfg, channel=ch, manager=manager, registry=reg), "")
+    text = ch.all_text()
+    assert "tools.add lists mcp:ctx__a; remove the entry and ask mcp-ctx instead." in text
+    assert exa in text and "ctx: window not known; size not checked" in text
+
+    gone = tmp_path / "two"
+    (gone / "agents").mkdir(parents=True)
+    (gone / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump({
+        "name": "orchestrator", "role": "R", "tools": {"add": ["mcp:gone__x"]}}), encoding="utf-8")
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gone, channel=ch, manager=manager, registry=reg), "")
+    assert "No MCP servers configured" in ch.all_text()
+    assert "tools.add lists mcp:gone__x; remove the entry and ask mcp-gone instead." in ch.all_text()

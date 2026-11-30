@@ -15,6 +15,7 @@ import yaml
 
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
+from localharness.tools.capabilities import mcp_agent_id
 from localharness.tools.mcp import MCPServerClient
 
 # ---------------------------------------------------------------------------
@@ -377,7 +378,7 @@ async def _say(repl: Any, text: str, style: str = "system.info") -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _hot_add(repl: Any, config: MCPServerConfig) -> str | None:
+async def _hot_add(repl: Any, config: MCPServerConfig, asked: bool = False) -> str | None:
     """Hot-add a server after the trust re-check and connect; the manager's line to show, or None when nothing connected."""
     registry = _tool_registry(repl)
     if registry is None:
@@ -392,8 +393,7 @@ async def _hot_add(repl: Any, config: MCPServerConfig) -> str | None:
         return None
     # Per-server confirm for new/changed servers — show what we're connecting to,
     # not just the name, so the user can verify the target before it runs.
-    uncovered = _uncovered_servers(repl)
-    for entry in uncovered:
+    for entry in () if asked else _uncovered_servers(repl):
         if entry.get("name") == config.name:
             detail = _server_target_detail(config)
             if not await _confirm(repl, f"Connect new/changed MCP server '{config.name}' ({detail}) this session?"):
@@ -433,6 +433,22 @@ async def _hot_remove(repl: Any, name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _dropped_lines(repl: Any, name: str) -> list[str]:
+    """One line per MCP entry the agent file lists in `tools.add`, which the session dropped."""
+    registry, path = _tool_registry(repl), _agent_file_path(repl, name)
+    if registry is None or path is None:
+        return []
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError):
+        return []
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    add = tools.get("add") if isinstance(tools, dict) else None
+    return [f"tools.add lists {e}; remove the entry and ask {mcp_agent_id(server)} instead."
+            for e in (add if isinstance(add, list) else []) if isinstance(e, str)
+            and (server := registry.mcp_server_of(e)) is not None]
+
+
 async def _list_servers(repl: Any) -> None:
     """List all MCP servers for the session's agent (default action)."""
     name = _session_agent_name(repl)
@@ -440,8 +456,10 @@ async def _list_servers(repl: Any) -> None:
     manager = _mcp_manager(repl)
     connected = set(manager.connected_servers) if manager else set()
 
+    notes = [*(manager.said.values() if manager is not None else ()), *_dropped_lines(repl, name)]
+
     if not servers:
-        await _say(repl, f"No MCP servers configured for '{name}'. /mcp add to create one.")
+        await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes]))
         return
 
     # Trust notice
@@ -465,6 +483,9 @@ async def _list_servers(repl: Any) -> None:
             status = "○ not connected"
             tool_count = "—"
         lines.append(f"{sname:<16} {transport:<16} {status:<18} [{ps.source}]{'':<7} {tool_count}")
+
+    if notes:
+        lines += ["", *notes]
 
     if untrusted_count:
         lines.append("")
@@ -566,7 +587,7 @@ async def _add(repl: Any) -> None:
         await _say(repl, "Note: this workspace is not trusted. The server will not connect "
                          "until you grant trust at 'localharness start'.")
     elif ok:
-        await _say(repl, await _hot_add(repl, config) or f"'{server_name}' saved but not connected this session.")
+        await _say(repl, await _hot_add(repl, config, asked=True) or f"'{server_name}' saved but not connected this session.")
 
 
 async def _edit(repl: Any, name: str) -> None:
@@ -651,7 +672,7 @@ async def _edit(repl: Any, name: str) -> None:
 
     # Hot-edit: disconnect old, connect new
     await _hot_remove(repl, name)
-    if ok and (line := await _hot_add(repl, config)):
+    if ok and (line := await _hot_add(repl, config, asked=True)):
         await _say(repl, line)
 
 
