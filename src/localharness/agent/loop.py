@@ -1716,6 +1716,8 @@ class AgentLoop:
                                        self._gate.context(), self._gate.settings)
             if taint is not None:
                 taint.note_read(session.agent_id, tool_call.name, read)
+                if result.metadata.get("outside"):
+                    taint.note_reply(session.agent_id, str(result.metadata.get("delegated_to", tool_call.name)))
                 taint.note_write(session.agent_id, written)
             if run is not None:
                 note_written(run, written, shown=tool_call.name in WRITE_TOOL_PATH_PARAMS)

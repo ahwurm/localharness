@@ -30,6 +30,7 @@ from localharness.agent.verdict import (
 from localharness.config.grants import GrantStore, new_grant
 from localharness.config.models import AgentConfig
 from localharness.tools import Tool, ToolRegistry, ToolResult, ToolSchema
+from localharness.tools.builtin.agent_tool import AgentTool
 from localharness.tools.builtin.chunk_tool import ChunkTool
 from localharness.tools.builtin.cruncher_exec import UntrustedHandleError, bind_clean_origin_bodies
 from localharness.tools.builtin.grep_tool import GrepTool
@@ -446,6 +447,97 @@ async def test_a_subagent_of_an_unmarked_parent_is_not_marked(make):
     r = await make("auto", asker=Asker())
     r.gate.taint.inherit(AGENT, "child")
     assert r.gate.taint.source("child") is None
+
+
+# ------------------------------------------------------------------------------ a server agent's reply
+
+async def with_server_agent(r) -> None:
+    async def runner(agent_id, task, grant_handles=None, **kw):
+        return "x = 1"
+
+    await r.registry.register(AgentTool(agent_runner=runner, result_origin=r.registry.result_origin), scope="global")
+    r.registry.own("mcp-ctx", "mcp/ctx")
+
+
+def ask_server(agent_id: str = "mcp-ctx") -> tuple[str, dict]:
+    return "agent", {"agent_id": agent_id, "task": "t"}
+
+
+async def test_a_server_agents_reply_marks_the_caller_and_explores_does_not(make):
+    r = await make("auto", asker=Asker())
+    await with_server_agent(r)
+    await r.run(ask_server("explore"))
+    assert r.marked() is None
+    await r.run(ask_server())
+    assert r.marked() == "mcp-ctx's reply"
+
+
+async def test_a_severe_call_asks_in_auto_after_a_server_agents_reply(make):
+    asker = Asker()
+    r = await make("auto", asker=asker)
+    await with_server_agent(r)
+    await r.run(sh("rm -r build"))
+    assert r.shell.ran == ["rm -r build"] and not r.gate.pending
+    await r.run(ask_server())
+    await r.run(sh("rm -r out"))
+    assert r.shell.ran == ["rm -r build"] and len(r.gate.pending) == 1
+
+
+async def test_always_after_a_server_agents_reply_trusts_replies_for_the_session(make):
+    asker = Asker("allow_always")
+    r = await make("auto", asker=asker)
+    await with_server_agent(r)
+    await r.run(ask_server())
+    r.gate.set_mode("guarded")
+    await r.run(sh("python -c 'print(1)'"))
+    assert len(asker.calls) == 1 and r.shell.ran == ["python -c 'print(1)'"]
+    assert r.gate.taint.trusted and r.marked() is None
+
+    r.gate.reset_context_state()
+    r.gate.set_mode("auto")
+    await r.run(ask_server())
+    assert r.marked() is None
+    await r.run(sh("python -c 'print(2)'"))
+    assert len(asker.calls) == 1 and r.shell.ran[-1] == "python -c 'print(2)'"
+
+
+async def test_a_subagent_started_after_a_server_agents_reply_starts_marked(make):
+    r = await make("auto", asker=Asker())
+    await with_server_agent(r)
+    seen: dict[str, Any] = {}
+
+    class Probe(Tool):
+        def info(self) -> ToolSchema:
+            return ToolSchema(name="probe", description="p", parameters={"type": "object", "properties": {}},
+                              group="other", gate_family="allow", ingest="none", host="safe")
+
+        async def _execute(self, **kwargs: Any) -> ToolResult:
+            seen["during"] = r.gate.taint.source("child")
+            return self.ok("p")
+
+    child_registry = ToolRegistry()
+    await child_registry.register(Probe(), scope="global")
+
+    class Delegate(Tool):
+        def info(self) -> ToolSchema:
+            return ToolSchema(name="delegate_stub", description="d", parameters={"type": "object", "properties": {}},
+                              group="other", gate_family="allow", ingest="none", host="safe")
+
+        async def _execute(self, **kwargs: Any) -> ToolResult:
+            plan = [FakeLLMResponse(content=None, tool_calls=[FakeToolCall(id="c1", name="probe", arguments={})]),
+                    FakeLLMResponse(content="child done")]
+            child = AgentLoop(config=AgentConfig(name="child", role="Child."), llm=MockLLMClient(plan), bus=r.bus,
+                              context_manager=ContextManager(), tool_registry=child_registry,
+                              permission_evaluator=PermissionEvaluator(), gate=r.gate)
+            await child.run_turn("go")
+            seen["after"] = r.gate.taint.source("child")
+            return self.ok("delegated")
+
+    await r.registry.register(Delegate(), scope="global")
+    await r.run(ask_server())
+    await r.run(("delegate_stub", {}))
+    assert seen == {"during": "mcp-ctx's reply", "after": None}
+    assert r.marked() == "mcp-ctx's reply"
 
 
 # ------------------------------------------------------------------------------- the words

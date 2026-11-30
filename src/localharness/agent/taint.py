@@ -68,6 +68,14 @@ class Taint:
         log.debug("%s read saved pages through %s: %s", agent_id, tool_name, hits)
         return True
 
+    def note_reply(self, agent_id: str, replier: str) -> bool:
+        """Mark `agent_id` as having read `replier`'s reply, outside content, as reading a saved page does; nothing once trusted."""
+        if self.trusted:
+            return False
+        self._agents.setdefault(agent_id, _State()).sources[f"{replier}'s reply"] = None
+        log.debug("%s read %s's reply", agent_id, replier)
+        return True
+
     def note_write(self, agent_id: str, paths: Iterable[Path | str]) -> None:
         state = self._agents.get(agent_id)
         if state is None:

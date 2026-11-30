@@ -223,6 +223,7 @@ class AgentTool(Tool):
         brief = compose_brief(task, purpose, inputs, constraints, expected_output, checks,
                               stop_condition)
         outside = self._result_origin is not None and self._result_origin("agent", {"agent_id": agent_id}) == "untrusted"
+        flag = {"outside": True} if outside else {}
         fence = (lambda text: fence_project_text(SERVER_REPLY_HEADER.format(agent=agent_id), text, kind="outside-content")) if outside else (lambda text: text)
         try:
             # `shape` and `tools` ride only when the model supplied them: the runner contract stays
@@ -232,14 +233,14 @@ class AgentTool(Tool):
             if isinstance(result, str):
                 return self.ok(fence(result), delegated_to=agent_id, status="completed",
                                terminated_reason=None, tool_calls=0, artifacts=[],
-                               child_session_id=None, handoff=None, fetched=False)
+                               child_session_id=None, handoff=None, fetched=False, **flag)
             # A DelegationResult (duck-typed: importing subagent here would be a cycle).
             held = getattr(result, "tools", None)
             return self.ok(fence(result.text), delegated_to=agent_id, status=result.status,
                            terminated_reason=result.terminated_reason,
                            tool_calls=result.tool_calls, artifacts=list(result.artifacts),
                            child_session_id=result.child_session_id, handoff=result.handoff, fetched=result.fetched,
-                           **({"tools": held} if held is not None else {}))
+                           **({"tools": held} if held is not None else {}), **flag)
         except DelegationArgError as exc:
             return self.err(str(exc), error_type="validation_error")
         except MCPIsolationError as exc:

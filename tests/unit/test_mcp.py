@@ -900,6 +900,40 @@ async def test_a_nested_agent_tool_fences_a_server_agents_reply(bus, monkeypatch
     assert not (await nested.run(agent_id="explore", task="t")).output.startswith(SERVER_REPLY_HEADER[:20])
 
 
+async def test_a_nested_agent_tool_flags_its_server_agents_reply(bus, monkeypatch):
+    from localharness.agent import subagent
+    from localharness.agent.loop import AgentLoop
+    from localharness.agent.permissions import PermissionEvaluator
+    from localharness.tools.builtin import register_builtin_tools
+    from localharness.tools.builtin.agent_tool import SERVER_REPLY_HEADER, AgentTool
+    from localharness.tools.mcp import server_agent
+    from tests.unit.test_child_window import _Counter
+
+    seen: list = []
+
+    async def _turn(self, task, *a, **k):
+        seen.append(self._tools)
+        return "found it"
+
+    async def idle(*a, **k):
+        return ""
+    monkeypatch.setattr(AgentLoop, "run_turn", _turn)
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    await reg.register(AgentTool(agent_runner=idle), scope="global")
+    await reg.register(_wrapper(), scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    runner = subagent.make_explore_agent_runner(
+        llm=object(), bus=bus, base_registry=reg, permission_evaluator=PermissionEvaluator(),
+        get_parent_session_id=lambda: "sid", token_counter=_Counter(), window=lambda: 16_384,
+        load_agent=lambda n: server_agent("ctx", ["ctx__a"]), max_subagent_depth=3)
+    await runner("web-researcher", "t")
+    nested = seen[0]._tools["global"]["agent"]
+    assert (await nested.run(agent_id="mcp-ctx", task="t")).metadata["outside"] is True
+    assert "outside" not in (await nested.run(agent_id="explore", task="t")).metadata
+
+
+
 class _Skill:
     def info(self) -> ToolSchema:
         return ToolSchema(name="skill", description="d", parameters={}, ingest="none", host="safe",
