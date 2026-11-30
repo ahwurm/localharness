@@ -2155,7 +2155,7 @@ def make_explore_agent_runner(
             unattended_max_actions=unattended_max_actions,
             parent_remaining_fn=lambda: slot[0]() if slot[0] else (0, 0.0),
         )
-        return AgentTool(agent_runner=child_runner, available_agents=delegatees)
+        return AgentTool(agent_runner=child_runner, available_agents=delegatees, result_origin=base_registry.result_origin)
 
     async def run_config_child(
         config: Any, task: str, budget: "tuple[str, ChildBudget] | None" = None,

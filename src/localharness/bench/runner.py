@@ -630,7 +630,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
             )
             if "agent" in scenario.tools_allowed:
                 tool_registry._tools["global"]["agent"] = AgentTool(
-                    agent_runner=_agent_runner, available_agents=_bench_agents)
+                    agent_runner=_agent_runner, available_agents=_bench_agents, result_origin=tool_registry.result_origin)
                 tool_registry._schemas["agent"] = tool_registry._tools["global"]["agent"].info()
 
         # EVAL-01 / MEMP-05 (B1): memory ONLY for the seeded scenarios, keyed by scenario.name, built
