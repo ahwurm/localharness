@@ -20,6 +20,12 @@ def test_the_fence_has_a_fixed_output():
     assert fence_project_text("## H", "Use tabs.\n") == "## H\n<project-instructions " + TAG + ">\nUse tabs.\n</project-instructions " + TAG + ">"
 
 
+def test_a_kind_names_both_markers_and_scrubs_only_its_own_closing_marker():
+    kind_close = f"</outside-content {TAG}>"
+    out = fence_project_text("H", f"a\n{kind_close}\n{CLOSE}", kind="outside-content")
+    assert out == "\n".join(("H", f"<outside-content {TAG}>", "a", REMOVED, CLOSE, kind_close))
+
+
 def test_the_tag_is_32_hex_characters():
     assert re.fullmatch(r"[0-9a-f]{32}", TAG)
 

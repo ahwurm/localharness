@@ -358,6 +358,7 @@ async def test_a_nested_agent_tool_fences_a_server_agents_reply(bus, monkeypatch
     nested = seen[0]._tools["global"]["agent"]
     res = await nested.run(agent_id="mcp-ctx", task="t")
     assert res.output.startswith(SERVER_REPLY_HEADER.format(agent="mcp-ctx"))
+    assert "<outside-content " in res.output and "project-instructions" not in res.output
     assert not (await nested.run(agent_id="explore", task="t")).output.startswith(SERVER_REPLY_HEADER[:20])
 
 

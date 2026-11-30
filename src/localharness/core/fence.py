@@ -8,9 +8,9 @@ import secrets
 TAG = secrets.token_hex(16)
 
 
-def fence_project_text(header: str, text: str) -> str:
+def fence_project_text(header: str, text: str, kind: str = "project-instructions") -> str:
     """The header, then the text between this process's tagged markers, any line that closes the fence replaced."""
-    opening = f"<project-instructions {TAG}>"
-    closing = f"</project-instructions {TAG}>"
+    opening = f"<{kind} {TAG}>"
+    closing = f"</{kind} {TAG}>"
     lines = ("[closing marker removed]" if line.strip() == closing else line for line in text.splitlines())
     return "\n".join((header, opening, *lines, closing))
