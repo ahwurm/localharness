@@ -10,6 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -20,7 +21,9 @@ from localharness.config import trust
 from localharness.config.models import MCPServerConfig
 from localharness.core.sanitize import one_line
 from localharness.tools.capabilities import mcp_agent_id
-from localharness.tools.mcp import MCPConnectionError, MCPServerClient, shown_text
+from localharness.tools.mcp import (
+    REFUSED_VAR, MCPConnectionError, MCPServerClient, harness_variable, parse_mcp_servers, shown_text, var_refs,
+)
 
 # ---------------------------------------------------------------------------
 # Agent-file helpers
@@ -548,13 +551,85 @@ async def _list_servers(repl: Any) -> None:
     await _say(repl, "\n".join(lines))
 
 
+ADD_NAME_PROMPT = "Name, or paste an mcpServers JSON block: "
+PASTE_QUESTION = "Connect and save {name}?"
+PASTE_SENDS = "  sends {var} to {dest}"
+
+
+async def _save_entry(repl: Any, agent: str, path: Path, entry: dict, shown: list[dict]) -> bool | None:
+    """Write `entry` to the file the question showed and adopt `shown`; whether a person confirmed it, None when nothing was written."""
+    if _agent_target(repl, agent) != path:
+        await _say(repl, TARGET_MOVED.format(path=visible_text(path)), style="system.error")
+        return None
+    servers = [s for s in _read_agent_servers(repl, agent) if s.get("name") != entry["name"]]
+    servers.append(entry)
+    _write_agent_servers(repl, agent, servers)
+    await _say(repl, f"Saved to {path}")
+
+    person = _person_at_terminal(repl)
+    if person and shown and not _in_workspace(repl, path):
+        # only the entries this yes was shown are recorded; anything else unconfirmed stays asked about at start
+        trust.adopt_entries(Path(repl._config_dir), shown)
+    return person
+
+
+def _destination(config: MCPServerConfig) -> str:
+    """Where a configured value would be sent: the URL's host, or a local process."""
+    if not config.url:
+        return "a local process"
+    try:
+        host = urlsplit(config.url).hostname
+    except ValueError:
+        host = None
+    return one_line(host)[:100] if host else "an address it cannot read"
+
+
+async def _paste_one(repl: Any, agent: str, server: dict) -> None:
+    """Show one pasted server, ask once, then save and connect it."""
+    name = visible_text(server["name"])
+    try:
+        config = MCPServerConfig(**server)
+    except Exception as exc:
+        await _say(repl, f"Invalid config: {one_line(str(exc))}", style="system.error")
+        return
+    refs = var_refs(config)
+    if (bad := next(((where, var) for where, var in refs if harness_variable(var)), None)) is not None:
+        await _say(repl, f"{name}: " + REFUSED_VAR.format(where=bad[0], var=bad[1]), style="system.error")
+        return
+    if (path := _agent_target(repl, agent)) is None:
+        await _say(repl, "Could not determine agent file path.", style="system.error")
+        return
+    if shown := _unconfirmed(repl, path, server):
+        await _say(repl, _save_lines(repl, path, server))
+    for _, var in refs:
+        await _say(repl, PASTE_SENDS.format(var=var, dest=_destination(config)))
+    if not await _confirm(repl, PASTE_QUESTION.format(name=name)):
+        await _say(repl, "Not saved.")
+        return
+    if (person := await _save_entry(repl, agent, path, server, shown)) is None:
+        return
+    if (note := _withheld_note(repl, config, path, person)) is not None:
+        await _say(repl, note)
+        return
+    line = await _try_connect(repl, config) and await _hot_add(repl, config, path=path, confirmed=person)
+    await _say(repl, line or f"'{name}' saved but not connected this session.")
+
+
 async def _add(repl: Any) -> None:
     """Add a new MCP server interactively."""
     name = _session_agent_name(repl)
 
-    server_name = await _prompt(repl, "Name: ")
+    server_name = await _prompt(repl, ADD_NAME_PROMPT)
     if not server_name:
         await _say(repl, "No name given.")
+        return
+    if server_name.startswith("{"):
+        servers, skipped = parse_mcp_servers(server_name)
+        for skipped_name, reason in skipped:
+            await _say(repl, f"{skipped_name}: {reason}." if skipped_name
+                       else f"That is {reason}; paste the whole block, braces included.")
+        for server in servers:
+            await _paste_one(repl, name, server)
         return
 
     transport_choice = await _prompt(repl, "Transport: [1] stdio  [2] streamable_http  → ")
@@ -617,20 +692,8 @@ async def _add(repl: Any) -> None:
         await _say(repl, "Not saved.")
         return
 
-    if _agent_target(repl, name) != path:
-        await _say(repl, TARGET_MOVED.format(path=visible_text(path)), style="system.error")
-        return
-
-    servers = [s for s in _read_agent_servers(repl, name) if s.get("name") != server_name]
-    servers.append(entry)
-    _write_agent_servers(repl, name, servers)
-    await _say(repl, f"Saved to {path}")
-
-    person = _person_at_terminal(repl)
-    if person and shown and not _in_workspace(repl, path):
-        # only the entries this yes was shown are recorded; anything else unconfirmed stays asked about at start
-        trust.adopt_entries(Path(repl._config_dir), shown)
-    if ok:
+    person = await _save_entry(repl, name, path, entry, shown)
+    if person is not None and ok:
         await _say(repl, await _hot_add(repl, config, path=path, confirmed=person)
                    or f"'{server_name}' saved but not connected this session.")
 
