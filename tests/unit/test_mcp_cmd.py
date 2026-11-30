@@ -131,6 +131,36 @@ def make_fake_client(tools=(), fail=None):
     return FakeMCPClient
 
 
+def make_wrapper_client(names):
+    """A FakeMCPClient class whose tools are real MCPToolWrapper objects of the client's server."""
+    from localharness.tools.mcp import MCPToolWrapper
+
+    class WrapperClient:
+        def __init__(self, config):
+            self.config = config
+            self.tools = [MCPToolWrapper(n, "d", {"type": "object", "properties": {}}, None, config.name)
+                          for n in names]
+            self.connected = False
+            self.disconnected = False
+
+        @property
+        def server_name(self):
+            return self.config.name
+
+        @property
+        def is_connected(self):
+            return self.connected
+
+        async def connect(self):
+            self.connected = True
+
+        async def disconnect(self):
+            self.connected = False
+            self.disconnected = True
+
+    return WrapperClient
+
+
 # --------------------------------------------------------------------------- list
 
 
@@ -451,3 +481,20 @@ async def test_unknown_subcommand():
     repl = make_repl(channel=ch)
     await mcp_cmd.run_mcp_slash(repl, "frobnicate")
     assert "Unknown /mcp subcommand: frobnicate" in ch.all_text()
+
+
+async def test_add_names_the_holding_agent(tmp_path, monkeypatch):
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.mcp import MCPClientManager
+    from localharness.tools.registry import ToolRegistry
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("resolve-library-id", "get-library-docs")))
+    reg = ToolRegistry()
+    cards = AgentCardRegistry(loader=None)
+    manager = MCPClientManager(reg)
+    await manager.bind(cards.register_generated, lambda cfg: None)
+    (tmp_path / "global" / "agents").mkdir(parents=True)
+    ch = FakeChannel(answers=["context7", "2", "https://mcp.context7.com/mcp", "", "y"])
+    repl = make_repl(config_dir=tmp_path / "global", channel=ch, manager=manager, registry=reg)
+    await mcp_cmd.run_mcp_slash(repl, "add")
+    assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."

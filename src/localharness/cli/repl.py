@@ -357,6 +357,7 @@ class OrchestratorREPL:
         instructions: Any = None,
         on_plugin_switch: Any = None,
         mcp_manager: Any = None,
+        mcp_manager_factory: Any = None,
         queued: Sequence[str] = (),
         launch_lines: Sequence[str] = (),
         machine_trust: Any = None,
@@ -406,6 +407,7 @@ class OrchestratorREPL:
         self._on_plugin_switch = on_plugin_switch
         # /mcp: the live MCPClientManager for hot-connect/hot-remove. None in tests.
         self._mcp_manager = mcp_manager
+        self._mcp_manager_factory = mcp_manager_factory
         # Lines typed ahead of a /plugins restart, carried into the rebuilt session: played first.
         self._resume_queue: list[str] = list(queued)
         # The withheld-posture / conversion lines `start` composed but did not print itself (D-15,

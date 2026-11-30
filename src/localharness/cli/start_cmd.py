@@ -2906,7 +2906,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # Strips every GLOBAL tool that declares — or, undeclared, defaults to — ingest: untrusted:
         # the web verbs today, any plugin tool that ingests, any tool that declares nothing. It runs
         # here, after every global tool is registered, because a declaration can only be read off a
-        # registered tool. MCP tools (step 6) keep today's rule: checked by the chokepoint, not stripped.
+        # registered tool. MCP tools (step 6) are held only by their servers' agents, never by the root.
         from localharness.tools.capabilities import apply_root_capability_floor
         _global = {s.name: s for s in tool_registry.global_schemas()}
         for _name in apply_root_capability_floor(agent_config.tools, _global.values()):
@@ -3035,7 +3035,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # --- 9. Orchestrator layer ---
         from localharness.orchestrator.router import AgentCreationFlow
         from localharness.orchestrator.cards import AgentCardRegistry
-        card_registry = AgentCardRegistry(loader=loader)
+        card_registry = AgentCardRegistry(loader=loader, root_name=agent_config.name)
         _warn_agent_problems(card_registry.refresh())
         orchestrator = AgentCreationFlow(card_registry=card_registry)
 
@@ -3270,6 +3270,25 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             await tool_registry.register(
                 SkillTool(skill_set, eviction_store, result_cap=lambda: tool_registry.result_size_cap_chars),
                 scope="global")
+        from localharness.agent.subagent import fit_window
+
+        def _mcp_fit(cfg: Any) -> str | None:
+            return fit_window(cfg, tool_registry, ctx_mgr, llm)
+
+        async def _mcp_manager_factory() -> Any:
+            nonlocal mcp_manager
+            if mcp_manager is None:
+                from localharness.tools.mcp import MCPClientManager
+                mcp_manager = MCPClientManager(tool_registry)
+                await mcp_manager.bind(card_registry.register_generated, _mcp_fit)
+            return mcp_manager
+
+        if mcp_manager is not None:
+            try:
+                await mcp_manager.bind(card_registry.register_generated, _mcp_fit)
+                mcp_connected = len(mcp_manager.connected_servers)
+            except Exception as exc:
+                warnings.append(f"mcp: {exc}")
         from localharness.agent.context import floor_schemas
         try:
             held = {t.name for t in floor_schemas(
@@ -3668,8 +3687,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             gate=gate,  # what /mode switches; the same object the loop and subagents hold
             instructions=instructions_handle,  # /instructions and the session-trust pass-through
             # /mcp: the live MCPClientManager so list-status / hot-add / hot-remove reach it.
-            # None when no MCP server is configured (the command degrades to config-only).
+            # None when no MCP server is configured (`/mcp add` builds one through mcp_manager_factory).
             mcp_manager=mcp_manager,
+            mcp_manager_factory=_mcp_manager_factory,
             # /plugins enable|disable restarts a terminal session (the channel's own
             # can_switch_plugins decides); the web and ACP paths never get the hook.
             on_plugin_switch=_plugin_switch if mobile_channel is None and acp_channel is None else None,

@@ -377,19 +377,19 @@ async def _say(repl: Any, text: str, style: str = "system.info") -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _hot_add(repl: Any, config: MCPServerConfig) -> bool:
-    """Hot-add a server: trust re-check, connect, register tools.
-
-    Returns True if connected. Defense-in-depth: re-verifies trust state itself,
-    so a future code path that reaches connect() cannot skip the re-check.
-    """
+async def _hot_add(repl: Any, config: MCPServerConfig) -> str | None:
+    """Hot-add a server after the trust re-check and connect; the manager's line to show, or None when nothing connected."""
     registry = _tool_registry(repl)
-    manager = _mcp_manager(repl)
     if registry is None:
-        return False
+        return None
+    manager = _mcp_manager(repl)
+    if manager is None and (factory := getattr(repl, "_mcp_manager_factory", None)) is not None:
+        manager = repl._mcp_manager = await factory()
+    if manager is None:
+        return None
     # Trust re-check (§7.6)
     if not _workspace_trusted(repl):
-        return False
+        return None
     # Per-server confirm for new/changed servers — show what we're connecting to,
     # not just the name, so the user can verify the target before it runs.
     uncovered = _uncovered_servers(repl)
@@ -397,23 +397,14 @@ async def _hot_add(repl: Any, config: MCPServerConfig) -> bool:
         if entry.get("name") == config.name:
             detail = _server_target_detail(config)
             if not await _confirm(repl, f"Connect new/changed MCP server '{config.name}' ({detail}) this session?"):
-                return False
+                return None
     # Connect
     client = MCPServerClient(config)
     try:
         await client.connect()
     except Exception:
-        return False
-    # Register tools
-    for tool in client.tools:
-        try:
-            await registry.register(tool, scope="mcp")
-        except ValueError:
-            pass  # already registered
-    # Track in manager so connected_servers / shutdown see it
-    if manager is not None:
-        manager.add_client(config.name, client)
-    return True
+        return None
+    return await manager.add_client(config.name, client)
 
 
 async def _hot_remove(repl: Any, name: str) -> None:
@@ -572,11 +563,7 @@ async def _add(repl: Any) -> None:
         await _say(repl, "Note: this workspace is not trusted. The server will not connect "
                          "until you grant trust at 'localharness start'.")
     elif ok:
-        connected = await _hot_add(repl, config)
-        if connected:
-            await _say(repl, f"'{server_name}' is now connected in this session.")
-        else:
-            await _say(repl, f"'{server_name}' saved but not connected this session.")
+        await _say(repl, await _hot_add(repl, config) or f"'{server_name}' saved but not connected this session.")
 
 
 async def _edit(repl: Any, name: str) -> None:
@@ -661,10 +648,8 @@ async def _edit(repl: Any, name: str) -> None:
 
     # Hot-edit: disconnect old, connect new
     await _hot_remove(repl, name)
-    if ok:
-        connected = await _hot_add(repl, config)
-        if connected:
-            await _say(repl, f"'{name}' reconnected in this session.")
+    if ok and (line := await _hot_add(repl, config)):
+        await _say(repl, line)
 
 
 async def _test(repl: Any, name: str) -> None:

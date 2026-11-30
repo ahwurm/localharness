@@ -487,3 +487,83 @@ async def test_root_named_like_a_server_agent_holds_nothing():
     assert manager.said["ctx"] == "ctx: agent name mcp-ctx is taken; rename the server."
     assert reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()) is None
     assert "ctx__a" not in reg.get_tools_for_agent("mcp-ctx", "", ToolConfig())
+
+
+@pytest.mark.asyncio
+async def test_hot_add_and_remove_server_agent(monkeypatch):
+    from localharness.cli import mcp_cmd
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from tests.unit.test_mcp_cmd import make_repl, make_wrapper_client, trust_workspace
+
+    reg = ToolRegistry()
+    cards = AgentCardRegistry(loader=None)
+    clients: list = []
+    fake = make_wrapper_client(("a", "b"))
+
+    class Fake(fake):
+        def __init__(self, config):
+            super().__init__(config)
+            clients.append(self)
+
+    async def factory():
+        manager = MCPClientManager(reg)
+        await manager.bind(cards.register_generated, lambda cfg: None)
+        return manager
+
+    trust_workspace(monkeypatch)
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", Fake)
+    repl = make_repl(registry=reg, channel=None)
+    repl._mcp_manager_factory = factory
+    line = await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"))
+    assert line == "ctx: 2 tools, held by agent mcp-ctx; ask as usual."
+    assert isinstance(repl._mcp_manager, MCPClientManager)
+    assert cards.load("mcp-ctx").name == "mcp-ctx"
+    assert set(reg.mcp_tools_for("mcp-ctx")) == {"ctx__a", "ctx__b"}
+    await mcp_cmd._hot_remove(repl, "ctx")
+    assert not reg.knows("ctx__a")
+    assert reg.mcp_tools_for("mcp-ctx") == {}
+    assert "mcp-ctx" not in list(cards)
+    assert clients[0].disconnected
+
+
+@pytest.mark.asyncio
+async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
+    import yaml
+
+    from localharness.agent.loop import AgentLoop
+    from localharness.cli.agent_cmd import _build_agent_yaml
+    from localharness.cli.start_cmd import _start_async
+    from tests.unit.test_start_cmd import _stub_start_boundaries
+
+    agent = _build_agent_yaml("orchestrator", "General-purpose assistant", None)
+    agent.setdefault("tools", {})["mcp_servers"] = [{"name": "files", "transport": "stdio", "command": "true"}]
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump(agent), encoding="utf-8")
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    managers: list = []
+    roots: list = []
+
+    async def startup(self, configs):
+        managers.append(self)
+        self._clients["files"] = _client("files", ("read_file",))
+        return {"files": 1}
+
+    async def shutdown(self):
+        return None
+
+    real_init = AgentLoop.__init__
+
+    def init(self, *args, **kwargs):
+        roots.append((kwargs.get("config"), kwargs.get("tool_registry")))
+        return real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(MCPClientManager, "startup", startup)
+    monkeypatch.setattr(MCPClientManager, "shutdown", shutdown)
+    monkeypatch.setattr(AgentLoop, "__init__", init)
+
+    await _start_async(None, False, False, str(tmp_path))
+
+    assert set(managers[0]._registry.mcp_tools_for("mcp-files")) == {"files__read_file"}
+    config, registry = roots[0]
+    held = registry.get_tools_for_agent(config.name, config.division or "", config.tools)
+    assert "files__read_file" not in held
