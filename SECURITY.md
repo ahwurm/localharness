@@ -1452,11 +1452,14 @@ ordinary tools, and those bytes sit behind a severity gate instead of the floor.
 agent (or a subagent it dispatches while in that state) reads a saved page, destructive shell
 (inside the project too), inline interpreters, `python_exec`, running a file it wrote since, and
 writes outside the project ask in every mode, with the page named in the ask. Stored "always"
-answers do not cover them. An "always" on one that offers it trusts saved pages for the rest of the
-session (the ask says so): no agent is marked by a saved page from then on, so your mode alone
+answers do not cover them. An "always" on one that offers it trusts saved pages and MCP server replies for the rest of the
+session (the ask says so): no agent is marked by either from then on, so your mode alone
 decides what you are asked, and `/clear` does not undo it. Reading, writing and editing inside the
-project, a redirect into it and a listing stay silent. Only `web_fetch` writes the folder, and
+project, a redirect into it and a listing stay silent. Only the harness writes the folder (`web_fetch`,
+`browser_fetch`, and the save of a long MCP result below), and
 running a file from it asks every time, with no "always", whether or not the agent has read a page.
+
+**A long MCP result is a saved page, and a server's reply marks its reader.** A result from an MCP server too long for one tool result is saved by the harness, not the model, before it is cut, under `.localharness/downloads/mcp/<server>/` (in a private session, under the run's `state/`), by the same writer: folders 0700, files 0600, written through no symlink. Its name is a number the harness counts and the tool's name made file-safe; nothing in the call or the result names it. The server's agent is told to quote verbatim what the person asked for and, for a result that was cut, to give the path its cut line names. Exact text therefore crosses in the reply, fenced as outside content, when the result fits, and through the file and a `read` when it does not; either way the reader is marked. Whenever an `agent` call returns the reply of an MCP server's agent, the agent that made the call is marked as reading a saved page marks it, and a subagent it starts begins marked. The cost: after any answer drawn from an MCP server, destructive shell, inline interpreters, `python_exec`, unconfirmed tool scripts, running a file the agent wrote since, and writes outside the project ask in every mode, `auto` included, until you answer "always". A save into `mcp/` removes that server's oldest files until the whole `mcp/` folder is within 512 MB and 2,000 files, or until only the new file is left; it never removes another server's file or a saved web page. A result that fits, or a server's error, is not saved, and a save that fails saves nothing and says why in the result.
 
 The separation is on by default. Only your machine-level config can turn it off
 (`org.enforce_capability_floor: false`); a project's value for that setting is ignored, with a
