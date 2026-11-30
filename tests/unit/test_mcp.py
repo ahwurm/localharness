@@ -419,6 +419,29 @@ async def test_connect_pages_the_tool_list(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_server_listing_too_many_tools_is_refused_with_the_count(monkeypatch):
+    big = lambda n: ListToolsResult(tools=[Tool(name=f"t{i}", inputSchema={"type": "object"}) for i in range(n)])  # noqa: E731
+    _use(monkeypatch, _Transport())
+    _fake_session(monkeypatch, pages=lambda c: big(500))
+    client = _stdio()
+    await asyncio.wait_for(client.connect(), 2)
+    assert len(client.tools) == 500
+    await asyncio.wait_for(client.disconnect(), 2)
+
+    _fake_session(monkeypatch, pages=lambda c: ListToolsResult(tools=big(300).tools, nextCursor="again"))
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(_stdio("many").connect(), 2)
+    assert str(caught.value) == "many: lists 600 tools or more; this version takes at most 500."
+
+
+def test_stderr_lines_are_read_in_bounded_chunks():
+    errlog, tail = mcp_mod._stderr_tail()
+    errlog.write("x" * 200_000 + "\nfirst\n\nsecond\n" + "y" * 5000 + "\nlast\n")
+    errlog.close()
+    assert tail() == ["second", "y" * 4096, "last"]
+
+
+@pytest.mark.asyncio
 async def test_disconnect_tolerates_cancellation(monkeypatch):
     async def cancelled():
         raise asyncio.CancelledError("Cancelled via cancel scope")

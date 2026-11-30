@@ -108,14 +108,21 @@ def shown_text(text: str, config: "MCPServerConfig", cap: int | None = None) -> 
     return line[: cap - 1] + "…" if cap and len(line) > cap else line
 
 
+_STDERR_LINE = 4096
+
+
 def _stderr_tail() -> tuple[TextIO, Callable[[], list[str]]]:
-    """A pipe for a server's stderr: nothing reaches the terminal, and the last three lines are kept."""
+    """A pipe for a server's stderr: nothing reaches the terminal, and the last three lines are kept, each cut at 4096 bytes."""
     r, w = os.pipe()
     lines: deque[str] = deque(maxlen=3)
 
     def drain() -> None:
-        with os.fdopen(r, encoding="utf-8", errors="replace") as pipe:
-            lines.extend(line.rstrip("\n") for line in pipe if line.strip())
+        with os.fdopen(r, "rb") as pipe:
+            more = False
+            while chunk := pipe.readline(_STDERR_LINE):
+                if not more and chunk.strip():
+                    lines.append(chunk.decode("utf-8", "replace").rstrip("\n"))
+                more = not chunk.endswith(b"\n")
 
     thread = threading.Thread(target=drain, daemon=True)
     thread.start()
@@ -242,17 +249,21 @@ class MCPToolWrapper(Tool):
 # ---------------------------------------------------------------------------
 
 _MAX_TOOL_PAGES = 100
+MAX_TOOLS = 500
+TOO_MANY_TOOLS = "{name}: lists {count} tools or more; this version takes at most {cap}."
 
 
-async def _list_tools(session: Any) -> list[MCPToolDef]:
-    """Every tool the server lists, following its cursor for at most `_MAX_TOOL_PAGES` pages."""
-    page = await session.list_tools()
-    tools = list(page.tools)
-    for _ in range(_MAX_TOOL_PAGES - 1):
-        if not page.nextCursor:
-            break
-        page = await session.list_tools(params=PaginatedRequestParams(cursor=page.nextCursor))
+async def _list_tools(session: Any, name: str) -> list[MCPToolDef]:
+    """Every tool the server lists, following its cursor for at most `_MAX_TOOL_PAGES` pages and refusing more than `MAX_TOOLS`."""
+    tools: list[MCPToolDef] = []
+    cursor = None
+    for _ in range(_MAX_TOOL_PAGES):
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor) if cursor else None)
         tools.extend(page.tools)
+        if len(tools) > MAX_TOOLS:
+            raise MCPConnectionError(TOO_MANY_TOOLS.format(name=name, count=len(tools), cap=MAX_TOOLS))
+        if not (cursor := page.nextCursor):
+            break
     return tools
 
 
@@ -365,7 +376,7 @@ class MCPServerClient:
                 if errlog:
                     errlog.close()
                 await session.initialize()
-                defs = await _list_tools(session)
+                defs = await _list_tools(session, self._config.name)
                 self._tools = [
                     MCPToolWrapper(
                         name=tool.name,
