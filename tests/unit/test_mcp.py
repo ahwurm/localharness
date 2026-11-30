@@ -1,8 +1,12 @@
 """Tests for MCP client integration (MCPToolWrapper, MCPServerClient, MCPClientManager)."""
 import asyncio
 import base64
+import json
+import logging
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import timedelta
 from pathlib import Path
 
@@ -13,12 +17,15 @@ from mcp.types import (
     CallToolResult,
     EmbeddedResource,
     ImageContent,
+    ListToolsResult,
     ResourceLink,
     TextContent,
     TextResourceContents,
+    Tool,
 )
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from localharness.tools import mcp as mcp_mod
 from localharness.tools.mcp import MCPToolWrapper, MCPServerClient, MCPClientManager
 from localharness.tools.base import ToolSchema, ToolResult
 from localharness.tools.registry import ToolRegistry
@@ -220,24 +227,201 @@ async def test_mcp_client_manager_shutdown_unregisters():
     assert "s1__mytool" not in schemas
 
 
+class _Transport:
+    def __init__(self, enter=None, on_exit=None):
+        self.enter, self.on_exit, self.exited = enter, on_exit, []
+
+    async def __aenter__(self):
+        if self.enter:
+            raise self.enter
+        return (None, None)
+
+    async def __aexit__(self, *exc):
+        self.exited.append(True)
+        if self.on_exit:
+            await self.on_exit()
+        return False
+
+
+def _fake_session(monkeypatch, pages=None, initialize=None):
+    cursors: list = []
+
+    class Fake:
+        def __init__(self, read, write, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def initialize(self):
+            if initialize:
+                await initialize()
+
+        async def list_tools(self, params=None):
+            cursors.append(params.cursor if params else None)
+            return pages(cursors[-1])
+
+    monkeypatch.setattr(mcp_mod, "ClientSession", Fake)
+    return cursors
+
+
+def _use(monkeypatch, transport):
+    monkeypatch.setattr(mcp_mod, "stdio_client", lambda *a, **k: transport)
+
+
+def _page(name=None, cursor=None):
+    tools = [Tool(name=name, inputSchema={"type": "object"})] if name else []
+    return ListToolsResult(tools=tools, nextCursor=cursor)
+
+
+def _stdio(name="s"):
+    return MCPServerClient(MCPServerConfig(name=name, transport="stdio", command="x"))
+
+
+def _stub_http(answer):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if "id" not in body:
+                status, headers, result = 202, {}, None
+            else:
+                status, headers, result = answer(body["method"])
+            data = b"" if result is None else json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode()
+            self.send_response(status)
+            if result is not None:
+                self.send_header("Content-Type", "application/json")
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.send_response(405)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_DELETE = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/mcp"
+
+
 @pytest.mark.asyncio
-async def test_mcp_disconnect_logs_a_failed_teardown_instead_of_swallowing_it(caplog):
-    """Teardown keeps swallowing — a disconnect must never crash the exit path — but it must not
-    be SILENT: a transport that refuses to close is the difference between a clean exit and a
-    stray child process, and `except Exception: pass` erased the only evidence."""
-    import logging
+async def test_mcp_disconnect_logs_a_failed_teardown_instead_of_swallowing_it(caplog, monkeypatch):
+    """A transport that refuses to close is logged, never raised and never silent."""
+    async def wedge():
+        raise RuntimeError("transport wedged")
 
-    client = MCPServerClient(MCPServerConfig(name="s1", transport="stdio", command="echo"))
-    session_ctx = AsyncMock()
-    session_ctx.__aexit__.side_effect = RuntimeError("transport wedged")
-    client._session_ctx = session_ctx
-    client._connected = True
-
+    _use(monkeypatch, _Transport(on_exit=wedge))
+    _fake_session(monkeypatch, pages=lambda c: _page())
+    client = _stdio("s1")
+    await asyncio.wait_for(client.connect(), 2)
     with caplog.at_level(logging.DEBUG, logger="localharness.tools.mcp"):
-        await client.disconnect()  # must not raise
-
+        await asyncio.wait_for(client.disconnect(), 2)
     assert any("transport wedged" in r.getMessage() for r in caplog.records), caplog.records
-    assert client._connected is False
+    assert client.connected is False
+
+
+@pytest.mark.asyncio
+async def test_connect_pages_the_tool_list(monkeypatch):
+    _use(monkeypatch, _Transport())
+    cursors = _fake_session(monkeypatch, pages=lambda c: _page("a", "p2") if c is None else _page("b"))
+    client = _stdio()
+    try:
+        await asyncio.wait_for(client.connect(), 2)
+        assert [t.info().name for t in client.tools] == ["s__a", "s__b"]
+        assert cursors == [None, "p2"]
+    finally:
+        await asyncio.wait_for(client.disconnect(), 2)
+    endless = _fake_session(monkeypatch, pages=lambda c: _page("a", "again"))
+    client = _stdio()
+    try:
+        await asyncio.wait_for(client.connect(), 2)
+        assert len(endless) == 100
+    finally:
+        await asyncio.wait_for(client.disconnect(), 2)
+
+
+@pytest.mark.asyncio
+async def test_disconnect_tolerates_cancellation(monkeypatch):
+    async def cancelled():
+        raise asyncio.CancelledError("Cancelled via cancel scope")
+
+    _fake_session(monkeypatch, pages=lambda c: _page())
+    _use(monkeypatch, _Transport(on_exit=cancelled))
+    client = _stdio()
+    await asyncio.wait_for(client.connect(), 2)
+    await asyncio.wait_for(client.disconnect(), 2)
+    assert client.connected is False
+
+    gate = asyncio.Event()
+    _use(monkeypatch, _Transport(on_exit=gate.wait))
+    client = _stdio()
+    await asyncio.wait_for(client.connect(), 2)
+    task = asyncio.create_task(client.disconnect())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    gate.set()
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_connect_cancelled_from_outside_ends_the_server(monkeypatch):
+    transport = _Transport()
+    _use(monkeypatch, transport)
+    _fake_session(monkeypatch, initialize=asyncio.Event().wait)
+    client = _stdio()
+    task = asyncio.create_task(client.connect())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    assert transport.exited == [True]
+    assert client.connected is False
+
+
+@pytest.mark.asyncio
+async def test_a_server_error_mid_call_ends_only_that_server(monkeypatch):
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    answers = {
+        "initialize": (200, {}, {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                 "serverInfo": {"name": "stub", "version": "1"}}),
+        "tools/list": (200, {}, {"tools": [{"name": "t", "inputSchema": {"type": "object"}}]}),
+    }
+    server, url = _stub_http(lambda method: answers.get(method, (500, {}, None)))
+    client = MCPServerClient(MCPServerConfig(name="h", transport="streamable_http", url=url, timeout_seconds=1.0))
+    try:
+        await asyncio.wait_for(client.connect(), 5)
+        res = await asyncio.wait_for(client.tools[0].run(), 5)
+        assert res.success is False
+        await asyncio.sleep(0.1)
+        assert asyncio.current_task().cancelling() == 0
+        assert client.connected is False
+    finally:
+        await asyncio.wait_for(client.disconnect(), 5)
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_connect_resolves_when_the_transport_raises_a_base_exception_group(monkeypatch):
+    group = BaseExceptionGroup("unhandled errors in a TaskGroup", [asyncio.CancelledError(), RuntimeError("boom")])
+    _use(monkeypatch, _Transport(enter=group))
+    _fake_session(monkeypatch, pages=lambda c: _page())
+    client = _stdio()
+    with pytest.raises(RuntimeError, match="boom"):
+        await asyncio.wait_for(client.connect(), 2)
+    assert client.connected is False
 
 
 @pytest.mark.asyncio

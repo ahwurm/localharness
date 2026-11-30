@@ -13,6 +13,7 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
+from mcp.types import PaginatedRequestParams
 from mcp.types import Tool as MCPToolDef
 from pydantic import SecretStr
 
@@ -167,14 +168,41 @@ class MCPToolWrapper(Tool):
 # MCPServerClient
 # ---------------------------------------------------------------------------
 
+_MAX_TOOL_PAGES = 100
+
+
+async def _list_tools(session: Any) -> list[MCPToolDef]:
+    """Every tool the server lists, following its cursor for at most `_MAX_TOOL_PAGES` pages."""
+    page = await session.list_tools()
+    tools = list(page.tools)
+    for _ in range(_MAX_TOOL_PAGES - 1):
+        if not page.nextCursor:
+            break
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=page.nextCursor))
+        tools.extend(page.tools)
+    return tools
+
+
+def _leaves(exc: BaseException) -> list[BaseException]:
+    return [x for e in exc.exceptions for x in _leaves(e)] if isinstance(exc, BaseExceptionGroup) else [exc]
+
+
+def _connect_error(name: str, exc: BaseException) -> Exception:
+    """The first real error inside `exc`; a cancellation or an exit never reaches a caller of connect."""
+    return next(
+        (e for e in _leaves(exc) if isinstance(e, Exception)),
+        MCPConnectionError(f"{name}: the connection closed while connecting."),
+    )
+
+
 class MCPServerClient:
     """Manages a single MCP server connection and tool discovery."""
 
     def __init__(self, config: "MCPServerConfig") -> None:
         self._config = config
         self._session: ClientSession | None = None
-        self._ctx: Any = None
-        self._session_ctx: Any = None
+        self._task: asyncio.Task | None = None
+        self._stop: asyncio.Event | None = None
         self._tools: list[MCPToolWrapper] = []
         self._connected: bool = False
         self._lock = asyncio.Lock()
@@ -211,62 +239,76 @@ class MCPServerClient:
                     args=self._config.args,
                     env={**dict(os.environ), **{k: _reveal(v) for k, v in self._config.env.items()}},
                 )
-                self._ctx = stdio_client(params)
+                transport = stdio_client(params)
             elif self._config.transport == "streamable_http":
                 if not self._config.url:
                     raise ValueError(
                         f"MCP server '{self._config.name}': transport=streamable_http requires 'url'"
                     )
-                self._ctx = streamablehttp_client(
+                transport = streamablehttp_client(
                     self._config.url,
                     headers={k: _reveal(v) for k, v in self._config.headers.items()},
                 )
             else:
                 raise ValueError(f"Unsupported MCP transport: {self._config.transport!r}")
 
-            read, write, *_ = await self._ctx.__aenter__()
-            self._session_ctx = ClientSession(read, write)
-            self._session = await self._session_ctx.__aenter__()
-            await self._session.initialize()
-            self._connected = True
+            ready: asyncio.Future = asyncio.get_running_loop().create_future()
+            self._stop = asyncio.Event()
+            self._task = asyncio.create_task(self._serve(transport, ready))
+            try:
+                await ready
+            except asyncio.CancelledError:
+                self._task.cancel()
+                await asyncio.wait({self._task})
+                raise
 
-            # Discover tools
-            tools_result = await self._session.list_tools()
-            for tool in tools_result.tools:
-                schema = tool.inputSchema if hasattr(tool, "inputSchema") else {}
-                wrapper = MCPToolWrapper(
-                    name=tool.name,
-                    description=tool.description or "",
-                    input_schema=schema,
-                    session=self._session,
-                    server_name=self._config.name,
-                    prefix=True,
-                    timeout_seconds=self._config.timeout_seconds,
+    async def _serve(self, transport: Any, ready: asyncio.Future) -> None:
+        """Own one connection from start to stop."""
+        # The SDK's transports cancel the task that entered them when they fail, so only this task ever enters them.
+        try:
+            async with transport as streams, ClientSession(streams[0], streams[1]) as session:
+                await session.initialize()
+                defs = await _list_tools(session)
+                self._tools = [
+                    MCPToolWrapper(
+                        name=tool.name,
+                        description=tool.description or "",
+                        input_schema=tool.inputSchema,
+                        session=session,
+                        server_name=self._config.name,
+                        prefix=True,
+                        timeout_seconds=self._config.timeout_seconds,
+                    )
+                    for tool in defs
+                ]
+                self._session = session
+                self._connected = True
+                self._log.info(
+                    "mcp_server_connected",
+                    extra={"server": self._config.name, "tools": len(self._tools)},
                 )
-                self._tools.append(wrapper)
-
-            self._log.info(
-                "mcp_server_connected",
-                extra={"server": self._config.name, "tools": len(self._tools)},
-            )
+                ready.set_result(None)
+                await self._stop.wait()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(_connect_error(self._config.name, exc))
+            else:
+                self._log.debug(f"MCP server '{self._config.name}' closed: {exc!r}")
+            if any(isinstance(e, (KeyboardInterrupt, SystemExit)) for e in _leaves(exc)):
+                raise
+        finally:
+            if not ready.done():
+                ready.set_exception(MCPConnectionError(f"{self._config.name}: the connection closed while connecting."))
+            self._connected = False
+            self._session = None
 
     async def disconnect(self) -> None:
-        """Gracefully disconnect from the MCP server."""
+        """End the connection's task; a cancellation of the caller still passes."""
         self._connected = False
-        # Teardown keeps swallowing (a disconnect must never crash the exit path) but is never
-        # SILENT: a transport that refuses to close is the difference between a clean exit and a
-        # stray child process. Debug, not warning — anyio cancel-scope noise at interpreter exit
-        # is routine here and would cry wolf on every quit.
-        if self._session_ctx:
-            try:
-                await self._session_ctx.__aexit__(None, None, None)
-            except Exception as exc:
-                self._log.debug(f"MCP session close failed for '{self._config.name}': {exc}")
-        if self._ctx:
-            try:
-                await self._ctx.__aexit__(None, None, None)
-            except Exception as exc:
-                self._log.debug(f"MCP transport close failed for '{self._config.name}': {exc}")
+        if self._task is not None:
+            self._stop.set()
+            await asyncio.shield(self._task)
+            self._task = None
         self._session = None
         self._tools = []
 
