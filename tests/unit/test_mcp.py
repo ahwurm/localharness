@@ -231,6 +231,54 @@ async def test_mcp_client_manager_shutdown_unregisters():
     assert "s1__mytool" not in schemas
 
 
+class _Client:
+    tools: list = []
+
+    def __init__(self, disconnect):
+        self.disconnect = disconnect
+
+
+@pytest.mark.asyncio
+async def test_shutdown_disconnects_every_server_though_one_fails_or_is_cancelled():
+    gate, seen = asyncio.Event(), []
+
+    def client(name, action):
+        async def disconnect():
+            seen.append(name)
+            await action()
+        return _Client(disconnect)
+
+    async def raises():
+        raise RuntimeError("wedged")
+
+    async def fine():
+        pass
+
+    manager = MCPClientManager(ToolRegistry())
+    manager._clients.update({"a": client("a", raises), "b": client("b", gate.wait), "c": client("c", fine)})
+    task = asyncio.create_task(manager.shutdown())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    assert seen == ["a", "b", "c"] and manager._clients == {}
+
+
+@pytest.mark.asyncio
+async def test_shutdown_walks_a_snapshot_of_the_clients():
+    manager = MCPClientManager(ToolRegistry())
+
+    async def drop_b():
+        manager._clients.pop("b")
+
+    async def fine():
+        pass
+
+    manager._clients.update({"a": _Client(drop_b), "b": _Client(fine)})
+    await asyncio.wait_for(manager.shutdown(), 2)
+    assert manager._clients == {}
+
+
 class _Transport:
     def __init__(self, enter=None, on_exit=None):
         self.enter, self.on_exit, self.exited = enter, on_exit, []

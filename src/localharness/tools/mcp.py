@@ -546,11 +546,19 @@ class MCPClientManager:
 
     async def shutdown(self) -> None:
         """Disconnect all MCP servers and unregister their tools."""
-        for name, client in self._clients.items():
-            await self._unregister(client)
-            await client.disconnect()
-            self._log.info(f"MCP server '{name}' disconnected")
+        cancelled: BaseException | None = None
+        for name, client in list(self._clients.items()):
+            try:
+                await self._unregister(client)
+                await client.disconnect()
+                self._log.info(f"MCP server '{name}' disconnected")
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+            except Exception as exc:
+                self._log.warning(f"MCP server '{name}' did not disconnect cleanly: {exc!r}")
         self._clients.clear()
+        if cancelled is not None:
+            raise cancelled
 
     @property
     def connected_servers(self) -> list[str]:
