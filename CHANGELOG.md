@@ -8,6 +8,7 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Changed
 - **`/mcp add` connects the server you just saved** — its `Save?` shows the line `localharness start` would show for it, such as `+ context7 (agents/orchestrator.yaml): https://mcp.context7.com/mcp`, and a yes typed at the terminal confirms that one server in your machine's agent file, so it connects in the running session with no restart. A server saved into a project's agent file still waits for that project's question at the next start. `/mcp remove` revokes the server's confirmation, and `/mcp` counts as withheld only the servers that are.
+- **`/mcp` names each connected server's tools and the agent that holds them** — under its row, as `held by agent mcp-context7: resolve-library-id, query-docs`; a long list shows five names and how many more.
 
 ### Fixed
 - **MCP calls** — an optional argument the model leaves out is omitted instead of sent as `null`, for every tool; a server's `timeout_seconds` now bounds each call, and `/mcp edit` keeps it; an image, audio or binary result reads as one line such as `[image/png, 48210 bytes]`, and an embedded text resource is kept; a server that lists its tools over several pages loads them all; an error from a remote server in the middle of a call ends that server's connection, not the session.

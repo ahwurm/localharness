@@ -505,6 +505,7 @@ async def _list_servers(repl: Any) -> None:
         s = ps.data
         sname = str(s.get("name") or "")
         transport = str(s.get("transport") or "")
+        client = None
         if sname in connected:
             status = "● connected"
             client = manager.get_client(sname) if manager else None
@@ -513,6 +514,9 @@ async def _list_servers(repl: Any) -> None:
             status = "○ not connected"
             tool_count = "—"
         lines.append(f"{sname:<16} {transport:<16} {status:<18} [{ps.source}]{'':<7} {tool_count}")
+        if sname in connected and client:
+            held = _format_tool_names([t.info().name.removeprefix(f"{sname}__") for t in client.tools])
+            lines.append(f"    held by agent {mcp_agent_id(sname)}: {held}")
 
     if notes:
         lines += ["", *notes]

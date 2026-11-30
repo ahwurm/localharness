@@ -709,6 +709,24 @@ def test_tool_names_are_one_line_each_and_counted():
     assert mcp_cmd._format_tool_names(["x" * 60]) == "x" * 47 + "…"
     assert mcp_cmd._format_tool_names(["a", "b"]) == "a, b"
 
+
+async def test_list_names_each_servers_tools_and_agent(tmp_path):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [
+        {"name": "ctx", "transport": "stdio", "command": "node"},
+        {"name": "idle", "transport": "stdio", "command": "node"},
+    ])
+    names = ("ctx__a", "ctx__b\x1b[2Jc", "ctx__c", "ctx__d", "ctx__e", "ctx__f", "ctx__g")
+    manager = FakeManager(connected=["ctx"], clients={"ctx": make_fake_client(tools=names)(None)})
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch, manager=manager), "")
+    lines = ch.all_text().splitlines()
+    row = next(i for i, l in enumerate(lines) if l.startswith("ctx"))
+    assert lines[row].endswith("7 tools")
+    assert lines[row + 1] == "    held by agent mcp-ctx: a, bc, c, d, e and 2 more"
+    assert "held by agent" not in lines[next(i for i, l in enumerate(lines) if l.startswith("idle")) + 1]
+    assert sum("held by agent" in l for l in lines) == 1
+
 # --------------------------------------------------------------------------- entry point
 
 
