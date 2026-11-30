@@ -1005,7 +1005,7 @@ class AcpChannel(ChannelAdapter):
         if not (self._client_can_read and self._client_can_write):
             return
         for name in EDITOR_FILE_IO_TOOLS:
-            tool = registry._find_tool_by_name(name)
+            tool = next(iter(registry._bearers(name)), None)
             if tool is None:
                 continue
             tool.file_read_hook = self._read_text_file
@@ -1478,7 +1478,7 @@ class AcpChannel(ChannelAdapter):
         registry = self._registry
         if registry is None or not tool_name:
             return ACP_KIND_DEFAULT
-        tool = registry._find_tool_by_name(tool_name)
+        tool = next(iter(registry._bearers(tool_name)), None)
         if tool is None:
             return ACP_KIND_DEFAULT
         try:

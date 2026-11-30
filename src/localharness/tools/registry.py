@@ -11,6 +11,7 @@ from pydantic.fields import FieldInfo
 from localharness.tools.base import GateFamily, StoreBound, StoreReleasing, Tool, ToolProtocol, ToolResult, ToolSchema, ToolVetoed
 from localharness.tools.capabilities import (
     IngestViaExecError,
+    assert_mcp_isolation,
     assert_no_coresidence,
     assert_no_ingest_via_exec,
     floor_enabled,
@@ -161,6 +162,7 @@ class ToolRegistry:
         self._schemas: dict[str, ToolSchema] = {}
         self._division_tools: dict[str, dict[str, ToolProtocol]] = {}
         self._agent_tools: dict[str, dict[str, ToolProtocol]] = {}
+        self._own: dict[str, str] = {}
         self._default_timeout_s = default_timeout_s
         # The cap is a SOURCE (an int, or a callable resolved on every read), so a context
         # window that changes mid-session reaches the next dispatch; see result_size_cap_chars.
@@ -223,6 +225,8 @@ class ToolRegistry:
                 self._schemas[f"agent:{agent_id}:{name}"] = schema
 
             elif scope == "mcp":
+                if name in self._tools["global"]:
+                    raise ValueError(f"tool '{name}' has the name of a harness tool; rename the server")
                 self._tools["mcp"][name] = tool
                 self._schemas[f"mcp:{name}"] = schema
 
@@ -258,6 +262,21 @@ class ToolRegistry:
             self._tools["global"][name] = tool
             self._schemas[name] = tool.info()
 
+    def own(self, agent_id: str, group: str | None) -> None:
+        if group is None:
+            self._own.pop(agent_id, None)
+        else:
+            self._own[agent_id] = group
+
+    def mcp_tools_for(self, agent_id: str | None) -> dict[str, ToolProtocol]:
+        """The MCP tools of the group `agent_id` owns; selected on the group each declared at registration, then checked against its live declaration."""
+        group = self._own.get(agent_id) if agent_id is not None else None
+        if group is None:
+            return {}
+        held = {n: t for n, t in self._tools["mcp"].items() if self._schemas[f"mcp:{n}"].group == group}
+        assert_mcp_isolation([t.info() for t in held.values()], group)
+        return held
+
     def get_tools_for_agent(
         self,
         agent_id: str,
@@ -267,11 +286,6 @@ class ToolRegistry:
         resolved: dict[str, ToolProtocol] = {
             n: t for n, t in self._tools["global"].items() if allowed_by_config(tool_config, n, "global")}
 
-        # MCP always visible unless denied
-        for name, tool in self._tools["mcp"].items():
-            if name not in resolved:
-                resolved[name] = tool
-
         resolved.update({n: t for n, t in self._division_tools.get(division_id, {}).items()
                          if allowed_by_config(tool_config, n, "division")})
 
@@ -280,7 +294,7 @@ class ToolRegistry:
 
         # Force-add
         for name in (tool_config.add or []):
-            tool = self._find_tool_by_name(name)
+            tool = self._find_tool_by_name(name, agent_id)
             if tool is None:
                 import warnings
                 warnings.warn(
@@ -315,7 +329,7 @@ class ToolRegistry:
     def schema_of(self, name: str) -> ToolSchema | None:
         """The live schema of a registered tool, any scope, or None. An allowed-list form
         (`mcp:TOOL`, `plugin:PLUGIN.TOOL`) resolves to its bare TOOL, as from_allowed resolves it."""
-        tool = self._find_tool_by_name(name) or self._find_tool_by_name(_bare_name(name))
+        tool = next(iter(self._bearers(name)), None)
         return tool.info() if tool is not None else None
 
     def global_tools(self) -> list[ToolProtocol]:
@@ -355,16 +369,17 @@ class ToolRegistry:
         """The tools answering to `name`, or else to its bare TOOL form (`mcp:TOOL`, `plugin:PLUGIN.TOOL`)."""
         return self._tools_named(name) or self._tools_named(_bare_name(name))
 
-    def _find_tool_by_name(self, name: str) -> ToolProtocol | None:
+    def _find_tool_by_name(self, name: str, agent_id: str | None) -> ToolProtocol | None:
+        held = self.mcp_tools_for(agent_id)
         for bucket in [
             self._tools["global"],
-            self._tools["mcp"],
+            held,
             *self._division_tools.values(),
             *self._agent_tools.values(),
         ]:
             if name in bucket:
                 return bucket[name]
-        return None
+        return held.get(_bare_name(name))
 
     def _tools_named(self, name: str) -> list[ToolProtocol]:
         """Every registered tool answering to `name`, across all scopes (no early return)."""
@@ -384,11 +399,11 @@ class ToolRegistry:
         ingester?
 
         Resolved through the same per-agent path dispatch uses (so deny wins), over every tool in
-        the global, mcp, the agent's division and the agent's own buckets, and judged by the
+        the global bucket, the MCP tools the agent owns, the agent's division and its own bucket, and judged by the
         DECLARATION: the web verbs, an MCP tool, a plugin's search tool and a tool that declares
         nothing all count, under whatever name they are registered.
         """
-        names = {*self._tools["global"], *self._tools["mcp"],
+        names = {*self._tools["global"], *self.mcp_tools_for(agent_id),
                  *self._division_tools.get(division_id, {}), *self._agent_tools.get(agent_id, {})}
         return any(
             (tool := self._get_tool_for_agent(n, agent_id, division_id, tool_config)) is not None
@@ -411,9 +426,7 @@ class ToolRegistry:
             return self._division_tools[division_id][name]
         if name in self._tools["global"]:
             return self._tools["global"][name]
-        if name in self._tools["mcp"]:
-            return self._tools["mcp"][name]
-        return None
+        return self.mcp_tools_for(agent_id).get(name)
 
     # difflib's own default ratio; below it "did you mean" turns into noise.
     SUGGEST_CUTOFF: float = 0.6
@@ -428,7 +441,7 @@ class ToolRegistry:
         which is the group of the tool named `agent`. Measured live (2026-09-14): three
         identical retries of `delegate`, and a human reading the old message concluded the tool
         "needs to be trusted"."""
-        if self._find_tool_by_name(name) is not None:
+        if self._find_tool_by_name(name, agent_id) is not None:
             return ToolResult(
                 output="", success=False, error_type="permission_denied",
                 error=f"Tool '{name}' exists but is not permitted for agent '{agent_id}'",
@@ -626,6 +639,7 @@ class ToolRegistry:
         cls,
         allowed: list[str],
         base_registry: "ToolRegistry | None" = None,
+        agent_id: str | None = None,
     ) -> "ToolRegistry":
         """Build a registry containing only the tools named in `allowed`.
 
@@ -654,15 +668,16 @@ class ToolRegistry:
         # Children follow the root's live window: inherit the cap SOURCE, never a snapshot.
         out._result_size_cap = base_registry._result_size_cap
 
+        held = base_registry.mcp_tools_for(agent_id)
         unresolved_external: list[str] = []
         for entry in allowed:
             tool_name = _bare_name(entry)
 
             tool = (
                 base_registry._tools["global"].get(tool_name)
-                or base_registry._tools["mcp"].get(tool_name)
+                or held.get(tool_name)
                 or base_registry._tools["global"].get(entry)
-                or base_registry._tools["mcp"].get(entry)
+                or held.get(entry)
             )
             if tool is None:
                 if entry.startswith(("mcp:", "plugin:")):

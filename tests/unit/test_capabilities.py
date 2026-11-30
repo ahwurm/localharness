@@ -319,3 +319,38 @@ async def test_the_display_families_label_exactly_the_tools_that_declare_ingest(
     labelled = {s.name for s in schemas
                 if channel._ask_frame("r1", SimpleNamespace(tool_name=s.name, klass="shell")).untrusted_ingest}
     assert labelled == declared
+
+
+class _Declared:
+    """A tool whose declared group can move after it registered."""
+
+    def __init__(self, group: str) -> None:
+        self.group = group
+
+    def info(self) -> ToolSchema:
+        return ToolSchema(name="ctx__a", description="d", parameters={}, scope="mcp", group=self.group,
+                          ingest="untrusted", host="safe", result_origin="untrusted")
+
+    async def run(self, **kwargs) -> ToolResult:
+        return ToolResult(output="ok")
+
+
+@pytest.mark.asyncio
+async def test_resolver_rejects_tool_of_another_group(monkeypatch):
+    import localharness.tools.capabilities as capabilities
+    from localharness.tools.capabilities import MCPIsolationError, assert_mcp_isolation
+
+    monkeypatch.setattr(capabilities, "_FLOOR_ENABLED", False)
+    other = ToolSchema(name="exa__s", description="d", parameters={}, group="mcp/exa")
+    with pytest.raises(MCPIsolationError):
+        assert_mcp_isolation([other], "mcp/ctx")
+
+    tool = _Declared("mcp/ctx")
+    reg = ToolRegistry()
+    await reg.register(tool, scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    assert set(reg.mcp_tools_for("mcp-ctx")) == {"ctx__a"}
+    tool.group = "mcp/exa"
+    with pytest.raises(MCPIsolationError):
+        reg.mcp_tools_for("mcp-ctx")
+    assert reg.mcp_tools_for(None) == {} and reg.mcp_tools_for("orchestrator") == {}

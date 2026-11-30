@@ -1693,10 +1693,10 @@ async def test_a_narrowed_browser_fetch_is_the_copy_bound_to_the_childs_own_stor
     await make_runner(base, object(), max_subagent_depth=1)("web-researcher", "t", tools=["browser_fetch"])
 
     child = loops[0]
-    entry = child.tool_registry._find_tool_by_name("browser_fetch")
+    entry = child.tool_registry._find_tool_by_name("browser_fetch", None)
     assert child.held == {"browser_fetch"}
     assert entry._inner._store is child.context_manager._content_store
-    assert entry._inner._store is not base._find_tool_by_name("browser_fetch")._inner._store
+    assert entry._inner._store is not base._find_tool_by_name("browser_fetch", None)._inner._store
     await entry._inner._runtime.close()
 
 
@@ -1716,11 +1716,11 @@ async def test_a_fetch_id_is_found_in_its_own_child_and_not_in_another(cache, wo
         return reg
 
     a, b = child(), child()
-    got = await a._find_tool_by_name("browser_fetch").run(url="https://example.com/a")
+    got = await a._find_tool_by_name("browser_fetch", None).run(url="https://example.com/a")
     assert got.metadata["fetch_id"] == "pg-1"
-    assert (await a._find_tool_by_name("web_page_query").run(fetch_id="pg-1", pattern="needle")).success
-    assert not (await b._find_tool_by_name("web_page_query").run(fetch_id="pg-1", pattern="needle")).success
-    entry = a._find_tool_by_name("browser_fetch")
+    assert (await a._find_tool_by_name("web_page_query", None).run(fetch_id="pg-1", pattern="needle")).success
+    assert not (await b._find_tool_by_name("web_page_query", None).run(fetch_id="pg-1", pattern="needle")).success
+    entry = a._find_tool_by_name("browser_fetch", None)
     assert isinstance(entry, ContributedTool) and is_bundled(entry) and entry.info().source_plugin == "browser"
     await entry._runtime.close()
 

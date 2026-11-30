@@ -20,8 +20,8 @@ first names what broke:
      classification (CORE-04); the context store stores its evicted body with its declared
      origin — and #140's outcome holds (recall bodies untrusted);
   4. the oracle: the 18 builtins' declarations reproduce today's name sets (imported, one copy);
-  5. after the root floor the root holds bash_exec with the three memory tools and no web verb —
-     and an MCP tool beside bash is still REJECTED, not stripped;
+  5. after the root floor the root holds bash_exec with the three memory tools, no web verb
+     and no MCP tool;
   6. the name sets are gone from src.
 Section 4 comes after 3 on purpose: a reader-versus-declaration check cannot see a declaration that
 changed, so the oracle is the backstop for drift, and a changed declaration reddens the reader
@@ -175,8 +175,7 @@ async def test_declarations_fail_closed_one_declaration_three_readers(tmp_path):
     # --- 5. After the root floor: bash beside the memory tools, no web verb ------------------
     cfg = ToolConfig()
     assert apply_root_capability_floor(cfg, root.global_schemas(), enabled=True) == WEB
-    with pytest.raises(CoResidenceError):
-        root.get_tools_for_agent("root", "", cfg)  # MCP beside bash: rejected, never stripped
+    assert mcp.name not in root.get_tools_for_agent("root", "", cfg)
     await root.unregister(mcp.name, scope="mcp")
     resolved = root.get_tools_for_agent("root", "", cfg)  # must not raise
     assert {"bash_exec", *MEMORY} <= set(resolved) and not set(resolved) & set(WEB)

@@ -134,8 +134,8 @@ async def test_mcp_client_manager_registers_tools():
     # Verify tools are registered
     tool_config = MagicMock(inherit=["global"], add=[], deny=[])
     schemas = registry.get_tools_for_agent("any-agent", "default", tool_config)
-    assert "test-server__tool_a" in schemas
-    assert "test-server__tool_b" in schemas
+    assert registry.knows("test-server__tool_a") and registry.knows("test-server__tool_b")
+    assert "test-server__tool_a" not in schemas
 
 
 @pytest.mark.asyncio
@@ -231,3 +231,45 @@ async def test_connected_servers_property():
     manager._clients["s1"] = client
 
     assert "s1" in manager.connected_servers
+
+
+def _wrapper(server: str = "ctx") -> MCPToolWrapper:
+    session = AsyncMock()
+    session.call_tool = AsyncMock(return_value=MockCallToolResult("ok"))
+    return MCPToolWrapper("a", "d", {"type": "object", "properties": {}}, session=session, server_name=server)
+
+
+class _Declared:
+    def info(self) -> ToolSchema:
+        return ToolSchema(name="ctx__a", description="d", parameters={}, scope="global",
+                          ingest="none", host="safe", result_origin="trusted")
+
+    async def run(self, **kwargs) -> ToolResult:
+        return ToolResult(output="ok")
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_named_like_global_tool_refused():
+    reg = ToolRegistry()
+    await reg.register(_Declared(), scope="global")
+    with pytest.raises(ValueError, match="has the name of a harness tool"):
+        await reg.register(_wrapper(), scope="mcp")
+    assert reg.schema_of("ctx__a").scope == "global"
+
+
+@pytest.mark.asyncio
+async def test_mcp_lookup_in_auto_mode_is_not_asked(tmp_path):
+    from localharness.agent.gate import tool_meta_from_schema
+    from localharness.agent.gate_types import GateSettings, Verdict
+    from localharness.agent.verdict import GateContext, _kind, evaluate
+    from localharness.config.models import ToolConfig
+
+    reg = ToolRegistry()
+    await reg.register(_wrapper(), scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    s = reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()).info()
+    assert (s.host, s.ingest, s.result_origin, s.gate_family) == ("safe", "untrusted", "untrusted", None)
+    meta = tool_meta_from_schema(s)
+    assert _kind(s.name, meta) == "mcp"
+    ctx = GateContext(workspace=tmp_path, boundary=tmp_path, grants=lambda *a: None, mode="auto")
+    assert evaluate(s.name, {}, meta, ctx, GateSettings()).verdict is Verdict.ALLOW

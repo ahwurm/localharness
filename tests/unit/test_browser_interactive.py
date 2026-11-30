@@ -624,8 +624,8 @@ async def test_a_researcher_narrowed_to_open_and_click_holds_those_two_bound_to_
 
     class SessionLoop(FakeLoop):
         async def run_turn(self, brief, *a, **k):
-            seen["opened"] = (await self.tool_registry._find_tool_by_name("browser_open").run(url=OPEN)).success
-            rt = self.tool_registry._find_tool_by_name("browser_open")._inner._runtime
+            seen["opened"] = (await self.tool_registry._find_tool_by_name("browser_open", None).run(url=OPEN)).success
+            rt = self.tool_registry._find_tool_by_name("browser_open", None)._inner._runtime
             seen["during"] = [s.store for s in rt._sessions.values()]
             seen["slot_held"] = rt._session_slot.locked()
             return await super().run_turn(brief, *a, **k)
@@ -634,14 +634,14 @@ async def test_a_researcher_narrowed_to_open_and_click_holds_those_two_bound_to_
     monkeypatch.setattr("localharness.agent.loop.AgentLoop", SessionLoop)
     monkeypatch.setenv("LOCALHARNESS_VERIFICATION_LEDGER_DIR", str(tmp_path / "ledger"))
     base = await base_with(cache, tmp_path)
-    rt = base._find_tool_by_name("browser_open")._inner._runtime
+    rt = base._find_tool_by_name("browser_open", None)._inner._runtime
     await make_runner(base, mock_llm_client([]), max_subagent_depth=1)("web-researcher", "t", tools=["browser_open", "browser_click"])
 
     child = FakeLoop.loops[0]
     assert child.held == {"browser_open", "browser_click"}
     store = child.context_manager._content_store
     for name in ("browser_open", "browser_click"):
-        assert child.tool_registry._find_tool_by_name(name)._inner._store is store
-        assert child.tool_registry._find_tool_by_name(name)._inner._store is not base._find_tool_by_name(name)._inner._store
+        assert child.tool_registry._find_tool_by_name(name, None)._inner._store is store
+        assert child.tool_registry._find_tool_by_name(name, None)._inner._store is not base._find_tool_by_name(name, None)._inner._store
     assert seen["opened"] and seen["during"] == [store] and seen["slot_held"]
     assert not rt._sessions and not rt._session_slot.locked() and world.open_contexts() == 0

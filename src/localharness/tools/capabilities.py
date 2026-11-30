@@ -84,6 +84,22 @@ class CoResidenceError(ValueError):
     pass
 
 
+class MCPIsolationError(CoResidenceError):
+    """Subclasses CoResidenceError so the loop re-raises it and AgentTool hands its text to the model."""
+
+
+def mcp_agent_id(server: str) -> str:
+    """The id of the agent generated for `server`: `mcp-` and the name as a slug, within the 64-character name limit."""
+    return "mcp-" + re.sub(r"[^a-z0-9]+", "-", server.lower()).strip("-")[:60].rstrip("-")
+
+
+def assert_mcp_isolation(schemas: Iterable[ToolSchema], group: str) -> None:
+    """Refuse a tool that declares a group other than `group`, whether or not the floor is on."""
+    for s in schemas:
+        if s.group != group:
+            raise MCPIsolationError(f"tool '{s.name}' declares group '{s.group}', not '{group}'")
+
+
 def assert_no_coresidence(schemas: Iterable[ToolSchema], *, agent_id: str = "") -> None:
     """Refuse a toolset holding a tool that declares ingest: untrusted beside one that declares
     host: dangerous. A tool on both sides — every tool that declares nothing — is its own violation."""
@@ -223,8 +239,8 @@ def apply_root_capability_floor(
     cannot co-reside ingestion with bash/write/edit (the prompt-injection->host hole) — it delegates
     ingestion to the web-researcher subagent. With the builtins that is the three web verbs; a
     plugin tool that ingests, or declares nothing, is denied the same way. tool_result_get and the
-    memory tools declare ingest: none and stay. MCP tools are not global scope and are not stripped:
-    the chokepoint rejects one beside bash. No-op (returns []) when the floor is disabled.
+    memory tools declare ingest: none and stay. MCP tools are not global scope; the root holds
+    none (ToolRegistry.mcp_tools_for). No-op (returns []) when the floor is disabled.
     Extracted as a function so the wiring is unit-testable, not an untested inline block.
     """
     if enabled is None:
