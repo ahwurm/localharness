@@ -86,13 +86,17 @@ def base_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k in _BASE_ENV or k.startswith("LC_")}
 
 
+_SECRET_FLAG = re.compile(
+    r"(?<![\w-])(--?[\w-]*(?:key|token|secret|password|authorization)[\w-]*(?:=|\s+))('[^']*'|\"[^\"]*\"|\S+)", re.IGNORECASE)
+
+
 def mask_secrets(text: str, config: "MCPServerConfig") -> str:
-    """`text` with the config's url and every env and header value masked, and any bearer or api_key value."""
+    """`text` with the config's url and every env and header value masked, and any bearer, api_key or secret-named flag value."""
     masked = text.replace(config.url, "●●●●") if config.url else text
     for v in (*config.env.values(), *config.headers.values()):
         if val := _reveal(v):
             masked = masked.replace(val, "●●●●")
-    return scrub(masked, (), patterns=LOGGED_KEY_PATTERNS)
+    return _SECRET_FLAG.sub(r"\1●●●●", scrub(masked, (), patterns=LOGGED_KEY_PATTERNS))
 
 
 _URL_QUERY = re.compile(r"(https?://[^\s?#]+)\?\S*")
@@ -264,7 +268,7 @@ def _connect_error(config: "MCPServerConfig", exc: BaseException, tail: list[str
         for e in leaves
     ):
         heard = "stderr ended: " + " | ".join(shown_text(line, config, 100) for line in tail) if tail else "stderr was empty"
-        command = shown_text(shlex.join([config.command, *config.args]), config)
+        command = shown_text(shlex.join([config.command, *config.args]), config, 300)
         return MCPConnectionError(SERVER_EXITED.format(name=config.name, command=command, stderr=heard))
     if any(isinstance(e, httpx.HTTPStatusError) and extract_resource_metadata_from_www_auth(e.response) for e in leaves):
         return MCPConnectionError(NEEDS_OAUTH.format(name=config.name))

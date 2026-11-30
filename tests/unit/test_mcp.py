@@ -633,6 +633,22 @@ async def test_exit_line_masks_secrets_in_args_and_stderr(monkeypatch):
     assert not any(leak in line for leak in ("sk-arg-token", "straddle", "supersecret"))
 
 
+def test_mask_secrets_masks_the_value_of_a_secret_named_flag():
+    config = MCPServerConfig(name="ctx", transport="stdio", command="srv")
+    text = "srv --api-key sk-abc --token=tok123 -p 1 --password 'p w' --client-secret=\"a b\" --verbose --name x my-key v"
+    assert mcp_mod.mask_secrets(text, config) == (
+        "srv --api-key ●●●● --token=●●●● -p 1 --password ●●●● --client-secret=●●●● --verbose --name x my-key v")
+
+
+@pytest.mark.asyncio
+async def test_exit_line_caps_the_command(monkeypatch):
+    _exits(monkeypatch, "")
+    config = MCPServerConfig(name="ctx", transport="stdio", command="srv", args=["-c", "x" * 5000])
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(MCPServerClient(config).connect(), 2)
+    assert len(str(caught.value)) < 400 and "…` exited" in str(caught.value)
+
+
 @pytest.mark.asyncio
 async def test_server_needing_oauth_fails_with_one_line(monkeypatch):
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
