@@ -13,6 +13,9 @@ from typing import Any, NamedTuple, Optional
 
 import yaml
 
+from localharness.cli.workspace import (
+    executables_diff, local_operator, machine_diff, uncovered, untrusted_remedy, visible_text,
+)
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
 from localharness.tools.capabilities import mcp_agent_id
@@ -80,14 +83,8 @@ def _atomic_write_yaml(path: Path, data: dict) -> None:
         raise
 
 
-def _write_agent_servers(repl: Any, name: str, servers: list[dict]) -> Optional[Path]:
-    """Write `servers` to the active agent file's `tools.mcp_servers`.
-
-    Targeted YAML edit: read the file, modify only `tools.mcp_servers`, write back
-    atomically. Never str()/json.dumps a SecretStr — the values here are plain
-    strings from YAML. Returns the path written, or None if no target could be
-    determined.
-    """
+def _agent_target(repl: Any, name: str) -> Optional[Path]:
+    """The agent file a write for `name` lands on, or None when the session has no config dir."""
     workspace = getattr(repl, "_workspace", None)
     config_dir = getattr(repl, "_config_dir", None)
     ws_path = Path(workspace) / "agents" / f"{name}.yaml" if workspace is not None else None
@@ -104,6 +101,26 @@ def _write_agent_servers(repl: Any, name: str, servers: list[dict]) -> Optional[
     elif config_dir is not None:
         target = gl_path
     else:
+        return None
+    return target
+
+
+def _in_workspace(repl: Any, path: Path) -> bool:
+    """Is `path` inside the session's project (as opposed to the machine's config dir)?"""
+    workspace = getattr(repl, "_workspace", None)
+    return workspace is not None and Path(path).resolve().is_relative_to(Path(workspace).resolve())
+
+
+def _write_agent_servers(repl: Any, name: str, servers: list[dict]) -> Optional[Path]:
+    """Write `servers` to the active agent file's `tools.mcp_servers`.
+
+    Targeted YAML edit: read the file, modify only `tools.mcp_servers`, write back
+    atomically. Never str()/json.dumps a SecretStr — the values here are plain
+    strings from YAML. Returns the path written, or None if no target could be
+    determined.
+    """
+    target = _agent_target(repl, name)
+    if target is None:
         return None
     raw: dict = {}
     if target.is_file():
@@ -185,18 +202,67 @@ def _workspace_trusted(repl: Any) -> bool:
     return stored["fingerprint"] == trust.fingerprint(snap)
 
 
-def _uncovered_servers(repl: Any) -> list[dict]:
-    """Servers in the current snapshot not covered by the recorded snapshot (whole-entry)."""
-    workspace = getattr(repl, "_workspace", None)
-    if workspace is None:
-        return []
-    ws_dir = Path(workspace)
-    ws_root = _trust_root(ws_dir)
-    snap = trust.executables_snapshot(ws_dir)
-    stored = trust.recorded_executables(ws_root)
-    if stored is None:
-        return snap
-    return [e for e in snap if e not in stored["servers"]]
+WAITS_FOR_PROJECT_REVIEW = (
+    "'{name}' is saved in {path}; the next `localharness start` on a terminal asks about it, "
+    "so type /exit and start again to connect it.")
+WAITS_FOR_PROJECT_TRUST = (
+    "'{name}' is saved in {path} and does not connect in this session: {remedy}; "
+    "type /exit first, since each of these applies at the next start.")
+NO_PERSON_TO_CONFIRM = (
+    "'{name}' is saved in {path}; no person is at this session's terminal to confirm it, so it "
+    "connects after you confirm it at a `localharness start` on a terminal.")
+
+
+def _record_entry(repl: Any, path: Path, server: dict) -> dict:
+    """The entry a trust record keeps for `server` in `path`, in the shape that record's snapshot uses."""
+    if _in_workspace(repl, path):
+        return trust.project_server_entry(path.name, server)
+    return trust.mcp_server_entry(f"agents/{path.name}", server)
+
+
+def _confirmed(repl: Any, path: Path) -> list[dict]:
+    """What the record covering `path` holds today: the machine's for a global file, the project's otherwise."""
+    if _in_workspace(repl, path):
+        rec = trust.recorded_executables(_trust_root(Path(repl._workspace)))
+        return rec["servers"] if rec else []
+    rec = trust.recorded_machine(Path(repl._config_dir))
+    return rec["entries"] if rec else []
+
+
+def _unconfirmed(repl: Any, path: Path, server: dict) -> list[dict]:
+    """The entry for `server` when the record does not cover it, judged against the record and never the file."""
+    return uncovered(_confirmed(repl, path), [_record_entry(repl, path, server)])
+
+
+def _save_lines(repl: Any, path: Path, server: dict) -> str:
+    """What a yes to `Save?` would newly confirm, worded as `localharness start` words it."""
+    diff = executables_diff if _in_workspace(repl, path) else machine_diff
+    return diff(_confirmed(repl, path), _unconfirmed(repl, path, server), removed=False)
+
+
+def _person_at_terminal(repl: Any) -> bool:
+    """A person is at an interactive terminal: the channel's own flag, and a tty on stdin and stdout."""
+    return getattr(_channel(repl), "local_operator", False) is True and local_operator(False)
+
+
+def _withheld_note(repl: Any, config: MCPServerConfig, path: Path, confirmed: bool) -> str | None:
+    """None when the entry may connect now, else the line saying what it waits for."""
+    name, where = visible_text(config.name), visible_text(path)
+    if _in_workspace(repl, path):
+        if _workspace_trusted(repl):
+            return None
+        workspace = Path(repl._workspace)
+        decision = trust.is_trusted_tree(workspace)
+        if decision is True:
+            return WAITS_FOR_PROJECT_REVIEW.format(name=name, path=where)
+        remedy = untrusted_remedy("terminal", _trust_root(workspace), recorded_no=decision is False)
+        return WAITS_FOR_PROJECT_TRUST.format(name=name, path=where, remedy=remedy)
+    if confirmed:
+        return None
+    rec = trust.recorded_machine(Path(repl._config_dir))
+    if rec is not None and _record_entry(repl, path, config.model_dump()) in rec["entries"]:
+        return None
+    return NO_PERSON_TO_CONFIRM.format(name=name, path=where)
 
 
 # ---------------------------------------------------------------------------
@@ -227,24 +293,6 @@ def _build_entry(name: str, transport: str, command: Optional[str], args: list[s
 def _format_tool_names(names: list[str]) -> str:
     """Show first 5 tool names + ellipsis."""
     return ", ".join(names[:5]) + ("…" if len(names) > 5 else "")
-
-
-def _server_target_detail(config: MCPServerConfig) -> str:
-    """A short, secret-safe description of what a server connects to.
-
-    stdio: 'command args…'. streamable_http: the URL with any query string
-    (which may carry a token) masked. Used in the per-server connect confirm
-    so the user sees the actual target, not just the name.
-    """
-    if config.transport == "stdio":
-        parts = [config.command or ""]
-        if config.args:
-            parts.append(" ".join(config.args[:3]) + ("…" if len(config.args) > 3 else ""))
-        return " ".join(p for p in parts if p)
-    url = config.url or ""
-    if "?" in url:
-        url = url.split("?", 1)[0] + "?●●●●"
-    return url
 
 
 def _config_from_dict(d: dict) -> MCPServerConfig:
@@ -358,26 +406,18 @@ async def _say(repl: Any, text: str, style: str = "system.info") -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _hot_add(repl: Any, config: MCPServerConfig, asked: bool = False) -> str | None:
-    """Hot-add a server after the trust re-check and connect; the manager's line to show, or None when nothing connected."""
+async def _hot_add(repl: Any, config: MCPServerConfig, *, path: Path, confirmed: bool = False) -> str | None:
+    """Hot-add a server the entry's gate allows; the line to show, or None when nothing connected."""
+    if (note := _withheld_note(repl, config, path, confirmed)) is not None:
+        return note
     registry = _tool_registry(repl)
     if registry is None:
-        return None
-    if not _workspace_trusted(repl):
         return None
     manager = _mcp_manager(repl)
     if manager is None and (factory := getattr(repl, "_mcp_manager_factory", None)) is not None:
         manager = repl._mcp_manager = await factory()
     if manager is None:
         return None
-    # Per-server confirm for new/changed servers — show what we're connecting to,
-    # not just the name, so the user can verify the target before it runs.
-    for entry in () if asked else _uncovered_servers(repl):
-        if entry.get("name") == config.name:
-            detail = _server_target_detail(config)
-            if not await _confirm(repl, f"Connect new/changed MCP server '{config.name}' ({detail}) this session?"):
-                return None
-    # Connect
     client = MCPServerClient(config)
     try:
         await client.connect()
@@ -545,28 +585,30 @@ async def _add(repl: Any) -> None:
     else:
         await _say(repl, f"  ✗ {msg}", style="system.error")
 
-    # Ask to save
+    entry = _build_entry(server_name, transport, command, args, url, env, headers)
+    path = _agent_target(repl, name)
+    if path is None:
+        await _say(repl, "Could not determine agent file path.", style="system.error")
+        return
+    shown = _unconfirmed(repl, path, entry)
+    if shown:
+        await _say(repl, _save_lines(repl, path, entry))
     if not await _confirm(repl, "Save?"):
         await _say(repl, "Not saved.")
         return
 
-    # Write to agent file
-    servers = _read_agent_servers(repl, name)
-    servers = [s for s in servers if s.get("name") != server_name]
-    servers.append(_build_entry(server_name, transport, command, args, url, env, headers))
-    path = _write_agent_servers(repl, name, servers)
-    if path is None:
-        await _say(repl, "Could not determine agent file path.", style="system.error")
-        return
+    servers = [s for s in _read_agent_servers(repl, name) if s.get("name") != server_name]
+    servers.append(entry)
+    _write_agent_servers(repl, name, servers)
     await _say(repl, f"Saved to {path}")
 
-    # Trust notice / hot-add
-    workspace = getattr(repl, "_workspace", None)
-    if workspace is not None and not _workspace_trusted(repl):
-        await _say(repl, "Note: this workspace is not trusted. The server will not connect "
-                         "until you grant trust at 'localharness start'.")
-    elif ok:
-        await _say(repl, await _hot_add(repl, config, asked=True) or f"'{server_name}' saved but not connected this session.")
+    person = _person_at_terminal(repl)
+    if person and shown and not _in_workspace(repl, path):
+        # only the entries this yes was shown are recorded; anything else unconfirmed stays asked about at start
+        trust.adopt_entries(Path(repl._config_dir), shown)
+    if ok:
+        await _say(repl, await _hot_add(repl, config, path=path, confirmed=person)
+                   or f"'{server_name}' saved but not connected this session.")
 
 
 async def _edit(repl: Any, name: str) -> None:
@@ -639,21 +681,27 @@ async def _edit(repl: Any, name: str) -> None:
     else:
         await _say(repl, f"  ✗ {msg}", style="system.error")
 
+    entry = _build_entry(name, transport, command, args, url, env, headers, timeout)
+    path = _agent_target(repl, agent_name)
+    if path is None:
+        await _say(repl, "Could not determine agent file path.", style="system.error")
+        return
+    shown = _unconfirmed(repl, path, entry)
+    if shown:
+        await _say(repl, _save_lines(repl, path, entry))
     if not await _confirm(repl, "Save?"):
         await _say(repl, "Not saved.")
         return
 
-    servers = [s for s in servers if s.get("name") != name]
-    servers.append(_build_entry(name, transport, command, args, url, env, headers, timeout))
-    path = _write_agent_servers(repl, agent_name, servers)
-    if path is None:
-        await _say(repl, "Could not determine agent file path.", style="system.error")
-        return
+    _write_agent_servers(repl, agent_name, [*(s for s in servers if s.get("name") != name), entry])
     await _say(repl, f"Saved to {path}")
 
-    # Hot-edit: disconnect old, connect new
+    person = _person_at_terminal(repl)
+    if person and shown and not _in_workspace(repl, path):
+        # only the entries this yes was shown are recorded; anything else unconfirmed stays asked about at start
+        trust.adopt_entries(Path(repl._config_dir), shown)
     await _hot_remove(repl, name)
-    if ok and (line := await _hot_add(repl, config, asked=True)):
+    if ok and (line := await _hot_add(repl, config, path=path, confirmed=person)):
         await _say(repl, line)
 
 

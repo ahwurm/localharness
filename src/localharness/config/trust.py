@@ -299,6 +299,15 @@ def _args(server: dict) -> list[str]:
     return [str(a) for a in args if a is not None]
 
 
+def project_server_entry(file: str, server: dict) -> dict:
+    """A project record's entry for one MCP server, as `executables_snapshot` builds it."""
+    return {"file": file, "name": str(server.get("name") or ""),
+            "transport": str(server.get("transport") or ""),
+            "command": str(server.get("command") or ""), "args": _args(server),
+            "env": _value_digests(server.get("env")), "url": str(server.get("url") or ""),
+            "headers": _value_digests(server.get("headers"))}
+
+
 def executables_snapshot(workspace_dir: Path) -> list[dict]:
     """What a project's own agent files would start or connect to: every `tools.mcp_servers` entry
     in `<workspace>/agents/*.yaml`, as {file, name, transport, command, args, env, url, headers}
@@ -312,12 +321,7 @@ def executables_snapshot(workspace_dir: Path) -> list[dict]:
 
     out: list[dict] = []
     for path in layer_files(workspace_dir, "agents", contained=True):
-        for s in _servers(_read_yaml(path)):
-            out.append({"file": path.name, "name": str(s.get("name") or ""),
-                        "transport": str(s.get("transport") or ""),
-                        "command": str(s.get("command") or ""), "args": _args(s),
-                        "env": _value_digests(s.get("env")), "url": str(s.get("url") or ""),
-                        "headers": _value_digests(s.get("headers"))})
+        out += [project_server_entry(path.name, s) for s in _servers(_read_yaml(path))]
     return sorted(out, key=lambda e: (e["file"], e["name"], _canonical(e)))
 
 
@@ -365,6 +369,13 @@ def _shown_server(server: dict) -> str:
     if str(server.get("transport") or "") == "streamable_http":
         return str(server.get("url") or "")
     return shlex.join([str(server.get("command") or ""), *_args(server)])
+
+
+def mcp_server_entry(file: str, server: dict) -> dict:
+    """The machine record's entry for one MCP server, as `machine_snapshot` builds it."""
+    return {"file": file, "kind": "mcp_server", "name": str(server.get("name") or ""),
+            "shown": _shown_server(server), "env": _value_digests(server.get("env")),
+            "headers": _value_digests(server.get("headers"))}
 
 
 @functools.lru_cache(maxsize=1)
@@ -764,9 +775,7 @@ def machine_snapshot(global_dir: Path) -> list[dict]:
                 for key, shown in sorted(permission_loosenings(perms) + base)]
 
     def agent_entries(file: str, raw: Any) -> list[dict]:
-        found = [{"file": file, "kind": "mcp_server", "name": str(s.get("name") or ""),
-                  "shown": _shown_server(s), "env": _value_digests(s.get("env")),
-                  "headers": _value_digests(s.get("headers"))} for s in _servers(raw)]
+        found = [mcp_server_entry(file, s) for s in _servers(raw)]
         memory = raw.get("memory") if isinstance(raw, dict) else None
         if isinstance(memory, dict) and memory.get("embedding_model") is not None:
             found.append({"file": file, "kind": "embedding_model", "name": "memory.embedding_model",

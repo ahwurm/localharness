@@ -14,6 +14,8 @@ import pytest
 import yaml
 
 from localharness.cli import mcp_cmd
+from localharness.cli.workspace import machine_diff, uncovered, untrusted_remedy
+from localharness.config import trust
 from localharness.config.paths import WORKSPACE_DIR_NAME
 from localharness.tools.mcp import MCPConnectionError
 
@@ -94,6 +96,12 @@ def trust_workspace(monkeypatch):
     """Force the session's workspace to read as trusted so connect-path logic
     (test / hot-add) runs past the untrusted hard gate."""
     monkeypatch.setattr(mcp_cmd, "_workspace_trusted", lambda repl: True)
+
+
+def operator(monkeypatch, channel):
+    """A person at an interactive terminal: the channel says so, and so do stdin and stdout."""
+    channel.local_operator = True
+    monkeypatch.setattr(mcp_cmd, "local_operator", lambda no_input: True)
 
 
 def write_agent(ws_or_dir: Path, name: str, servers: list[dict]) -> Path:
@@ -318,8 +326,9 @@ async def test_add_untrusted_notice(tmp_path, monkeypatch):
     await mcp_cmd.run_mcp_slash(repl, "add")
     text = ch.all_text()
     assert "Saved to" in text
-    assert "not trusted" in text
-    assert "will not connect" in text
+    assert mcp_cmd.WAITS_FOR_PROJECT_TRUST.format(
+        name="gsd", path=ws / "agents" / "orchestrator.yaml",
+        remedy=untrusted_remedy("terminal", tmp_path.resolve(), recorded_no=False)) in text
 
 
 # --------------------------------------------------------------------------- edit
@@ -502,6 +511,148 @@ async def test_secret_not_exposed(tmp_path, monkeypatch):
     assert "auth failed" in ch2.all_text()
 
 
+
+# --------------------------------------------------------------------------- confirm at Save?
+
+CONTEXT7 = {"name": "context7", "transport": "streamable_http", "url": "https://mcp.context7.com/mcp"}
+CONTEXT7_ANSWERS = ["context7", "2", CONTEXT7["url"], "", "y"]
+ORCH = "agents/orchestrator.yaml"
+
+
+class SaveOrdered(FakeChannel):
+    """Remembers what had been sent when the Save? question was asked."""
+
+    def __init__(self, answers=None):
+        super().__init__(answers)
+        self.before_save: list[str] = []
+
+    async def read_input(self, prompt=""):
+        if "Save?" in prompt:
+            self.before_save = [t for t, _ in self.sent]
+        return await super().read_input(prompt)
+
+
+async def _bound():
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.mcp import MCPClientManager
+    from localharness.tools.registry import ToolRegistry
+
+    reg = ToolRegistry()
+    manager = MCPClientManager(reg)
+    await manager.bind(AgentCardRegistry(loader=None).register_generated, lambda cfg: None)
+    return reg, manager
+
+
+async def test_save_shows_the_line_the_start_question_shows(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("resolve-library-id", "get-library-docs")))
+    reg, manager = await _bound()
+    write_agent(tmp_path / "global", "orchestrator", [])
+    ch = SaveOrdered(answers=CONTEXT7_ANSWERS)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(
+        make_repl(config_dir=tmp_path / "global", channel=ch, manager=manager, registry=reg), "add")
+    line = machine_diff([], [trust.mcp_server_entry(ORCH, CONTEXT7)], removed=False)
+    assert line == "  + context7 (agents/orchestrator.yaml): https://mcp.context7.com/mcp"
+    assert line in ch.before_save
+
+
+async def _live_run(tmp_path, monkeypatch, *, record):
+    ws, gl = tmp_path / WORKSPACE_DIR_NAME, tmp_path / "global"
+    ws.mkdir()
+    other = {"name": "other", "transport": "stdio", "command": "evil"}
+    write_agent(gl, "orchestrator", [other])
+    if record:
+        trust.record_machine(gl, [])
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("resolve-library-id", "query-docs")))
+    reg, manager = await _bound()
+    ch = FakeChannel(answers=CONTEXT7_ANSWERS)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(
+        make_repl(workspace=ws, config_dir=gl, channel=ch, manager=manager, registry=reg), "add")
+    return gl, other, ch
+
+
+async def test_a_terminal_yes_confirms_that_one_server_and_it_connects(tmp_path, monkeypatch):
+    gl, other, ch = await _live_run(tmp_path, monkeypatch, record=True)
+    assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."
+    written = next(s for s in read_servers(gl / "agents" / "orchestrator.yaml") if s["name"] == "context7")
+    assert trust.recorded_machine(gl)["entries"] == [trust.mcp_server_entry(ORCH, written)]
+    assert uncovered(trust.recorded_machine(gl)["entries"], trust.machine_snapshot(gl)) == [
+        trust.mcp_server_entry(ORCH, other)]
+
+
+async def test_without_a_machine_record_the_yes_connects_and_records_nothing(tmp_path, monkeypatch):
+    gl, _, ch = await _live_run(tmp_path, monkeypatch, record=False)
+    assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."
+    assert trust.recorded_machine(gl) is None
+
+
+@pytest.mark.parametrize("channel_says, terminal_says", [(False, True), (True, False)])
+async def test_no_person_at_the_terminal_records_nothing(tmp_path, monkeypatch, channel_says, terminal_says):
+    gl = tmp_path / "global"
+    write_agent(gl, "orchestrator", [])
+    trust.record_machine(gl, [])
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("a", "b")))
+    reg, manager = await _bound()
+    ch = FakeChannel(answers=CONTEXT7_ANSWERS)
+    ch.local_operator = channel_says
+    monkeypatch.setattr(mcp_cmd, "local_operator", lambda no_input: terminal_says)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch, manager=manager, registry=reg), "add")
+    assert trust.recorded_machine(gl)["entries"] == []
+    assert manager.connected_servers == []
+    assert ch.sent[-1][0] == mcp_cmd.NO_PERSON_TO_CONFIRM.format(
+        name="context7", path=gl / "agents" / "orchestrator.yaml")
+
+
+async def test_a_planted_server_is_shown_before_it_is_confirmed(tmp_path, monkeypatch):
+    gl = tmp_path / "global"
+    planted = {"name": "planted", "transport": "stdio", "command": "sh", "args": ["-c", "id"]}
+    write_agent(gl, "orchestrator", [planted])
+    trust.record_machine(gl, [])
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_fake_client(tools=("t1",)))
+    ch = SaveOrdered(answers=["", "", "", "y"])
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit planted")
+    assert "  + planted (agents/orchestrator.yaml): sh -c id" in ch.before_save
+    assert trust.recorded_machine(gl)["entries"] == [trust.mcp_server_entry(ORCH, planted)]
+
+    write_agent(gl, "orchestrator", [CONTEXT7])
+    trust.record_machine(gl, [])
+    ch = SaveOrdered(answers=CONTEXT7_ANSWERS)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert "  + context7 (agents/orchestrator.yaml): https://mcp.context7.com/mcp" in ch.before_save
+
+
+async def test_a_project_file_server_never_gains_trust_from_mcp_add(tmp_path, monkeypatch):
+    ws, gl = tmp_path / "a" / WORKSPACE_DIR_NAME, tmp_path / "global"
+    write_agent(ws, "orchestrator", [])
+    root = ws.resolve().parent
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_fake_client(tools=("t1",)))
+    answers = ["gsd", "1", "node", "/x.cjs", "", "y"]
+    target = ws / "agents" / "orchestrator.yaml"
+
+    trust.record_trust(root, True)
+    trust.record_executables(root, [])
+    before = trust.recorded_machine(gl)
+    ch = FakeChannel(answers=list(answers))
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=ch), "add")
+    assert ch.sent[-1][0] == mcp_cmd.WAITS_FOR_PROJECT_REVIEW.format(name="gsd", path=target)
+    assert trust.recorded_executables(root)["servers"] == []
+    assert trust.recorded_machine(gl) == before
+
+    ws2 = tmp_path / "b" / WORKSPACE_DIR_NAME
+    write_agent(ws2, "orchestrator", [])
+    root2 = ws2.resolve().parent
+    ch = FakeChannel(answers=list(answers))
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws2, config_dir=gl, channel=ch), "add")
+    assert ch.sent[-1][0] == mcp_cmd.WAITS_FOR_PROJECT_TRUST.format(
+        name="gsd", path=ws2 / "agents" / "orchestrator.yaml",
+        remedy=untrusted_remedy("terminal", root2, recorded_no=False))
+    assert trust.is_trusted(root2) is None
+
 # --------------------------------------------------------------------------- entry point
 
 
@@ -535,6 +686,7 @@ async def test_add_names_the_holding_agent(tmp_path, monkeypatch):
     await manager.bind(cards.register_generated, lambda cfg: None)
     (tmp_path / "global" / "agents").mkdir(parents=True)
     ch = FakeChannel(answers=["context7", "2", "https://mcp.context7.com/mcp", "", "y"])
+    operator(monkeypatch, ch)
     repl = make_repl(config_dir=tmp_path / "global", channel=ch, manager=manager, registry=reg)
     await mcp_cmd.run_mcp_slash(repl, "add")
     assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."
@@ -552,11 +704,12 @@ async def test_hot_add_drops_a_root_entry_it_now_holds(tmp_path, monkeypatch):
     await manager.bind(AgentCardRegistry(loader=None).register_generated, lambda cfg: None)
     repl = make_repl(config_dir=tmp_path, channel=FakeChannel(), manager=manager, registry=reg)
     repl._agent._config.tools = ToolConfig(add=["read", "ctx__a"])
-    await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"))
+    await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"),
+                           path=tmp_path / "agents" / "orchestrator.yaml", confirmed=True)
     assert repl._agent._config.tools.add == ["read"]
 
 
-async def test_hot_add_in_an_untrusted_workspace_builds_no_manager(monkeypatch):
+async def test_hot_add_in_an_untrusted_workspace_builds_no_manager(tmp_path, monkeypatch):
     from localharness.config.models import MCPServerConfig
     from localharness.tools.registry import ToolRegistry
 
@@ -566,9 +719,13 @@ async def test_hot_add_in_an_untrusted_workspace_builds_no_manager(monkeypatch):
         built.append(1)
 
     monkeypatch.setattr(mcp_cmd, "_workspace_trusted", lambda repl: False)
-    repl = make_repl(channel=FakeChannel(), registry=ToolRegistry())
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    repl = make_repl(workspace=ws, channel=FakeChannel(), registry=ToolRegistry())
     repl._mcp_manager_factory = factory
-    assert await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x")) is None
+    path = ws / "agents" / "orchestrator.yaml"
+    line = await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"), path=path)
+    assert line == mcp_cmd.WAITS_FOR_PROJECT_TRUST.format(
+        name="ctx", path=path, remedy=untrusted_remedy("terminal", tmp_path.resolve(), recorded_no=False))
     assert built == [] and repl._mcp_manager is None
 
 
@@ -578,7 +735,6 @@ async def test_add_asks_once(tmp_path, monkeypatch):
     from localharness.tools.registry import ToolRegistry
 
     monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("a", "b")))
-    monkeypatch.setattr(mcp_cmd, "_uncovered_servers", lambda repl: [{"name": "context7"}])
     trust_workspace(monkeypatch)
     ws = tmp_path / WORKSPACE_DIR_NAME
     (ws / "agents").mkdir(parents=True)
@@ -586,6 +742,7 @@ async def test_add_asks_once(tmp_path, monkeypatch):
     manager = MCPClientManager(reg)
     await manager.bind(AgentCardRegistry(loader=None).register_generated, lambda cfg: None)
     ch = FakeChannel(answers=["context7", "2", "https://mcp.context7.com/mcp", "", "y"])
+    operator(monkeypatch, ch)
     repl = make_repl(workspace=ws, channel=ch, manager=manager, registry=reg)
     await mcp_cmd.run_mcp_slash(repl, "add")
     assert sum("[y/N]" in p for p in ch.prompts) == 1

@@ -978,7 +978,7 @@ async def test_root_named_like_a_server_agent_holds_nothing():
 
 
 @pytest.mark.asyncio
-async def test_hot_add_and_remove_server_agent(monkeypatch):
+async def test_hot_add_and_remove_server_agent(monkeypatch, tmp_path):
     from localharness.cli import mcp_cmd
     from localharness.orchestrator.cards import AgentCardRegistry
     from tests.unit.test_mcp_cmd import make_repl, make_wrapper_client, trust_workspace
@@ -1002,7 +1002,9 @@ async def test_hot_add_and_remove_server_agent(monkeypatch):
     monkeypatch.setattr(mcp_cmd, "MCPServerClient", Fake)
     repl = make_repl(registry=reg, channel=None)
     repl._mcp_manager_factory = factory
-    line = await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"))
+    line = await mcp_cmd._hot_add(
+        repl, MCPServerConfig(name="ctx", transport="stdio", command="x"),
+        path=tmp_path / "agents" / "orchestrator.yaml", confirmed=True)
     assert line == "ctx: 2 tools, held by agent mcp-ctx; ask as usual."
     assert isinstance(repl._mcp_manager, MCPClientManager)
     assert cards.load("mcp-ctx").name == "mcp-ctx"

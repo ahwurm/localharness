@@ -462,3 +462,13 @@ def test_the_legacy_org_file_is_the_deny_base_so_a_shorter_list_there_waits(g, m
     assert shipped <= set(held.permissions.deny_patterns)
     assert permission_loosenings({"deny_patterns": []}) == [], "an agent or division file only adds"
     assert org_deny_loosenings({"deny_patterns": sorted(shipped) + ["extra(*)"]}) == []
+
+
+def test_mcp_server_entry_is_the_snapshots_own_shape(tmp_path):
+    s = {"name": "ctx", "transport": "stdio", "command": "node", "args": ["x.js"], "env": {"K": "v"}}
+    gl, ws = tmp_path / "global", tmp_path / "ws"
+    _write(gl / ORCH, {"name": "a", "role": "R", "tools": {"mcp_servers": [s]}})
+    _write(ws / "agents" / "a.yaml", {"name": "a", "role": "R", "tools": {"mcp_servers": [s]}})
+    machine = [e for e in trust.machine_snapshot(gl) if e["kind"] == "mcp_server"]
+    assert machine == [trust.mcp_server_entry(ORCH, s)]
+    assert trust.executables_snapshot(ws) == [trust.project_server_entry("a.yaml", s)]
