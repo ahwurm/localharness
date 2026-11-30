@@ -1,5 +1,22 @@
 """Tests for MCP client integration (MCPToolWrapper, MCPServerClient, MCPClientManager)."""
+import asyncio
+import base64
+import sys
+import time
+from datetime import timedelta
+from pathlib import Path
+
 import pytest
+from mcp.types import (
+    AudioContent,
+    BlobResourceContents,
+    CallToolResult,
+    EmbeddedResource,
+    ImageContent,
+    ResourceLink,
+    TextContent,
+    TextResourceContents,
+)
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from localharness.tools.mcp import MCPToolWrapper, MCPServerClient, MCPClientManager
@@ -65,7 +82,9 @@ async def test_mcp_tool_wrapper_run_success():
     result = await wrapper.run(query="test")
     assert result.success is True
     assert "search results here" in result.output
-    session.call_tool.assert_called_once_with("search", arguments={"query": "test"})
+    assert session.call_tool.call_args.args == ("search",)
+    assert session.call_tool.call_args.kwargs["arguments"] == {"query": "test"}
+    assert session.call_tool.call_args.kwargs["read_timeout_seconds"] == timedelta(seconds=30)
 
 
 @pytest.mark.asyncio
@@ -98,6 +117,47 @@ async def test_mcp_tool_wrapper_run_exception():
     result = await wrapper.run(query="test")
     assert result.success is False
     assert "connection lost" in result.error
+
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "mcp_stdio_server.py"
+
+
+@pytest.mark.asyncio
+async def test_mcp_timeout_honoured():
+    client = MCPServerClient(MCPServerConfig(
+        name="fx", transport="stdio", command=sys.executable, args=[str(FIXTURE)], timeout_seconds=1.0))
+    try:
+        await asyncio.wait_for(client.connect(), 20)
+        nap = next(t for t in client.tools if t.info().name == "fx__nap")
+        start = time.monotonic()
+        res = await asyncio.wait_for(nap.run(seconds=5), 10)
+        took = time.monotonic() - start
+    finally:
+        await asyncio.wait_for(client.disconnect(), 20)
+    assert res.success is False
+    assert res.error_type == "timeout_error"
+    assert res.error == (
+        "MCP tool 'nap' on server 'fx' timed out after 1 s; raise timeout_seconds in the server's entry if it needs longer.")
+    assert took < 4
+
+
+@pytest.mark.asyncio
+async def test_non_text_result_is_one_line():
+    b64 = lambda n: base64.b64encode(bytes(n)).decode()  # noqa: E731
+    link = ResourceLink(type="resource_link", uri="file:///c.pdf", name="c", mimeType="application/pdf")
+    session = AsyncMock()
+    session.call_tool = AsyncMock(return_value=CallToolResult(isError=False, content=[
+        TextContent(type="text", text="hi"),
+        ImageContent(type="image", data=b64(48210), mimeType="image/png"),
+        AudioContent(type="audio", data=b64(10), mimeType="audio/wav"),
+        EmbeddedResource(type="resource", resource=TextResourceContents(uri="file:///a.txt", text="inside")),
+        EmbeddedResource(type="resource", resource=BlobResourceContents(uri="file:///b.bin", blob=b64(7))),
+        link,
+    ]))
+    wrapper = MCPToolWrapper("snap", "d", {}, session=session, server_name="ctx")
+    assert (await wrapper.run()).output == "\n".join([
+        "hi", "[image/png, 48210 bytes]", "[audio/wav, 10 bytes]", "inside",
+        "[application/octet-stream, 7 bytes]", f"[application/pdf, {link.uri}]"])
 
 
 # ---------------------------------------------------------------------------

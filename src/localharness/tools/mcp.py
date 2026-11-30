@@ -5,11 +5,14 @@ import os
 import re
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+import httpx
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
 from mcp.types import Tool as MCPToolDef
 from pydantic import SecretStr
 
@@ -51,16 +54,36 @@ class MCPToolNotFound(MCPError):
     """The tool name was not found on the server (server-side)."""
 
 
+CALL_TIMED_OUT = (
+    "MCP tool '{tool}' on server '{server}' timed out after {seconds:g} s; "
+    "raise timeout_seconds in the server's entry if it needs longer."
+)
+
+
+def _content_line(block: Any) -> str:
+    """One result block as text, or as one line with its type and decoded size."""
+    if hasattr(block, "text"):
+        return block.text
+    if hasattr(block, "resource"):
+        res = block.resource
+        if hasattr(res, "text"):
+            return res.text
+        return _sized(res.mimeType or "application/octet-stream", res.blob)
+    if hasattr(block, "data"):
+        return _sized(block.mimeType, block.data)
+    return f"[{block.mimeType or 'resource link'}, {block.uri}]"
+
+
+def _sized(mime: str, b64: str) -> str:
+    return f"[{mime}, {len(b64) * 3 // 4 - b64[-2:].count('=')} bytes]"
+
+
 # ---------------------------------------------------------------------------
 # MCPToolWrapper
 # ---------------------------------------------------------------------------
 
 class MCPToolWrapper(Tool):
-    """Wraps an MCP tool definition as a LocalHarness Tool.
-
-    Registered in ToolRegistry at scope="mcp". Delegates execution to
-    MCPServerClient.execute_tool().
-    """
+    """An MCP server's tool as a harness Tool, called through the server's session."""
 
     def __init__(
         self,
@@ -70,7 +93,9 @@ class MCPToolWrapper(Tool):
         session: Any,
         server_name: str,
         prefix: bool = True,
+        timeout_seconds: float = 30.0,
     ) -> None:
+        self._timeout = timeout_seconds
         self._raw_name = name
         self._name = f"{server_name}__{name}" if prefix else name
         self._description = description
@@ -100,14 +125,9 @@ class MCPToolWrapper(Tool):
     async def _execute(self, **kwargs: Any) -> ToolResult:
         start = time.monotonic()
         try:
-            result = await self._session.call_tool(self._raw_name, arguments=kwargs)
-            output_parts: list[str] = []
-            for content in result.content:
-                if hasattr(content, "text"):
-                    output_parts.append(content.text)
-                elif hasattr(content, "data"):
-                    output_parts.append(f"[binary data: {len(content.data)} bytes]")
-            output = "\n".join(output_parts) or "(empty response)"
+            result = await self._session.call_tool(
+                self._raw_name, arguments=kwargs, read_timeout_seconds=timedelta(seconds=self._timeout))
+            output = "\n".join(_content_line(c) for c in result.content) or "(empty response)"
             is_error = getattr(result, "isError", False)
             return ToolResult(
                 output=output,
@@ -116,14 +136,27 @@ class MCPToolWrapper(Tool):
                 error_type="execution_error" if is_error else None,
                 duration_ms=int((time.monotonic() - start) * 1000),
             )
-        except Exception as exc:
+        except McpError as exc:
+            if exc.error.code != httpx.codes.REQUEST_TIMEOUT:
+                return self._failed(exc, start)
             return ToolResult(
                 output="",
                 success=False,
-                error=f"MCP tool '{self._raw_name}' on server '{self._server_name}' failed: {exc}",
-                error_type="execution_error",
+                error=CALL_TIMED_OUT.format(tool=self._raw_name, server=self._server_name, seconds=self._timeout),
+                error_type="timeout_error",
                 duration_ms=int((time.monotonic() - start) * 1000),
             )
+        except Exception as exc:
+            return self._failed(exc, start)
+
+    def _failed(self, exc: Exception, start: float) -> ToolResult:
+        return ToolResult(
+            output="",
+            success=False,
+            error=f"MCP tool '{self._raw_name}' on server '{self._server_name}' failed: {exc}",
+            error_type="execution_error",
+            duration_ms=int((time.monotonic() - start) * 1000),
+        )
 
     async def run(self, **kwargs: Any) -> ToolResult:
         """Override Tool.run() — MCPToolWrapper manages its own timeout via _execute."""
@@ -208,6 +241,7 @@ class MCPServerClient:
                     session=self._session,
                     server_name=self._config.name,
                     prefix=True,
+                    timeout_seconds=self._config.timeout_seconds,
                 )
                 self._tools.append(wrapper)
 
@@ -235,40 +269,6 @@ class MCPServerClient:
                 self._log.debug(f"MCP transport close failed for '{self._config.name}': {exc}")
         self._session = None
         self._tools = []
-
-    async def execute_tool(self, tool_name: str, arguments: dict[str, Any]) -> ToolResult:
-        """Execute an MCP tool by its original (unprefixed) name."""
-        if not self._connected or not self._session:
-            return ToolResult(
-                output="",
-                success=False,
-                error=f"MCP server '{self._config.name}' is not connected",
-                error_type="execution_error",
-            )
-        start = time.monotonic()
-        try:
-            response = await self._session.call_tool(tool_name, arguments=arguments)
-            text_parts: list[str] = []
-            for content in response.content:
-                if hasattr(content, "text"):
-                    text_parts.append(content.text)
-            combined = "\n".join(text_parts) or "(empty response)"
-            is_error = getattr(response, "isError", False)
-            return ToolResult(
-                output=combined,
-                success=not is_error,
-                error=combined if is_error else None,
-                error_type="execution_error" if is_error else None,
-                duration_ms=int((time.monotonic() - start) * 1000),
-            )
-        except Exception as exc:
-            return ToolResult(
-                output="",
-                success=False,
-                error=f"MCP tool '{tool_name}' on server '{self._config.name}' failed: {exc}",
-                error_type="execution_error",
-                duration_ms=int((time.monotonic() - start) * 1000),
-            )
 
 
 # ---------------------------------------------------------------------------
