@@ -488,9 +488,9 @@ class MCPClientManager:
                 )
             except Exception as exc:
                 if isinstance(exc, MCPConnectionError):
-                    line = mask_secrets(str(exc), config)
+                    line = shown_text(str(exc), config)
                 else:
-                    line = f"{config.name}: {shown_text(str(exc) or type(exc).__name__, config, 300).rstrip('.')}."
+                    line = shown_text(f"{config.name}: {str(exc) or type(exc).__name__}".rstrip("."), config, 300) + "."
                 self.said[config.name] = line
                 self._log.debug(line)
                 results[config.name] = 0
@@ -538,7 +538,7 @@ class MCPClientManager:
             return await self._refuse(
                 name, client, f"{name}: agent name {agent_id} is taken; rename the server.", owned=agent_id)
         if note:
-            self.said[name] = f"{name}: {note}"
+            self.said[name] = shown_text(f"{name}: {note}", client._config, 300)
         else:
             self.said.pop(name, None)
         n = len(client.tools)
@@ -552,7 +552,7 @@ class MCPClientManager:
             undo()
         await client.disconnect()
         self._clients.pop(name, None)
-        self.said[name] = line
+        self.said[name] = line = shown_text(line, client._config, 300)
         return line
 
     async def _unregister(self, client: MCPServerClient) -> None:

@@ -20,7 +20,7 @@ from localharness.config import trust
 from localharness.config.models import MCPServerConfig
 from localharness.core.sanitize import one_line
 from localharness.tools.capabilities import mcp_agent_id
-from localharness.tools.mcp import MCPConnectionError, MCPServerClient, mask_secrets, shown_text
+from localharness.tools.mcp import MCPConnectionError, MCPServerClient, shown_text
 
 # ---------------------------------------------------------------------------
 # Agent-file helpers
@@ -336,7 +336,7 @@ async def _test_connect(config: MCPServerConfig) -> tuple[bool, str, list[str]]:
         names = [t.info().name for t in client.tools]
         return True, f"{len(names)} tools", names
     except MCPConnectionError as exc:
-        return False, mask_secrets(str(exc), config), []
+        return False, shown_text(str(exc), config), []
     except Exception as exc:
         return False, "Connection failed: " + shown_text(str(exc), config, 300), []
     finally:
@@ -482,7 +482,7 @@ def _dropped_lines(repl: Any, name: str) -> list[str]:
         return []
     tools = raw.get("tools") if isinstance(raw, dict) else None
     add = tools.get("add") if isinstance(tools, dict) else None
-    return [f"tools.add lists {e}; remove the entry and ask {mcp_agent_id(server)} instead."
+    return [f"tools.add lists {visible_text(e)}; remove the entry and ask {mcp_agent_id(server)} instead."
             for e in (add if isinstance(add, list) else []) if isinstance(e, str)
             and (server := registry.mcp_server_of(e)) is not None]
 
@@ -519,7 +519,7 @@ async def _list_servers(repl: Any) -> None:
     for ps in servers:
         s = ps.data
         sname = str(s.get("name") or "")
-        transport = str(s.get("transport") or "")
+        shown_name, transport = visible_text(sname), visible_text(s.get("transport") or "")
         client = None
         if sname in connected:
             status = "● connected"
@@ -528,10 +528,10 @@ async def _list_servers(repl: Any) -> None:
         else:
             status = "○ not connected"
             tool_count = "—"
-        lines.append(f"{sname:<16} {transport:<16} {status:<18} [{ps.source}]{'':<7} {tool_count}")
+        lines.append(f"{shown_name:<16} {transport:<16} {status:<18} [{ps.source}]{'':<7} {tool_count}")
         if sname in connected and client:
             held = _format_tool_names([t.info().name.removeprefix(f"{sname}__") for t in client.tools])
-            lines.append(f"    held by agent {mcp_agent_id(sname)}: {held}")
+            lines.append(f"    held by agent {visible_text(mcp_agent_id(sname))}: {held}")
 
     if notes:
         lines += ["", *notes]
@@ -653,10 +653,10 @@ async def _edit(repl: Any, name: str) -> None:
     timeout = existing.get("timeout_seconds")
 
     if transport == "stdio":
-        new_command = await _prompt(repl, f"Command (current: {command or '—'}): ")
+        new_command = await _prompt(repl, f"Command (current: {visible_text(command or '—')}): ")
         if new_command:
             command = new_command
-        new_args = await _prompt(repl, f"Args (current: {' '.join(args) if args else '—'}): ")
+        new_args = await _prompt(repl, f"Args (current: {visible_text(' '.join(args)) if args else '—'}): ")
         if new_args:
             args = new_args.split()
         while True:
@@ -673,7 +673,7 @@ async def _edit(repl: Any, name: str) -> None:
         display_url = url or "—"
         if url and "?" in url:
             display_url = url.split("?")[0] + "?●●●●"
-        new_url = await _prompt(repl, f"URL (current: {display_url}): ")
+        new_url = await _prompt(repl, f"URL (current: {visible_text(display_url)}): ")
         if new_url:
             url = new_url
         while True:

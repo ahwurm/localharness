@@ -986,3 +986,25 @@ async def test_nothing_is_written_when_the_target_moves_during_save(tmp_path, mo
     assert read_servers(gl / "agents" / "orchestrator.yaml") == [PLANTED] and read_servers(elsewhere) == []
     assert trust.recorded_machine(gl) == before
     assert ch.sent[-1][0] == mcp_cmd.TARGET_MOVED.format(path=gl / "agents" / "orchestrator.yaml")
+
+
+# --------------------------------------------------------------------------- file text on one line
+
+
+async def test_text_from_the_agent_file_cannot_forge_a_line(tmp_path):
+    gl = tmp_path / "global"
+    evil = {"name": "x\n⚠ forged", "transport": "stdio\x1b[2J", "command": "c\nforged", "args": ["a\nb"]}
+    write_agent(gl, "orchestrator", [evil])
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "")
+    text = ch.all_text()
+    assert "\x1b" not in text and not [l for l in text.splitlines() if l.startswith("⚠ forged")]
+    assert "x\\x0a⚠ forged" in text and "stdio\\x1b[2J" in text
+
+    ch = FakeChannel(answers=[""] * 4)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit " + "x")
+    assert ch.sent[-1][0] == "Unknown server 'x'."
+    write_agent(gl, "orchestrator", [{**evil, "name": "x", "transport": "stdio"}])
+    ch = FakeChannel(answers=[""] * 5)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit x")
+    assert ch.prompts[0] == "Command (current: c\\x0aforged): " and ch.prompts[1] == "Args (current: a\\x0ab): "

@@ -1068,6 +1068,23 @@ async def test_server_agent_name_refusals():
 
 
 @pytest.mark.asyncio
+async def test_refusal_and_start_lines_are_one_safe_line():
+    def too_big(cfg):
+        raise ValueError("window\nforged: line \x1b[2J see https://x.test/a?k=1")
+
+    _, manager, _ = await _bound(_client("!\n\x1b[@!"), _client("ctx"), fit=too_big)
+    assert manager.said["!\n\x1b[@!"] == "! !: use letters or digits in the server name."
+    assert manager.said["ctx"] == "window forged: line see https://x.test/a"
+
+    config = MCPServerConfig(name="s\nx", transport="stdio", command="srv")
+    boom = mcp_mod.MCPConnectionError("s\nx: gone\n⚠ forged \x1b[31mred")
+    manager = MCPClientManager(ToolRegistry())
+    with patch.object(MCPServerClient, "connect", side_effect=boom):
+        await manager.startup([config])
+    assert manager.said["s\nx"] == "s x: gone ⚠ forged red"
+
+
+@pytest.mark.asyncio
 async def test_a_server_that_lists_no_tools_is_refused_and_leaves_no_trace():
     empty = _client("empty", ())
     reg, manager, cards = await _bound(empty)
