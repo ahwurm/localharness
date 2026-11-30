@@ -341,6 +341,13 @@ class MCPClientManager:
             await self._admit(name, client)
 
     async def _admit(self, name: str, client: MCPServerClient) -> str:
+        owned: list[str] = []
+        try:
+            return await self._admit_checked(name, client, owned)
+        except Exception as exc:  # noqa: BLE001 — no failure leaves a half-loaded server
+            return await self._refuse(name, client, f"{name}: {exc}.", owned=owned[0] if owned else None)
+
+    async def _admit_checked(self, name: str, client: MCPServerClient, owned: list[str]) -> str:
         agent_id = mcp_agent_id(name)
         try:
             AgentConfig.validate_name_format(agent_id)
@@ -354,6 +361,7 @@ class MCPClientManager:
         except ValueError as exc:
             return await self._refuse(name, client, f"{name}: {exc}.")
         self._registry.own(agent_id, f"mcp/{name}")
+        owned.append(agent_id)
         config = server_agent(name, [t.info().name for t in client.tools])
         try:
             note = self._fit(config)
@@ -375,6 +383,8 @@ class MCPClientManager:
         await self._unregister(client)
         if owned:
             self._registry.own(owned, None)
+        if (undo := self._undo.pop(name, None)) is not None:
+            undo()
         await client.disconnect()
         self._clients.pop(name, None)
         self.said[name] = line

@@ -453,6 +453,25 @@ async def test_unfit_server_leaves_no_trace():
 
 
 @pytest.mark.asyncio
+async def test_any_failure_mid_admit_unwinds_that_server_and_binds_the_rest():
+    def fit(cfg):
+        if cfg.name == "mcp-bad":
+            raise RuntimeError("boom")
+
+    bad, good = _client("bad"), _client("good")
+    reg, manager, cards = await _bound(bad, good, fit=fit)
+    assert manager.said["bad"] == "bad: boom."
+    assert not reg.knows("bad__a") and reg.mcp_tools_for("mcp-bad") == {}
+    assert bad.connected is False and "bad" not in manager._clients
+    assert cards.get("mcp-bad") is None
+    assert manager.connected_servers == ["good"]
+    assert set(reg.mcp_tools_for("mcp-good")) == {"good__a", "good__b"}
+    again = _client("bad")
+    assert await manager.add_client("bad", again) == "bad: boom."
+    assert again.connected is False and manager.connected_servers == ["good"]
+
+
+@pytest.mark.asyncio
 async def test_server_agent_name_refusals():
     from types import SimpleNamespace
 
