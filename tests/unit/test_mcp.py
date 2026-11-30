@@ -545,10 +545,24 @@ async def test_server_agent_name_refusals():
     reg, manager, cards = await _bound(
         _client("!!!"), _client("My_Server"), _client("my-server"), _client("taken"), loader=stub)
     assert manager.said["!!!"] == "!!!: use letters or digits in the server name."
-    assert manager.said["my-server"] == "my-server: use letters or digits in the server name."
+    assert manager.said["my-server"] == (
+        "my-server: agent name mcp-my-server is already held by server My_Server; rename one of them.")
     assert manager.said["taken"] == "taken: agent name mcp-taken is taken; rename the server."
     assert manager.connected_servers == ["My_Server"]
     assert set(reg.mcp_tools_for("mcp-my-server")) == {"My_Server__a", "My_Server__b"}
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_lists_no_tools_is_refused_and_leaves_no_trace():
+    empty = _client("empty", ())
+    reg, manager, cards = await _bound(empty)
+    assert manager.said["empty"] == "empty: connected but lists no tools; nothing to ask."
+    assert empty.connected is False and manager.connected_servers == []
+    assert cards.get("mcp-empty") is None
+    assert reg.mcp_tools_for("mcp-empty") == {} and "mcp-empty" not in reg._once_owned
+    again = _client("empty", ())
+    assert await manager.add_client("empty", again) == "empty: connected but lists no tools; nothing to ask."
+    assert again.connected is False and manager.connected_servers == []
 
 
 @pytest.mark.asyncio

@@ -365,10 +365,13 @@ class MCPClientManager:
         agent_id = mcp_agent_id(name)
         try:
             AgentConfig.validate_name_format(agent_id)
-            if any(agent_id == mcp_agent_id(s) for s in self._undo if s != name):
-                raise ValueError
         except ValueError:
             return await self._refuse(name, client, f"{name}: use letters or digits in the server name.")
+        if (other := next((s for s in self._undo if s != name and mcp_agent_id(s) == agent_id), None)) is not None:
+            return await self._refuse(
+                name, client, f"{name}: agent name {agent_id} is already held by server {other}; rename one of them.")
+        if not client.tools:
+            return await self._refuse(name, client, f"{name}: connected but lists no tools; nothing to ask.")
         try:
             for tool in client.tools:
                 await self._registry.register(tool, scope="mcp")
