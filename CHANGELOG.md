@@ -6,11 +6,15 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **`/mcp add` connects the server you just saved** — its `Save?` shows the line `localharness start` would show for it, such as `+ context7 (agents/orchestrator.yaml): https://mcp.context7.com/mcp`, and a yes typed at the terminal confirms that one server in your machine's agent file, so it connects in the running session with no restart. A server saved into a project's agent file still waits for that project's question at the next start. `/mcp remove` revokes the server's confirmation, and `/mcp` counts as withheld only the servers that are.
+
 ### Fixed
 - **MCP calls** — an optional argument the model leaves out is omitted instead of sent as `null`, for every tool; a server's `timeout_seconds` now bounds each call, and `/mcp edit` keeps it; an image, audio or binary result reads as one line such as `[image/png, 48210 bytes]`, and an embedded text resource is kept; a server that lists its tools over several pages loads them all; an error from a remote server in the middle of a call ends that server's connection, not the session.
 - **a server that cannot start says why, once** — one that exits reads ``context7: `npx -y @upstash/context7-mcp` exited (stderr ended: …); check the command runs by hand.``, one that needs OAuth reads `notion: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one.` Each prints at `/mcp add` and afterwards shows in `/mcp`, not at start; a server's own stderr no longer prints over the session.
 
 ### Security
+- **`/image`, `/plugins` and `/mcp` run only at the terminal** — from the phone or Discord they answer one line and run nothing, and a picture path sent from there is not read; before, the phone's command endpoint could type `/mcp add` and its answers.
 - **a stdio MCP server no longer inherits the harness's environment** — it gets `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale and proxy variables and what its `env` names, so the harness's provider keys stay with the harness. A server that read a key from your shell needs it in its `env` now.
 
 ## [0.28.4] — 2026-11-30

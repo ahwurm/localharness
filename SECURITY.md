@@ -481,7 +481,10 @@ and only the last one is a prompt (`cli/session_trust.py`):
    lists the MCP servers the project's agent files start and the yes approves that list; the same
    question asked during a session (Zed, Discord, the phone) shows no list, so its yes — like a
    recognized workspace's — approves no server, and they are asked about at the next
-   `localharness start` on a terminal. A "no" is recorded too, and the session runs `guarded`.
+   `localharness start` on a terminal. One yes during a session does confirm a server: `Save?` at
+   `/mcp add` or `/mcp edit`, typed by the person at an interactive terminal, shows the line this
+   question shows for that server and confirms that one server in your machine's agent file; a
+   server saved into a project's agent file still waits for this question. A "no" is recorded too, and the session runs `guarded`.
 
 **A session that cannot ask and has no record runs `guarded` and records nothing** — fail closed,
 and leave the question for the next interactive session in that directory rather than answering it
@@ -736,7 +739,8 @@ the shipped default in one of your agent files or in the `agent:` section of you
 (every agent's default layer), a looser permission in a division file or `org.yaml` or in the
 `org:` section of your `config.yaml` or `overrides.yaml`, or a model-server launch setting there
 (any of the launch keys listed in the paragraph after this one), takes effect only after you confirm
-it once at the next `localharness start` on a terminal (a start without a terminal leaves it off and
+it once at the next `localharness start` on a terminal, or, for an MCP server you add or edit
+yourself, at `/mcp add`'s or `/mcp edit`'s `Save?` on that terminal (a start without a terminal leaves it off and
 says so; a launch command left off withholds the whole `server:` section, so that start launches no
 server and uses one already answering, except `bind_all` and `require_api_key`, which are narrowed
 instead: a `bind_all: true` left off launches on 127.0.0.1 for that run and a `require_api_key: false`
@@ -2449,7 +2453,9 @@ neither warned about nor warns.
 **A paired phone or an allowlisted Discord account drives the agent as you would at the
 terminal.** It sends turns, answers the agent's permission questions, can switch the session to
 `unattended` and can answer "always", so it is as powerful as a shell on this machine: guard the
-phone's pairing and the Discord allow list the way you would guard a shell login. To keep the last
+phone's pairing and the Discord allow list the way you would guard a shell login. `/image`,
+`/plugins` and `/mcp` are the exception: they run only at the terminal, and from the phone or
+Discord they answer one line and run nothing. To keep the last
 two to this machine, set `channels.remote_unattended: false`
 in your machine-level config (a project cannot set it). `unattended` is then refused from the phone
 and Discord with one line naming the setting, and their permission questions are put without
