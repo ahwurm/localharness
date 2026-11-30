@@ -375,7 +375,7 @@ async def test_the_tool_cuts_with_the_registry_helper_so_the_registry_never_cuts
     assert over.output == store.get(active.handle) and len(over.output) == over_whole <= cap
     assert over.truncated is True and over.original_length == over_whole + 1
     body_whole = over_whole + 1 - len(header("over", "bundled", dirs.bundled)) - 2
-    assert over.output.endswith(f"[output cut: {body_whole} chars total — head kept] ...")
+    assert re.search(rf"\[line 5 of 5 truncated at \d+ of its {body_whole} characters, since read pages by whole lines; no line follows\]$", over.output)
 
     puts.clear()
     projected = await load("projected")
@@ -384,14 +384,16 @@ async def test_the_tool_cuts_with_the_registry_helper_so_the_registry_never_cuts
     assert puts == ["untrusted"] and store.origin(active.handle) == "untrusted"
     closing = f"</project-instructions {TAG}>"
     text = projected.output
-    assert text.count(closing) == 1 and text.index("[output cut:") < text.index(closing)
-    assert "[output cut: 5000 chars total" in text
+    assert text.count(closing) == 1 and text.index("[line 5 of 5 truncated") < text.index(closing)
+    assert "of its 5000 characters" in text
 
 
 async def test_a_cap_at_or_below_the_reserve_cuts_to_nothing_instead_of_raising(tmp_path, dirs):
     sized(dirs.bundled, "notes", 500)
     result = await skill_tool(tmp_path, discovered(dirs), cap=10).run(name="notes")
-    assert result.success and result.output == header("notes", "bundled", dirs.bundled) + "\n\n" and result.truncated is True
+    assert result.success and result.truncated is True
+    assert result.output == (header("notes", "bundled", dirs.bundled) + "\n\n\n[line 5 of 5 truncated at 0 of its 500 characters, "
+                             "since read pages by whole lines; no line follows]")
 
 
 async def test_a_full_step_gets_the_step_tail_and_no_pin(tmp_path, dirs):
@@ -431,7 +433,7 @@ async def test_the_step_tail_fits_the_cap_for_the_longest_name(tmp_path, dirs):
     result = await skill_tool(tmp_path, discovered(dirs), cap=cap, store=store).run(name=name)
     assert len(result.output) <= cap and result.output.endswith(STEP_TAIL)
     head = result.output[: -len(STEP_TAIL)]
-    assert len(head) == cap - reserve() and head.endswith("chars total — head kept] ...")
+    assert len(head) == cap - reserve() and head.endswith("since read pages by whole lines; no line follows]")
 
 
 async def test_an_over_cap_project_body_keeps_its_closing_marker_and_the_step_tail_follows_it(tmp_path, dirs):
@@ -443,7 +445,7 @@ async def test_an_over_cap_project_body_keeps_its_closing_marker_and_the_step_ta
     assert len(out) <= cap and out.endswith(STEP_TAIL)
     fenced = out[: -len(STEP_TAIL)]
     assert fenced.endswith(closing) and fenced.count(closing) == 1
-    assert fenced.index("[output cut:") < fenced.index(closing)
+    assert fenced.index("[line 5 of 5 truncated") < fenced.index(closing)
 
 
 async def test_skill_cut_ends_with_next_offset(tmp_path, dirs):
@@ -459,6 +461,16 @@ async def test_skill_cut_ends_with_next_offset(tmp_path, dirs):
     assert rows[-1] == f"step {last - 4}: do the thing this step describes"
     nxt = (await ReadTool().run(path=str(path), offset=offset)).output.split("\n")[0]
     assert nxt == f"{last + 1}\tstep {last - 3}: do the thing this step describes"
+
+
+async def test_a_skill_whose_first_line_exceeds_the_budget_still_names_its_file_and_the_way_on(tmp_path, dirs):
+    path = _skill(dirs.bundled, "wide", "---\nname: wide\ndescription: Use it.\n---\n" + "w" * 5000 + "\nstep two\n")
+    out = (await skill_tool(tmp_path, discovered(dirs), cap=2000).run(name="wide")).output
+    assert len(out) <= 2000 and "[output cut:" not in out
+    assert re.search(rf"\[line 5 of 6 truncated at \d+ of its 5000 characters, since read pages by whole lines; "
+                     rf"read {re.escape(str(path.absolute()))} with offset=6 for the next line\]$", out)
+    nxt = (await ReadTool().run(path=str(path), offset=6)).output
+    assert nxt == "6\tstep two"
 
 
 async def test_lengths_count_code_points_and_the_handle_is_the_hash_of_the_delivered_text(tmp_path, dirs):

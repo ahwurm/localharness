@@ -34,6 +34,15 @@ def cut_lines(rows: list[str], first: int, total: int, cap: int, what: str = "ag
     return "\n".join([*rows[:kept], NEXT_LINES.format(first=first, last=last, total=total, what=what, next=last + 1)])
 
 
+def cut_long_line(line: str, n: int, total: int, cap: int, what: str = "again", head: str = "") -> str:
+    """`head` and the front of file line `n`, cut to fit `cap` with the note that says how to read on."""
+    length = len(line)
+    then = f"read {what} with offset={n + 1} for the next line" if n < total else "no line follows"
+    tail = "\n" + LONG_LINE.format(n=n, total=total, shown=length, length=length, then=then)
+    shown = min(max(cap - len(head) - len(tail), 0), length)
+    return head + line[:shown] + "\n" + LONG_LINE.format(n=n, total=total, shown=shown, length=length, then=then)
+
+
 # The memory store's own file names (owner order 2026-09-18). `memory.db` covers the whole
 # SQLite family — memory.db, -wal, -shm, .bak — because the check is a substring of the name.
 MEMORY_STORE_FILENAMES: tuple[str, ...] = ("memory.db", "memory-archive")
@@ -164,11 +173,7 @@ class ReadTool(Tool):
         n = start + 1
         cut = cut_lines(numbered.split("\n"), n, total_lines, cap)
         if cut is None:
-            head, length = f"{n}\t", len(selected[0])
-            then = f"read again with offset={n + 1} for the next line" if n < total_lines else "no line follows"
-            tail = "\n" + LONG_LINE.format(n=n, total=total_lines, shown=length, length=length, then=then)
-            shown = min(max(cap - len(head) - len(tail), 0), length)
-            cut = head + selected[0][:shown] + "\n" + LONG_LINE.format(n=n, total=total_lines, shown=shown, length=length, then=then)
+            cut = cut_long_line(selected[0], n, total_lines, cap, head=f"{n}\t")
         return self.ok(
             cut, total_lines=total_lines, lines_returned=cut.count("\n"),
             truncated=True, original_length=len(numbered), paths=[str(target)],
