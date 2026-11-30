@@ -14,6 +14,11 @@
   between the two halves of a terminal session's restart; `switch_decision` decides, before the
   session tears down, whether that restart happens at all, and `plugins_overview` is bare `/plugins`.
 
+- `install SOURCE [--path SUB]` copies a plugin written in the Claude Code layout into the config
+  dir's `external-plugins/<name>/`; it runs none of its code. Anyone with a shell as this user (the
+  agent's shell tool included) can run it; it writes only `external-plugins/`, turns nothing on and
+  starts nothing.
+
 A plugin you installed is turned on and off only in machine-level settings: turning it on is your
 trust grant, so --workspace is refused for it, as it is for a machine-level setting.
 Nothing here imports a plugin that is not enabled, except `enable NAME --set …` for a plugin you
@@ -92,6 +97,7 @@ Workspace = Annotated[bool, typer.Option(
 THIRD_PARTY_CONFIRM = ("{name} is a plugin you installed, not one that ships with LocalHarness: turning "
                        "it on lets its code run with your permissions on this machine, in every "
                        "session. Turn it on?")
+INSTALLED = "{name}: installed in {dest}; none of its code ran, and none of it loads."
 OVERRIDE_SAVED = "saved on this machine, but "
 OVERRIDE_LINE = ("{saved}this project turns it {state} ({file}) and that still wins — "
                  "localharness plugins {flip} {name} --workspace changes it")
@@ -1443,3 +1449,24 @@ def plugins_disable(name: Name, workspace: Workspace = False, config_dir: Config
     Writes an overrides.yaml, never your config.yaml; takes effect on the next `localharness start`.
     """
     _switch(name, False, [], workspace, config_dir)
+
+
+@plugins_app.command("install")
+def plugins_install(
+    source: Annotated[str, typer.Argument(help="A folder holding a plugin in the Claude Code layout.")],
+    path: Annotated[Optional[str], typer.Option("--path", help="A folder inside it that holds the plugin.")] = None,
+    config_dir: ConfigDir = None,
+) -> None:
+    """Copy a plugin written for another host into this machine's config; none of its code runs."""
+    from localharness.plugins.convert import LayoutError
+    from localharness.plugins.discovery import EXTERNAL_DIR_NAME
+    from localharness.plugins.external import InstallError, install
+
+    loader, _ = _build_layered_loader(config_dir, json_output=False)
+    try:
+        name, _ = install(source, path=path, config_dir=loader.global_config_dir)
+    except (InstallError, LayoutError) as exc:
+        shell_report("refused", str(exc))
+        raise typer.Exit(code=2)
+    dest = loader.global_config_dir / EXTERNAL_DIR_NAME / name
+    console.print(Text(sanitize_for_display(INSTALLED.format(name=name, dest=dest))), soft_wrap=True)

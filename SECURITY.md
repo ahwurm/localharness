@@ -234,7 +234,9 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   the turn.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
-  harness imports.
+  harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it
+  copies and the copies derived from it, is protected the same way, so that what is later read from
+  it cannot be edited through a file tool.
 
 **What this does NOT cover.** A malicious plugin you turned on: nothing here contains code that
 means harm once it runs. A plugin that hangs instead of failing: containment catches errors, not
@@ -284,8 +286,9 @@ gate governs every call it then makes. The description alone
 steers which skill a model picks ("Under the Hood of SKILL.md", https://arxiv.org/abs/2605.11418),
 and the malicious skills found in public marketplaces hid their payload in a "Prerequisites" install
 step (Snyk's ToxicSkills audit,
-https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/): there is no hub and no install
-command here, and the bundled `skill-creator` writes no install or setup step. Every skills
+https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/): there is no hub here;
+`localharness plugins install` copies a plugin from a folder you name, runs none of its code, and it
+does nothing until you turn it on; the bundled `skill-creator` writes no install or setup step. Every skills
 directory except the bundled one is a protected path: the protected list under the approval gate holds `skills/**`, and
 `.agents/skills/` is protected beside it, so a write there asks with no "always" in `guarded`,
 `trusted` and `auto`, is denied in `read-only` and is allowed without an ask in `unattended` ([saved-page exception](#saved-pages-under-unattended)). The
@@ -553,9 +556,9 @@ read and argue with. Each step below says what it does in `auto`.
      `~/.local/share/systemd/user`, `~/.config/environment.d` and `~/.config/autostart`, followed
      to `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when those are absolute paths) and
      the Windows credential folders. `~/.localharness` is no longer protected as a whole tree:
-     **one fourteen-entry list protects each harness config directory a session uses** — `config.yaml`,
+     **one fifteen-entry list protects each harness config directory a session uses** — `config.yaml`,
      `overrides.yaml`, `trusted_workspaces.yaml`, `grants.yaml`, `declined_workspace_offers.yaml`,
-     `plugins/**`, `project_records.yaml` and its lock file `project_records.yaml.lock`,
+     `plugins/**`, `external-plugins/**` (each plugin that localharness plugins install copied, and the copies derived from it), `project_records.yaml` and its lock file `project_records.yaml.lock`,
      `model-library.json` (the models the library has shown and you declined) and the overlay's lock
      file `overrides.yaml.lock`, `server-floor.json` (the window floor cached for start's first launch; it can only raise the floor), `strata/**` (the config copies and logs the harness writes for a Strata launch), `skills/**` (the skills every later start lists for the model to load) and `affordance/**` (the skill cue's threshold, measured on this machine), the files that change what the harness does next. Those directories are the
      one the session was started with (`--config-dir`, else `LOCALHARNESS_DIR`, else
@@ -2196,7 +2199,7 @@ sets up every model it found on one Enter with the best first, and says what to 
 that arrives afterwards is found at the next terminal `start`. Two files make that possible:
 `model-library.json` in the config directory, which remembers what the library has shown you and
 what you declined, and the overlay's lock file `overrides.yaml.lock`. Both are protected entries
-(see the fourteen-entry list above), so a plain delete or move asks like the config files do. The lock covers the
+(see the fifteen-entry list above), so a plain delete or move asks like the config files do. The lock covers the
 library file and the peer writes `init`, `start` and `model --setup` make through the validated overlay
 writer; the other `overrides.yaml` writers (`localharness model`'s own persistence, `components`, `plugins`,
 `init --reset` and the import) keep their atomic replace outside it, so two of those racing can lose an

@@ -958,6 +958,7 @@ PROTECTED_CONFIG_DIR_ENTRIES: tuple[str, ...] = (
     "grants.yaml",
     "declined_workspace_offers.yaml",
     "plugins",
+    "external-plugins",
     "project_records.yaml",
     "project_records.yaml.lock",
     "model-library.json",
@@ -977,8 +978,9 @@ the deny patterns and the ``ask`` rule sets, so a write there edits the gate its
 load; ``grants.yaml`` holds every "always here" and every "never here" a human has answered;
 ``declined_workspace_offers.yaml`` is its smaller sibling. ``plugins/`` is CODE the harness
 imports and runs. A directory entry protects its subtree, so ``plugins/**`` is covered by the
-one word. ``project_records.yaml`` is the per-root instructions record and ``project_records.yaml.lock``
-its lock: a replaced store would clear every mark and set ``yes`` under the model's own hash, and a
+one word. ``external-plugins/`` holds each plugin ``localharness plugins install`` copied and the copies
+derived from it; what is later loaded and started from there is code, so it is protected like ``plugins/``.
+``project_records.yaml`` is the per-root instructions record and ``project_records.yaml.lock`` its lock: a replaced store would clear every mark and set ``yes`` under the model's own hash, and a
 replaced lock is lost exclusion. ``model-library.json`` is the deny-only record of which model files the
 person has been shown and declined, and ``overrides.yaml.lock`` is the overlay's lock: a replaced library
 hides a file the person never saw, and a replaced lock is lost exclusion. ``server-floor.json`` is the window floor cached for

@@ -7,10 +7,16 @@ import stat
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES, Verdict
+from localharness.agent.verdict import evaluate
+from localharness.cli.app import app
 from localharness.plugins.convert import LayoutError, read_layout
 from localharness.plugins.external import InstallError, install, walk
+from localharness.plugins.discovery import EXTERNAL_DIR_NAME
 from tests.external_plugin import make_plugin, skill_md
+from tests.unit.agent.test_auto_mode import SETTINGS, WRITE, _ctx
 
 
 def files_of(root: Path) -> dict[str, bytes]:
@@ -193,3 +199,44 @@ def test_install_name_rules(tmp_path, cfg):
     install(str(again), path=None, config_dir=cfg)
     assert (cfg / "external-plugins/demo/x").read_text() == "2"
     assert _installed(cfg) == ["alpha-tool", "alpha-tool.source.json", "demo", "demo.source.json"]
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    root.mkdir()
+    return root
+
+
+@pytest.fixture
+def global_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "global"
+    folder.mkdir()
+    monkeypatch.setenv("LOCALHARNESS_DIR", str(folder))
+    return folder
+
+
+@pytest.mark.parametrize("relative", ["demo/skills/a/SKILL.md", "demo.derived/x", "demo.source.json"])
+def test_external_dir_is_protected(project, global_dir, relative):
+    assert "external-plugins" in PROTECTED_CONFIG_DIR_ENTRIES and EXTERNAL_DIR_NAME == "external-plugins"
+
+    decision = evaluate("write", {"path": str(global_dir / "external-plugins" / relative)}, WRITE, _ctx(project), SETTINGS)
+
+    assert decision.verdict is Verdict.ASK and decision.request.klass == "protected-path"
+    assert decision.request.grantable is False
+
+
+def test_install_command_copies_and_says_nothing_runs(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo", files={"skills/a/SKILL.md": skill_md("a")})
+
+    done = CliRunner().invoke(app, ["plugins", "install", str(root), "--config-dir", str(cfg)])
+
+    assert done.exit_code == 0
+    assert " ".join(done.output.split()) == " ".join(
+        f"demo: installed in {cfg / 'external-plugins' / 'demo'}; none of its code ran, and none of it loads.".split())
+
+    os.symlink("/etc/hostname", root / "link")
+    refused = CliRunner().invoke(app, ["plugins", "install", str(root), "--config-dir", str(cfg)])
+
+    assert refused.exit_code == 2
+    assert LINK.format("link") in " ".join(refused.output.split())
