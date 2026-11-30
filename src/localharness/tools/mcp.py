@@ -372,8 +372,7 @@ class MCPClientManager:
         return f"{name}: {n} tool{'s' if n != 1 else ''}, held by agent {agent_id}; ask as usual."
 
     async def _refuse(self, name: str, client: MCPServerClient, line: str, owned: str | None = None) -> str:
-        for tool in client.tools:
-            await self._registry.unregister(tool.info().name, scope="mcp")
+        await self._unregister(client)
         if owned:
             self._registry.own(owned, None)
         await client.disconnect()
@@ -381,11 +380,14 @@ class MCPClientManager:
         self.said[name] = line
         return line
 
+    async def _unregister(self, client: MCPServerClient) -> None:
+        for tool in client.tools:
+            await self._registry.unregister(tool.info().name, scope="mcp", only=tool)
+
     async def shutdown(self) -> None:
         """Disconnect all MCP servers and unregister their tools."""
         for name, client in self._clients.items():
-            for tool in client.tools:
-                await self._registry.unregister(tool.info().name, scope="mcp")
+            await self._unregister(client)
             await client.disconnect()
             self._log.info(f"MCP server '{name}' disconnected")
         self._clients.clear()
@@ -408,8 +410,7 @@ class MCPClientManager:
     async def _forget(self, name: str) -> None:
         """Undo a server's admission and disconnect it."""
         if (client := self.remove_client(name)) is not None:
-            for tool in client.tools:
-                await self._registry.unregister(tool.info().name, scope="mcp")
+            await self._unregister(client)
             await client.disconnect()
 
     def remove_client(self, name: str) -> "MCPServerClient | None":

@@ -467,6 +467,18 @@ async def test_server_agent_name_refusals():
 
 
 @pytest.mark.asyncio
+async def test_two_servers_cannot_register_one_tool_name():
+    from localharness.config.models import ToolConfig
+
+    first, second = _client("a", ("b__c",)), _client("a__b", ("c",))
+    reg, manager, cards = await _bound(first, second, fit=lambda cfg: None)
+    assert manager.said["a__b"] == "a__b: tool 'a__b__c' is already provided by MCP server 'a'; rename a server."
+    assert manager.connected_servers == ["a"] and second.connected is False
+    assert set(reg.mcp_tools_for("mcp-a")) == {"a__b__c"}
+    assert reg.lookup_tool("a__b__c", "mcp-a", "", ToolConfig()) is first.tools[0]
+
+
+@pytest.mark.asyncio
 async def test_add_replaces_an_admitted_server():
     client1 = _client("ctx")
     reg, manager, cards = await _bound(client1)

@@ -230,20 +230,24 @@ class ToolRegistry:
             elif scope == "mcp":
                 if name in self._tools["global"]:
                     raise ValueError(f"tool '{name}' has the name of a harness tool; rename the server")
+                if (held := self._tools["mcp"].get(name)) is not None and held.info().group != schema.group:
+                    raise ValueError(
+                        f"tool '{name}' is already provided by MCP server '{held.info().group.removeprefix('mcp/')}'; rename a server")
                 self._tools["mcp"][name] = tool
                 self._schemas[f"mcp:{name}"] = schema
 
             else:
                 raise ValueError(f"Unknown scope: '{scope}'")
 
-    async def unregister(self, name: str, scope: str = "global", **scope_kwargs: str) -> None:
+    async def unregister(self, name: str, scope: str = "global", *, only: ToolProtocol | None = None, **scope_kwargs: str) -> None:
         async with self._lock:
             if scope == "global":
                 self._tools["global"].pop(name, None)
                 self._schemas.pop(name, None)
             elif scope == "mcp":
-                self._tools["mcp"].pop(name, None)
-                self._schemas.pop(f"mcp:{name}", None)
+                if only is None or self._tools["mcp"].get(name) is only:
+                    self._tools["mcp"].pop(name, None)
+                    self._schemas.pop(f"mcp:{name}", None)
             elif scope == "division":
                 division_id = scope_kwargs["division_id"]
                 self._division_tools.get(division_id, {}).pop(name, None)
