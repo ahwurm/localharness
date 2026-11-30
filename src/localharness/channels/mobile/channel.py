@@ -182,7 +182,7 @@ PRIVATE_TRUST_OPTION_NAMES: dict[str, str] = {
 }
 
 TAINTED_CONFIRM = (
-    "this trusts saved pages for the rest of this chat; repeat the request with confirm_token to record it"
+    "this trusts saved pages and MCP server replies for the rest of this chat; repeat the request with confirm_token to record it"
 )
 
 GRANTABLE_OPTION_NAMES: dict[str, str] = {

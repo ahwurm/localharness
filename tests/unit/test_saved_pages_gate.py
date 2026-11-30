@@ -44,7 +44,7 @@ from tests.unit.test_repl_unknown_slash import RecordingChannel, _build_repl
 
 AGENT = "test-agent"
 SAVED = ".localharness/downloads"
-NOTE = "the agent has read pages saved from the web"
+NOTE = "the agent has read text from the web or an MCP server"
 
 
 class Stub(Tool):
@@ -538,6 +538,33 @@ async def test_a_subagent_started_after_a_server_agents_reply_starts_marked(make
     await r.run(("delegate_stub", {}))
     assert seen == {"during": "mcp-ctx's reply", "after": None}
     assert r.marked() == "mcp-ctx's reply"
+
+
+async def test_reading_a_saved_mcp_result_marks_the_reader(make):
+    r = await make("auto", asker=Asker())
+    saved = r.ws / SAVED / "mcp" / "ctx" / "1-docs"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("docs\n")
+    await r.run(("read", {"path": str(saved)}))
+    assert r.marked() == "1-docs"
+    await r.run(sh("rm -r out"))
+    assert r.shell.ran == [] and len(r.gate.pending) == 1
+    (parked,) = r.gate.pending.values()
+    assert parked.rendering.endswith(f" — {NOTE} (1-docs).")
+
+
+async def test_the_ask_after_a_server_agents_reply_names_it(make):
+    asker = Asker()
+    r = await make("auto", asker=asker)
+    await with_server_agent(r)
+    await r.run(ask_server())
+    await r.run(sh("rm -r out"))
+    (parked,) = r.gate.pending.values()
+    assert parked.rendering.endswith(f" — {NOTE} (mcp-ctx's reply).")
+    r.gate.set_mode("guarded")
+    await r.run(sh("python -c 'print(1)'"))
+    assert asker.calls[0].display.endswith(f" — {NOTE} (mcp-ctx's reply).{SAVED_PAGES_ALWAYS}")
+    assert "MCP server replies" in SAVED_PAGES_ALWAYS
 
 
 # ------------------------------------------------------------------------------- the words

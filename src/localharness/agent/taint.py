@@ -1,4 +1,4 @@
-"""Which agents have read pages saved from the web, and what they wrote since."""
+"""Which agents have read saved pages or MCP server replies, and what they wrote since."""
 from __future__ import annotations
 
 import hashlib
@@ -49,7 +49,7 @@ class _State:
 
 
 class Taint:
-    """Per agent: the saved pages it has read and the files it wrote since; nothing once the person trusts saved pages."""
+    """Per agent: the saved pages and MCP server replies it has read and the files it wrote since; nothing once the person trusts them."""
 
     def __init__(self) -> None:
         self._agents: dict[str, _State] = {}

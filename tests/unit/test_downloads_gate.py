@@ -33,7 +33,7 @@ SHELL = ToolMeta(group="shell", destructive=True)
 WRITE = ToolMeta(destructive=True, group="fs.write")
 MODES = ("guarded", "trusted", "auto", "unattended")
 SAVED = ".localharness/downloads"
-SAVED_NOTE = " — the agent has read pages saved from the web (a.md)."
+SAVED_NOTE = " — the agent has read text from the web or an MCP server (a.md)."
 
 
 @pytest.fixture

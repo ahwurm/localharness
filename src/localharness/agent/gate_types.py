@@ -166,7 +166,7 @@ class PermissionRequest:
     it simply draws its own two options — the same question with plainer buttons."""
 
     trusts_pages: bool = False
-    """An "always" here would trust saved pages for the session rather than write a grant."""
+    """An "always" here would trust saved pages and MCP server replies for the session rather than write a grant."""
 
     auto_entry: str | None = None
     """Which :class:`AutoBlacklist` entry raised this, when ``auto`` is the mode.

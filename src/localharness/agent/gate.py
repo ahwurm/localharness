@@ -106,7 +106,7 @@ STAGING_MODES: frozenset[str] = frozenset({"auto", "unattended"})
 things (:data:`~localharness.agent.gate_types.AUTO_BLACKLIST`), and its whole design goal is "the
 thinnest interaction off of no interaction" — a question that stops the loop until somebody walks
 back to the keyboard is the thickest interaction there is. ``unattended`` allows every ask but the
-severe ones (running a file saved from the web, a severe action after reading saved pages), and
+severe ones (running a saved file, a severe action after reading a saved page or an MCP server's reply), and
 nobody is there to answer those either, so they park the same way. ``guarded`` and ``trusted`` keep
 the blocking ask because being asked is what those modes ARE; ``read-only`` denies.
 

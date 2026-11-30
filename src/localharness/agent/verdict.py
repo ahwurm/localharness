@@ -231,9 +231,9 @@ NO_TRACE_COMMAND_REASON = "This command may change {name}, which a later session
 NO_TRACE_PATH_REASON = "A private session does not write {path} (a later session would load it); ask for it again in a normal session."
 _NO_TRACE_DIRS = (".agents", WORKSPACE_DIR_NAME)
 DOWNLOADS_WRITE_REASON = (
-    "the downloads folder holds pages saved from the web and only web_fetch and browser_fetch write it; "
+    "the downloads folder holds pages saved from the web or an MCP server, and only the harness writes it; "
     "re-fetch with save_to, or edit a copy in the workspace")
-DOWNLOAD_EXEC_DETAIL = "runs a file saved from the web"
+DOWNLOAD_EXEC_DETAIL = "runs a file saved from the web or an MCP server"
 MOVE_INTO_RUN_REASON = "moves {source} into this session's scratch, which is deleted when the session ends"
 SCRATCH_ASK_REASON = "writes this session's scratch (deleted when it ends): {path}"
 SCRATCH_OPTIONS_LEGEND = "[y]es once   [a]lways (this session)   [n]o   [N]ever (this session)"
@@ -245,9 +245,9 @@ _RUN_READ = re.compile(rf"(?<!\\)\$(?:\{{(?:{_RUN_NAMES})\}}|(?:{_RUN_NAMES})\b)
 _RUN_REBINDERS = frozenset({"eval", "source", ".", "trap", "alias", "enable", "declare", "typeset", "local", "export",
                             "readonly", "read", "printf", "mapfile", "readarray", "getopts", "let", "unset"})
 _CD_INTO_RUN_VARIABLE = re.compile(rf"(?:^|[;&|(\s])(?:cd|pushd)\s+[\"']?\$\{{?(?:{_RUN_NAMES})\b")
-SAVED_PAGES_NOTE = " — the agent has read pages saved from the web ({source})."
-SAVED_PAGES_ALWAYS = ' "Always" trusts saved pages for the rest of this session.'
-WRITTEN_FILE_REASON = "runs a file the agent wrote after reading pages saved from the web ({path})"
+SAVED_PAGES_NOTE = " — the agent has read text from the web or an MCP server ({source})."
+SAVED_PAGES_ALWAYS = ' "Always" trusts saved pages and MCP server replies for the rest of this session.'
+WRITTEN_FILE_REASON = "runs a file the agent wrote after reading text from the web or an MCP server ({path})"
 
 MISSING_TARGET_DISPLAY = "<no path argument>"
 """A write-shaped call that names no target at all. It cannot be resolved, so PRD §3.2 step 8's
