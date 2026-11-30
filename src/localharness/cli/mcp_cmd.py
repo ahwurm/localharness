@@ -342,6 +342,19 @@ async def _test_connect(config: MCPServerConfig) -> tuple[bool, str, list[str]]:
         await client.disconnect()
 
 
+async def _try_connect(repl: Any, config: MCPServerConfig) -> bool:
+    """Say what a one-shot connect test of `config` found."""
+    await _say(repl, f"Testing '{config.name}'…")
+    ok, msg, tool_names = await _test_connect(config)
+    if ok:
+        await _say(repl, f"  ✓ Connected — {msg}")
+        if tool_names:
+            await _say(repl, f"    {_format_tool_names(tool_names)}")
+    else:
+        await _say(repl, f"  ✗ {msg}", style="system.error")
+    return ok
+
+
 # ---------------------------------------------------------------------------
 # Session state accessors
 # ---------------------------------------------------------------------------
@@ -589,15 +602,7 @@ async def _add(repl: Any) -> None:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
         return
 
-    # One-shot connect test
-    await _say(repl, f"Testing '{server_name}'…")
-    ok, msg, tool_names = await _test_connect(config)
-    if ok:
-        await _say(repl, f"  ✓ Connected — {msg}")
-        if tool_names:
-            await _say(repl, f"    {_format_tool_names(tool_names)}")
-    else:
-        await _say(repl, f"  ✗ {msg}", style="system.error")
+    ok = await _try_connect(repl, config)
 
     entry = _build_entry(server_name, transport, command, args, url, env, headers)
     path = _agent_target(repl, name)
@@ -686,20 +691,12 @@ async def _edit(repl: Any, name: str) -> None:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
         return
 
-    await _say(repl, f"Testing '{name}'…")
-    ok, msg, tool_names = await _test_connect(config)
-    if ok:
-        await _say(repl, f"  ✓ Connected — {msg}")
-        if tool_names:
-            await _say(repl, f"    {_format_tool_names(tool_names)}")
-    else:
-        await _say(repl, f"  ✗ {msg}", style="system.error")
-
     entry = _build_entry(name, transport, command, args, url, env, headers, timeout)
     path = _agent_target(repl, agent_name)
     if path is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
+    ok = None if _withheld_note(repl, config, path, False) else await _try_connect(repl, config)
     shown = _unconfirmed(repl, path, entry)
     if shown:
         await _say(repl, _save_lines(repl, path, entry))
@@ -715,6 +712,8 @@ async def _edit(repl: Any, name: str) -> None:
         # only the entries this yes was shown are recorded; anything else unconfirmed stays asked about at start
         trust.adopt_entries(Path(repl._config_dir), shown)
     await _hot_remove(repl, name)
+    if ok is None and _withheld_note(repl, config, path, person) is None:
+        ok = await _try_connect(repl, config)
     if ok and (line := await _hot_add(repl, config, path=path, confirmed=person)):
         await _say(repl, line)
 
@@ -740,29 +739,19 @@ async def _test(repl: Any, name: str) -> None:
             await _say(repl, "\n".join(lines))
             return
 
-    # Hard gate: one-shot test opens a live connection — refuse in an untrusted workspace
-    workspace = getattr(repl, "_workspace", None)
-    if workspace is not None and not _workspace_trusted(repl):
-        await _say(repl, "⚠ Workspace not trusted — refusing to connect. "
-                         "Run 'localharness start' to grant trust, then retry.", style="system.error")
-        return
-
-    # One-shot test
     try:
         config = _config_from_dict(existing)
     except Exception as exc:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
         return
 
-    await _say(repl, f"Testing '{name}'…")
-    ok, msg, tool_names = await _test_connect(config)
-    if ok:
-        lines = [f"  ✓ Connected — {msg}:"]
-        if tool_names:
-            lines.append(f"    {_format_tool_names(tool_names)}")
-        await _say(repl, "\n".join(lines))
-    else:
-        await _say(repl, f"  ✗ {msg}", style="system.error")
+    # The test starts the entry's command: only an entry the session would connect may be tested
+    if (path := _agent_file_path(repl, agent_name)) is not None \
+            and (note := _withheld_note(repl, config, path, False)) is not None:
+        await _say(repl, note, style="system.error")
+        return
+
+    await _try_connect(repl, config)
 
 
 async def _remove(repl: Any, name: str) -> None:

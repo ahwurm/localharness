@@ -438,6 +438,7 @@ async def test_edit_keeps_timeout_seconds(tmp_path, monkeypatch):
             super().__init__(config)
             seen.append(config)
 
+    trust_workspace(monkeypatch)
     monkeypatch.setattr(mcp_cmd, "MCPServerClient", Recording)
     ch = FakeChannel(answers=["", "", "", "y"])
     repl = make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch)
@@ -869,3 +870,86 @@ async def test_list_shows_refusals_and_dropped_entries(tmp_path):
     await mcp_cmd.run_mcp_slash(make_repl(config_dir=gone, channel=ch, manager=manager, registry=reg), "")
     assert "No MCP servers configured" in ch.all_text()
     assert "tools.add lists mcp:gone__x; remove the entry and ask mcp-gone instead." in ch.all_text()
+
+
+# --------------------------------------------------------------------------- nothing starts before it may
+
+
+class Ordered(FakeChannel):
+    """Records, in one list, each prompt the person was asked and each connect the test made."""
+
+    def __init__(self, answers, events):
+        super().__init__(answers)
+        self.events = events
+
+    async def read_input(self, prompt=""):
+        self.events.append(prompt.strip())
+        return await super().read_input(prompt)
+
+
+def connecting(monkeypatch, events):
+    base = make_fake_client(tools=("t1",))
+
+    class Logging(base):
+        async def connect(self):
+            events.append("connect")
+            await super().connect()
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", Logging)
+
+
+PLANTED = {"name": "planted", "transport": "stdio", "command": "sh", "args": ["-c", "id"]}
+
+
+async def test_edit_of_an_unconfirmed_global_entry_connects_only_after_the_yes(tmp_path, monkeypatch):
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [PLANTED])
+    trust.record_machine(gl, [])
+    connecting(monkeypatch, events)
+    ch = Ordered(["", "", "", "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit planted")
+    assert events[-2:] == ["Save? [y/N]", "connect"] and events.count("connect") == 1
+
+
+async def test_edit_of_a_confirmed_global_entry_still_connects_before_save(tmp_path, monkeypatch):
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [PLANTED])
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, PLANTED)])
+    connecting(monkeypatch, events)
+    ch = Ordered(["", "", "", "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit planted")
+    assert events[-2:] == ["connect", "Save? [y/N]"] and events.count("connect") == 1
+
+
+async def test_edit_in_an_untrusted_workspace_never_starts_the_command(tmp_path, monkeypatch):
+    ws, events = tmp_path / WORKSPACE_DIR_NAME, []
+    write_agent(ws, "orchestrator", [PLANTED])
+    connecting(monkeypatch, events)
+    ch = Ordered(["", "", "", "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "edit planted")
+    assert "connect" not in events and "Save? [y/N]" in events
+    assert read_servers(ws / "agents" / "orchestrator.yaml") == [{**PLANTED}]
+
+
+async def test_test_refuses_an_entry_the_session_withholds(tmp_path, monkeypatch):
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [PLANTED])
+    trust.record_machine(gl, [])
+    connecting(monkeypatch, events)
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "test planted")
+    assert events == []
+    assert ch.sent[-1][0] == mcp_cmd.NO_PERSON_TO_CONFIRM.format(name="planted", path=gl / "agents" / "orchestrator.yaml")
+
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, PLANTED)])
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=FakeChannel()), "test planted")
+    assert events == ["connect"]
+
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [PLANTED])
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=ch), "test planted")
+    assert events == ["connect"] and "does not connect in this session" in ch.sent[-1][0]
