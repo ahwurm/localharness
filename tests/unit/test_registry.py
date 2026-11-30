@@ -6,6 +6,7 @@ import pytest
 
 from localharness.agent.subagent import _config_child_allowed
 from localharness.config.models import AgentConfig, ToolConfig
+from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import register_builtin_tools
 from localharness.tools.capabilities import MCPIsolationError, apply_root_capability_floor
 from localharness.tools.mcp import MCPToolWrapper
@@ -87,3 +88,41 @@ async def test_reply_of_a_removed_server_agent_stays_untrusted():
     assert reg.result_origin("agent", {"agent_id": "mcp-ctx"}) == "untrusted"
     assert reg.result_origin("agent", {"agent_id": "mcp_ctx"}) == "untrusted"
     assert reg.mcp_tools_for("mcp-ctx") == {}
+
+
+_DOCS_SCHEMA = {
+    "type": "object",
+    "properties": {"query": {"type": "string"}, "language": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+    "required": ["query"],
+}
+
+
+class _DocsStub:
+    def __init__(self) -> None:
+        self.received: dict = {}
+
+    def info(self) -> ToolSchema:
+        return ToolSchema(name="docs_stub", description="d", parameters=_DOCS_SCHEMA, scope="global",
+                          ingest="none", host="safe", result_origin="trusted")
+
+    async def run(self, **kwargs) -> ToolResult:
+        self.received = kwargs
+        return ToolResult(output="ok")
+
+
+@pytest.mark.asyncio
+async def test_unset_optional_argument_omitted():
+    session = AsyncMock()
+    session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[SimpleNamespace(text="ok")], isError=False))
+    reg = ToolRegistry()
+    await reg.register(MCPToolWrapper("docs", "d", _DOCS_SCHEMA, session=session, server_name="ctx"), scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    await reg.dispatch("ctx__docs", {"query": "x"}, "mcp-ctx", "", ToolConfig())
+    assert session.call_tool.call_args.kwargs["arguments"] == {"query": "x", "limit": 5}
+    await reg.dispatch("ctx__docs", {"query": "x", "language": None}, "mcp-ctx", "", ToolConfig())
+    assert session.call_tool.call_args.kwargs["arguments"] == {"query": "x", "language": None, "limit": 5}
+
+    stub = _DocsStub()
+    await reg.register(stub)
+    await reg.dispatch("docs_stub", {"query": "x"}, "orchestrator", "", ToolConfig())
+    assert stub.received == {"query": "x", "limit": 5}

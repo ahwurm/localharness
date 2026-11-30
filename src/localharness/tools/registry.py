@@ -600,7 +600,9 @@ class ToolRegistry:
         model_cls = self._validator_cache[tool_name]
         try:
             validated_model = model_cls(**arguments)
-            return validated_model.model_dump(exclude_none=False)
+            # a server reads null as a value, not as absent
+            return {k: v for k, v in validated_model.model_dump().items()
+                    if v is not None or k in validated_model.model_fields_set}
         except ValidationError as exc:
             errors = "; ".join(
                 f"{'.'.join(str(l) for l in e['loc'])}: {e['msg']}"
