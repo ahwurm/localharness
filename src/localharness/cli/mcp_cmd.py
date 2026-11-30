@@ -383,13 +383,12 @@ async def _hot_add(repl: Any, config: MCPServerConfig, asked: bool = False) -> s
     registry = _tool_registry(repl)
     if registry is None:
         return None
+    if not _workspace_trusted(repl):
+        return None
     manager = _mcp_manager(repl)
     if manager is None and (factory := getattr(repl, "_mcp_manager_factory", None)) is not None:
         manager = repl._mcp_manager = await factory()
     if manager is None:
-        return None
-    # Trust re-check (§7.6)
-    if not _workspace_trusted(repl):
         return None
     # Per-server confirm for new/changed servers — show what we're connecting to,
     # not just the name, so the user can verify the target before it runs.

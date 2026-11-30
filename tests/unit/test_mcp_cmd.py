@@ -519,6 +519,22 @@ async def test_hot_add_drops_a_root_entry_it_now_holds(tmp_path, monkeypatch):
     assert repl._agent._config.tools.add == ["read"]
 
 
+async def test_hot_add_in_an_untrusted_workspace_builds_no_manager(monkeypatch):
+    from localharness.config.models import MCPServerConfig
+    from localharness.tools.registry import ToolRegistry
+
+    built: list = []
+
+    async def factory():
+        built.append(1)
+
+    monkeypatch.setattr(mcp_cmd, "_workspace_trusted", lambda repl: False)
+    repl = make_repl(channel=FakeChannel(), registry=ToolRegistry())
+    repl._mcp_manager_factory = factory
+    assert await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x")) is None
+    assert built == [] and repl._mcp_manager is None
+
+
 async def test_add_asks_once(tmp_path, monkeypatch):
     from localharness.orchestrator.cards import AgentCardRegistry
     from localharness.tools.mcp import MCPClientManager
