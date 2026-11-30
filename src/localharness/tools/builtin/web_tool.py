@@ -173,6 +173,9 @@ def retain_window(store: Any, text: str, url: str, start: int, max_chars: int, r
 
 DOWNLOADS_MAX_BYTES = 256 * 1024 * 1024
 DOWNLOADS_MAX_FILES = 1000
+MCP_DOWNLOADS_MAX_BYTES = 2 * DOWNLOADS_MAX_BYTES
+MCP_DOWNLOADS_MAX_FILES = 2 * DOWNLOADS_MAX_FILES
+WRITE_REFUSED = "the downloads folder cannot be written safely ({why})"
 _RESERVED_NAME = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])")
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _REPLACED_LINE = "(replaced an existing file)"
@@ -207,18 +210,38 @@ def _open_dir(name: str, dir_fd: Optional[int] = None, create: bool = False) -> 
         return os.open(name, _DIR_FLAGS, dir_fd=dir_fd)
 
 
-def _trim_downloads(dfd: int, keep: str) -> int:
-    """Remove the oldest regular files (never `keep`) until the folder fits both caps; returns how many went."""
+def _regular_files(dfd: int) -> list[tuple[float, str, int]]:
     files = []
     with os.scandir(dfd) as entries:
         for entry in entries:
             st = entry.stat(follow_symlinks=False)
             if stat.S_ISREG(st.st_mode):
                 files.append((st.st_mtime, entry.name, st.st_size))
-    files.sort()
-    total, count, removed = sum(f[2] for f in files), len(files), 0
+    return files
+
+
+def _held_beside(parent: int, own: str) -> tuple[int, int]:
+    """Bytes and count of the regular files in each folder under `parent` other than `own`, opened through no symlink."""
+    size = count = 0
+    with os.scandir(parent) as entries:
+        others = [e.name for e in entries if e.name != own and e.is_dir(follow_symlinks=False)]
+    for name in others:
+        fd = _open_dir(name, parent)
+        try:
+            files = _regular_files(fd)
+        finally:
+            os.close(fd)
+        size, count = size + sum(f[2] for f in files), count + len(files)
+    return size, count
+
+
+def _trim_downloads(dfd: int, keep: str, held: tuple[int, int] = (0, 0), caps: tuple[int, int] | None = None) -> int:
+    """Remove this folder's oldest regular files (never `keep`) until they and `held` (bytes, files kept beside it) fit `caps`, the web folder's caps when None; returns how many went."""
+    max_bytes, max_files = caps or (DOWNLOADS_MAX_BYTES, DOWNLOADS_MAX_FILES)
+    files = sorted(_regular_files(dfd))
+    total, count, removed = sum(f[2] for f in files) + held[0], len(files) + held[1], 0
     for _, name, size in files:
-        if total <= DOWNLOADS_MAX_BYTES and count <= DOWNLOADS_MAX_FILES:
+        if total <= max_bytes and count <= max_files:
             break
         if name == keep:
             continue
@@ -227,17 +250,18 @@ def _trim_downloads(dfd: int, keep: str) -> int:
     return removed
 
 
-def _write_download(save_root: Path, name: str, data: bytes) -> tuple[bool, int]:
-    """Write `data` to <save_root>/.localharness/downloads/<name> through no symlink, as a new file; returns (replaced, removed). Raises OSError."""
+def _write_download(save_root: Path, name: str, data: bytes, subfolder: tuple[str, ...] = ()) -> tuple[bool, int]:
+    """Write `data` to <save_root>/.localharness/downloads/<subfolder...>/<name> through no symlink, as a new file; returns (replaced, removed). Raises OSError."""
     from localharness.agent.taint import DOWNLOADS
 
     fds: list[int] = []
     tmp = f".tmp-{secrets.token_hex(8)}"
     try:
         fds.append(_open_dir(str(Path(save_root) / DOWNLOADS[0]), create=True))
-        dfd = _open_dir(DOWNLOADS[1], fds[0], create=True)
-        fds.append(dfd)
-        os.fchmod(dfd, 0o700)
+        for part in (DOWNLOADS[1], *subfolder):
+            fds.append(_open_dir(part, fds[-1], create=True))
+            os.fchmod(fds[-1], 0o700)
+        dfd = fds[-1]
         try:
             existing = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         except FileNotFoundError:
@@ -253,11 +277,14 @@ def _write_download(save_root: Path, name: str, data: bytes) -> tuple[bool, int]
         finally:
             os.close(fd)
         os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        if subfolder:
+            return existing is not None, _trim_downloads(
+                dfd, name, _held_beside(fds[-2], subfolder[-1]), (MCP_DOWNLOADS_MAX_BYTES, MCP_DOWNLOADS_MAX_FILES))
         return existing is not None, _trim_downloads(dfd, name)
     except BaseException:
-        if len(fds) == 2:
+        if len(fds) >= 2:
             try:
-                os.unlink(tmp, dir_fd=fds[1])
+                os.unlink(tmp, dir_fd=fds[-1])
             except OSError:
                 pass
         raise
@@ -290,7 +317,7 @@ def save_page(store: Any, save_root: Path, text: str, stored: str, url: str, htm
     try:
         replaced, removed = _write_download(save_root, name, data)
     except OSError as exc:
-        return refuse(f"the downloads folder cannot be written safely ({exc.strerror or exc})")
+        return refuse(WRITE_REFUSED.format(why=exc.strerror or exc))
     fid = store.put_web(stored)
     shown = str(Path(save_root).joinpath(*DOWNLOADS, name)) if is_private() else "/".join((*DOWNLOADS, name))
     lines = [f"saved {len(text)} chars to {shown} (fetch_id={fid})",

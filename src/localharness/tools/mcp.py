@@ -1,5 +1,6 @@
 """MCP client integration: MCPToolWrapper, MCPServerClient, MCPClientManager."""
 import asyncio
+import functools
 import logging
 import os
 import re
@@ -7,8 +8,9 @@ import shlex
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
 import anyio
@@ -159,6 +161,9 @@ def _sized(mime: str, b64: str) -> str:
 class MCPToolWrapper(Tool):
     """An MCP server's tool as a harness Tool, called through the server's session."""
 
+    cap: Callable[[], int] | None = None
+    save: Callable[[str, str], Awaitable[tuple[str, str]]] | None = None
+
     def __init__(
         self,
         name: str,
@@ -205,12 +210,20 @@ class MCPToolWrapper(Tool):
                 self._raw_name, arguments=kwargs, read_timeout_seconds=timedelta(seconds=self._timeout))
             output = "\n".join(_content_line(c) for c in result.content) or "(empty response)"
             is_error = getattr(result, "isError", False)
+            metadata: dict[str, Any] = {}
+            if not is_error and self.save and self.cap and len(output) > self.cap():
+                path, refused = await self.save(self._raw_name, output)
+                if path:
+                    metadata["saved"] = path
+                else:
+                    output = f"{refused}\n{output}"
             return ToolResult(
                 output=output,
                 success=not is_error,
                 error=output if is_error else None,
                 error_type="execution_error" if is_error else None,
                 duration_ms=int((time.monotonic() - start) * 1000),
+                metadata=metadata,
             )
         except McpError as exc:
             if exc.error.code != httpx.codes.REQUEST_TIMEOUT:
@@ -476,8 +489,10 @@ class MCPClientManager:
         await manager.shutdown()                 # Graceful disconnect all servers
     """
 
-    def __init__(self, registry: "ToolRegistry") -> None:
+    def __init__(self, registry: "ToolRegistry", save_root: Path | None = None) -> None:
         self._registry = registry
+        self._save_root = save_root
+        self._lock = threading.Lock()
         self._clients: dict[str, MCPServerClient] = {}
         self._register: Any = None
         self._fit: Any = None
@@ -531,6 +546,10 @@ class MCPClientManager:
                 name, client, f"{name}: agent name {agent_id} is already held by server {other}; rename one of them.")
         if not client.tools:
             return await self._refuse(name, client, f"{name}: connected but lists no tools; nothing to ask.")
+        folder = agent_id.removeprefix("mcp-")
+        for tool in client.tools:
+            tool.cap = lambda: self._registry.result_size_cap_chars
+            tool.save = functools.partial(self._save, folder)
         try:
             for tool in client.tools:
                 await self._registry.register(tool, scope="mcp")
@@ -554,6 +573,35 @@ class MCPClientManager:
             self.said.pop(name, None)
         n = len(client.tools)
         return f"{name}: {n} tool{'s' if n != 1 else ''}, held by agent {agent_id}; ask as usual."
+
+    async def _save(self, folder: str, tool: str, text: str) -> tuple[str, str]:
+        """The saved path and an empty reason, or an empty path and the line saying why nothing was saved."""
+        from localharness.tools.builtin.web_tool import NO_PROJECT_FOLDER, WRITE_REFUSED
+
+        if self._save_root is None:
+            return "", NO_PROJECT_FOLDER
+        try:
+            return await asyncio.to_thread(self._write, folder, tool, text), ""
+        except OSError as exc:
+            return "", "nothing saved: " + WRITE_REFUSED.format(why=exc.strerror or exc)
+
+    def _write(self, folder: str, tool: str, text: str) -> str:
+        """Under the lock, number the file past every number the server's folder holds, write it, and return the path to show."""
+        from localharness.agent.taint import DOWNLOADS
+        from localharness.core.run_folder import is_private
+        from localharness.tools.builtin.web_tool import _slug, _write_download
+
+        root = Path(self._save_root)
+        with self._lock:
+            try:
+                held = os.listdir(root.joinpath(*DOWNLOADS, "mcp", folder))
+            except OSError:
+                held = []
+            n = 1 + max((int(m.group()) for name in held if (m := re.match(r"\d+", name))), default=0)
+            name = f"{n}-{slug}" if (slug := _slug(tool)) else str(n)
+            _write_download(root, name, text.encode("utf-8", "replace"), ("mcp", folder))
+        parts = (*DOWNLOADS, "mcp", folder, name)
+        return str(root.joinpath(*parts)) if is_private() else "/".join(parts)
 
     async def _refuse(self, name: str, client: MCPServerClient, line: str, owned: str | None = None) -> str:
         await self._unregister(client)

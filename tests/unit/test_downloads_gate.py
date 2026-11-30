@@ -1,9 +1,14 @@
 """The downloads folder is write-denied and exec-always-asks, marked or not; a marked context turns severe asks on in every mode."""
 from __future__ import annotations
 
+import asyncio
 import dataclasses
+import os
+import shutil
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import mcp.types
 import pytest
 
 from localharness.agent.gate import NO_ASKER_REASON, PermissionGate
@@ -16,7 +21,11 @@ from localharness.agent.verdict import (
     evaluate,
 )
 from localharness.config.grants import GrantStore
-from localharness.tools.builtin.web_tool import WebFetchTool
+from localharness.config.models import MCPServerConfig, ToolConfig
+from localharness.tools.builtin import web_tool
+from localharness.tools.builtin.web_tool import NO_PROJECT_FOLDER, WebFetchTool, _slug
+from localharness.tools.mcp import MCPClientManager, MCPServerClient, MCPToolWrapper
+from localharness.tools.registry import ToolRegistry, cut_output
 from tests.unit.test_web_fetch_guard import _serve, _text, public_web
 
 SETTINGS = GateSettings()
@@ -169,3 +178,117 @@ def test_a_stored_grant_does_not_cover_a_severe_ask_while_marked(proj):
     base = dataclasses.replace(ctx(proj, "guarded"), grants=granted)  # type: ignore[arg-type]
     assert shell("python -c 'print(1)'", base).verdict is Verdict.ALLOW
     assert shell("python -c 'print(1)'", dataclasses.replace(base, tainted_by="a.md")).verdict is Verdict.ASK
+
+
+# ---------------------------------------------------------------- a long MCP result saved before the cut
+
+MCP = ".localharness/downloads/mcp"
+
+
+async def _server(save_root, *texts, tool="docs", is_error=False, cap=12_288):
+    session = AsyncMock()
+    session.call_tool = AsyncMock(side_effect=[
+        mcp.types.CallToolResult(content=[mcp.types.TextContent(type="text", text=t)], isError=is_error)
+        for t in texts])
+    client = MCPServerClient(MCPServerConfig(name="ctx", transport="stdio", command="x"))
+    client._connected = True
+    client._tools = [MCPToolWrapper(tool, "d", {"type": "object", "properties": {}}, session, "ctx")]
+    reg = ToolRegistry(result_size_cap=cap)
+    manager = MCPClientManager(reg, save_root=save_root)
+    manager._clients["ctx"] = client
+    await manager.bind(lambda cfg: (lambda: None), lambda cfg: None)
+    return lambda: reg.dispatch(f"ctx__{tool}", {}, "mcp-ctx", "", ToolConfig())
+
+
+def _aged(path: Path, text: str, age: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.utime(path, (1_000_000 + age, 1_000_000 + age))
+
+
+def test_mcp_folder_trims_its_own_files_against_one_total_cap(proj, monkeypatch):
+    mcp_dir = proj / MCP
+    for age, rel in enumerate(("other/1-x", "ctx/1-a", "ctx/2-b")):
+        _aged(mcp_dir / rel, rel[-1], age)
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_FILES", 3)
+    assert web_tool._write_download(proj, "3-c", b"c", ("mcp", "ctx")) == (False, 1)
+    assert {p.name for p in (mcp_dir / "ctx").iterdir()} == {"2-b", "3-c"}
+    assert (mcp_dir / "other" / "1-x").exists()
+    assert (proj / SAVED / "x.sh").exists() and (proj / SAVED / "x.py").exists()
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_FILES", 1)
+    web_tool._write_download(proj, "4-d", b"d", ("mcp", "ctx"))
+    assert {p.name for p in (mcp_dir / "ctx").iterdir()} == {"4-d"}
+    assert (mcp_dir / "other" / "1-x").exists()
+
+    shutil.rmtree(mcp_dir)
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_FILES", 100)
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_BYTES", 9)
+    for age, (rel, text) in enumerate((("other/1-x", "xxxx"), ("ctx/1-a", "aaaa"), ("ctx/2-b", "b"))):
+        _aged(mcp_dir / rel, text, age)
+    web_tool._write_download(proj, "3-c", b"cccc", ("mcp", "ctx"))
+    assert {p.name for p in (mcp_dir / "ctx").iterdir()} == {"2-b", "3-c"}
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_BYTES", 3)
+    web_tool._write_download(proj, "4-d", b"d", ("mcp", "ctx"))
+    assert {p.name for p in (mcp_dir / "ctx").iterdir()} == {"4-d"}
+    assert (mcp_dir / "other" / "1-x").exists()
+
+
+BIG = "".join(f"{i:05d} docs line\n" for i in range(2000))[:30_000]
+
+
+async def test_long_mcp_result_saved_before_cut(proj, monkeypatch):
+    small = "s" * 2_000
+    run = await _server(proj, BIG, small, BIG)
+    folder = proj / MCP / "ctx"
+    first = await run()
+    assert [p.name for p in folder.iterdir()] == ["1-docs"]
+    assert (folder / "1-docs").read_text() == BIG
+    assert first.output == cut_output(BIG, 12_288, f"{MCP}/ctx/1-docs")
+    assert (await run()).output == small
+    assert [p.name for p in folder.iterdir()] == ["1-docs"]
+    monkeypatch.setattr(web_tool, "MCP_DOWNLOADS_MAX_FILES", 1)
+    await run()
+    assert [p.name for p in folder.iterdir()] == ["2-docs"]
+    assert (proj / SAVED / "x.sh").read_text() == "echo hi\n" and (proj / SAVED / "x.py").read_text() == "print(1)\n"
+
+
+async def test_a_failed_mcp_save_says_nothing_saved(proj, tmp_path):
+    failed = await (await _server(proj, BIG, is_error=True))()
+    assert failed.success is False and not (proj / MCP).exists()
+
+    plain = (await (await _server(None, BIG))()).output
+    assert plain.startswith(NO_PROJECT_FOLDER + "\n") and plain.endswith("head kept] ...")
+    assert "full text in" not in plain
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (proj / MCP).symlink_to(elsewhere)
+    refused = (await (await _server(proj, BIG))()).output
+    assert refused.startswith("nothing saved: the downloads folder cannot be written safely (")
+    assert refused.endswith("head kept] ...") and "full text in" not in refused
+    assert list(elsewhere.iterdir()) == []
+
+
+async def test_mcp_saves_are_numbered_past_what_the_folder_holds(proj, monkeypatch):
+    folder = proj / MCP / "ctx"
+    _aged(folder / "7-old", "old", 0)
+    texts = [BIG, BIG.replace("docs", "wide"), BIG.replace("docs", "tall")]
+    out = (await (await _server(proj, texts[0]))()).output
+    assert (folder / "8-docs").read_text() == texts[0] and f"{MCP}/ctx/8-docs]" in out
+
+    run = await _server(proj, texts[1], texts[2])
+    first, second = await asyncio.gather(run(), run())
+    assert {(folder / n).read_text() for n in ("9-docs", "10-docs")} == set(texts[1:])
+    for res in (first, second):
+        name = "9-docs" if f"{MCP}/ctx/9-docs]" in res.output else "10-docs"
+        assert f"{MCP}/ctx/{name}]" in res.output and res.output.startswith((folder / name).read_text()[:100])
+
+    await (await _server(proj, BIG, tool="../../x"))()
+    assert (folder / f"11-{_slug('../../x')}").read_text() == BIG
+    assert not (proj.parent / "x").exists() and not (proj / SAVED / "x").exists()
+    await (await _server(proj, BIG, tool="検索"))()
+    assert (folder / "12").read_text() == BIG
+
+    monkeypatch.setattr("localharness.core.run_folder.is_private", lambda: True)
+    out = (await (await _server(proj, BIG))()).output
+    assert str(folder / "13-docs") in out
