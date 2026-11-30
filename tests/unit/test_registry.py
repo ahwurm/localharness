@@ -6,11 +6,11 @@ import pytest
 
 from localharness.agent.subagent import _config_child_allowed
 from localharness.config.models import AgentConfig, ToolConfig
-from localharness.tools.base import ToolResult, ToolSchema
+from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import register_builtin_tools
 from localharness.tools.capabilities import MCPIsolationError, apply_root_capability_floor
 from localharness.tools.mcp import MCPToolWrapper
-from localharness.tools.registry import ToolRegistry
+from localharness.tools.registry import ToolRegistry, cut_output
 
 
 def _mcp_tool(server: str = "ctx", name: str = "a") -> MCPToolWrapper:
@@ -126,3 +126,25 @@ async def test_unset_optional_argument_omitted():
     await reg.register(stub)
     await reg.dispatch("docs_stub", {"query": "x"}, "orchestrator", "", ToolConfig())
     assert stub.received == {"query": "x", "limit": 5}
+
+
+async def test_cut_marker_names_saved_path():
+    path = ".localharness/downloads/mcp/context7/1-get-library-docs"
+    marker = f"\n... [output cut: 30000 chars total — head kept; full text in {path}] ..."
+    cut = cut_output("x" * 30_000, 12_288, path)
+    assert cut == "x" * (12_288 - len(marker)) + marker and len(cut) == 12_288
+    assert cut_output("x" * 30_000, 12_288).endswith("[output cut: 30000 chars total — head kept] ...")
+
+    class Big(Tool):
+        def info(self) -> ToolSchema:
+            return ToolSchema(name="big", description="Returns 30000 characters.",
+                              parameters={"type": "object", "properties": {}, "required": []},
+                              ingest="none", host="safe")
+
+        async def _execute(self, **kwargs) -> ToolResult:
+            return self.ok("x" * 30_000, saved=path)
+
+    reg = ToolRegistry(result_size_cap=12_288)
+    await reg.register(Big(), scope="global")
+    result = await reg.dispatch("big", {}, "agent-1", "", ToolConfig(inherit=["global"]))
+    assert result.output == cut_output("x" * 30_000, 12_288, path)

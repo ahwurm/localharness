@@ -77,11 +77,12 @@ async def _maybe_await(result: Any) -> Any:
     return result
 
 
-def cut_output(text: str, cap: int) -> str:
+def cut_output(text: str, cap: int, saved: str | None = None) -> str:
     """Cut to `cap` characters, marker included, so the model never mistakes a cut text for a whole one."""
     if len(text) <= cap:
         return text
-    marker = f"\n... [output cut: {len(text)} chars total — head kept] ..."
+    where = f"; full text in {saved}" if saved else ""
+    marker = f"\n... [output cut: {len(text)} chars total — head kept{where}] ..."
     return text[:cap - len(marker)] + marker if cap > len(marker) else text[:cap]
 
 
@@ -559,7 +560,7 @@ class ToolRegistry:
         cap = self.result_size_cap_chars  # resolved once per dispatch, for output and error alike
         if len(result.output) > cap:
             result = ToolResult(
-                output=cut_output(result.output, cap),
+                output=cut_output(result.output, cap, result.metadata.get("saved")),
                 success=result.success,
                 error=result.error,
                 error_type=result.error_type,
