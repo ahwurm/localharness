@@ -1447,7 +1447,7 @@ holds no host-mutating tools. One path is the exception, described next.
 into the agent that holds host tools. A researcher's `web_fetch` with `save_to` writes a page's full
 text into `.localharness/downloads/` in the project (in a private session,
 `<run>/state/.localharness/downloads/`, which goes with the run; folder 0700, files 0600, written through no
-symlink, at most 256 MB and 1,000 files with the oldest removed), the agent reads it with its
+symlink, at most 256 MiB and 1,000 files with the oldest removed), the agent reads it with its
 ordinary tools, and those bytes sit behind a severity gate instead of the floor. From the moment the
 agent (or a subagent it dispatches while in that state) reads a saved page, destructive shell
 (inside the project too), inline interpreters, `python_exec`, running a file it wrote since, and
@@ -1459,7 +1459,7 @@ project, a redirect into it and a listing stay silent. Only the harness writes t
 `browser_fetch`, and the save of a long MCP result below), and
 running a file from it asks every time, with no "always", whether or not the agent has read a page.
 
-**A long MCP result is a saved page, and a server's reply marks its reader.** A result from an MCP server too long for one tool result is saved by the harness, not the model, before it is cut, under `.localharness/downloads/mcp/<server>/` (in a private session, under the run's `state/`), by the same writer: folders 0700, files 0600, written through no symlink. Its name is a number the harness counts and the tool's name made file-safe; nothing in the call or the result names it. The server's agent is told to quote verbatim what the person asked for and, for a result that was cut, to give the path its cut line names. Exact text therefore crosses in the reply, fenced as outside content, when the result fits, and through the file and a `read` when it does not; either way the reader is marked. Whenever an `agent` call returns the reply of an MCP server's agent, the agent that made the call is marked as reading a saved page marks it, and a subagent it starts begins marked. The cost: after any answer drawn from an MCP server, destructive shell, inline interpreters, `python_exec`, unconfirmed tool scripts, running a file the agent wrote since, and writes outside the project ask in every mode, `auto` included, until you answer "always". A save into `mcp/` removes that server's oldest files until the whole `mcp/` folder is within 512 MB and 2,000 files, or until only the new file is left; it never removes another server's file or a saved web page. A result that fits, or a server's error, is not saved, and a save that fails saves nothing and says why in the result.
+**A long MCP result is a saved page, and a server's reply marks its reader.** A result from an MCP server too long for one tool result is saved by the harness, not the model, before it is cut, under `.localharness/downloads/mcp/<server>/` (in a private session, under the run's `state/`), by the same writer: folders 0700, files 0600, written through no symlink. Its name is a number the harness counts and the tool's name made file-safe; nothing in the call or the result names it. The server's agent is told to quote verbatim what the person asked for and, for a result that was cut, to give the path its cut line names. Exact text therefore crosses in the reply, fenced as outside content (under a tag chosen for each reply, with every copy of its closing marker removed from the text), when the result fits, and through the file and a `read` when it does not; either way the reader is marked. Whenever an `agent` call returns the reply of an MCP server's agent, the agent that made the call is marked as reading a saved page marks it, and a subagent it starts begins marked; so does a failure of that call whose text may carry the server's output. An agent that relays such a reply passes the mark up: when a child that itself read a server agent's reply finishes, its reply to the agent that started it is fenced and marks that agent the same way, at any depth. A reply that only quotes a saved page, a saved MCP file included, marks nobody. The mark is held in memory: a resumed session or a restart starts unmarked. The cost: after any answer drawn from an MCP server, destructive shell, inline interpreters, `python_exec`, unconfirmed tool scripts, running a file the agent wrote since, and writes outside the project ask in every mode, `auto` included, until you answer "always". A file is created exclusively, so a second session in the project never overwrites the first's (it takes the next number), and the path shown is the one `read` resolves from the working directory. A save into `mcp/` removes that server's oldest files until the whole `mcp/` folder is within 512 MiB and 2,000 files, or until only the new file is left; it never removes another server's file or a saved web page. One result over 64 MiB is not saved, and the result says so and gives its size. A result that fits, or a server's error, is not saved, and a save that fails saves nothing and says why in the result; a failure only in removing older files leaves the new file and its path.
 
 The separation is on by default. Only your machine-level config can turn it off
 (`org.enforce_capability_floor: false`); a project's value for that setting is ignored, with a
@@ -1541,7 +1541,7 @@ labels it untrusted from what it declares, but the terminal does not mark it whe
 the terminal's "web results — UNTRUSTED, treated as data only" note covers the three built-in web tools only
 (a result of `browser_fetch` or of the four session tools still opens with the untrusted banner the model reads).
 The saved-page gate is best effort at the edges. A subagent's reply that quotes a saved page does not
-mark the agent that reads the reply. Shell reads the classifier cannot place are missed, `python_exec`
+mark the agent that reads the reply; a reply drawn from an MCP server's agent does, directly or through any agent that relays it, but a marked session that is resumed, or a restart, starts unmarked. Shell reads the classifier cannot place are missed, `python_exec`
 marks only when its code names the folder, and a copy made out of the folder is not marked once the
 state clears. A written file that runs implicitly is not caught: `make` after writing a `Makefile`,
 `pytest` after a `conftest.py`, `npm`, `cargo` or `tox`, a script importing a written helper,
@@ -1813,7 +1813,7 @@ model reads; none of these is stopped by the document-`POST` abort, which only k
 ### Saved pages under unattended
 
 `unattended` allows every ask but these. Once the agent has read a
-saved page, and whenever a command runs a file from the downloads folder, those asks park as
+saved page or a reply from an MCP server's agent, and whenever a command runs a file from the downloads folder, those asks park as
 pending as they do in `auto`: the model carries on without that step, and you answer with ctrl+y /
 ctrl+n or `/pending` when you return. A run with no channel that can ask refuses them.
 
