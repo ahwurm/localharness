@@ -105,6 +105,17 @@ async def test_writing_into_the_downloads_folder_is_denied_in_every_mode(proj, t
     assert out.reason == DOWNLOADS_WRITE_REASON and "save_to" in out.reason
 
 
+@pytest.mark.parametrize("tool, params, meta", [
+    ("write", {"path": f"{SAVED}/mcp/ctx/1-docs", "content": "x"}, WRITE),
+    ("bash_exec", {"command": f"rm -rf {SAVED}/mcp/ctx/1-docs"}, SHELL),
+])
+async def test_writing_a_saved_mcp_result_is_denied_without_advice_that_does_not_apply(proj, tmp_path, tool, params, meta):
+    from localharness.agent.verdict import DOWNLOADS_MCP_WRITE_REASON
+    out = await check(gate(proj, tmp_path, "auto", Asker()), tool, params, meta)
+    assert not out.allowed and out.reason == DOWNLOADS_MCP_WRITE_REASON
+    assert "save_to" not in out.reason and "ask the server's agent again" in out.reason
+
+
 @pytest.mark.parametrize("command", [
     f"bash {SAVED}/x.sh", f"python3 {SAVED}/x.py", f"source {SAVED}/x.sh", "./run.sh", f"{SAVED}/x.sh",
 ])

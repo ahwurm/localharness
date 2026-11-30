@@ -230,9 +230,9 @@ NO_TRACE_FILE_REASON = "A private session does not write {name} (a later session
 NO_TRACE_COMMAND_REASON = "This command may change {name}, which a later session would load; use read to look at it."
 NO_TRACE_PATH_REASON = "A private session does not write {path} (a later session would load it); ask for it again in a normal session."
 _NO_TRACE_DIRS = (".agents", WORKSPACE_DIR_NAME)
-DOWNLOADS_WRITE_REASON = (
-    "the downloads folder holds pages saved from the web or an MCP server, and only the harness writes it; "
-    "re-fetch with save_to, or edit a copy in the workspace")
+_DOWNLOADS_HOLDS = "the downloads folder holds pages saved from the web or an MCP server, and only the harness writes it; "
+DOWNLOADS_WRITE_REASON = _DOWNLOADS_HOLDS + "re-fetch with save_to, or edit a copy in the workspace"
+DOWNLOADS_MCP_WRITE_REASON = _DOWNLOADS_HOLDS + "ask the server's agent again, or edit a copy in the workspace"
 DOWNLOAD_EXEC_DETAIL = "runs a file saved from the web or an MCP server"
 MOVE_INTO_RUN_REASON = "moves {source} into this session's scratch, which is deleted when the session ends"
 SCRATCH_ASK_REASON = "writes this session's scratch (deleted when it ends): {path}"
@@ -1322,7 +1322,7 @@ def _private_deny(
     for raw, removal in targets:
         for path in _named_file(raw, anchor):
             if not removal and under_downloads(path):
-                return VerdictResult(Verdict.DENY, DOWNLOADS_WRITE_REASON)
+                return VerdictResult(Verdict.DENY, DOWNLOADS_MCP_WRITE_REASON if under_downloads(path, ("mcp",)) else DOWNLOADS_WRITE_REASON)
             reason = _private_reason(path, ctx, removal)
             if reason is not None:
                 return VerdictResult(Verdict.DENY, reason)

@@ -28,13 +28,14 @@ def downloads_dir(boundary: Path) -> Path:
     return Path(boundary).joinpath(*DOWNLOADS)
 
 
-def under_downloads(path: str | Path) -> bool:
-    """Does `path`, symlinks resolved, sit in a downloads folder?"""
+def under_downloads(path: str | Path, sub: tuple[str, ...] = ()) -> bool:
+    """Does `path`, symlinks resolved, sit in a downloads folder, or in its `sub` folder?"""
     try:
         parts = Path(path).expanduser().resolve().parts
     except (OSError, ValueError, RuntimeError):
         parts = Path(path).parts
-    return any(parts[i:i + 2] == DOWNLOADS for i in range(len(parts) - 1))
+    want = (*DOWNLOADS, *sub)
+    return any(parts[i:i + len(want)] == want for i in range(len(parts) - len(want) + 1))
 
 
 def content_key(data: str | bytes) -> str:
