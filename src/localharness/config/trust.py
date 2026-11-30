@@ -911,6 +911,18 @@ def forget_entries(global_dir: Path, keys: Iterable[tuple[str, str, str]]) -> No
     record_machine(global_dir, sorted(keep, key=_entry_key), kinds=frozenset(rec["kinds"]))
 
 
+def forget_project_servers(workspace_root: Path, keys: Iterable[tuple[str, str]]) -> None:
+    """Remove exactly the recorded servers whose `(file, name)` is in ``keys``, the project mirror of
+    `forget_entries`: a no-op without a record or a match; `trusted` is kept; nothing is adopted."""
+    rec = recorded_executables(workspace_root)
+    if rec is None:
+        return
+    gone = set(keys)
+    keep = [e for e in rec["servers"] if (e.get("file"), e.get("name")) not in gone]
+    if len(keep) != len(rec["servers"]):
+        record_executables(workspace_root, keep)
+
+
 def decline_key(kind: str, *parts: str) -> str:
     """The key of a remembered No that is not about a workspace directory: ``kind`` followed by
     ``parts`` verbatim. The three variants: `decline_key("<binary>", <resolved path>)` for a No on

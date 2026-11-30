@@ -258,7 +258,7 @@ async def test_list_untrusted(tmp_path, monkeypatch):
     repl = make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch)
     await mcp_cmd.run_mcp_slash(repl, "")
     text = ch.all_text()
-    assert "2 servers withheld (workspace not trusted)" in text
+    assert mcp_cmd.WITHHELD_LINE.format(n=2, names="gsd, other") in text
 
 
 # --------------------------------------------------------------------------- add
@@ -652,6 +652,56 @@ async def test_a_project_file_server_never_gains_trust_from_mcp_add(tmp_path, mo
         name="gsd", path=ws2 / "agents" / "orchestrator.yaml",
         remedy=untrusted_remedy("terminal", root2, recorded_no=False))
     assert trust.is_trusted(root2) is None
+
+
+async def test_remove_forgets_the_confirmation(tmp_path, monkeypatch):
+    gl = tmp_path / "global"
+    write_agent(gl, "orchestrator", [CONTEXT7])
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, CONTEXT7)])
+    ch = FakeChannel(answers=["y"])
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "remove context7")
+    assert trust.recorded_machine(gl)["entries"] == []
+    assert "context7" not in trust.trust_store_path().read_text()
+    write_agent(gl, "orchestrator", [CONTEXT7])
+    assert uncovered(trust.recorded_machine(gl)["entries"], trust.machine_snapshot(gl)) == [
+        trust.mcp_server_entry(ORCH, CONTEXT7)]
+
+
+async def test_remove_revokes_a_project_servers_record(tmp_path):
+    ws = tmp_path / "p" / WORKSPACE_DIR_NAME
+    gsd = {"name": "gsd", "transport": "stdio", "command": "node"}
+    keep = {"name": "keep", "transport": "stdio", "command": "node"}
+    write_agent(ws, "orchestrator", [gsd, keep])
+    root = ws.resolve().parent
+    trust.record_trust(root, True)
+    trust.record_executables(root, trust.executables_snapshot(ws))
+    repl = make_repl(workspace=ws, config_dir=tmp_path / "global", channel=FakeChannel(answers=["y"]))
+    await mcp_cmd.run_mcp_slash(repl, "remove gsd")
+    assert trust.recorded_executables(root)["servers"] == [trust.project_server_entry("orchestrator.yaml", keep)]
+    assert trust.is_trusted(root) is True
+    assert mcp_cmd._workspace_trusted(repl) is True
+    write_agent(ws, "orchestrator", [gsd, keep])
+    assert mcp_cmd._workspace_trusted(repl) is False
+
+
+async def test_list_counts_only_withheld_servers(tmp_path):
+    gl = tmp_path / "global"
+    ctx = {"name": "context7", "transport": "streamable_http", "url": "https://mcp.context7.com/mcp"}
+    waiting = {"name": "waiting", "transport": "stdio", "command": "node"}
+    broken = {"name": "broken", "transport": "stdio", "command": "node"}
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, ctx), trust.mcp_server_entry(ORCH, broken)])
+    manager = FakeManager(connected=["context7"], clients={"context7": make_fake_client(tools=("a",))(None)})
+
+    write_agent(gl, "orchestrator", [ctx])
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch, manager=manager), "")
+    assert "● connected" in ch.all_text() and "⚠" not in ch.all_text()
+
+    write_agent(gl, "orchestrator", [ctx, waiting, broken])
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch, manager=manager), "")
+    text = ch.all_text()
+    assert [l for l in text.splitlines() if "⚠" in l] == [mcp_cmd.WITHHELD_LINE.format(n=1, names="waiting")]
 
 # --------------------------------------------------------------------------- entry point
 

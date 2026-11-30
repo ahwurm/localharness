@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 import yaml
 
 from localharness.cli.workspace import (
-    executables_diff, local_operator, machine_diff, uncovered, untrusted_remedy, visible_text,
+    MACHINE_UNASKED, executables_diff, local_operator, machine_diff, uncovered, untrusted_remedy, visible_text,
 )
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
@@ -208,6 +208,7 @@ WAITS_FOR_PROJECT_REVIEW = (
 WAITS_FOR_PROJECT_TRUST = (
     "'{name}' is saved in {path} and does not connect in this session: {remedy}; "
     "type /exit first, since each of these applies at the next start.")
+WITHHELD_LINE = "⚠ {n} server(s) withheld until you confirm them ({names}): type /exit, then " + MACHINE_UNASKED + "."
 NO_PERSON_TO_CONFIRM = (
     "'{name}' is saved in {path}; no person is at this session's terminal to confirm it, so it "
     "connects after you confirm it at a `localharness start` on a terminal.")
@@ -468,6 +469,17 @@ def _dropped_lines(repl: Any, name: str) -> list[str]:
             and (server := registry.mcp_server_of(e)) is not None]
 
 
+def _withheld_names(repl: Any, agent: str, servers: list[_ProvenancedServer], connected: set[str]) -> list[str]:
+    """The not-connected servers whose gate refuses them: a project's when it is untrusted, the machine's when unconfirmed."""
+    project_open = getattr(repl, "_workspace", None) is None or _workspace_trusted(repl)
+    config_dir = getattr(repl, "_config_dir", None)
+    rec = trust.recorded_machine(Path(config_dir)) if config_dir is not None else None
+    return [visible_text(ps.data.get("name")) for ps in servers
+            if str(ps.data.get("name") or "") not in connected
+            and (not project_open if ps.source == "workspace"
+                 else rec is not None and trust.mcp_server_entry(f"agents/{agent}.yaml", ps.data) not in rec["entries"])]
+
+
 async def _list_servers(repl: Any) -> None:
     """List all MCP servers for the session's agent (default action)."""
     name = _session_agent_name(repl)
@@ -481,11 +493,7 @@ async def _list_servers(repl: Any) -> None:
         await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes]))
         return
 
-    # Trust notice
-    workspace = getattr(repl, "_workspace", None)
-    untrusted_count = 0
-    if workspace is not None and not _workspace_trusted(repl):
-        untrusted_count = len(servers)
+    withheld = _withheld_names(repl, name, servers, connected)
 
     lines = [f"MCP Servers — agent: {name}"]
     lines.append(f"{'Name':<16} {'Transport':<16} {'Status':<18} {'Source':<14} {'Tools'}")
@@ -506,10 +514,8 @@ async def _list_servers(repl: Any) -> None:
     if notes:
         lines += ["", *notes]
 
-    if untrusted_count:
-        lines.append("")
-        lines.append(f"⚠ {untrusted_count} servers withheld (workspace not trusted). "
-                     f"Run 'localharness start' to grant trust.")
+    if withheld:
+        lines += ["", WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))]
 
     lines.append("")
     lines.append("  /mcp add        Add a new server")
@@ -770,6 +776,11 @@ async def _remove(repl: Any, name: str) -> None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
     await _say(repl, f"Removed '{name}' from {path}")
+
+    if _in_workspace(repl, path):
+        trust.forget_project_servers(_trust_root(Path(repl._workspace)), [(path.name, name)])
+    else:
+        trust.forget_entries(Path(repl._config_dir), [(f"agents/{path.name}", "mcp_server", name)])
 
     # Hot-remove from live session
     await _hot_remove(repl, name)
