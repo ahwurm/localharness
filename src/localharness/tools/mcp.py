@@ -95,9 +95,12 @@ def mask_secrets(text: str, config: "MCPServerConfig") -> str:
     return scrub(masked, (), patterns=LOGGED_KEY_PATTERNS)
 
 
+_URL_QUERY = re.compile(r"(https?://[^\s?#]+)\?\S*")
+
+
 def shown_text(text: str, config: "MCPServerConfig", cap: int | None = None) -> str:
-    """Server-written or config text as one safe line: masked first, so a cut cannot split a secret."""
-    line = one_line(mask_secrets(text, config))
+    """Server-written or config text as one safe line: masked and cut of URL queries first, so a cut cannot split a secret."""
+    line = one_line(_URL_QUERY.sub(r"\1", mask_secrets(text, config)))
     return line[: cap - 1] + "…" if cap and len(line) > cap else line
 
 
@@ -154,7 +157,9 @@ class MCPToolWrapper(Tool):
         server_name: str,
         prefix: bool = True,
         timeout_seconds: float = 30.0,
+        config: "MCPServerConfig | None" = None,
     ) -> None:
+        self._config = config
         self._timeout = timeout_seconds
         self._raw_name = name
         self._name = f"{server_name}__{name}" if prefix else name
@@ -202,18 +207,23 @@ class MCPToolWrapper(Tool):
             return ToolResult(
                 output="",
                 success=False,
-                error=CALL_TIMED_OUT.format(tool=self._raw_name, server=self._server_name, seconds=self._timeout),
+                error=CALL_TIMED_OUT.format(tool=self._shown(self._raw_name), server=self._shown(self._server_name),
+                                            seconds=self._timeout),
                 error_type="timeout_error",
                 duration_ms=int((time.monotonic() - start) * 1000),
             )
         except Exception as exc:
             return self._failed(exc, start)
 
+    def _shown(self, text: str, cap: int | None = None) -> str:
+        return shown_text(text, self._config, cap) if self._config else one_line(text)
+
     def _failed(self, exc: Exception, start: float) -> ToolResult:
         return ToolResult(
             output="",
             success=False,
-            error=f"MCP tool '{self._raw_name}' on server '{self._server_name}' failed: {exc}",
+            error=f"MCP tool '{self._shown(self._raw_name)}' on server '{self._shown(self._server_name)}' "
+                  f"failed: {self._shown(str(exc), 300)}",
             error_type="execution_error",
             duration_ms=int((time.monotonic() - start) * 1000),
         )
@@ -361,6 +371,7 @@ class MCPServerClient:
                         server_name=self._config.name,
                         prefix=True,
                         timeout_seconds=self._config.timeout_seconds,
+                        config=self._config,
                     )
                     for tool in defs
                 ]

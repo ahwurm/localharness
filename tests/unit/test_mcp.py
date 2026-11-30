@@ -15,10 +15,12 @@ import anyio
 import httpx
 import pytest
 from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS
+from mcp.shared.exceptions import McpError
 from mcp.types import (
     AudioContent,
     BlobResourceContents,
     CallToolResult,
+    ErrorData,
     EmbeddedResource,
     ImageContent,
     ListToolsResult,
@@ -128,6 +130,20 @@ async def test_mcp_tool_wrapper_run_exception():
     result = await wrapper.run(query="test")
     assert result.success is False
     assert "connection lost" in result.error
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_names_no_secret_and_no_url_query():
+    config = MCPServerConfig(name="ctx", transport="stdio", command="srv", env={"TOKEN": "tok-env-value"})
+    boom = httpx.ConnectError("GET https://api.test/v1/mcp?api_key=sk-query-key&x=1 failed for tok-env-value\nforged: line")
+    session = AsyncMock()
+    session.call_tool = AsyncMock(side_effect=boom)
+    res = await MCPToolWrapper("t", "d", {}, session, "ctx", config=config).run()
+    assert res.error == "MCP tool 't' on server 'ctx' failed: GET https://api.test/v1/mcp failed for ●●●● forged: line"
+
+    session.call_tool = AsyncMock(side_effect=McpError(ErrorData(code=httpx.codes.REQUEST_TIMEOUT, message="slow")))
+    res = await MCPToolWrapper("na\nme\x1b[2J", "d", {}, session, "ctx", config=config).run()
+    assert res.error_type == "timeout_error" and res.error.startswith("MCP tool 'na me' on server 'ctx' timed out")
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "mcp_stdio_server.py"
