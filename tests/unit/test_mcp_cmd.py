@@ -15,6 +15,7 @@ import yaml
 
 from localharness.cli import mcp_cmd
 from localharness.config.paths import WORKSPACE_DIR_NAME
+from localharness.tools.mcp import MCPConnectionError
 
 
 # --------------------------------------------------------------------------- fakes
@@ -398,6 +399,42 @@ async def test_test_connect_failure(tmp_path, monkeypatch):
     assert "Testing 'gsd'" in text
     assert "✗ Connection failed" in text
     assert "spawn ENOENT" in text
+
+
+async def test_test_connect_shows_a_named_line_alone(tmp_path, monkeypatch):
+    line = "notion: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one."
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [
+        {"name": "notion", "transport": "streamable_http", "url": "https://mcp.example.test/mcp"},
+    ])
+    trust_workspace(monkeypatch)
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_fake_client(fail=MCPConnectionError(line)))
+    ch = FakeChannel()
+    repl = make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch)
+    await mcp_cmd.run_mcp_slash(repl, "test notion")
+    assert f"  ✗ {line}" in ch.all_text()
+    assert "Connection failed" not in ch.all_text()
+
+
+async def test_edit_keeps_timeout_seconds(tmp_path, monkeypatch):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [
+        {"name": "gsd", "transport": "stdio", "command": "node", "timeout_seconds": 120},
+    ])
+    seen: list = []
+    base = make_fake_client(tools=("t1",))
+
+    class Recording(base):
+        def __init__(self, config):
+            super().__init__(config)
+            seen.append(config)
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", Recording)
+    ch = FakeChannel(answers=["", "", "", "y"])
+    repl = make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch)
+    await mcp_cmd.run_mcp_slash(repl, "edit gsd")
+    assert read_servers(ws / "agents" / "orchestrator.yaml")[0]["timeout_seconds"] == 120
+    assert seen[-1].timeout_seconds == 120.0
 
 
 # --------------------------------------------------------------------------- remove

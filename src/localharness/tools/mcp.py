@@ -442,7 +442,7 @@ class MCPClientManager:
         self._log = logging.getLogger("localharness.tools.mcp")
 
     async def startup(self, configs: list["MCPServerConfig"]) -> dict[str, int]:
-        """Connect to all configured MCP servers; `bind` registers them. Returns {server_name: tool_count}; a failed server is logged and counts 0."""
+        """Connect to all configured MCP servers; `bind` registers them. Returns {server_name: tool_count}; a failed server is named in `said` and counts 0."""
         results: dict[str, int] = {}
         for config in configs:
             client = MCPServerClient(config)
@@ -454,9 +454,12 @@ class MCPClientManager:
                     f"MCP server '{config.name}' connected — {len(client.tools)} tool(s)"
                 )
             except Exception as exc:
-                self._log.warning(
-                    f"MCP server '{config.name}' failed to connect: {exc}"
-                )
+                if isinstance(exc, MCPConnectionError):
+                    line = mask_secrets(str(exc), config)
+                else:
+                    line = f"{config.name}: {shown_text(str(exc) or type(exc).__name__, config, 300).rstrip('.')}."
+                self.said[config.name] = line
+                self._log.debug(line)
                 results[config.name] = 0
         return results
 

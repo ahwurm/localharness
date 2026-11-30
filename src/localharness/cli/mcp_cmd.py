@@ -16,7 +16,7 @@ import yaml
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
 from localharness.tools.capabilities import mcp_agent_id
-from localharness.tools.mcp import MCPServerClient
+from localharness.tools.mcp import MCPConnectionError, MCPServerClient, mask_secrets, shown_text
 
 # ---------------------------------------------------------------------------
 # Agent-file helpers
@@ -200,37 +200,13 @@ def _uncovered_servers(repl: Any) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Secret masking
-# ---------------------------------------------------------------------------
-
-
-def _mask_secrets(text: str, config: MCPServerConfig) -> str:
-    """Replace any configured url or env/header value in `text` with ●●●●.
-
-    A raw str(exc) from MCPServerClient.connect() can embed the URL or a header,
-    so it is never printed unsanitized.
-    """
-    masked = text
-    if config.url:
-        masked = masked.replace(config.url, "●●●●")
-    for v in config.env.values():
-        val = v.get_secret_value() if hasattr(v, "get_secret_value") else str(v)
-        if val:
-            masked = masked.replace(val, "●●●●")
-    for v in config.headers.values():
-        val = v.get_secret_value() if hasattr(v, "get_secret_value") else str(v)
-        if val:
-            masked = masked.replace(val, "●●●●")
-    return masked
-
-
-# ---------------------------------------------------------------------------
 # Shared builders
 # ---------------------------------------------------------------------------
 
 
 def _build_entry(name: str, transport: str, command: Optional[str], args: list[str],
-                 url: Optional[str], env: dict[str, str], headers: dict[str, str]) -> dict:
+                 url: Optional[str], env: dict[str, str], headers: dict[str, str],
+                 timeout_seconds: Optional[float] = None) -> dict:
     """Build a server entry dict for the agent file."""
     entry: dict = {"name": name, "transport": transport}
     if transport == "stdio":
@@ -243,6 +219,8 @@ def _build_entry(name: str, transport: str, command: Optional[str], args: list[s
         entry["url"] = url
         if headers:
             entry["headers"] = headers
+    if timeout_seconds is not None:
+        entry["timeout_seconds"] = timeout_seconds
     return entry
 
 
@@ -303,8 +281,10 @@ async def _test_connect(config: MCPServerConfig) -> tuple[bool, str, list[str]]:
         await client.connect()
         names = [t.info().name for t in client.tools]
         return True, f"{len(names)} tools", names
+    except MCPConnectionError as exc:
+        return False, mask_secrets(str(exc), config), []
     except Exception as exc:
-        return False, _mask_secrets(str(exc), config), []
+        return False, "Connection failed: " + shown_text(str(exc), config, 300), []
     finally:
         await client.disconnect()
 
@@ -563,7 +543,7 @@ async def _add(repl: Any) -> None:
         if tool_names:
             await _say(repl, f"    {_format_tool_names(tool_names)}")
     else:
-        await _say(repl, f"  ✗ Connection failed: {msg}", style="system.error")
+        await _say(repl, f"  ✗ {msg}", style="system.error")
 
     # Ask to save
     if not await _confirm(repl, "Save?"):
@@ -604,6 +584,7 @@ async def _edit(repl: Any, name: str) -> None:
     url = existing.get("url")
     env = dict(existing.get("env", {}))
     headers = dict(existing.get("headers", {}))
+    timeout = existing.get("timeout_seconds")
 
     if transport == "stdio":
         new_command = await _prompt(repl, f"Command (current: {command or '—'}): ")
@@ -643,6 +624,7 @@ async def _edit(repl: Any, name: str) -> None:
         config = MCPServerConfig(
             name=name, transport=transport,
             command=command, args=args, env=env, url=url, headers=headers,
+            **({} if timeout is None else {"timeout_seconds": timeout}),
         )
     except Exception as exc:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
@@ -655,14 +637,14 @@ async def _edit(repl: Any, name: str) -> None:
         if tool_names:
             await _say(repl, f"    {_format_tool_names(tool_names)}")
     else:
-        await _say(repl, f"  ✗ Connection failed: {msg}", style="system.error")
+        await _say(repl, f"  ✗ {msg}", style="system.error")
 
     if not await _confirm(repl, "Save?"):
         await _say(repl, "Not saved.")
         return
 
     servers = [s for s in servers if s.get("name") != name]
-    servers.append(_build_entry(name, transport, command, args, url, env, headers))
+    servers.append(_build_entry(name, transport, command, args, url, env, headers, timeout))
     path = _write_agent_servers(repl, agent_name, servers)
     if path is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
@@ -718,7 +700,7 @@ async def _test(repl: Any, name: str) -> None:
             lines.append(f"    {_format_tool_names(tool_names)}")
         await _say(repl, "\n".join(lines))
     else:
-        await _say(repl, f"  ✗ Connection failed: {msg}", style="system.error")
+        await _say(repl, f"  ✗ {msg}", style="system.error")
 
 
 async def _remove(repl: Any, name: str) -> None:

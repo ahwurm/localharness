@@ -536,6 +536,28 @@ async def test_server_needing_oauth_fails_with_one_line(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_connect_failure_at_start_shows_in_mcp_not_on_the_terminal(caplog):
+    exited = "a: `srv` exited (stderr was empty); check the command runs by hand."
+    manager = MCPClientManager(ToolRegistry())
+    configs = [
+        MCPServerConfig(name="a", transport="stdio", command="srv"),
+        MCPServerConfig(name="b", transport="stdio", command="srv", env={"TOKEN": "supersecret"}),
+        MCPServerConfig(name="c", transport="stdio", command="srv"),
+    ]
+    failures = [mcp_mod.MCPConnectionError(exited), RuntimeError("boom supersecret\nsecond line"),
+                RuntimeError("\x1b[31m" + "x" * 5000)]
+    with patch.object(MCPServerClient, "connect", side_effect=failures), \
+            caplog.at_level(logging.DEBUG, logger="localharness.tools.mcp"):
+        results = await manager.startup(configs)
+    assert results == {"a": 0, "b": 0, "c": 0}
+    assert manager.said["a"] == exited
+    assert manager.said["b"] == "b: boom ●●●● second line."
+    assert manager.said["c"].startswith("c: x") and "\x1b" not in manager.said["c"] and "[31m" not in manager.said["c"]
+    assert len(manager.said["c"]) <= 304
+    assert not [r for r in caplog.records if r.name == "localharness.tools.mcp" and r.levelno >= logging.WARNING]
+
+
+@pytest.mark.asyncio
 async def test_mcp_server_failure_non_fatal():
     """A server that fails to connect should not prevent other servers from connecting."""
     registry = ToolRegistry()
