@@ -9,8 +9,12 @@ TAG = secrets.token_hex(16)
 
 
 def fence_project_text(header: str, text: str, kind: str = "project-instructions") -> str:
-    """The header, then the text between this process's tagged markers, any line that closes the fence replaced."""
-    opening = f"<{kind} {TAG}>"
-    closing = f"</{kind} {TAG}>"
+    """The header, then the text between tagged markers, any line that closes the fence replaced; outside content gets a fresh tag per call and loses every occurrence of its closing marker."""
+    outside = kind == "outside-content"
+    tag = secrets.token_hex(16) if outside else TAG
+    opening = f"<{kind} {tag}>"
+    closing = f"</{kind} {tag}>"
+    if outside:
+        text = text.replace(closing, "[closing marker removed]")
     lines = ("[closing marker removed]" if line.strip() == closing else line for line in text.splitlines())
     return "\n".join((header, opening, *lines, closing))

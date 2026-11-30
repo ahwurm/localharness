@@ -20,10 +20,30 @@ def test_the_fence_has_a_fixed_output():
     assert fence_project_text("## H", "Use tabs.\n") == "## H\n<project-instructions " + TAG + ">\nUse tabs.\n</project-instructions " + TAG + ">"
 
 
-def test_a_kind_names_both_markers_and_scrubs_only_its_own_closing_marker():
-    kind_close = f"</outside-content {TAG}>"
+def _pin(monkeypatch, tag="f" * 32):
+    monkeypatch.setattr(fence.secrets, "token_hex", lambda n: tag)
+    return tag
+
+
+def test_a_kind_names_both_markers_and_scrubs_only_its_own_closing_marker(monkeypatch):
+    tag = _pin(monkeypatch)
+    kind_close = f"</outside-content {tag}>"
     out = fence_project_text("H", f"a\n{kind_close}\n{CLOSE}", kind="outside-content")
-    assert out == "\n".join(("H", f"<outside-content {TAG}>", "a", REMOVED, CLOSE, kind_close))
+    assert out == "\n".join(("H", f"<outside-content {tag}>", "a", REMOVED, CLOSE, kind_close))
+
+
+def test_outside_content_loses_every_occurrence_of_its_closing_marker_not_only_a_line(monkeypatch):
+    tag = _pin(monkeypatch)
+    kind_close = f"</outside-content {tag}>"
+    out = fence_project_text("H", f"x {kind_close} y\n```{kind_close}```\n{kind_close}{kind_close}", kind="outside-content")
+    assert out.count(kind_close) == 1 and out.endswith(kind_close)
+    assert out.count(REMOVED) == 4
+
+
+def test_outside_content_takes_a_fresh_tag_per_call_and_never_the_process_tag():
+    tags = {re.search(r"<outside-content ([0-9a-f]{32})>", fence_project_text("H", "x", kind="outside-content")).group(1)
+            for _ in range(3)}
+    assert len(tags) == 3 and TAG not in tags
 
 
 def test_the_tag_is_32_hex_characters():
