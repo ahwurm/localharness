@@ -26,6 +26,7 @@ from localharness.plugins.api import Plugin
 
 PLUGIN_ENTRY_POINT_GROUP = "localharness.plugins"
 PLUGINS_DIR_NAME = "plugins"
+EXTERNAL_DIR_NAME = "external-plugins"
 FOLDER_PLUGIN_ATTR = "plugin"   # a folder plugin's __init__.py binds `plugin = <its Plugin class>`
 _FOLDER_PACKAGE = "localharness_folder_plugins"  # the synthetic parent a folder plugin imports under
 LEGACY_ENTRY_POINT_GROUPS = ("localharness.tools", "localharness.hooks")

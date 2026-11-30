@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
 
 from localharness.plugins.convert import LayoutError, read_layout
+from localharness.plugins.external import InstallError, install, walk
 from tests.external_plugin import make_plugin, skill_md
 
 
@@ -74,3 +77,119 @@ def test_hooks_file_without_a_hooks_key_is_unread(tmp_path):
 
     assert layout.hooks == ()
     assert layout.unread == ("hooks/hooks.json has no top-level hooks key, so its hooks are not read.",)
+
+
+LINK = "{} is a symbolic link; a plugin installs only from plain files and folders, so replace the link with what it points to."
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Path:
+    folder = tmp_path / "cfg"
+    folder.mkdir()
+    return folder
+
+
+def _installed(cfg: Path) -> list[str]:
+    holder = cfg / "external-plugins"
+    return sorted(p.name for p in holder.iterdir()) if holder.exists() else []
+
+
+def _refusal(source: Path, cfg: Path, path: str | None = None) -> str:
+    with pytest.raises(InstallError) as caught:
+        install(str(source), path=path, config_dir=cfg)
+    assert _installed(cfg) == []
+    return str(caught.value)
+
+
+def test_install_refuses_symlink_and_dotdot(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo")
+    os.symlink("/etc/hostname", root / "link")
+    assert _refusal(root, cfg) == LINK.format("link")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    folder = make_plugin(tmp_path / "second", files={"skills/a/SKILL.md": skill_md("a")})
+    os.symlink(other, folder / "skills" / "x")
+    assert _refusal(folder, cfg) == LINK.format("skills/x")
+
+    parent = tmp_path / "parent"
+    (parent / "real").mkdir(parents=True)
+    os.symlink(other, parent / "sub")
+    assert _refusal(parent, cfg, "../outside") == "--path ../outside leads outside what you named; name a folder inside it."
+    absolute = str(tmp_path / "abs")
+    assert _refusal(parent, cfg, absolute) == f"--path {absolute} leads outside what you named; name a folder inside it."
+    assert _refusal(parent, cfg, "nothere") == "--path nothere is not a folder in what you named; name a folder inside it."
+    assert _refusal(parent, cfg, "sub") == LINK.format("sub")
+    assert _refusal(tmp_path / "nothing", cfg) == f"{tmp_path / 'nothing'} is not a folder."
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs here")
+def test_install_refuses_fifo_and_clears_setuid(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo")
+    os.mkfifo(root / "pipe")
+    assert _refusal(root, cfg) == "pipe is not a regular file (a pipe, socket or device); remove it from the plugin."
+
+    plain = make_plugin(tmp_path / "plain", files={"bin/run": "#!/bin/sh\n"})
+    os.chmod(plain / "bin" / "run", 0o4755)
+    _, found = install(str(plain), path=None, config_dir=cfg)
+
+    assert stat.S_IMODE(os.lstat(cfg / "external-plugins/demo/bin/run").st_mode) == 0o755
+    assert ("bin/run", 0o755, len("#!/bin/sh\n")) in found.files
+
+
+def test_install_copies_hashes_and_records_the_source(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo", files={"skills/a/SKILL.md": skill_md("a"), "x.txt": "one", ".git/config": "g"})
+
+    name, found = install(str(root), path=None, config_dir=cfg)
+
+    copy = cfg / "external-plugins" / "demo"
+    assert name == "demo"
+    assert {p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()} == {
+        ".claude-plugin/plugin.json", "skills/a/SKILL.md", "x.txt"}
+    assert (copy / "x.txt").read_bytes() == b"one"
+    assert found.hash == walk(copy).hash and found.hash.startswith("sha256:")
+    record = cfg / "external-plugins" / "demo.source.json"
+    assert json.loads(record.read_text()) == {"source": str(root.resolve()), "path": None}
+    assert stat.S_IMODE(os.lstat(record).st_mode) == 0o600
+
+    (copy / "x.txt").write_bytes(b"onf")
+    assert walk(copy).hash != found.hash
+    (copy / "x.txt").write_bytes(b"one")
+    os.chmod(copy / "x.txt", 0o755)
+    assert walk(copy).hash != found.hash
+    os.chmod(copy / "x.txt", stat.S_IMODE(os.lstat(copy / "skills/a/SKILL.md").st_mode))
+    (copy / "x.txt").rename(copy / "y.txt")
+    assert walk(copy).hash != found.hash
+
+
+def test_install_caps_files_folders_and_bytes(tmp_path, cfg):
+    many = make_plugin(tmp_path / "many", files={f"f/{n}": "" for n in range(2001)})
+    assert _refusal(many, cfg) == "the plugin holds more than 2,000 files; a plugin installs only below that."
+
+    deep = make_plugin(tmp_path / "deep")
+    for n in range(2001):
+        (deep / "d" / str(n)).mkdir(parents=True)
+    assert _refusal(deep, cfg) == "the plugin holds more than 2,000 folders; a plugin installs only below that."
+
+    big = make_plugin(tmp_path / "big")
+    (big / "blob").write_bytes(b"x" * (51 * 1024 * 1024))
+    assert _refusal(big, cfg) == "the plugin is larger than 50 MiB; a plugin installs only below that."
+
+
+def test_install_name_rules(tmp_path, cfg):
+    assert install(str(make_plugin(tmp_path / "a", name="Demo")), path=None, config_dir=cfg)[0] == "demo"
+
+    bad = make_plugin(tmp_path / "b", name="../x")
+    assert _refusal(bad, tmp_path / "cfg2") == (
+        "'../x' is not a valid plugin name (a lower-case letter, then up to 63 lower-case letters, digits, '_' or '-'); "
+        "give the plugin a manifest name that is.")
+    assert _refusal(make_plugin(tmp_path / "c", name="memory"), tmp_path / "cfg3").startswith(
+        "memory: the name 'memory' is already taken")
+
+    bare = make_plugin(tmp_path / "Alpha-Tool", manifest=False, files={"x": "1"})
+    assert install(str(bare), path=None, config_dir=cfg)[0] == "alpha-tool"
+
+    again = make_plugin(tmp_path / "a", name="demo", files={"x": "2"})
+    install(str(again), path=None, config_dir=cfg)
+    assert (cfg / "external-plugins/demo/x").read_text() == "2"
+    assert _installed(cfg) == ["alpha-tool", "alpha-tool.source.json", "demo", "demo.source.json"]
