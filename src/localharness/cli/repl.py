@@ -28,7 +28,7 @@ from localharness.cli.model_switch import (
 )
 from localharness.cli.session_resume import RELOAD_ACTION
 from localharness.cli.skill_session import SkillSession, skill_row
-from localharness.cli.slash_commands import SlashCommand, add_plugin_row, find_row, help_text
+from localharness.cli.slash_commands import TERMINAL_ONLY_LINE, SlashCommand, add_plugin_row, find_row, help_text
 from localharness.config.effort import EFFORT_UNENFORCED_LINE, LEVELS, resolve_effort
 from localharness.config.skills import Skipped, skip_line
 from localharness.core.content import ImageError, describe, fit_all, fit_to_tokens
@@ -714,6 +714,10 @@ class OrchestratorREPL:
         finally:
             await self._channel.stop()
 
+    def _at_terminal(self) -> bool:
+        """Input came from the terminal channel, the only one a terminal-only command may be typed on."""
+        return getattr(self._channel, "channel_id", None) == "terminal"
+
     async def _dispatch_input(self, user_input: str) -> Optional[asyncio.Task]:
         """Handle ONE line of user input: slash command, active creation workflow, or creation
         intent — OR publish a UserMessage and START a turn task. Returns the started turn task,
@@ -721,7 +725,7 @@ class OrchestratorREPL:
         may raise EOFError (e.g. /quit) which the caller treats as 'exit the REPL'."""
         # A dropped file: terminals paste the path of a file dragged onto them. One token naming
         # an existing picture is an attachment, not a sentence for the model.
-        dropped = _dropped_image_path(user_input)
+        dropped = _dropped_image_path(user_input) if self._at_terminal() else None
         if dropped is not None:
             await self._slash_image(dropped, dropped.lower())
             return None
@@ -1676,6 +1680,10 @@ class OrchestratorREPL:
         lowered = cmd.lower().strip()
         row = find_row(lowered)
         if row is not None:
+            if row.terminal_only and not self._at_terminal():
+                await self._channel.send_message(
+                    TERMINAL_ONLY_LINE.format(name=row.name), metadata={"style": "system.info"})
+                return True
             if row.plugin is None:
                 # A core row's adapter gets the text after the name as typed and lower-cased;
                 # each passes on exactly the slice its command always took.

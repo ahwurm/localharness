@@ -71,6 +71,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/quit", "Exit LocalHarness", "_slash_quit"),
     SlashCommand("/exit", "Exit LocalHarness", "_slash_quit"),
 )
+TERMINAL_ONLY_LINE = "{name} works only at the terminal: type it in a `localharness start` session on this machine."
 _plugin_rows: tuple[SlashCommand, ...] = ()
 
 

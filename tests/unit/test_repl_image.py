@@ -52,6 +52,15 @@ async def test_a_dropped_path_is_an_attachment_not_a_sentence(shot):
     assert len(repl._staged_images) == 1 and "📎" in channel.sent[-1][0]
 
 
+async def test_a_dropped_path_on_another_channel_reads_nothing(shot):
+    repl, channel, _ = _repl()
+    _config(repl)
+    channel.channel_id = "mobile"
+    await repl._dispatch_input(str(shot).replace(" ", "\\ "))
+    assert repl._staged_images == []
+    assert not any(text.startswith("📎") for text, _ in channel.sent)
+
+
 async def test_not_an_image_is_refused_with_the_reason(tmp_path):
     repl, channel, _ = _repl()
     _config(repl)

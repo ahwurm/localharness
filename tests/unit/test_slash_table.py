@@ -27,8 +27,10 @@ from localharness.cli.repl import CLEAR_DONE, CLEAR_DROPPED, CLEAR_MID_TURN, Orc
 from localharness.config.loader import ConfigLoader
 from localharness.core.bus import EventBus
 from localharness.core.events import ConversationCleared
+from localharness.cli import mcp_cmd
 from localharness.cli.slash_commands import (
     SLASH_COMMANDS,
+    TERMINAL_ONLY_LINE,
     SlashCommand,
     all_rows,
     find_row,
@@ -189,6 +191,43 @@ async def test_a_line_no_row_claims_is_not_dispatched_as_that_command(line):
         assert channel.sent == [("Unknown command: /modelx — /help lists commands.", ERROR)]
     else:
         assert handled is False and channel.sent == []
+
+
+@pytest.mark.parametrize("line", ["/mcp", "/mcp add", "/MCP remove ctx", "/image /tmp/x.png", "/plugins enable image"])
+async def test_a_terminal_only_command_on_another_channel_answers_one_line(line):
+    assert {r.name for r in all_rows() if r.terminal_only} == set(TERMINAL_ONLY)
+    row = find_row(line.lower())
+    channel = RecordingChannel([])
+    channel.channel_id = "discord"
+    repl, _, _ = _build_repl(channel)
+    handler = AsyncMock()
+    setattr(repl, row.handler, handler)
+    assert await repl._handle_slash(line) is True
+    handler.assert_not_awaited()
+    assert channel.sent == [(TERMINAL_ONLY_LINE.format(name=row.name), INFO)]
+
+    at_terminal = RecordingChannel([])
+    repl, _, _ = _build_repl(at_terminal)
+    handler = AsyncMock()
+    setattr(repl, row.handler, handler)
+    assert await repl._handle_slash(line) is True
+    handler.assert_awaited_once()
+
+
+async def test_mcp_from_the_phone_answers_one_line_and_runs_nothing(tmp_path, monkeypatch):
+    _, channel, _, _ = await _stack(tmp_path)
+    sent: list[str] = []
+
+    async def record(text, agent_id=None, metadata=None):
+        sent.append(text)
+
+    monkeypatch.setattr(channel, "send_message", record)
+    run = AsyncMock()
+    monkeypatch.setattr(mcp_cmd, "run_mcp_slash", run)
+    repl, _, _ = _build_repl(channel)
+    assert await repl._handle_slash("/mcp add") is True
+    assert sent == [TERMINAL_ONLY_LINE.format(name="/mcp")]
+    run.assert_not_awaited()
 
 
 async def test_help_sends_the_live_render():
