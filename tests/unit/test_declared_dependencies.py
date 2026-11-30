@@ -109,3 +109,10 @@ def test_every_declared_main_dependency_is_imported():
 
     dead = [dist for dist in main if _import_name(dist) not in imported]
     assert dead == []
+
+
+def test_mcp_sdk_pin_does_not_move():
+    """The client stays on SDK 1.x at the locked version until a higher one is shown to exist on the package index."""
+    lock = tomllib.loads((_PYPROJECT.parent / "uv.lock").read_text(encoding="utf-8"))["package"]
+    assert "mcp>=1.27.1,<2" in _project()["dependencies"]
+    assert next(p["version"] for p in lock if p["name"] == "mcp") == "1.27.1"
