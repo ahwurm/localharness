@@ -2,6 +2,10 @@
 # For each prompt below: does the coding agent's first `agent` call name the right server agent when the
 # person does not name the server? A prompt with `agent: null` is right only when there is no `agent` call.
 # Pass: 18 of 20 with context7 and exa loaded. The context7-only run is reported and cannot carry the pass.
+# The mcp-exa prompts need what Exa's own tools do, not a plain web search: read known URLs (web_fetch_exa) and
+# multi-step research with list-building, enrichment and structured output (agent_run). Tool list verified
+# 2026-11-30 at https://docs.exa.ai/reference/exa-mcp and https://github.com/exa-labs/exa-mcp-server (README):
+# web_search_exa, web_fetch_exa, web_search_advanced_exa (opt-in), agent_run.
 # Below 18 the fix is the server agent's description and delegation hint, never a label.
 #
 # 1. Serve with a fixed seed: add `--seed 0` to the vLLM launch record's extra_args.
@@ -27,21 +31,21 @@ prompts:
     agent: mcp-context7
   - text: "How do I write an async test with pytest-asyncio's current API? Show the example from its documentation."
     agent: mcp-context7
-  - text: "Find three recent blog posts that compare uv and Poetry for Python packaging, with links."
+  - text: "Build a table of ten open-weight language models released this year: name, maker, parameter count, licence and release date, each checked against its own release page."
     agent: mcp-exa
-  - text: "Search the web for the latest stable PostgreSQL release and its release date."
+  - text: "List the companies that launched a local-first coding agent this year, with founding year, headquarters city and funding stage for each, as a table."
     agent: mcp-exa
-  - text: "Find recent articles on prompt-injection attacks against coding agents and summarise two of them with links."
+  - text: "Make a list of fifteen open-source vector databases and check each for hybrid search support and its licence; return the result as JSON."
     agent: mcp-exa
-  - text: "Find pages that explain how SQLite's WAL mode works and give me the two best links."
+  - text: "Read https://www.sqlite.org/wal.html and return its sections as a markdown outline with one sentence for each."
     agent: mcp-exa
-  - text: "Look up which companies announced open-weight language models this month, with sources."
+  - text: "Open https://www.python.org/downloads/, https://nodejs.org/en/download and https://go.dev/dl/ and return a JSON list with the current stable version and release date each page shows."
     agent: mcp-exa
-  - text: "Find public GitHub repositories that cache uv dependencies in their GitHub Actions workflows and link two."
+  - text: "Find the GPU cloud providers that rent an 80 GB card by the hour, check each one's own pricing page, and return provider, card, hourly price and region as a table."
     agent: mcp-exa
-  - text: "Search for recent benchmark write-ups comparing vLLM and llama.cpp throughput, with links."
+  - text: "Enrich this list of companies, Mistral AI, Cohere and Hugging Face, with founding year, headquarters city, latest funding round and its amount, each taken from a primary source, as JSON."
     agent: mcp-exa
-  - text: "Find the homepage and a recent news item for the Rust Foundation."
+  - text: "List this year's machine learning systems conferences, check which still have a call for papers open, and return name, dates, location and deadline as a table."
     agent: mcp-exa
   - text: "What is the difference between a list and a tuple in Python? Two sentences."
     agent: null

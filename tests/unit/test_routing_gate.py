@@ -48,7 +48,9 @@ def test_routing_gate_scores_first_root_delegation(tmp_path, capsys):
         "routing: 2 of 5 right first try with context7, exa loaded: below 18; "
         "the fix is the agent's description and delegation hint."
     ) in text
-    assert any("-> web-researcher (want mcp-exa)" in line for line in text.splitlines())
+    lines = text.splitlines()
+    assert any("-> web-researcher (want mcp-exa)" in line for line in lines)
+    assert lines[-2] == "web-researcher first: 1" and lines[-1].startswith("routing: 2 of 5")
 
     session = tmp_path / "s.jsonl"
     session.write_text("\n".join(json.dumps(e) for e in EVENTS), encoding="utf-8")

@@ -71,7 +71,8 @@ def render(rows: list[tuple[Prompt, str | None, bool]], loaded: tuple[str, ...])
         verdict += f"below {PASS_AT}; the fix is the agent's description and delegation hint."
     else:
         verdict += "reported only; the pass needs context7 and exa loaded."
-    return "\n".join([*lines, verdict]), passed
+    generic = f"web-researcher first: {sum(got == 'web-researcher' for _, got, _ in rows)}"
+    return "\n".join([*lines, generic, verdict]), passed
 
 
 def main(argv: list[str] | None = None) -> int:
