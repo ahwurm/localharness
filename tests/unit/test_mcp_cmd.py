@@ -498,3 +498,19 @@ async def test_add_names_the_holding_agent(tmp_path, monkeypatch):
     repl = make_repl(config_dir=tmp_path / "global", channel=ch, manager=manager, registry=reg)
     await mcp_cmd.run_mcp_slash(repl, "add")
     assert ch.sent[-1][0] == "context7: 2 tools, held by agent mcp-context7; ask as usual."
+
+
+async def test_hot_add_drops_a_root_entry_it_now_holds(tmp_path, monkeypatch):
+    from localharness.config.models import MCPServerConfig, ToolConfig
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.mcp import MCPClientManager
+    from localharness.tools.registry import ToolRegistry
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_wrapper_client(("a",)))
+    reg = ToolRegistry()
+    manager = MCPClientManager(reg)
+    await manager.bind(AgentCardRegistry(loader=None).register_generated, lambda cfg: None)
+    repl = make_repl(config_dir=tmp_path, channel=FakeChannel(), manager=manager, registry=reg)
+    repl._agent._config.tools = ToolConfig(add=["read", "ctx__a"])
+    await mcp_cmd._hot_add(repl, MCPServerConfig(name="ctx", transport="stdio", command="x"))
+    assert repl._agent._config.tools.add == ["read"]

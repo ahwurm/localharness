@@ -404,7 +404,10 @@ async def _hot_add(repl: Any, config: MCPServerConfig) -> str | None:
         await client.connect()
     except Exception:
         return None
-    return await manager.add_client(config.name, client)
+    line = await manager.add_client(config.name, client)
+    if (tools := getattr(getattr(getattr(repl, "_agent", None), "_config", None), "tools", None)) is not None:
+        tools.add[:] = [e for e in tools.add if registry.mcp_server_of(e) is None]
+    return line
 
 
 async def _hot_remove(repl: Any, name: str) -> None:

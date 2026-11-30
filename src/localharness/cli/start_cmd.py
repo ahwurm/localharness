@@ -3240,6 +3240,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             available_agents=card_registry,
             machine_agents_dir=loader.agents_dir("machine"),
             project_agents_dir=loader.agents_dir("project"),
+            result_origin=tool_registry.result_origin,
         )
         await tool_registry.register(agent_tool, scope="global")
         from localharness.orchestrator.task_flow import TaskFlow
@@ -3289,6 +3290,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 mcp_connected = len(mcp_manager.connected_servers)
             except Exception as exc:
                 warnings.append(f"mcp: {exc}")
+        agent_config.tools.add[:] = [e for e in agent_config.tools.add if tool_registry.mcp_server_of(e) is None]
         from localharness.agent.context import floor_schemas
         try:
             held = {t.name for t in floor_schemas(

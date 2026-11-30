@@ -121,7 +121,8 @@ class ToolConfig(BaseModel):
         default_factory=list,
         description=(
             "Tool names to add to this agent's accessible set. "
-            "Must be registered tool names or MCP server tool names."
+            "Must be registered tool names. An MCP tool is held only by its server's agent, mcp-<server>: "
+            "a specialist that lists one is refused, and the root agent's entry is dropped."
         ),
     )
 

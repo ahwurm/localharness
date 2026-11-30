@@ -526,8 +526,7 @@ async def test_hot_add_and_remove_server_agent(monkeypatch):
     assert clients[0].disconnected
 
 
-@pytest.mark.asyncio
-async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
+async def _start_with_files_server(tmp_path, monkeypatch, add=()):
     import yaml
 
     from localharness.agent.loop import AgentLoop
@@ -536,7 +535,9 @@ async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
     from tests.unit.test_start_cmd import _stub_start_boundaries
 
     agent = _build_agent_yaml("orchestrator", "General-purpose assistant", None)
-    agent.setdefault("tools", {})["mcp_servers"] = [{"name": "files", "transport": "stdio", "command": "true"}]
+    tools = agent.setdefault("tools", {})
+    tools["mcp_servers"] = [{"name": "files", "transport": "stdio", "command": "true"}]
+    tools["add"] = [*tools.get("add", []), *add]
     (tmp_path / "agents").mkdir()
     (tmp_path / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump(agent), encoding="utf-8")
     _stub_start_boundaries(tmp_path, monkeypatch)
@@ -562,8 +563,22 @@ async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
     monkeypatch.setattr(AgentLoop, "__init__", init)
 
     await _start_async(None, False, False, str(tmp_path))
+    return (managers[0], *roots[0])
 
-    assert set(managers[0]._registry.mcp_tools_for("mcp-files")) == {"files__read_file"}
-    config, registry = roots[0]
+
+@pytest.mark.asyncio
+async def test_legacy_root_file_with_mcp_servers_starts(tmp_path, monkeypatch):
+    manager, config, registry = await _start_with_files_server(tmp_path, monkeypatch)
+
+    assert set(manager._registry.mcp_tools_for("mcp-files")) == {"files__read_file"}
     held = registry.get_tools_for_agent(config.name, config.division or "", config.tools)
     assert "files__read_file" not in held
+
+
+@pytest.mark.asyncio
+async def test_root_file_dropping_mcp_entry_starts(tmp_path, monkeypatch):
+    _, config, registry = await _start_with_files_server(
+        tmp_path, monkeypatch, add=("mcp:files__read_file", "files__read_file"))
+
+    assert not {"mcp:files__read_file", "files__read_file"} & set(config.tools.add)
+    registry.get_tools_for_agent(config.name, config.division or "", config.tools)
