@@ -589,8 +589,7 @@ class MCPClientManager:
     def _write(self, folder: str, tool: str, text: str) -> str:
         """Under the lock, number the file past every number the server's folder holds, write it, and return the path to show."""
         from localharness.agent.taint import DOWNLOADS
-        from localharness.core.run_folder import is_private
-        from localharness.tools.builtin.web_tool import _slug, _write_download
+        from localharness.tools.builtin.web_tool import _slug, _write_download, shown_path
 
         root = Path(self._save_root)
         with self._lock:
@@ -601,8 +600,7 @@ class MCPClientManager:
             n = 1 + max((int(m.group()) for name in held if (m := re.match(r"\d+", name))), default=0)
             name = f"{n}-{slug}" if (slug := _slug(tool)) else str(n)
             _write_download(root, name, text.encode("utf-8", "replace"), ("mcp", folder))
-        parts = (*DOWNLOADS, "mcp", folder, name)
-        return str(root.joinpath(*parts)) if is_private() else "/".join(parts)
+        return shown_path(root, *DOWNLOADS, "mcp", folder, name)
 
     async def _refuse(self, name: str, client: MCPServerClient, line: str, owned: str | None = None) -> str:
         await self._unregister(client)

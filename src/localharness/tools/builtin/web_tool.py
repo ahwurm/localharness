@@ -293,6 +293,17 @@ def _write_download(save_root: Path, name: str, data: bytes, subfolder: tuple[st
             os.close(fd)
 
 
+def shown_path(save_root: Path, *parts: str) -> str:
+    """The saved file's path as `read` resolves it from the working directory: relative to it, absolute in a private session or across drives."""
+    path = Path(save_root).joinpath(*parts)
+    if is_private():
+        return str(path)
+    try:
+        return os.path.relpath(path.resolve())
+    except ValueError:
+        return str(path)
+
+
 NO_PROJECT_FOLDER = "nothing saved: no project folder here — start localharness in a project folder"
 
 
@@ -319,7 +330,7 @@ def save_page(store: Any, save_root: Path, text: str, stored: str, url: str, htm
     except OSError as exc:
         return refuse(WRITE_REFUSED.format(why=exc.strerror or exc))
     fid = store.put_web(stored)
-    shown = str(Path(save_root).joinpath(*DOWNLOADS, name)) if is_private() else "/".join((*DOWNLOADS, name))
+    shown = shown_path(save_root, *DOWNLOADS, name)
     lines = [f"saved {len(text)} chars to {shown} (fetch_id={fid})",
              f"first: {' '.join(text[:1000].split())[:200]}",
              f"last: {' '.join(text[-1000:].split())[-200:]}"]

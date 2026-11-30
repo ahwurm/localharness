@@ -237,6 +237,7 @@ BIG = "".join(f"{i:05d} docs line\n" for i in range(2000))[:30_000]
 
 
 async def test_long_mcp_result_saved_before_cut(proj, monkeypatch):
+    monkeypatch.chdir(proj)
     small = "s" * 2_000
     run = await _server(proj, BIG, small, BIG)
     folder = proj / MCP / "ctx"
@@ -250,6 +251,19 @@ async def test_long_mcp_result_saved_before_cut(proj, monkeypatch):
     await run()
     assert [p.name for p in folder.iterdir()] == ["2-docs"]
     assert (proj / SAVED / "x.sh").read_text() == "echo hi\n" and (proj / SAVED / "x.py").read_text() == "print(1)\n"
+
+
+async def test_the_cut_line_names_a_path_read_resolves_from_a_subfolder(proj, monkeypatch):
+    sub = proj / "sub" / "deeper"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+    out = (await (await _server(proj, BIG))()).output
+    path = "../../" + MCP + "/ctx/1-docs"
+    assert out == cut_output(BIG, 12_288, path)
+    from localharness.agent.taint import under_downloads
+    assert (sub / path).read_text() == BIG and under_downloads(path)
+    from localharness.tools.builtin.read_tool import ReadTool
+    assert (await ReadTool().run(path=path, limit=1)).success
 
 
 async def test_a_failed_mcp_save_says_nothing_saved(proj, tmp_path):

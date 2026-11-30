@@ -33,6 +33,7 @@ def downloads(project):
 
 async def test_a_page_past_the_window_is_saved_whole_without_a_cap_notice(project, monkeypatch):
     _serve(monkeypatch, lambda request: _text(BIG))
+    monkeypatch.chdir(project)
     res = await fetch(project)
     assert res.success
     assert (downloads(project) / "x.md").read_text() == BIG
@@ -44,6 +45,17 @@ async def test_a_page_past_the_window_is_saved_whole_without_a_cap_notice(projec
     assert "line 1999 of the saved page" in last
     assert res.output.startswith(web_tool.UNTRUSTED_BANNER)
     assert "PREFIX ONLY" not in res.output and "replaced" not in res.output
+
+
+async def test_the_shown_path_of_a_saved_page_reads_from_a_subfolder(project, monkeypatch):
+    _serve(monkeypatch, lambda request: _text(BIG))
+    sub = project / "sub" / "deeper"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+    res = await fetch(project)
+    shown = res.metadata["path"]
+    assert shown == "../../.localharness/downloads/x.md" and f"chars to {shown} (" in res.output
+    assert (sub / shown).resolve() == (downloads(project) / "x.md").resolve()
 
 
 async def test_the_saved_page_stays_queryable_by_its_fetch_id(project, monkeypatch):
