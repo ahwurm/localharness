@@ -703,6 +703,12 @@ async def test_list_counts_only_withheld_servers(tmp_path):
     text = ch.all_text()
     assert [l for l in text.splitlines() if "⚠" in l] == [mcp_cmd.WITHHELD_LINE.format(n=1, names="waiting")]
 
+
+def test_tool_names_are_one_line_each_and_counted():
+    assert mcp_cmd._format_tool_names(["a", "b\x1b[2Jc", "c", "d", "e", "f", "g"]) == "a, bc, c, d, e and 2 more"
+    assert mcp_cmd._format_tool_names(["x" * 60]) == "x" * 47 + "…"
+    assert mcp_cmd._format_tool_names(["a", "b"]) == "a, b"
+
 # --------------------------------------------------------------------------- entry point
 
 

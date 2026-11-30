@@ -18,6 +18,7 @@ from localharness.cli.workspace import (
 )
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
+from localharness.core.sanitize import one_line
 from localharness.tools.capabilities import mcp_agent_id
 from localharness.tools.mcp import MCPConnectionError, MCPServerClient, mask_secrets, shown_text
 
@@ -292,8 +293,10 @@ def _build_entry(name: str, transport: str, command: Optional[str], args: list[s
 
 
 def _format_tool_names(names: list[str]) -> str:
-    """Show first 5 tool names + ellipsis."""
-    return ", ".join(names[:5]) + ("…" if len(names) > 5 else "")
+    """The first five tool names, each on one line and cut to 48 characters, and how many more there are."""
+    lines = [one_line(n) for n in names[:5]]
+    shown = ", ".join(n if len(n) <= 48 else n[:47] + "…" for n in lines)
+    return shown + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
 
 def _config_from_dict(d: dict) -> MCPServerConfig:
