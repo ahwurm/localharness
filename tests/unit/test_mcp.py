@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import logging
+import shlex
 import sys
 import threading
 import time
@@ -10,7 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import timedelta
 from pathlib import Path
 
+import anyio
+import httpx
 import pytest
+from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS
 from mcp.types import (
     AudioContent,
     BlobResourceContents,
@@ -422,6 +426,113 @@ async def test_connect_resolves_when_the_transport_raises_a_base_exception_group
     with pytest.raises(RuntimeError, match="boom"):
         await asyncio.wait_for(client.connect(), 2)
     assert client.connected is False
+
+
+@pytest.mark.asyncio
+async def test_stdio_server_gets_base_env_only(monkeypatch):
+    for k, v in {
+        "OPENAI_API_KEY": "sk-test", "LOCALHARNESS_X": "1", "SOME_TOKEN": "t", "TMPDIR": "/tmp/elsewhere",
+        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HTTPS_PROXY": "http://proxy.invalid:3128", "no_proxy": "localhost",
+    }.items():
+        monkeypatch.setenv(k, v)
+    client = MCPServerClient(MCPServerConfig(
+        name="fx", transport="stdio", command=sys.executable, args=[str(FIXTURE)], env={"MINE": "1"}))
+    try:
+        await asyncio.wait_for(client.connect(), 20)
+        tool = next(t for t in client.tools if t.info().name == "fx__env")
+        seen = json.loads((await asyncio.wait_for(tool.run(), 10)).output)
+    finally:
+        await asyncio.wait_for(client.disconnect(), 20)
+    assert not {"OPENAI_API_KEY", "LOCALHARNESS_X", "SOME_TOKEN", "TMPDIR"} & seen.keys()
+    assert seen["MINE"] == "1" and seen["LANG"] == "C.UTF-8"
+    assert seen["HTTPS_PROXY"] == "http://proxy.invalid:3128" and seen["no_proxy"] == "localhost"
+    allowed = {*mcp_mod._BASE_ENV, *DEFAULT_INHERITED_ENV_VARS, "MINE"}
+    assert [k for k in seen if k not in allowed and not k.startswith("LC_")] == []
+
+
+_EXIT_SCRIPT = (
+    "import os, sys; print('starting', file=sys.stderr); print('\\x1b[2Jcleared', file=sys.stderr); "
+    "print('key ' + os.environ['TOKEN'], file=sys.stderr); print('npm ERR! 404 Not Found', file=sys.stderr); sys.exit(1)")
+
+
+@pytest.mark.asyncio
+async def test_server_exit_names_command_and_stderr():
+    config = MCPServerConfig(name="ctx", transport="stdio", command=sys.executable,
+                             args=["-c", _EXIT_SCRIPT], env={"TOKEN": "supersecret-tail"})
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(MCPServerClient(config).connect(), 20)
+    assert str(caught.value) == (
+        f"ctx: `{shlex.join([sys.executable, '-c', _EXIT_SCRIPT])}` exited "
+        "(stderr ended: cleared | key ●●●● | npm ERR! 404 Not Found); check the command runs by hand.")
+    quiet = ["-c", "import sys; sys.exit(3)"]
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(MCPServerClient(MCPServerConfig(
+            name="ctx", transport="stdio", command=sys.executable, args=quiet)).connect(), 20)
+    assert str(caught.value) == (
+        f"ctx: `{shlex.join([sys.executable, *quiet])}` exited (stderr was empty); check the command runs by hand.")
+
+
+def _exits(monkeypatch, written: str):
+    """A stdio transport whose server wrote `written` to stderr and whose pipe broke."""
+    async def broken():
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [anyio.BrokenResourceError()])
+
+    async def cancelled():
+        raise asyncio.CancelledError()
+
+    def stdio(params, errlog):
+        errlog.write(written)
+        errlog.flush()
+        return _Transport(on_exit=broken)
+
+    monkeypatch.setattr(mcp_mod, "stdio_client", stdio)
+    _fake_session(monkeypatch, initialize=cancelled)
+
+
+@pytest.mark.asyncio
+async def test_server_exit_found_through_a_broken_pipe(monkeypatch):
+    _exits(monkeypatch, "boom\n")
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(MCPServerClient(MCPServerConfig(
+            name="ctx", transport="stdio", command="srv", args=["--x"])).connect(), 2)
+    assert str(caught.value) == "ctx: `srv --x` exited (stderr ended: boom); check the command runs by hand."
+    assert asyncio.current_task().cancelling() == 0
+
+
+@pytest.mark.asyncio
+async def test_exit_line_masks_secrets_in_args_and_stderr(monkeypatch):
+    _exits(monkeypatch, "supersecret-straddle" + "y" * 290 + "\n")
+    config = MCPServerConfig(name="ctx", transport="stdio", command="srv",
+                             args=["--header", "Authorization: Bearer sk-arg-token"], env={"TOKEN": "supersecret-straddle"})
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        await asyncio.wait_for(MCPServerClient(config).connect(), 2)
+    line = str(caught.value)
+    assert "Bearer **********" in line and "●●●●" in line
+    assert not any(leak in line for leak in ("sk-arg-token", "straddle", "supersecret"))
+
+
+@pytest.mark.asyncio
+async def test_server_needing_oauth_fails_with_one_line(monkeypatch):
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    oauth = {"WWW-Authenticate": 'Bearer resource_metadata="http://127.0.0.1/.well-known/oauth-protected-resource"'}
+    server, url = _stub_http(lambda method: (401, oauth, None))
+    try:
+        with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+            await asyncio.wait_for(MCPServerClient(MCPServerConfig(
+                name="notion", transport="streamable_http", url=url)).connect(), 5)
+        assert str(caught.value) == (
+            "notion: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one.")
+    finally:
+        server.shutdown()
+    server, url = _stub_http(lambda method: (401, {"WWW-Authenticate": 'Bearer realm="api"'}, None))
+    try:
+        with pytest.raises(httpx.HTTPStatusError) as caught:
+            await asyncio.wait_for(MCPServerClient(MCPServerConfig(
+                name="notion", transport="streamable_http", url=url)).connect(), 5)
+        assert caught.value.response.status_code == 401 and "OAuth" not in str(caught.value)
+    finally:
+        server.shutdown()
 
 
 @pytest.mark.asyncio

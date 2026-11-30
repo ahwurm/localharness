@@ -108,7 +108,7 @@ class _Refuses:
 def test_an_mcp_server_receives_its_env_and_headers_raw(monkeypatch) -> None:
     got: dict = {}
 
-    def stdio(params):
+    def stdio(params, **_):
         got["params"] = params
         return _Refuses()
 

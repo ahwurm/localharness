@@ -230,7 +230,7 @@ def test_the_loaded_keys_reach_the_wire_raw(machine, monkeypatch) -> None:
 
     got: dict = {}
 
-    def stdio(params):
+    def stdio(params, **_):
         got["params"] = params
         return _Refuses()
 

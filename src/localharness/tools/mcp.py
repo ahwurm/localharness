@@ -3,21 +3,28 @@ import asyncio
 import logging
 import os
 import re
+import shlex
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TextIO
 
+import anyio
 import httpx
 from mcp import ClientSession
+from mcp.client.auth.utils import extract_resource_metadata_from_www_auth
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
-from mcp.types import PaginatedRequestParams
+from mcp.types import CONNECTION_CLOSED, PaginatedRequestParams
 from mcp.types import Tool as MCPToolDef
 from pydantic import SecretStr
 
 from localharness.config.models import AgentConfig, ServerAgentConfig, ToolConfig
+from localharness.config.redact import LOGGED_KEY_PATTERNS, scrub
+from localharness.core.sanitize import one_line
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.capabilities import mcp_agent_id
 
@@ -59,6 +66,54 @@ CALL_TIMED_OUT = (
     "MCP tool '{tool}' on server '{server}' timed out after {seconds:g} s; "
     "raise timeout_seconds in the server's entry if it needs longer."
 )
+
+SERVER_EXITED = "{name}: `{command}` exited ({stderr}); check the command runs by hand."
+NEEDS_OAUTH = "{name}: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one."
+
+# TMPDIR is left out: only the bash tool's environment carries it (SECURITY.md).
+_BASE_ENV = (
+    "PATH", "HOME", "USERPROFILE", "TEMP", "LANG", "LANGUAGE",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+)
+
+
+def base_env() -> dict[str, str]:
+    """The harness variables a spawned server may see: paths, locale and proxies, never a key."""
+    return {k: v for k, v in os.environ.items() if k in _BASE_ENV or k.startswith("LC_")}
+
+
+def mask_secrets(text: str, config: "MCPServerConfig") -> str:
+    """`text` with the config's url and every env and header value masked, and any bearer or api_key value."""
+    masked = text.replace(config.url, "●●●●") if config.url else text
+    for v in (*config.env.values(), *config.headers.values()):
+        if val := _reveal(v):
+            masked = masked.replace(val, "●●●●")
+    return scrub(masked, (), patterns=LOGGED_KEY_PATTERNS)
+
+
+def shown_text(text: str, config: "MCPServerConfig", cap: int | None = None) -> str:
+    """Server-written or config text as one safe line: masked first, so a cut cannot split a secret."""
+    line = one_line(mask_secrets(text, config))
+    return line[: cap - 1] + "…" if cap and len(line) > cap else line
+
+
+def _stderr_tail() -> tuple[TextIO, Callable[[], list[str]]]:
+    """A pipe for a server's stderr: nothing reaches the terminal, and the last three lines are kept."""
+    r, w = os.pipe()
+    lines: deque[str] = deque(maxlen=3)
+
+    def drain() -> None:
+        with os.fdopen(r, encoding="utf-8", errors="replace") as pipe:
+            lines.extend(line.rstrip("\n") for line in pipe if line.strip())
+
+    thread = threading.Thread(target=drain, daemon=True)
+    thread.start()
+
+    def tail() -> list[str]:
+        thread.join(1)
+        return list(lines)
+
+    return os.fdopen(w, "w", encoding="utf-8", errors="replace"), tail
 
 
 def _content_line(block: Any) -> str:
@@ -187,12 +242,19 @@ def _leaves(exc: BaseException) -> list[BaseException]:
     return [x for e in exc.exceptions for x in _leaves(e)] if isinstance(exc, BaseExceptionGroup) else [exc]
 
 
-def _connect_error(name: str, exc: BaseException) -> Exception:
-    """The first real error inside `exc`; a cancellation or an exit never reaches a caller of connect."""
-    return next(
-        (e for e in _leaves(exc) if isinstance(e, Exception)),
-        MCPConnectionError(f"{name}: the connection closed while connecting."),
-    )
+def _connect_error(config: "MCPServerConfig", exc: BaseException, tail: list[str] | None = None) -> Exception:
+    """The error a failed connect raises: a named line for an exit or OAuth, else the first real error inside `exc`."""
+    leaves = [e for e in _leaves(exc) if isinstance(e, Exception)]
+    if config.transport == "stdio" and any(
+        isinstance(e, anyio.BrokenResourceError) or (isinstance(e, McpError) and e.error.code == CONNECTION_CLOSED)
+        for e in leaves
+    ):
+        heard = "stderr ended: " + " | ".join(shown_text(line, config, 100) for line in tail) if tail else "stderr was empty"
+        command = shown_text(shlex.join([config.command, *config.args]), config)
+        return MCPConnectionError(SERVER_EXITED.format(name=config.name, command=command, stderr=heard))
+    if any(isinstance(e, httpx.HTTPStatusError) and extract_resource_metadata_from_www_auth(e.response) for e in leaves):
+        return MCPConnectionError(NEEDS_OAUTH.format(name=config.name))
+    return next(iter(leaves), MCPConnectionError(f"{config.name}: the connection closed while connecting."))
 
 
 class MCPServerClient:
@@ -229,6 +291,7 @@ class MCPServerClient:
         async with self._lock:
             if self._connected:
                 return
+            errlog = tail = None
             if self._config.transport == "stdio":
                 if not self._config.command:
                     raise ValueError(
@@ -237,9 +300,10 @@ class MCPServerClient:
                 params = StdioServerParameters(
                     command=self._config.command,
                     args=self._config.args,
-                    env={**dict(os.environ), **{k: _reveal(v) for k, v in self._config.env.items()}},
+                    env={**base_env(), **{k: _reveal(v) for k, v in self._config.env.items()}},
                 )
-                transport = stdio_client(params)
+                errlog, tail = _stderr_tail()
+                transport = stdio_client(params, errlog=errlog)
             elif self._config.transport == "streamable_http":
                 if not self._config.url:
                     raise ValueError(
@@ -254,7 +318,7 @@ class MCPServerClient:
 
             ready: asyncio.Future = asyncio.get_running_loop().create_future()
             self._stop = asyncio.Event()
-            self._task = asyncio.create_task(self._serve(transport, ready))
+            self._task = asyncio.create_task(self._serve(transport, ready, errlog, tail))
             try:
                 await ready
             except asyncio.CancelledError:
@@ -262,11 +326,15 @@ class MCPServerClient:
                 await asyncio.wait({self._task})
                 raise
 
-    async def _serve(self, transport: Any, ready: asyncio.Future) -> None:
+    async def _serve(
+        self, transport: Any, ready: asyncio.Future, errlog: TextIO | None, tail: Callable[[], list[str]] | None,
+    ) -> None:
         """Own one connection from start to stop."""
         # The SDK's transports cancel the task that entered them when they fail, so only this task ever enters them.
         try:
             async with transport as streams, ClientSession(streams[0], streams[1]) as session:
+                if errlog:
+                    errlog.close()
                 await session.initialize()
                 defs = await _list_tools(session)
                 self._tools = [
@@ -290,8 +358,10 @@ class MCPServerClient:
                 ready.set_result(None)
                 await self._stop.wait()
         except BaseException as exc:
+            if errlog:
+                errlog.close()
             if not ready.done():
-                ready.set_exception(_connect_error(self._config.name, exc))
+                ready.set_exception(_connect_error(self._config, exc, tail() if tail else None))
             else:
                 self._log.debug(f"MCP server '{self._config.name}' closed: {exc!r}")
             if any(isinstance(e, (KeyboardInterrupt, SystemExit)) for e in _leaves(exc)):
