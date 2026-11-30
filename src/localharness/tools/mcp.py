@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from mcp import ClientSession
@@ -299,7 +300,8 @@ class MCPClientManager:
 
     Lifecycle:
         manager = MCPClientManager(registry)
-        await manager.startup(server_configs)   # Connect + register all tools
+        await manager.startup(server_configs)   # Connect
+        await manager.bind(register, fit)       # Register tools, generate each server's agent
         # ... harness runs ...
         await manager.shutdown()                 # Graceful disconnect all servers
     """
@@ -307,22 +309,20 @@ class MCPClientManager:
     def __init__(self, registry: "ToolRegistry") -> None:
         self._registry = registry
         self._clients: dict[str, MCPServerClient] = {}
+        self._register: Any = None
+        self._fit: Any = None
+        self._undo: dict[str, Callable[[], None]] = {}
+        self.said: dict[str, str] = {}
         self._log = logging.getLogger("localharness.tools.mcp")
 
     async def startup(self, configs: list["MCPServerConfig"]) -> dict[str, int]:
-        """Connect to all configured MCP servers and register their tools.
-
-        Returns dict of {server_name: tool_count} for all configured servers.
-        Non-fatal: logs errors and continues with remaining servers.
-        """
+        """Connect to all configured MCP servers; `bind` registers them. Returns {server_name: tool_count}; a failed server is logged and counts 0."""
         results: dict[str, int] = {}
         for config in configs:
             client = MCPServerClient(config)
             try:
                 await client.connect()
                 self._clients[config.name] = client
-                for tool in client.tools:
-                    await self._registry.register(tool, scope="mcp")
                 results[config.name] = len(client.tools)
                 self._log.info(
                     f"MCP server '{config.name}' connected — {len(client.tools)} tool(s)"
@@ -333,6 +333,53 @@ class MCPClientManager:
                 )
                 results[config.name] = 0
         return results
+
+    async def bind(self, register: Callable, fit: Callable) -> None:
+        """Admit every connected server: register its tools, check its agent fits, register the agent."""
+        self._register, self._fit = register, fit
+        for name, client in list(self._clients.items()):
+            await self._admit(name, client)
+
+    async def _admit(self, name: str, client: MCPServerClient) -> str:
+        agent_id = mcp_agent_id(name)
+        try:
+            AgentConfig.validate_name_format(agent_id)
+            if any(agent_id == mcp_agent_id(s) for s in self._undo if s != name):
+                raise ValueError
+        except ValueError:
+            return await self._refuse(name, client, f"{name}: use letters or digits in the server name.")
+        try:
+            for tool in client.tools:
+                await self._registry.register(tool, scope="mcp")
+        except ValueError as exc:
+            return await self._refuse(name, client, f"{name}: {exc}.")
+        self._registry.own(agent_id, f"mcp/{name}")
+        config = server_agent(name, [t.info().name for t in client.tools])
+        try:
+            note = self._fit(config)
+        except ValueError as exc:
+            return await self._refuse(name, client, str(exc), owned=agent_id)
+        try:
+            self._undo[name] = self._register(config)
+        except ValueError:
+            return await self._refuse(
+                name, client, f"{name}: agent name {agent_id} is taken; rename the server.", owned=agent_id)
+        if note:
+            self.said[name] = f"{name}: {note}"
+        else:
+            self.said.pop(name, None)
+        n = len(client.tools)
+        return f"{name}: {n} tool{'s' if n != 1 else ''}, held by agent {agent_id}; ask as usual."
+
+    async def _refuse(self, name: str, client: MCPServerClient, line: str, owned: str | None = None) -> str:
+        for tool in client.tools:
+            await self._registry.unregister(tool.info().name, scope="mcp")
+        if owned:
+            self._registry.own(owned, None)
+        await client.disconnect()
+        self._clients.pop(name, None)
+        self.said[name] = line
+        return line
 
     async def shutdown(self) -> None:
         """Disconnect all MCP servers and unregister their tools."""
@@ -352,12 +399,25 @@ class MCPClientManager:
         """The live client for `name`, or None if not connected."""
         return self._clients.get(name)
 
-    def add_client(self, name: str, client: "MCPServerClient") -> None:
-        """Track a newly-connected client (hot-add from CLI)."""
+    async def add_client(self, name: str, client: "MCPServerClient") -> str:
+        """Admit a newly-connected client (hot-add from CLI), replacing an admitted server of the same name; returns the line to show."""
+        await self._forget(name)
         self._clients[name] = client
+        return await self._admit(name, client)
+
+    async def _forget(self, name: str) -> None:
+        """Undo a server's admission and disconnect it."""
+        if (client := self.remove_client(name)) is not None:
+            for tool in client.tools:
+                await self._registry.unregister(tool.info().name, scope="mcp")
+            await client.disconnect()
 
     def remove_client(self, name: str) -> "MCPServerClient | None":
-        """Drop a client from tracking (hot-remove from CLI). Returns the client."""
+        """Drop a client and its agent, card and ownership (hot-remove from CLI). Returns the client."""
+        if (undo := self._undo.pop(name, None)) is not None:
+            undo()
+            self._registry.own(mcp_agent_id(name), None)
+        self.said.pop(name, None)
         return self._clients.pop(name, None)
 
     async def reconnect_server(self, server_name: str) -> bool:

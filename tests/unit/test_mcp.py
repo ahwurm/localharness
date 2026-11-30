@@ -390,3 +390,100 @@ async def test_delegation_finds_generated_agent():
     cards2.register_generated(server_agent("ctx", ["ctx__a"]))
     file_now["file"] = object()
     assert cards2.load("mcp-ctx").name == "mcp-ctx"
+
+
+def _client(server: str, names: tuple[str, ...] = ("a", "b")) -> MCPServerClient:
+    client = MCPServerClient(MCPServerConfig(name=server, transport="stdio", command="x"))
+    client._connected = True
+    client._tools = [MCPToolWrapper(n, "d", {"type": "object", "properties": {}}, None, server) for n in names]
+    return client
+
+
+def _fit_ctx(window):
+    from types import SimpleNamespace
+
+    from tests.unit.test_child_window import _Counter
+    return SimpleNamespace(max_context_tokens=window, max_response_tokens=None, _token_counter=_Counter())
+
+
+async def _bound(*clients, window=16_384, loader=None, root_name=None, fit=None):
+    from localharness.agent.subagent import fit_window
+    from localharness.orchestrator.cards import AgentCardRegistry
+
+    reg = ToolRegistry()
+    manager = MCPClientManager(reg)
+    cards = AgentCardRegistry(loader=loader, root_name=root_name)
+    for c in clients:
+        manager._clients[c.server_name] = c
+    ctx = _fit_ctx(window)
+    await manager.bind(cards.register_generated, fit or (lambda cfg: fit_window(cfg, reg, ctx, object())))
+    return reg, manager, cards
+
+
+@pytest.mark.asyncio
+async def test_oversized_server_fails_at_load_with_sizes():
+    reg, manager, cards = await _bound(_client("context7"), window=4_096)
+    assert manager.said["context7"] == (
+        "context7: its agent needs an 8,448-token window and this session serves 4,096; "
+        "use a larger window the launch planner's fit rules allow.")
+    assert "context7" not in manager.connected_servers
+
+
+@pytest.mark.asyncio
+async def test_unknown_window_loads_and_says_so():
+    reg, manager, cards = await _bound(_client("context7"), window=None)
+    assert "context7" in manager.connected_servers
+    assert cards.load("mcp-context7").name == "mcp-context7"
+    assert set(reg.mcp_tools_for("mcp-context7")) == {"context7__a", "context7__b"}
+    assert manager.said["context7"] == "context7: window not known; size not checked"
+
+
+@pytest.mark.asyncio
+async def test_unfit_server_leaves_no_trace():
+    def fit(cfg):
+        raise ValueError("ctx: too big")
+    client = _client("ctx")
+    reg, manager, cards = await _bound(client, fit=fit)
+    assert not reg.knows("ctx__a")
+    assert "ctx" not in manager.connected_servers
+    assert client.connected is False
+    assert cards.get("mcp-ctx") is None and "mcp-ctx" not in list(cards)
+    await reg.register(_client("ctx").tools[0], scope="mcp")
+    assert reg.mcp_tools_for("mcp-ctx") == {}
+
+
+@pytest.mark.asyncio
+async def test_server_agent_name_refusals():
+    from types import SimpleNamespace
+
+    stub = SimpleNamespace(agent_file=lambda n: object() if n == "mcp-taken" else None)
+    reg, manager, cards = await _bound(
+        _client("!!!"), _client("My_Server"), _client("my-server"), _client("taken"), loader=stub)
+    assert manager.said["!!!"] == "!!!: use letters or digits in the server name."
+    assert manager.said["my-server"] == "my-server: use letters or digits in the server name."
+    assert manager.said["taken"] == "taken: agent name mcp-taken is taken; rename the server."
+    assert manager.connected_servers == ["My_Server"]
+    assert set(reg.mcp_tools_for("mcp-my-server")) == {"My_Server__a", "My_Server__b"}
+
+
+@pytest.mark.asyncio
+async def test_add_replaces_an_admitted_server():
+    client1 = _client("ctx")
+    reg, manager, cards = await _bound(client1)
+    client2 = _client("ctx", ("a",))
+    assert await manager.add_client("ctx", client2) == "ctx: 1 tool, held by agent mcp-ctx; ask as usual."
+    assert client1.connected is False
+    assert reg.mcp_tools_for("mcp-ctx") == {"ctx__a": client2.tools[0]}
+    assert not reg.knows("ctx__b")
+    assert cards.load("mcp-ctx").purpose == "the ctx MCP server: a"
+    assert manager.connected_servers == ["ctx"]
+
+
+@pytest.mark.asyncio
+async def test_root_named_like_a_server_agent_holds_nothing():
+    from localharness.config.models import ToolConfig
+
+    reg, manager, cards = await _bound(_client("ctx", ("a",)), root_name="mcp-ctx", fit=lambda cfg: None)
+    assert manager.said["ctx"] == "ctx: agent name mcp-ctx is taken; rename the server."
+    assert reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()) is None
+    assert "ctx__a" not in reg.get_tools_for_agent("mcp-ctx", "", ToolConfig())

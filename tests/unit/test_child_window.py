@@ -213,3 +213,47 @@ def test_an_int_window_call_is_reported(call):
 ])
 def test_a_live_window_call_is_not_reported(call):
     assert int_window_calls(call, "m.py") == []
+
+
+async def _server_agent_tool(bus, monkeypatch, window, recorded=None, names=("ctx__a",)):
+    from localharness.agent.loop import AgentLoop
+    from localharness.agent.permissions import PermissionEvaluator
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.builtin.agent_tool import AgentTool
+    from localharness.tools.mcp import MCPToolWrapper, server_agent
+
+    async def _turn(self, task, *a, **k):
+        if recorded is not None:
+            recorded.extend(sorted({s.name for s in self._tools.global_schemas()}))
+        return "done"
+    monkeypatch.setattr(AgentLoop, "run_turn", _turn)
+    reg = ToolRegistry()
+    for n in names:
+        await reg.register(MCPToolWrapper(n.split("__")[1], "d", {"type": "object", "properties": {}}, None, "ctx"), scope="mcp")
+    reg.own("mcp-ctx", "mcp/ctx")
+    cfg = server_agent("ctx", list(names))
+    cards = AgentCardRegistry(loader=None)
+    cards.register_generated(cfg)
+    runner = subagent.make_explore_agent_runner(
+        llm=object(), bus=bus, base_registry=reg, permission_evaluator=PermissionEvaluator(),
+        get_parent_session_id=lambda: "sid", token_counter=_Counter(), window=window, load_agent=cards.load)
+    return AgentTool(agent_runner=runner), cfg, reg
+
+
+@pytest.mark.asyncio
+async def test_server_agent_narrowed_by_the_model_runs(bus, monkeypatch):
+    recorded: list = []
+    tool, _, _ = await _server_agent_tool(bus, monkeypatch, lambda: 16_384, recorded, ("ctx__a", "ctx__b"))
+    res = await tool.run(agent_id="mcp-ctx", task="t", tools=["ctx__a"])
+    assert res.success, res.error
+    assert recorded == ["ctx__a"]
+
+
+@pytest.mark.asyncio
+async def test_server_agent_refused_at_delegation_when_window_shrinks(bus, monkeypatch):
+    tool, cfg, reg = await _server_agent_tool(bus, monkeypatch, lambda: 4_096)
+    ctx = types.SimpleNamespace(max_context_tokens=16_384, max_response_tokens=None, _token_counter=_Counter())
+    assert subagent.fit_window(cfg, reg, ctx, object()) is None
+    res = await tool.run(agent_id="mcp-ctx", task="t")
+    assert res.error == ("ctx: its agent needs an 8,448-token window and this session serves 4,096; "
+                         "use a larger window the launch planner's fit rules allow.")

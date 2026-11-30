@@ -587,16 +587,32 @@ def builtin_role_floors(base_registry: Any, counter: Any, llm: Any,
     return floors
 
 
+UNFIT_SERVER = "{server}: its agent needs {needed} and this session serves {window:,}; use a larger window the launch planner's fit rules allow."
+UNKNOWN_WINDOW = "window not known; size not checked"
+
+
 def _refuse_below_floor(cfg: AgentConfig, registry: Any, ctx: Any, llm: Any) -> None:
     window = getattr(ctx, "max_context_tokens", None)
     if window is None:
         return
-    needed = role_floor(cfg, _schemas(cfg, registry), counter=ctx._token_counter, llm=llm,
+    schemas = _schemas(cfg, registry)
+    needed = role_floor(cfg, schemas, counter=ctx._token_counter, llm=llm,
                         max_response_tokens=ctx.max_response_tokens)
     if window < needed:
         from localharness.provider.autosense import window_phrase
+        server = next((s.group.removeprefix("mcp/") for s in schemas if s.group.startswith("mcp/")), None)
+        if server is not None:
+            raise ValueError(UNFIT_SERVER.format(server=server, needed=window_phrase(needed), window=window))
         raise ValueError(
             f"{cfg.name} needs {window_phrase(needed)} and the server serves {window:,}; not delegated.")
+
+
+def fit_window(cfg: AgentConfig, base_registry: Any, ctx: Any, llm: Any) -> str | None:
+    """Raise the delegation's refusal when `cfg` does not fit the window; the unknown-window note when it cannot be checked, else None."""
+    from localharness.tools.registry import ToolRegistry
+    reg = ToolRegistry.from_allowed(_config_child_allowed(cfg), base_registry=base_registry, agent_id=cfg.name)
+    _refuse_below_floor(_without_unoffered_optional_tools(cfg, reg), reg, ctx, llm)
+    return None if getattr(ctx, "max_context_tokens", None) is not None else UNKNOWN_WINDOW
 
 
 class _ParentIdBus:
