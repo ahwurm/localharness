@@ -309,6 +309,7 @@ def _config_from_dict(d: dict) -> MCPServerConfig:
         env=d.get("env", {}),
         url=d.get("url"),
         headers=d.get("headers", {}),
+        **({} if d.get("timeout_seconds") is None else {"timeout_seconds": d["timeout_seconds"]}),
     )
 
 

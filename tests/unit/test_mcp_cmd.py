@@ -446,6 +446,23 @@ async def test_edit_keeps_timeout_seconds(tmp_path, monkeypatch):
     assert seen[-1].timeout_seconds == 120.0
 
 
+async def test_test_uses_the_entrys_timeout_seconds(tmp_path, monkeypatch):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [{"name": "gsd", "transport": "stdio", "command": "node", "timeout_seconds": 120}])
+    trust_workspace(monkeypatch)
+    seen: list = []
+    base = make_fake_client(tools=("t1",))
+
+    class Recording(base):
+        def __init__(self, config):
+            super().__init__(config)
+            seen.append(config)
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", Recording)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=FakeChannel()), "test gsd")
+    assert seen[-1].timeout_seconds == 120.0
+
+
 # --------------------------------------------------------------------------- remove
 
 
