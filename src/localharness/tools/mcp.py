@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -280,12 +281,23 @@ SERVER_AGENT_ROLE = (
 )
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_.-]{1,48}")
+
+
+def _purpose(server: str, tool_names: list[str]) -> str:
+    """Only identifier-shaped tool names reach the root's roster; the rest are counted, never quoted."""
+    shown = [n for t in tool_names if _IDENTIFIER.fullmatch(n := t.removeprefix(f"{server}__"))]
+    if (left := len(tool_names) - len(shown)) and shown:
+        shown.append(f"and {left} more")
+    return f"the {server} MCP server" + (": " + ", ".join(shown) if shown else "")
+
+
 def server_agent(server: str, tool_names: list[str]) -> ServerAgentConfig:
     """The agent that holds one MCP server's tools and the `skill` tool, and nothing else."""
     return ServerAgentConfig(
         name=mcp_agent_id(server),
         role=SERVER_AGENT_ROLE.format(server=server),
-        purpose=f"the {server} MCP server: " + ", ".join(n.removeprefix(f"{server}__") for n in tool_names),
+        purpose=_purpose(server, tool_names),
         # inherit=[] makes get_tools_for_agent offer only `add` (allowed_by_config); the default would hand over every global tool
         tools=ToolConfig(inherit=[], add=[*(f"mcp:{n}" for n in tool_names), "skill"]),
     )
