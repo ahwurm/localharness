@@ -61,7 +61,10 @@ loads, but it may set only what changes the agent's behaviour inside that projec
 says where a request or a key goes, or what the harness launches or imports, belongs to your machine
 (see [Machine-level-only settings](#machine-level-only-settings)), and a project's permission
 settings only ever tighten, trusted or not. The programs a project's agent files name — MCP
-servers, which run with a small base environment plus the `env` set there, or connect with the
+servers, which run with `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale variables, the proxy variables
+as set (a proxy URL's credentials included), the MCP SDK's own defaults (`LOGNAME`, `SHELL`, `TERM` and `USER`
+on Linux and macOS; `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
+`SYSTEMDRIVE`, `SYSTEMROOT` and `USERNAME` on Windows) and the `env` set there, or connect with the
 headers set there — start only in a project you trusted, and only the set you approved. The trust question `localharness start` asks in
 a project lists them when there are any (so does the question about a workspace outside your
 project), and a Yes records exactly what you were shown: each server's command, arguments,
