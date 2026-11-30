@@ -267,6 +267,7 @@ async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | No
     registry = ToolRegistry()
     await register_builtin_tools(registry, workspace_root=agent_config.permissions.workspace_root)
     tools = agent_config.tools.model_copy(deep=True)
+    tools.add[:] = [e for e in tools.add if registry.mcp_server_of(e) is None]
     apply_root_capability_floor(tools, registry.global_schemas())
     try:
         schemas = floor_schemas(registry, agent_config.name, agent_config.division or "", tools)

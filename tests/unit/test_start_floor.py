@@ -169,6 +169,15 @@ async def test_the_launch_floor_is_the_live_figure_and_ignores_the_cache(tmp_pat
     assert lifecycle.raised_floor(live, lifecycle.cached_floor(tmp_path)) == live + 5_000
 
 
+async def test_the_launch_floor_prices_the_root_schemas_when_the_file_lists_an_mcp_entry():
+    from localharness.config.models import ToolConfig
+
+    plain = AgentConfig(name="orchestrator", role="r", model="inherit")
+    listed = plain.model_copy(update={"tools": ToolConfig(add=["mcp:files__read_file"])})
+    assert await start_serving.launch_floor(listed) == await start_serving.launch_floor(plain)
+    assert listed.tools.add == ["mcp:files__read_file"]
+
+
 def _capture_agent(monkeypatch):
     agents: list = []
 
