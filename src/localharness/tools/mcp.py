@@ -577,29 +577,50 @@ class MCPClientManager:
 
     async def _save(self, folder: str, tool: str, text: str) -> tuple[str, str]:
         """The saved path and an empty reason, or an empty path and the line saying why nothing was saved."""
-        from localharness.tools.builtin.web_tool import NO_PROJECT_FOLDER, WRITE_REFUSED
+        from localharness.tools.builtin.web_tool import MCP_RESULT_MAX_BYTES, NO_PROJECT_FOLDER, WRITE_REFUSED
 
         if self._save_root is None:
             return "", NO_PROJECT_FOLDER
+        data = text.encode("utf-8", "replace")
+        if len(data) > MCP_RESULT_MAX_BYTES:
+            return "", f"nothing saved: the result is {len(data)} bytes, over the {MCP_RESULT_MAX_BYTES} a saved result may hold"
         try:
-            return await asyncio.to_thread(self._write, folder, tool, text), ""
+            return await asyncio.to_thread(self._write, folder, tool, data), ""
         except OSError as exc:
+            if isinstance(exc, NotADirectoryError) and (blocker := self._blocker(folder)):
+                return "", f"nothing saved: {blocker} is a file, not a folder; remove it to save MCP results"
             return "", "nothing saved: " + WRITE_REFUSED.format(why=exc.strerror or exc)
 
-    def _write(self, folder: str, tool: str, text: str) -> str:
-        """Under the lock, number the file past every number the server's folder holds, write it, and return the path to show."""
+    def _blocker(self, folder: str) -> str | None:
+        """The shown path of the first plain file standing where a folder of the saved results belongs."""
+        from localharness.agent.taint import DOWNLOADS
+        from localharness.tools.builtin.web_tool import shown_path
+
+        parts = (*DOWNLOADS, "mcp", folder)
+        return next((shown_path(self._save_root, *parts[:i]) for i in range(1, len(parts) + 1)
+                     if (p := Path(self._save_root).joinpath(*parts[:i])).exists() and not p.is_dir()), None)
+
+    def _write(self, folder: str, tool: str, data: bytes) -> str:
+        """Under the lock, create the next numbered file in the server's folder, renumbering when another session took the name, and return the path to show."""
         from localharness.agent.taint import DOWNLOADS
         from localharness.tools.builtin.web_tool import _slug, _write_download, shown_path
 
         root = Path(self._save_root)
         with self._lock:
-            try:
-                held = os.listdir(root.joinpath(*DOWNLOADS, "mcp", folder))
-            except OSError:
-                held = []
-            n = 1 + max((int(m.group()) for name in held if (m := re.match(r"\d+", name))), default=0)
-            name = f"{n}-{slug}" if (slug := _slug(tool)) else str(n)
-            _write_download(root, name, text.encode("utf-8", "replace"), ("mcp", folder))
+            for _ in range(16):
+                try:
+                    held = os.listdir(root.joinpath(*DOWNLOADS, "mcp", folder))
+                except OSError:
+                    held = []
+                n = 1 + max((int(m.group()) for name in held if (m := re.match(r"\d+", name))), default=0)
+                name = f"{n}-{slug}" if (slug := _slug(tool)) else str(n)
+                try:
+                    _write_download(root, name, data, ("mcp", folder))
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                raise OSError("every numbered name was taken as it was tried")
         return shown_path(root, *DOWNLOADS, "mcp", folder, name)
 
     async def _refuse(self, name: str, client: MCPServerClient, line: str, owned: str | None = None) -> str:

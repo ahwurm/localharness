@@ -283,6 +283,68 @@ async def test_a_failed_mcp_save_says_nothing_saved(proj, tmp_path):
     assert list(elsewhere.iterdir()) == []
 
 
+async def test_a_plain_file_named_mcp_says_what_to_remove_and_saves_resume_after(proj, monkeypatch):
+    monkeypatch.chdir(proj)
+    (proj / MCP).parent.mkdir(parents=True, exist_ok=True)
+    (proj / MCP).write_text("a page the web tool saved")
+    run = await _server(proj, BIG, BIG)
+    out = (await run()).output
+    first, _, rest = out.partition("\n")
+    assert first == f"nothing saved: {MCP} is a file, not a folder; remove it to save MCP results"
+    assert rest.startswith(BIG[:100]) and "full text in" not in out
+    (proj / MCP).unlink()
+    assert f"{MCP}/ctx/1-docs]" in (await run()).output
+
+
+async def test_two_sessions_never_overwrite_each_others_numbered_file(proj, monkeypatch):
+    monkeypatch.chdir(proj)
+    real, taken = web_tool._write_download, []
+
+    def other_session_first(root, name, data, subfolder=()):
+        if not taken:
+            taken.append(name)
+            (proj / MCP / "ctx").mkdir(parents=True, exist_ok=True)
+            (proj / MCP / "ctx" / name).write_text("theirs")
+        return real(root, name, data, subfolder)
+
+    monkeypatch.setattr(web_tool, "_write_download", other_session_first)
+    out = (await (await _server(proj, BIG))()).output
+    assert taken == ["1-docs"] and (proj / MCP / "ctx" / "1-docs").read_text() == "theirs"
+    assert (proj / MCP / "ctx" / "2-docs").read_text() == BIG and f"{MCP}/ctx/2-docs]" in out
+
+
+async def test_a_trim_that_fails_after_the_write_still_names_the_file_written(proj, monkeypatch):
+    monkeypatch.chdir(proj)
+
+    def broken(*a, **k):
+        raise OSError("scan failed")
+
+    monkeypatch.setattr(web_tool, "_trim_downloads", broken)
+    out = (await (await _server(proj, BIG))()).output
+    assert (proj / MCP / "ctx" / "1-docs").read_text() == BIG
+    assert f"{MCP}/ctx/1-docs]" in out and "nothing saved" not in out
+
+
+async def test_one_unreadable_folder_beside_does_not_stop_a_save(proj, monkeypatch):
+    monkeypatch.chdir(proj)
+    locked = proj / MCP / "locked"
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        out = (await (await _server(proj, BIG))()).output
+    finally:
+        locked.chmod(0o700)
+    assert (proj / MCP / "ctx" / "1-docs").read_text() == BIG and f"{MCP}/ctx/1-docs]" in out
+
+
+async def test_a_result_past_the_size_cap_is_not_saved_and_the_line_gives_its_size(proj, monkeypatch):
+    assert web_tool.MCP_RESULT_MAX_BYTES == 64 * 1024 * 1024 == web_tool.MCP_DOWNLOADS_MAX_BYTES // 8
+    monkeypatch.setattr(web_tool, "MCP_RESULT_MAX_BYTES", 100)
+    out = (await (await _server(proj, BIG))()).output
+    assert out.startswith(f"nothing saved: the result is {len(BIG)} bytes, over the 100 a saved result may hold\n")
+    assert "full text in" not in out and not (proj / MCP / "ctx").exists()
+
+
 async def test_mcp_saves_are_numbered_past_what_the_folder_holds(proj, monkeypatch):
     folder = proj / MCP / "ctx"
     _aged(folder / "7-old", "old", 0)

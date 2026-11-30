@@ -17,6 +17,7 @@ import sys
 import unicodedata
 from asyncio.subprocess import DEVNULL, PIPE
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -175,6 +176,7 @@ DOWNLOADS_MAX_BYTES = 256 * 1024 * 1024
 DOWNLOADS_MAX_FILES = 1000
 MCP_DOWNLOADS_MAX_BYTES = 2 * DOWNLOADS_MAX_BYTES
 MCP_DOWNLOADS_MAX_FILES = 2 * DOWNLOADS_MAX_FILES
+MCP_RESULT_MAX_BYTES = MCP_DOWNLOADS_MAX_BYTES // 8
 WRITE_REFUSED = "the downloads folder cannot be written safely ({why})"
 _RESERVED_NAME = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])")
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -214,7 +216,10 @@ def _regular_files(dfd: int) -> list[tuple[float, str, int]]:
     files = []
     with os.scandir(dfd) as entries:
         for entry in entries:
-            st = entry.stat(follow_symlinks=False)
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
             if stat.S_ISREG(st.st_mode):
                 files.append((st.st_mtime, entry.name, st.st_size))
     return files
@@ -226,7 +231,10 @@ def _held_beside(parent: int, own: str) -> tuple[int, int]:
     with os.scandir(parent) as entries:
         others = [e.name for e in entries if e.name != own and e.is_dir(follow_symlinks=False)]
     for name in others:
-        fd = _open_dir(name, parent)
+        try:
+            fd = _open_dir(name, parent)
+        except OSError:
+            continue
         try:
             files = _regular_files(fd)
         finally:
@@ -251,7 +259,7 @@ def _trim_downloads(dfd: int, keep: str, held: tuple[int, int] = (0, 0), caps: t
 
 
 def _write_download(save_root: Path, name: str, data: bytes, subfolder: tuple[str, ...] = ()) -> tuple[bool, int]:
-    """Write `data` to <save_root>/.localharness/downloads/<subfolder...>/<name> through no symlink, as a new file; returns (replaced, removed). Raises OSError."""
+    """Write `data` to <save_root>/.localharness/downloads/<subfolder...>/<name> through no symlink; a subfolder file is created exclusively (FileExistsError if the name is taken), a web file replaces; returns (replaced, removed), where a trim that fails after the write removes none. Raises OSError."""
     from localharness.agent.taint import DOWNLOADS
 
     fds: list[int] = []
@@ -276,11 +284,19 @@ def _write_download(save_root: Path, name: str, data: bytes, subfolder: tuple[st
                 view = view[os.write(fd, view):]
         finally:
             os.close(fd)
-        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
         if subfolder:
-            return existing is not None, _trim_downloads(
-                dfd, name, _held_beside(fds[-2], subfolder[-1]), (MCP_DOWNLOADS_MAX_BYTES, MCP_DOWNLOADS_MAX_FILES))
-        return existing is not None, _trim_downloads(dfd, name)
+            os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            with suppress(OSError):
+                os.unlink(tmp, dir_fd=dfd)
+        else:
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        try:
+            if subfolder:
+                return existing is not None, _trim_downloads(
+                    dfd, name, _held_beside(fds[-2], subfolder[-1]), (MCP_DOWNLOADS_MAX_BYTES, MCP_DOWNLOADS_MAX_FILES))
+            return existing is not None, _trim_downloads(dfd, name)
+        except OSError:
+            return existing is not None, 0
     except BaseException:
         if len(fds) >= 2:
             try:
@@ -321,6 +337,8 @@ def save_page(store: Any, save_root: Path, text: str, stored: str, url: str, htm
         return refuse("give save_to a name with letters or digits")
     if _RESERVED_NAME.fullmatch(name.split(".")[0]):
         return refuse(f"{name!r} is a reserved file name — pick another save_to")
+    if name == "mcp":
+        return refuse("'mcp' is the folder MCP results go in — pick another save_to")
     data = text.encode("utf-8")
     if len(data) > FETCH_MAX_BODY_BYTES:
         text = data[:FETCH_MAX_BODY_BYTES].decode("utf-8", errors="ignore")

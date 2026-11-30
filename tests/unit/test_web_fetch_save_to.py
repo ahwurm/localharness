@@ -58,6 +58,13 @@ async def test_the_shown_path_of_a_saved_page_reads_from_a_subfolder(project, mo
     assert (sub / shown).resolve() == (downloads(project) / "x.md").resolve()
 
 
+async def test_a_page_cannot_take_the_name_the_mcp_folder_has(project, monkeypatch):
+    _serve(monkeypatch, lambda request: _text(BIG))
+    res = await fetch(project, url="http://example.com/docs/mcp", save_to="")
+    assert not res.success and "'mcp' is the folder MCP results go in" in res.error
+    assert not (downloads(project) / "mcp").exists()
+
+
 async def test_the_saved_page_stays_queryable_by_its_fetch_id(project, monkeypatch):
     _serve(monkeypatch, lambda request: _text(BIG))
     store = ContentStore()
