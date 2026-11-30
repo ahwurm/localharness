@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import yaml
@@ -98,8 +98,10 @@ def _problem(f: AgentFile, exc: ConfigError) -> AgentProblem:
 class AgentCardRegistry:
     """Manages Agent Cards for all configured agents."""
 
-    def __init__(self, loader: ConfigLoader | None = None) -> None:
+    def __init__(self, loader: ConfigLoader | None = None, root_name: str | None = None) -> None:
         self._cards: dict[str, AgentCard] = {}
+        self._generated: dict[str, AgentConfig] = {}
+        self._root_name = root_name
         self.loader = loader
 
     def __iter__(self) -> Iterator[str]:
@@ -114,6 +116,8 @@ class AgentCardRegistry:
 
     def load(self, name: str) -> AgentConfig:
         """Load one agent through the loader's narrowing, register its card under the requested stem."""
+        if name in self._generated:
+            return self._generated[name]
         if self.loader is None:
             raise ConfigNotFoundError(name, [])
         try:
@@ -182,6 +186,20 @@ class AgentCardRegistry:
 
     def register(self, card: AgentCard) -> None:
         self._cards[card.agent_id] = card
+
+    def register_generated(self, config: AgentConfig) -> Callable[[], None]:
+        """Hold a generated agent ahead of any file and list its card; the returned undo removes both."""
+        name = config.name
+        if (name in self._generated or name == self._root_name
+                or (self.loader is not None and self.loader.agent_file(name) is not None)):
+            raise ValueError(name)
+        self._generated[name] = config
+        self.register_from_config(config)
+
+        def undo() -> None:
+            self._generated.pop(name, None)
+            self._cards.pop(name, None)
+        return undo
 
     def register_from_config(self, config: "AgentConfig") -> AgentCard:
         card = self.generate_card(config)

@@ -324,3 +324,69 @@ async def test_file_claiming_a_server_agent_name_holds_nothing(bus, monkeypatch)
     tool = await _delegator(monkeypatch, bus, cfg, ran)
     res = await tool.run(agent_id="scribe", task="t")
     assert res.success and ran == [False]
+
+
+class _Skill:
+    def info(self) -> ToolSchema:
+        return ToolSchema(name="skill", description="d", parameters={}, ingest="none", host="safe",
+                          result_origin="trusted", gate_family="allow")
+
+    async def run(self, **kwargs) -> ToolResult:
+        return ToolResult(output="ok")
+
+
+@pytest.mark.asyncio
+async def test_server_agent_holds_only_its_servers_tools():
+    from localharness.agent.subagent import _config_child_allowed
+    from localharness.tools.builtin import register_builtin_tools
+    from localharness.tools.mcp import server_agent
+
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    await reg.register(_Skill())
+    for server, names in (("ctx", ("a", "b")), ("exa", ("s",))):
+        for n in names:
+            await reg.register(MCPToolWrapper(n, "d", {"type": "object", "properties": {}}, None, server), scope="mcp")
+        reg.own(f"mcp-{server}", f"mcp/{server}")
+    cfg = server_agent("ctx", ["ctx__a", "ctx__b"])
+    child = ToolRegistry.from_allowed(_config_child_allowed(cfg), base_registry=reg, agent_id=cfg.name)
+    want = {"ctx__a", "ctx__b", "skill"}
+    assert cfg.name == "mcp-ctx"
+    assert {s.name for s in child.global_schemas()} == want
+    assert {s.name for s in reg.get_tools_for_agent(cfg.name, "", cfg.tools).values()} == want
+
+
+@pytest.mark.asyncio
+async def test_delegation_finds_generated_agent():
+    from types import SimpleNamespace
+
+    from localharness.config.models import ServerAgentConfig
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.builtin.agent_tool import AgentTool
+    from localharness.tools.mcp import server_agent
+
+    cards = AgentCardRegistry(loader=None)
+    cards.register_generated(server_agent("ctx", ["ctx__a"]))
+    assert cards.load("mcp-ctx").name == "mcp-ctx"
+    assert isinstance(cards.load("mcp-ctx"), ServerAgentConfig)
+    assert "mcp-ctx" in list(cards)
+    with pytest.raises(ValueError):
+        AgentCardRegistry(loader=None, root_name="mcp-ctx").register_generated(server_agent("ctx", ["ctx__a"]))
+
+    async def runner(*a, **k):
+        return None
+    assert "mcp-ctx" in AgentTool(agent_runner=runner, available_agents=cards).info().description
+
+    def _raise(*a, **k):
+        raise AssertionError
+
+    stub = SimpleNamespace(agent_file=lambda n: object(), load_agent=_raise)
+    with pytest.raises(ValueError):
+        AgentCardRegistry(loader=stub).register_generated(server_agent("ctx", ["ctx__a"]))
+
+    file_now = {"file": None}
+    stub2 = SimpleNamespace(agent_file=lambda n: file_now["file"], load_agent=_raise)
+    cards2 = AgentCardRegistry(loader=stub2)
+    cards2.register_generated(server_agent("ctx", ["ctx__a"]))
+    file_now["file"] = object()
+    assert cards2.load("mcp-ctx").name == "mcp-ctx"
