@@ -71,3 +71,12 @@ def test_routing_gate_passes_at_18_of_20_only_with_both_servers():
     assert "reported only; the pass needs context7 and exa loaded." in text
     assert render(rows(17), ("context7", "exa"))[1] is False
 
+
+
+def test_routing_gate_prompts_are_twenty_with_four_needing_no_server():
+    prompts = load_prompts(PROMPTS_FILE)
+    agents = [p.agent for p in prompts]
+    assert len(prompts) == 20
+    assert (agents.count("mcp-context7"), agents.count("mcp-exa"), agents.count(None)) == (8, 8, 4)
+    assert len({p.text for p in prompts}) == 20
+    assert not any(re.search(r"\b(context7|exa|mcp)\b", p.text, re.I) for p in prompts)

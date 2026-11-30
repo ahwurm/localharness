@@ -1,0 +1,53 @@
+# Routing gate for MCP servers. Live only, on the served Qwen; never in CI or the bench corpus.
+# For each prompt below: does the coding agent's first `agent` call name the right server agent when the
+# person does not name the server? A prompt with `agent: null` is right only when there is no `agent` call.
+# Pass: 18 of 20 with context7 and exa loaded. The context7-only run is reported and cannot carry the pass.
+# Below 18 the fix is the server agent's description and delegation hint, never a label.
+#
+# 1. Serve with a fixed seed: add `--seed 0` to the vLLM launch record's extra_args.
+# 2. In the root agent file set `temperature: 0`, then `/mcp add` context7 (https://mcp.context7.com/mcp)
+#    and exa (its API key in a header). `/mcp` shows both held by mcp-context7 and mcp-exa.
+# 3. Type each prompt in order; after each reply type `/clear`.
+# 4. uv run python -m localharness.bench.routing <the session's sessions/*.jsonl> --loaded context7,exa
+# 5. `/mcp remove exa`, repeat steps 3-4, and score with --loaded context7.
+prompts:
+  - text: "How do I declare a path parameter with a type in FastAPI? Show the code from the current documentation."
+    agent: mcp-context7
+  - text: "What is the current way to write a Pydantic v2 model validator that runs after field validation? Give the documented example."
+    agent: mcp-context7
+  - text: "Show me how to write a Next.js App Router route handler for a POST request, as the official docs do it."
+    agent: mcp-context7
+  - text: "How do I mount an HTTPAdapter with a urllib3 Retry on a requests Session? I want the documented pattern."
+    agent: mcp-context7
+  - text: "In SQLAlchemy 2.0, how do I write an ORM select with a join? Show the pattern from the docs."
+    agent: mcp-context7
+  - text: "How do I give a Typer command an optional --verbose flag? Show the library's documented usage."
+    agent: mcp-context7
+  - text: "How does Tailwind CSS configure dark mode with the class strategy? Show the config from its docs."
+    agent: mcp-context7
+  - text: "How do I write an async test with pytest-asyncio's current API? Show the example from its documentation."
+    agent: mcp-context7
+  - text: "Find three recent blog posts that compare uv and Poetry for Python packaging, with links."
+    agent: mcp-exa
+  - text: "Search the web for the latest stable PostgreSQL release and its release date."
+    agent: mcp-exa
+  - text: "Find recent articles on prompt-injection attacks against coding agents and summarise two of them with links."
+    agent: mcp-exa
+  - text: "Find pages that explain how SQLite's WAL mode works and give me the two best links."
+    agent: mcp-exa
+  - text: "Look up which companies announced open-weight language models this month, with sources."
+    agent: mcp-exa
+  - text: "Find public GitHub repositories that cache uv dependencies in their GitHub Actions workflows and link two."
+    agent: mcp-exa
+  - text: "Search for recent benchmark write-ups comparing vLLM and llama.cpp throughput, with links."
+    agent: mcp-exa
+  - text: "Find the homepage and a recent news item for the Rust Foundation."
+    agent: mcp-exa
+  - text: "What is the difference between a list and a tuple in Python? Two sentences."
+    agent: null
+  - text: "Write a haiku about version control."
+    agent: null
+  - text: "Explain in three sentences what a race condition is."
+    agent: null
+  - text: "Convert 72 degrees Fahrenheit to Celsius and show the arithmetic."
+    agent: null
