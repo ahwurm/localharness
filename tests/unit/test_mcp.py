@@ -1307,3 +1307,56 @@ async def test_root_file_dropping_mcp_entry_starts(tmp_path, monkeypatch):
 
     assert not {"mcp:files__read_file", "files__read_file"} & set(config.tools.add)
     registry.get_tools_for_agent(config.name, config.division or "", config.tools)
+
+
+def test_parser_reads_flat_and_wrapped_shapes():
+    http = {"name": "context7", "transport": "streamable_http", "url": "https://mcp.context7.com/mcp"}
+    wrapped = json.dumps({"mcpServers": {"context7": {"type": "http", "url": http["url"], "description": "docs"}}})
+    assert mcp_mod.parse_mcp_servers(wrapped) == ([http], [])
+    flat = '{"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"], "env": {"DEBUG": 1}}}'
+    assert mcp_mod.parse_mcp_servers(flat) == (
+        [{"name": "playwright", "transport": "stdio", "command": "npx", "args": ["@playwright/mcp@latest"],
+          "env": {"DEBUG": "1"}}], [])
+    for entry in ({"type": "streamable-http", "url": http["url"]}, {"url": http["url"]}):
+        assert mcp_mod.parse_mcp_servers(json.dumps({"context7": entry})) == ([http], [])
+    assert mcp_mod.parse_mcp_servers('{"old": {"type": "sse", "url": "https://x.example/sse"}}') == (
+        [], [("old", "transport sse is not supported; use its http form if it has one")])
+    assert all(MCPServerConfig(**s) for s in mcp_mod.parse_mcp_servers(wrapped)[0] + mcp_mod.parse_mcp_servers(flat)[0])
+
+
+def test_parser_names_what_it_cannot_run():
+    def reasons(text):
+        return mcp_mod.parse_mcp_servers(text)[1]
+
+    assert reasons('{"a": {}}') == [("a", "names no command or url; add one")]
+    assert reasons('{"b": {"command": "x", "args": "--y"}}') == [("b", "args must be a list of text; fix the entry")]
+    assert reasons('{"c": {"command": "x", "env": {"K": ["v"]}}}') == [
+        ("c", "env and headers must map names to text; fix the entry")]
+    assert reasons('{"d": {"url": "https://h.example/mcp", "oauth": {"clientId": "x"}}}') == [
+        ("d", "needs sign-in (OAuth); use its API-key form")]
+    assert reasons('{"e": 3}') == [("e", "is not a JSON object; fix the entry")]
+    assert mcp_mod.parse_mcp_servers("[1]") == ([], [("", "not a JSON object")])
+    [(name, reason)] = reasons("{not json")
+    assert name == "" and reason.startswith("not valid JSON (")
+    assert mcp_mod.parse_mcp_servers("[" * 100000)[1][0][1].startswith("not valid JSON (")
+    [(name, _)] = reasons(json.dumps({"evil\x1b[2Jname" + "x" * 100: {}}))
+    assert "\x1b" not in name and len(name) <= 64
+
+
+def test_refused_variables_are_read_from_runtimes():
+    from localharness.provider.runtimes import RUNTIMES
+
+    names = {"LOCALHARNESS_X"}
+    for row in RUNTIMES.values():
+        names |= {row.key_env} if row.key_env else set()
+        names |= {s.replace("*", "X") for s in row.scrub}
+    assert {"LLAMA_API_KEY", "LLAMA_ARG_X", "STRATA_API_KEY"} <= names
+    assert all(mcp_mod.harness_variable(n) for n in names)
+    assert not mcp_mod.harness_variable("EXA_API_KEY")
+
+
+def test_var_refs_lists_each_reference_once():
+    stdio = MCPServerConfig(name="s", transport="stdio", command="x", env={"A": "${X} ${X}", "B": "${Y:-d}", "C": "$Z"})
+    assert mcp_mod.var_refs(stdio) == [("env", "X"), ("env", "Y")]
+    http = MCPServerConfig(name="s", transport="streamable_http", url="https://h.example/mcp", headers={"H": "${Z}"})
+    assert mcp_mod.var_refs(http) == [("header", "Z")]

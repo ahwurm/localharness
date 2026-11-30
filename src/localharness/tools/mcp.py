@@ -1,6 +1,8 @@
 """MCP client integration: MCPToolWrapper, MCPServerClient, MCPClientManager."""
 import asyncio
+import fnmatch
 import functools
+import json
 import logging
 import os
 import re
@@ -27,6 +29,7 @@ from pydantic import SecretStr
 from localharness.config.models import AgentConfig, ServerAgentConfig, ToolConfig
 from localharness.config.redact import LOGGED_KEY_PATTERNS, scrub
 from localharness.core.sanitize import one_line
+from localharness.provider.runtimes import RUNTIMES
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.capabilities import mcp_agent_id
 
@@ -75,6 +78,85 @@ CONNECT_TIMED_OUT = (
 )
 SERVER_EXITED = "{name}: `{command}` exited ({stderr}); check the command runs by hand."
 NEEDS_OAUTH = "{name}: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one."
+
+_HTTP_TYPES = ("http", "streamable-http", "streamable_http")
+_TEXT = (str, int, float, bool)
+
+
+def _server_entry(name: str, entry: Any) -> dict | str:
+    """One mcpServers entry as an agent-file entry, or the reason it cannot run."""
+    if not isinstance(entry, dict):
+        return "is not a JSON object; fix the entry"
+    if "oauth" in entry:
+        return "needs sign-in (OAuth); use its API-key form"
+    kind = entry.get("type")
+    if kind is not None and kind not in (*_HTTP_TYPES, "stdio"):
+        return f"transport {one_line(str(kind))[:32]} is not supported; use its http form if it has one"
+    http = kind in _HTTP_TYPES or (kind is None and not entry.get("command") and bool(entry.get("url")))
+    target = entry.get("url" if http else "command")
+    if not isinstance(target, str) or not target:
+        return "names no command or url; add one"
+    out: dict = {"name": name, "transport": "streamable_http" if http else "stdio",
+                 "url" if http else "command": target}
+    args = entry.get("args")
+    if not http and args is not None:
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            return "args must be a list of text; fix the entry"
+        if args:
+            out["args"] = args
+    key = "headers" if http else "env"
+    pairs = entry.get(key)
+    if pairs is not None:
+        if not isinstance(pairs, dict) or not all(isinstance(v, _TEXT) for v in pairs.values()):
+            return "env and headers must map names to text; fix the entry"
+        if pairs:
+            out[key] = {k: str(v) for k, v in pairs.items()}
+    return out
+
+
+def parse_mcp_servers(text: str) -> tuple[list[dict], list[tuple[str, str]]]:
+    """The mcpServers JSON shape, wrapped or flat, as agent-file entries and the (name, reason) of each entry that cannot run."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return [], [("", f"not valid JSON ({exc.msg}, line {exc.lineno})")]
+    except (ValueError, RecursionError):
+        return [], [("", "not valid JSON (unreadable)")]
+    if not isinstance(data, dict):
+        return [], [("", "not a JSON object")]
+    if isinstance(data.get("mcpServers"), dict):
+        data = data["mcpServers"]
+    servers: list[dict] = []
+    skipped: list[tuple[str, str]] = []
+    for name, entry in data.items():
+        built = _server_entry(name, entry)
+        if isinstance(built, dict):
+            servers.append(built)
+        else:
+            skipped.append((one_line(str(name))[:64], built))
+    return servers, skipped
+
+
+VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+REFUSED_VAR = "{where} may not carry {var}, the harness's own; remove it."
+
+
+def var_refs(config: "MCPServerConfig") -> list[tuple[str, str]]:
+    """The (`env` or `header`, name) of each ${VAR} reference in a definition's values, each once, in order."""
+    found: list[tuple[str, str]] = []
+    for where, values in (("env", config.env), ("header", config.headers)):
+        for value in values.values():
+            for match in VAR_REF.finditer(_reveal(value)):
+                if (ref := (where, match.group(1))) not in found:
+                    found.append(ref)
+    return found
+
+
+def harness_variable(var: str) -> bool:
+    """True for a name the harness owns: LOCALHARNESS_*, and any runtime's key_env or scrub entry."""
+    owned = [pattern for row in RUNTIMES.values() for pattern in (*row.scrub, *([row.key_env] if row.key_env else []))]
+    return var.startswith("LOCALHARNESS_") or any(fnmatch.fnmatchcase(var, pattern) for pattern in owned)
+
 
 # TMPDIR is left out: only the bash tool's environment carries it (SECURITY.md).
 _BASE_ENV = (
