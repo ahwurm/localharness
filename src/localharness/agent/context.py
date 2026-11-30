@@ -189,7 +189,7 @@ _LEDGER_WINDOW_FRACTION: float = 0.01
 _LEDGER_TOKENS_PER_ENTRY: int = 40
 
 
-def _fail_closed_origin(_name: str) -> Origin:
+def _fail_closed_origin(_name: str, _arguments: dict | None = None) -> Origin:
     """No origin lookup wired: every evicted body is untrusted (restorable and verb-readable, never
     exec-bindable). #140's reason still holds — recall can carry remembered web content, and facts
     carry no per-item provenance — and it is now DECLARED by memory_search/memory_get
@@ -459,12 +459,12 @@ class ContentStore:
         self.clear_active_references()
 
 
-def _call_meta(messages: list[Message]) -> dict[str, tuple[str, str, str]]:
-    """tool_call id -> (function name, hint, path argument). The hint is the call's first string argument —
+def _call_meta(messages: list[Message]) -> dict[str, tuple[str, str, str, dict]]:
+    """tool_call id -> (function name, hint, path argument, parsed arguments). The hint is the call's first string argument —
     whitespace-collapsed, capped at _STUB_HINT_CHARS — and is what makes a stub self-describing.
     tool_calls arrive as dicts (replayed history) or objects (fresh provider parse), so both
     shapes are read."""
-    meta: dict[str, tuple[str, str, str]] = {}
+    meta: dict[str, tuple[str, str, str, dict]] = {}
     for m in messages:
         if m.get("role") != "assistant":
             continue
@@ -483,7 +483,7 @@ def _call_meta(messages: list[Message]) -> dict[str, tuple[str, str, str]]:
             tc_id = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
             if tc_id:
                 meta[tc_id] = (name, " ".join(first.split())[:_STUB_HINT_CHARS],
-                               path if isinstance(path, str) else "")
+                               path if isinstance(path, str) else "", args if isinstance(args, dict) else {})
     return meta
 
 
@@ -668,7 +668,7 @@ def _evict_large_tool_results(
     keep_last: int = TOOL_EVICT_KEEP_LAST,
     protect_budget_chars: int | None = None,
     pinned_call_ids: frozenset[str] = frozenset(),
-    result_origin: Callable[[str], Origin] = _fail_closed_origin,
+    result_origin: Callable[[str, dict], Origin] = _fail_closed_origin,
 ) -> tuple[list[Message], int]:
     """Replace the bodies of bulky NON-web tool results with a restorable stub keyed by a
     deterministic content hash; the full body is stashed in `store` for tool_result_get.
@@ -716,8 +716,8 @@ def _evict_large_tool_results(
     for i in stale:
         m = out[i]
         body = m.get("content") or ""
-        name, hint, path = meta.get(m.get("tool_call_id") or "", ("", "", ""))
-        origin: Origin = result_origin(name) if name else "untrusted"
+        name, hint, path, arguments = meta.get(m.get("tool_call_id") or "", ("", "", "", {}))
+        origin: Origin = result_origin(name, arguments) if name else "untrusted"
         saved = name == "read" and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
         approx_tokens = len(body) // APPROX_CHARS_PER_TOKEN
@@ -2105,7 +2105,7 @@ class ContextManager:
         token_counter: "TokenCounter | None" = None,
         compaction_trigger_fraction: float = DEFAULT_COMPACTION_TRIGGER_FRACTION,
         max_response_tokens: int | None = None,
-        result_origin: Callable[[str], Origin] | None = None,
+        result_origin: Callable[[str, dict], Origin] | None = None,
         host: Callable[[str], Literal["dangerous", "safe"]] | None = None,
         tool_output_chars: int | None = None,
         tool_output_ratio: float = TOOL_OUTPUT_RATIO_DEFAULT,

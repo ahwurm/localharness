@@ -387,7 +387,7 @@ def test_an_evicted_ordinary_read_stays_trusted_and_a_download_read_is_refused_b
         {"role": "tool", "tool_call_id": "c2", "content": "saved text\n" * 20},
     ]
     stubbed, evicted = _evict_large_tool_results(messages, store, threshold_chars=10, keep_last=0,
-                                                 result_origin=lambda name: "trusted")
+                                                 result_origin=lambda name, arguments: "trusted")
     assert evicted == 2
     ordinary, saved = (re.search(r"tool_result_get\('([^']+)'\)", m["content"]).group(1) for m in stubbed[1:])
     assert store.origin(ordinary) == "trusted" and store.origin(saved) == "untrusted"

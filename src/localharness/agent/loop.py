@@ -3203,13 +3203,13 @@ class AgentLoop:
             for call in m.get("tool_calls") or ():
                 function = call.get("function") or {}
                 name = function.get("name") or ""
-                origin = self._tools.result_origin(name) if self._tools is not None else None
                 try:
                     arguments = json.loads(function.get("arguments") or "{}")
                 except (ValueError, TypeError):
                     arguments = {}
                 if not isinstance(arguments, dict):
                     arguments = {}
+                origin = self._tools.result_origin(name, arguments) if self._tools is not None else None
                 calls.append((name, origin, str(arguments.get("command") or "") if name == "bash_exec" else ""))
                 if name in WRITE_TOOLS | {"read", "load_document"} and isinstance(arguments.get("path"), str):
                     paths.append(arguments["path"])

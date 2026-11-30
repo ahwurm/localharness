@@ -670,3 +670,41 @@ async def test_bench_evicts_through_the_scenario_registrys_declarations():
     assert loop._ctx._eviction_store is not None, "premise: this scenario can restore, so it evicts"
     assert loop._ctx._result_origin("bash_exec") == "trusted"       # declared, and in the scenario
     assert loop._ctx._result_origin("memory_search") == "untrusted"  # not in the scenario: unknown
+
+
+async def _agent_call_origin(reg, agent_id: str, body: str) -> str:
+    msgs = [
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c0", "type": "function", "function": {
+            "name": "agent", "arguments": json.dumps({"agent_id": agent_id, "task": "t"})}}]},
+        {"role": "tool", "tool_call_id": "c0", "content": body},
+    ]
+    store = ContentStore()
+    _evict_large_tool_results(msgs, store, threshold_chars=8_000, keep_last=0, result_origin=reg.result_origin)
+    return store.origin(_content_handle(body))
+
+
+async def _agent_registry():
+    from localharness.tools.builtin.agent_tool import AgentTool
+    from localharness.tools.registry import ToolRegistry
+
+    async def runner(agent_id, task, **kw):
+        return ""
+
+    reg = ToolRegistry()
+    await reg.register(AgentTool(agent_runner=runner), scope="global")
+    reg.own("mcp-ctx", "mcp/ctx")
+    return reg
+
+
+async def test_server_agent_reply_evicts_as_untrusted():
+    reg = await _agent_registry()
+    for spelling in ("mcp-ctx", "mcp_ctx"):
+        assert await _agent_call_origin(reg, spelling, spelling[:3] + "x" * 12_000 + spelling) == "untrusted"
+
+
+async def test_trusted_agent_call_still_evicts_as_trusted():
+    reg = await _agent_registry()
+    assert await _agent_call_origin(reg, "explore", "y" * 12_000) == "trusted"
+    assert reg.result_origin("agent", {"agent_id": "explore"}) == "trusted"
+    assert reg.result_origin("agent", {"agent_id": "mcp-ctx"}) == "untrusted"
+    assert reg.result_origin("agent") == "trusted"

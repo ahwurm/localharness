@@ -356,9 +356,11 @@ class ToolRegistry:
         """Every global-scope tool's live schema — what the root capability floor reads."""
         return [tool.info() for tool in self._tools["global"].values()]
 
-    def result_origin(self, name: str) -> Literal["untrusted", "trusted"]:
-        """What the context store marks an evicted body of `name` (SAFE-03): the tool's declared
-        result_origin; a name no registered tool answers to fails closed (untrusted)."""
+    def result_origin(self, name: str, arguments: dict | None = None) -> Literal["untrusted", "trusted"]:
+        """What the context store marks an evicted body: untrusted for a reply of an agent that holds an MCP server, else the tool's declared origin; an unknown name fails closed."""
+        # the dispatcher maps "_" to "-" in an agent id (_sanitize_agent_name), so either spelling reaches the same agent
+        if name == "agent" and isinstance(arguments, dict) and str(arguments.get("agent_id", "")).replace("_", "-") in self._own:
+            return "untrusted"
         schema = self.schema_of(name)
         return schema.result_origin if schema is not None else "untrusted"
 

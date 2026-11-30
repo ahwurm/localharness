@@ -522,7 +522,7 @@ async def test_after_the_human_turn_a_skill_body_evicts_and_restores_under_its_h
     assert store.active_references == ()
     for text, handle in loaded.values():
         messages, evicted = _evict_large_tool_results(
-            call_and_result(text), store, threshold_chars=10, keep_last=0, result_origin=lambda name: "trusted")
+            call_and_result(text), store, threshold_chars=10, keep_last=0, result_origin=lambda name, arguments: "trusted")
         assert evicted == 1 and f"tool_result_get('{handle}')" in messages[2]["content"]
         assert (await ToolResultGetTool(store).run(id=handle)).output == text
 
@@ -532,7 +532,7 @@ async def test_a_project_body_stays_untrusted_through_eviction_and_a_trusted_rep
     loaded = await both_loaded(tmp_path, dirs, store)
     for text, _ in loaded.values():
         _evict_large_tool_results(
-            call_and_result(text), store, threshold_chars=10, keep_last=0, result_origin=lambda name: "trusted")
+            call_and_result(text), store, threshold_chars=10, keep_last=0, result_origin=lambda name, arguments: "trusted")
         assert store.put(text, origin="trusted") == ContentStore().put(text)
     assert {name: store.origin(handle) for name, (_, handle) in loaded.items()} == {
         "notes": "trusted", "release-notes": "untrusted"}
