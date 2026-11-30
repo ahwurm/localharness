@@ -46,6 +46,7 @@ def content_key(data: str | bytes) -> str:
 class _State:
     sources: dict[str, None] = field(default_factory=dict)
     written: dict[str, str] = field(default_factory=dict)
+    repliers: dict[str, None] = field(default_factory=dict)
 
 
 class Taint:
@@ -72,7 +73,9 @@ class Taint:
         """Mark `agent_id` as having read `replier`'s reply, outside content, as reading a saved page does; nothing once trusted."""
         if self.trusted:
             return False
-        self._agents.setdefault(agent_id, _State()).sources[f"{replier}'s reply"] = None
+        state = self._agents.setdefault(agent_id, _State())
+        state.sources[f"{replier}'s reply"] = None
+        state.repliers[replier] = None
         log.debug("%s read %s's reply", agent_id, replier)
         return True
 
@@ -93,6 +96,11 @@ class Taint:
             return None
         first, *rest = state.sources
         return f"{first} and {len(rest)} more" if rest else first
+
+    def replier(self, agent_id: str) -> Optional[str]:
+        """The first server agent whose reply `agent_id` itself read, not one it inherited."""
+        state = self._agents.get(agent_id)
+        return next(iter(state.repliers), None) if state else None
 
     def written(self, agent_id: str, path: Path | str) -> Optional[str]:
         state = self._agents.get(agent_id)

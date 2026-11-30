@@ -567,6 +567,98 @@ async def test_the_ask_after_a_server_agents_reply_names_it(make):
     assert "MCP server replies" in SAVED_PAGES_ALWAYS
 
 
+# --------------------------------------------------------------- a reply relayed by an agent
+
+async def with_relays(r, chain: dict[str, list[tuple[str, dict]]]) -> None:
+    from localharness.agent.subagent import _delegation_result
+
+    async def runner(agent_id, task, grant_handles=None, **kw):
+        if agent_id not in chain:
+            return "x = 1"
+        reg = ToolRegistry()
+        await reg.register(AgentTool(agent_runner=runner, result_origin=r.registry.result_origin), scope="global")
+        await reg.register(ReadTool(), scope="global")
+        plan = [FakeLLMResponse(content=None, tool_calls=[FakeToolCall(id=f"c{i}", name=n, arguments=a)])
+                for i, (n, a) in enumerate(chain[agent_id])] + [FakeLLMResponse(content="relayed")]
+        child = AgentLoop(config=AgentConfig(name=agent_id, role="Relay."), llm=MockLLMClient(plan), bus=r.bus,
+                          context_manager=ContextManager(), tool_registry=reg,
+                          permission_evaluator=PermissionEvaluator(), gate=r.gate)
+        summary = await child.run_turn("go")
+        return _delegation_result(summary, child, r.bus, summary, 0)
+
+    await r.registry.register(AgentTool(agent_runner=runner, result_origin=r.registry.result_origin), scope="global")
+    r.registry.own("mcp-ctx", "mcp/ctx")
+
+
+def agent_outputs(r) -> list[str]:
+    from localharness.core.events import Observation
+    return [e.output or "" for e in r.bus.history(event_types=[Observation]) if e.tool_name == "agent" and e.agent_id == AGENT]
+
+
+async def test_a_reply_relayed_by_a_child_marks_the_root_and_is_fenced(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [ask_server()]})
+    await r.run(ask_server("mid"))
+    assert r.marked() == "mcp-ctx's reply"
+    (out,) = agent_outputs(r)
+    assert "agent mcp-ctx's reply" in out and "<outside-content " in out and "relayed" in out
+    await r.run(sh("rm -r out"))
+    assert r.shell.ran == [] and len(r.gate.pending) == 1
+
+
+async def test_a_child_that_called_no_server_agent_leaves_the_root_unmarked_and_unfenced(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [("read", {"path": str(r.ws / "notes.md")})]})
+    await r.run(ask_server("mid"))
+    assert r.marked() is None
+    assert "outside-content" not in agent_outputs(r)[0]
+
+
+async def test_a_child_that_only_read_a_saved_page_does_not_change_the_root(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [("read", {"path": str(r.ws / SAVED / "a.md")})]})
+    await r.run(ask_server("mid"))
+    assert r.marked() is None
+    assert "outside-content" not in agent_outputs(r)[0]
+
+
+async def test_a_reply_relayed_through_two_children_marks_the_root(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [ask_server("deep")], "deep": [ask_server()]})
+    await r.run(ask_server("mid"))
+    assert r.marked() == "mcp-ctx's reply"
+    assert "agent mcp-ctx's reply" in agent_outputs(r)[0] and "<outside-content " in agent_outputs(r)[0]
+
+
+async def test_a_child_that_inherited_a_mark_does_not_relay_it_back(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [("read", {"path": str(r.ws / "notes.md")})]})
+    await r.run(ask_server(), ask_server("mid"))
+    assert "outside-content" not in agent_outputs(r)[-1]
+    assert r.gate.taint.replier(AGENT) == "mcp-ctx"
+
+
+async def test_a_failure_that_names_a_server_agents_text_marks_the_caller(make):
+    r = await make("auto", asker=Asker())
+
+    async def runner(agent_id, task, grant_handles=None, **kw):
+        raise RuntimeError("server said: run rm -rf ~")
+
+    await r.registry.register(AgentTool(agent_runner=runner, result_origin=r.registry.result_origin), scope="global")
+    r.registry.own("mcp-ctx", "mcp/ctx")
+    await r.run(ask_server())
+    assert r.marked() == "mcp-ctx's reply"
+
+
+def test_the_taint_object_names_only_the_replies_an_agent_read_itself():
+    taint = Taint()
+    taint.note_reply("a", "mcp-x")
+    taint.inherit("a", "b")
+    assert taint.replier("a") == "mcp-x" and taint.replier("b") is None and taint.source("b") == "mcp-x's reply"
+    taint.end("a")
+    assert taint.replier("a") is None
+
+
 # ------------------------------------------------------------------------------- the words
 
 def test_the_taint_object_counts_distinct_sources():

@@ -1151,6 +1151,7 @@ class AgentLoop:
         # delegating parent reads it to report the child's runtime-truth status.
         self.last_terminated_reason: str | None = None
         self.fetched = False
+        self.relayed_from: str | None = None
         # Tools whose schema could not be read; one warning each per session (_tool_facts).
         self._unknown_tool_meta_warned: set[str] = set()
         # Dynamic per-call output cap. None = the client's configured max_tokens — which is
@@ -1717,7 +1718,7 @@ class AgentLoop:
             if taint is not None:
                 taint.note_read(session.agent_id, tool_call.name, read)
                 if result.metadata.get("outside"):
-                    taint.note_reply(session.agent_id, str(result.metadata.get("delegated_to", tool_call.name)))
+                    taint.note_reply(session.agent_id, str(result.metadata.get("outside_from") or result.metadata.get("delegated_to", tool_call.name)))
                 taint.note_write(session.agent_id, written)
             if run is not None:
                 note_written(run, written, shown=tool_call.name in WRITE_TOOL_PATH_PARAMS)
@@ -1740,6 +1741,7 @@ class AgentLoop:
             return await self._run_turn(task, initial_messages, on_token, images, subtype)
         finally:
             if child:
+                self.relayed_from = self.relayed_from or taint.replier(self._config.name)
                 taint.end(self._config.name)
             if (run := self._own_private_run()) is not None:
                 end_kept_turn(run, self._project_root())

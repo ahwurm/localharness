@@ -666,7 +666,7 @@ class DelegationResult:
     `status`, `terminated_reason`, `tool_calls`, `artifacts` (paths the child's successful
     write/edit calls named) and `child_session_id` come from the runtime; `handoff` is the
     child's own HANDOFF block, parsed or None; `tools` is the narrowed set the child held, None when
-    the call did not narrow; `raw` is the child's own final answer, "" when the dispatch kept none.
+    the call did not narrow; `raw` is the child's own final answer, "" when the dispatch kept none; `relayed_from` names the server agent whose reply the child itself read, else None.
     `str(result)` is the text, so string callers work."""
     text: str
     status: str = "completed"
@@ -678,6 +678,7 @@ class DelegationResult:
     tools: list[str] | None = None
     raw: str = ""
     fetched: bool = False
+    relayed_from: str | None = None
 
     def __str__(self) -> str:
         return self.text
@@ -1556,7 +1557,8 @@ def _delegation_result(text: str, child_loop: Any, bus: Any, summary: str,
         text, status=status, terminated_reason=reason,
         tool_calls=tool_calls, artifacts=_session_written_paths(bus, sid),
         child_session_id=sid, handoff=parse_handoff(summary), raw=summary,
-        fetched=getattr(child_loop, "fetched", False))
+        fetched=getattr(child_loop, "fetched", False),
+        relayed_from=getattr(child_loop, "relayed_from", None))
 
 
 def build_cruncher_config(
