@@ -1,5 +1,7 @@
 """ReadTool: Read file contents with line numbers."""
 import asyncio
+from collections.abc import Callable
+from itertools import accumulate, takewhile
 
 from localharness.tools.builtin.grep_tool import BINARY_SNIFF_BYTES
 from localharness.tools.builtin.paths import resolve_user_path
@@ -15,6 +17,21 @@ MAX_RETURNED_CHARS = 100_000   # hard char cap, independent of offset/limit (lin
 # SQLite memory.db returned ~287,000 chars of replacement-character soup in one call,
 # instantly overflowing the context budget — this cap is the defense-in-depth backstop
 # for ANY oversized single result, binary or not.
+NEXT_LINES = "[lines {first}-{last} of {total}; read {what} with offset={next}]"
+LONG_LINE = (
+    "[line {n} of {total} truncated at {shown} of its {length} characters, "
+    "since read pages by whole lines; {then}]"
+)
+
+
+def cut_lines(rows: list[str], first: int, total: int, cap: int, what: str = "again") -> str | None:
+    """The leading whole `rows` (file lines from `first`) that fit `cap` with the line naming where to read on; None when not one fits."""
+    reserve = len(NEXT_LINES.format(first=first, last=total, total=total, what=what, next=total + 1))
+    kept = len(list(takewhile(lambda used: used + reserve <= cap, accumulate((len(r) + 1 for r in rows)))))
+    if not kept:
+        return None
+    last = first + kept - 1
+    return "\n".join([*rows[:kept], NEXT_LINES.format(first=first, last=last, total=total, what=what, next=last + 1)])
 
 
 # The memory store's own file names (owner order 2026-09-18). `memory.db` covers the whole
@@ -52,6 +69,10 @@ def render_numbered(text: str, *, start: int = 0) -> str:
 
 
 class ReadTool(Tool):
+    def __init__(self, result_cap: Callable[[], int] | None = None) -> None:
+        super().__init__()
+        self._result_cap = result_cap
+
     def info(self) -> ToolSchema:
         return ToolSchema(
             name="read",
@@ -134,16 +155,21 @@ class ReadTool(Tool):
         selected = all_lines[start : start + limit]
 
         numbered = render_numbered("".join(line + "\n" for line in selected), start=start)
-        full_len = len(numbered)
-        truncated = full_len > MAX_RETURNED_CHARS
-        if truncated:
-            numbered = (
-                numbered[:MAX_RETURNED_CHARS]
-                + f"\n... [truncated at {MAX_RETURNED_CHARS} of {full_len} chars — narrow "
-                "offset/limit to read further sections]"
+        cap = MAX_RETURNED_CHARS if self._result_cap is None else min(self._result_cap(), MAX_RETURNED_CHARS)
+        if len(numbered) <= cap:
+            return self.ok(
+                numbered, total_lines=total_lines, lines_returned=len(selected),
+                truncated=False, original_length=None, paths=[str(target)],
             )
+        n = start + 1
+        cut = cut_lines(numbered.split("\n"), n, total_lines, cap)
+        if cut is None:
+            head, length = f"{n}\t", len(selected[0])
+            then = f"read again with offset={n + 1} for the next line" if n < total_lines else "no line follows"
+            tail = "\n" + LONG_LINE.format(n=n, total=total_lines, shown=length, length=length, then=then)
+            shown = min(max(cap - len(head) - len(tail), 0), length)
+            cut = head + selected[0][:shown] + "\n" + LONG_LINE.format(n=n, total=total_lines, shown=shown, length=length, then=then)
         return self.ok(
-            numbered, total_lines=total_lines, lines_returned=len(selected),
-            truncated=truncated, original_length=full_len if truncated else None,
-            paths=[str(target)],
+            cut, total_lines=total_lines, lines_returned=cut.count("\n"),
+            truncated=True, original_length=len(numbered), paths=[str(target)],
         )

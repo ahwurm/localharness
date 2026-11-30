@@ -678,6 +678,70 @@ async def test_read_tool_small_file_reports_no_truncation(tmp_path: Path):
     assert result.original_length is None
 
 
+async def _paged_registry() -> ToolRegistry:
+    from localharness.tools.builtin import register_builtin_tools
+
+    reg = ToolRegistry(result_size_cap=12_288)
+    await register_builtin_tools(reg)
+    return reg
+
+
+async def _read(reg: ToolRegistry, path: Path, offset: int) -> ToolResult:
+    return await reg.dispatch("read", {"path": str(path), "offset": offset}, "agent-1", "", ToolConfig(inherit=["global"]))
+
+
+@pytest.mark.asyncio
+async def test_read_cut_ends_with_next_offset(tmp_path: Path):
+    import re
+
+    f = tmp_path / "long.txt"
+    f.write_text("".join(f"line {i}: some moderately long content here to fill a row\n" for i in range(1, 1501)))
+    reg = await _paged_registry()
+    marker = re.compile(r"\[lines (\d+)-(\d+) of 1500; read again with offset=(\d+)\]")
+    seen, offset, pages = [], 1, 0
+    while True:
+        out = (await _read(reg, f, offset)).output
+        pages += 1
+        assert len(out) <= 12_288 and "[output cut:" not in out
+        *rows, last = out.split("\n")
+        m = marker.fullmatch(last)
+        if m is None:
+            seen += [int(r.split("\t")[0]) for r in [*rows, last]]
+            break
+        first, end, nxt = map(int, m.groups())
+        assert first == offset and nxt == end + 1
+        nums = [int(r.split("\t")[0]) for r in rows]
+        assert nums == list(range(first, end + 1))
+        if pages == 1:
+            assert last == f"[lines 1-{end} of 1500; read again with offset={end + 1}]"
+        seen += nums
+        offset = nxt
+    assert seen == list(range(1, 1501))
+
+
+@pytest.mark.asyncio
+async def test_read_of_a_line_longer_than_the_cap_says_how_to_go_on(tmp_path: Path):
+    import re
+
+    reg = await _paged_registry()
+    f = tmp_path / "wide.txt"
+    f.write_text("short one\n" + "y" * 30_000 + "\nshort three\n")
+    first = await _read(reg, f, 1)
+    assert first.output.endswith("[lines 1-1 of 3; read again with offset=2]")
+    wide = await _read(reg, f, 2)
+    assert wide.output.startswith("2\t") and len(wide.output) <= 12_288 and "[output cut:" not in wide.output
+    m = re.fullmatch(
+        r"\[line 2 of 3 truncated at (\d+) of its 30000 characters, since read pages by whole lines; read again with offset=3 for the next line\]",
+        wide.output.split("\n")[-1],
+    )
+    assert m is not None and int(m.group(1)) == wide.output.split("\n")[0].count("y")
+    assert (await _read(reg, f, 3)).output == "3\tshort three"
+    g = tmp_path / "one.txt"
+    g.write_text("z" * 30_000)
+    one = await _read(reg, g, 1)
+    assert one.output.endswith("; no line follows]") and len(one.output) <= 12_288 and one.truncated
+
+
 @pytest.mark.asyncio
 async def test_write_tool_creates_file(tmp_path: Path):
     from localharness.tools.builtin.write_tool import WriteTool

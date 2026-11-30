@@ -38,7 +38,7 @@ async def register_builtin_tools(
     from localharness.tools.builtin.write_tool import WriteTool
 
     save_root = run.state if run is not None and run.private else boundary
-    for tool in [GlobTool(), GrepTool(), ReadTool(),
+    for tool in [GlobTool(), GrepTool(), ReadTool(result_cap=lambda: registry.result_size_cap_chars),
                  WriteTool(workspace_root=workspace_root), EditTool(workspace_root=workspace_root),
                  BashExecTool(workspace_root=workspace_root, run=run),
                  WebSearchTool(), WebFetchTool(save_root=save_root),
