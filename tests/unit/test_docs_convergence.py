@@ -1228,6 +1228,34 @@ def test_the_0_28_3_changelog_entry_bites():
     assert check_0_28_3_entry(_swap(good, RELEASE_0_28_3_HEADER, "## [0.28.3] — 2026-11-17")) == missing
 
 
+RELEASE_0_28_4_HEADER = "## [0.28.4] — 2026-11-30"
+RELEASE_0_28_4_NEEDLES = (
+    "### Changed", "### Security", "### Known limitations", "agent of its own", "agent files that list MCP tools stop working",
+    "does not name a server's tools", "`trusted_workspaces.yaml`",
+)
+
+
+def check_0_28_4_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.28.4 entry exists, names the per-server agent, the refused agent files and the limitations."""
+    found = re.search(rf"^{re.escape(RELEASE_0_28_4_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_28_4_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.28.4 entry does not say {n}" for n in RELEASE_0_28_4_NEEDLES if n not in flat]
+
+
+def test_the_0_28_4_changelog_entry_live():
+    assert check_0_28_4_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_28_4_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_28_4_NEEDLES:
+        assert check_0_28_4_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.28.4 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_28_4_HEADER} entry"]
+    assert check_0_28_4_entry(_swap(good, RELEASE_0_28_4_HEADER, "## [0.28.4] — 2026-11-29")) == missing
+
+
 def _good_changelog() -> str:
     return (
         "# Changelog\n\n## [Unreleased]\n\nThis release adds plugins.\n\n### Added\n"

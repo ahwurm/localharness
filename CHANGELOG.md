@@ -4,7 +4,9 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.28.4] — 2026-11-30
+
+**Each MCP server runs in an agent of its own.** No other agent holds its tools, and a server's reply is read as outside content.
 
 ### Changed
 - **each MCP server runs in an agent of its own** — `mcp-<server>` holds that server's tools and `skill`, and no other agent resolves or runs them, by any spelling; ask as usual and the coding agent delegates to it. `/mcp add` asks once and ends with a line such as `context7: 2 tools, held by agent mcp-context7; ask as usual.` A server whose agent does not fit the session's window is not loaded, and `/mcp` says why.
@@ -15,6 +17,10 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Known limitations
 - **a server's agent can still carry an injection in its summary** — the fence, its role and the approval gate limit it; isolation does not remove it. Each server call costs a delegation hop, and the model must pick the right agent unprompted.
+- **a server added in a workspace whose machine-level changes you have not confirmed does not connect at once** — `/mcp add` saves it, and it connects after the next `localharness start` asks about it and you say yes; one restart.
+- **`/mcp` does not name a server's tools** — it lists a connected server with its tool count, not the tools or the agent that holds them.
+- **a strict server can reject a tool call whose optional arguments were left unset** — the model retries; seen with Context7's `query-docs`. The next release omits unset arguments.
+- **`/mcp remove` leaves the confirmed-changes record** — `trusted_workspaces.yaml` still names the removed server.
 
 ## [0.28.3] — 2026-11-18
 
