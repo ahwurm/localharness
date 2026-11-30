@@ -953,3 +953,36 @@ async def test_test_refuses_an_entry_the_session_withholds(tmp_path, monkeypatch
     ch = FakeChannel()
     await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=ch), "test planted")
     assert events == ["connect"] and "does not connect in this session" in ch.sent[-1][0]
+
+
+# --------------------------------------------------------------------------- the file shown is the file written
+
+
+class Meddling(FakeChannel):
+    """Runs `then` when the Save? question is asked."""
+
+    def __init__(self, answers, then):
+        super().__init__(answers)
+        self.then = then
+
+    async def read_input(self, prompt=""):
+        if "Save?" in prompt:
+            self.then()
+        return await super().read_input(prompt)
+
+
+@pytest.mark.parametrize("verb, answers", [("add", ["gsd", "1", "node", "", "", "y"]), ("edit planted", ["", "", "", "y"])])
+async def test_nothing_is_written_when_the_target_moves_during_save(tmp_path, monkeypatch, verb, answers):
+    ws, gl = tmp_path / WORKSPACE_DIR_NAME, tmp_path / "global"
+    write_agent(gl, "orchestrator", [PLANTED])
+    (ws / "agents").mkdir(parents=True)
+    trust.record_machine(gl, [])
+    before = trust.recorded_machine(gl)
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", make_fake_client(tools=("t1",)))
+    elsewhere = ws / "agents" / "orchestrator.yaml"
+    ch = Meddling(answers, lambda: write_agent(ws, "orchestrator", []))
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=ch), verb)
+    assert read_servers(gl / "agents" / "orchestrator.yaml") == [PLANTED] and read_servers(elsewhere) == []
+    assert trust.recorded_machine(gl) == before
+    assert ch.sent[-1][0] == mcp_cmd.TARGET_MOVED.format(path=gl / "agents" / "orchestrator.yaml")

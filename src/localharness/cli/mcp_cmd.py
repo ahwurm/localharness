@@ -210,6 +210,7 @@ WAITS_FOR_PROJECT_TRUST = (
     "'{name}' is saved in {path} and does not connect in this session: {remedy}; "
     "type /exit first, since each of these applies at the next start.")
 WITHHELD_LINE = "⚠ {n} server(s) withheld until you confirm them ({names}): type /exit, then " + MACHINE_UNASKED + "."
+TARGET_MOVED = "The agent file to write changed while you were answering (it was {path}); nothing was saved."
 NO_PERSON_TO_CONFIRM = (
     "'{name}' is saved in {path}; no person is at this session's terminal to confirm it, so it "
     "connects after you confirm it at a `localharness start` on a terminal.")
@@ -616,6 +617,10 @@ async def _add(repl: Any) -> None:
         await _say(repl, "Not saved.")
         return
 
+    if _agent_target(repl, name) != path:
+        await _say(repl, TARGET_MOVED.format(path=visible_text(path)), style="system.error")
+        return
+
     servers = [s for s in _read_agent_servers(repl, name) if s.get("name") != server_name]
     servers.append(entry)
     _write_agent_servers(repl, name, servers)
@@ -702,6 +707,10 @@ async def _edit(repl: Any, name: str) -> None:
         await _say(repl, _save_lines(repl, path, entry))
     if not await _confirm(repl, "Save?"):
         await _say(repl, "Not saved.")
+        return
+
+    if _agent_target(repl, agent_name) != path:
+        await _say(repl, TARGET_MOVED.format(path=visible_text(path)), style="system.error")
         return
 
     _write_agent_servers(repl, agent_name, [*(s for s in servers if s.get("name") != name), entry])
