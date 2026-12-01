@@ -186,17 +186,29 @@ def _hooks_in(groups: Any) -> Iterable[Mapping[str, Any]]:
         yield from (h for h in hooks if isinstance(h, Mapping)) if isinstance(hooks, list) else ()
 
 
-def hook_commands(maps: Iterable[Mapping[str, Any]]) -> tuple[tuple[str, str], ...]:
-    """Every command hook as (event, command), read as data and never run."""
-    found: dict[tuple[str, str], None] = {}
+@dataclass(frozen=True)
+class HookEntry:
+    event: str
+    command: str
+    timeout: Any
+
+
+def hook_entries(maps: Iterable[Mapping[str, Any]]) -> tuple[HookEntry, ...]:
+    """Every command hook in the maps, in order, as the plugin wrote it."""
+    found: list[HookEntry] = []
     for events in maps:
         for event, groups in events.items() if isinstance(events, Mapping) else ():
             for hook in _hooks_in(groups):
                 command, args = hook.get("command"), hook.get("args")
                 if hook.get("type") == "command" and isinstance(command, str):
                     exec_form = isinstance(args, list) and all(isinstance(a, str) for a in args)
-                    found[(str(event), shlex.join([command, *args]) if exec_form else command)] = None
+                    found.append(HookEntry(str(event), shlex.join([command, *args]) if exec_form else command, hook.get("timeout")))
     return tuple(found)
+
+
+def hook_commands(maps: Iterable[Mapping[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """Every command hook as (event, command), read as data and never run."""
+    return tuple(dict.fromkeys((e.event, e.command) for e in hook_entries(maps)))
 
 
 def with_plugin_root(server: dict, root: Path) -> dict | str:
