@@ -16,7 +16,7 @@ from localharness.agent.verdict import evaluate
 from localharness.cli.app import app
 from localharness.plugins.convert import LayoutError, read_layout
 from localharness.plugins import external
-from localharness.plugins.external import InstallError, install, walk
+from localharness.plugins.external import InstallError, enable_walk, install, walk
 from localharness.plugins.discovery import EXTERNAL_DIR_NAME
 from tests.external_plugin import make_plugin, skill_md
 from tests.unit.agent.test_auto_mode import SETTINGS, WRITE, _ctx
@@ -236,13 +236,26 @@ def test_install_command_copies_and_says_nothing_runs(tmp_path, cfg):
 
     assert done.exit_code == 0
     assert " ".join(done.output.split()) == " ".join(
-        f"demo: installed in {cfg / 'external-plugins' / 'demo'}; none of its code ran, and none of it loads.".split())
+        f"demo: installed in {cfg / 'external-plugins' / 'demo'}; none of its code ran. Turn it on with "
+        f"localharness plugins enable demo. {' '.join(enable_walk(cfg, 'demo').lines)}".split())
 
     os.symlink("/etc/hostname", root / "link")
     refused = CliRunner().invoke(app, ["plugins", "install", str(root), "--config-dir", str(cfg)])
 
     assert refused.exit_code == 2
     assert LINK.format("link") in " ".join(refused.output.split())
+
+
+def test_install_prints_the_fit_report(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo", files={"skills/works/SKILL.md": skill_md("works")})
+
+    done = CliRunner().invoke(app, ["plugins", "install", str(root), "--config-dir", str(cfg)])
+
+    assert done.exit_code == 0
+    text = " ".join(done.output.split())
+    assert enable_walk(cfg, "demo").lines == ("skills (1): works.",)
+    assert text.endswith("none of its code ran. Turn it on with localharness plugins enable demo. skills (1): works.")
+    assert text.count("skills (1): works.") == 1
 
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")

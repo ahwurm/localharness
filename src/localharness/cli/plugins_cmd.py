@@ -18,7 +18,8 @@
   https or ssh git URL, into the config dir's `external-plugins/<name>/`; it runs none of its code. A git
   URL is cloned with no repository hooks, no submodules and https or ssh only. Anyone with a shell as this user (the
   agent's shell tool included) can run it; it writes only `external-plugins/`, turns nothing on and
-  starts nothing.
+  starts nothing. With `--enable` it then shows the plugin's report and asks the one question, which only a
+  person at a terminal can answer.
 
 A plugin you installed is turned on and off only in machine-level settings: turning it on is your
 trust grant, so --workspace is refused for it, as it is for a machine-level setting.
@@ -98,7 +99,7 @@ Workspace = Annotated[bool, typer.Option(
 THIRD_PARTY_CONFIRM = ("{name} is a plugin you installed, not one that ships with LocalHarness: turning "
                        "it on lets its code run with your permissions on this machine, in every "
                        "session. Turn it on?")
-INSTALLED = "{name}: installed in {dest}; none of its code ran, and none of it loads."
+INSTALLED = "{name}: installed in {dest}; none of its code ran. Turn it on with localharness plugins enable {name}."
 # Asked before turning on an external plugin, from a shell or a session, after its fit report.
 EXTERNAL_CONFIRM = ("{name} is a plugin you installed. Turning it on lets its commands and MCP servers run with "
                     "your permissions, write outside its folder, and send the variables the report lists to the "
@@ -930,6 +931,13 @@ async def _prepare(s: PassState, *, confirm: Any, report: Any) -> PassState:
     return await _snapshot(s)
 
 
+def _clear_record(overlay: dict[str, Any], name: str) -> None:
+    from localharness.plugins.external import RECORD_KEYS
+    if isinstance(section := overlay.get(name), dict):
+        for key in RECORD_KEYS:
+            section.pop(key, None)
+
+
 async def _external_question(s: PassState, *, confirm: Any, report: Any) -> PassState:
     """Show the copy's fit report, ask the one question, and keep the walk the yes confirmed."""
     from localharness.plugins import external
@@ -1001,6 +1009,8 @@ async def _write(s: PassState, *, report: Any) -> PassState:
                 from localharness.plugins import external
                 for key, value in external.record(s.walk, external.source_of(s.loader.global_config_dir, s.name)).items():
                     set_value_in_dict(overlay, f"{s.name}.{key}", value)
+            elif s.entry.external and not s.on:
+                _clear_record(overlay, s.name)
         values = (_checked_all(s.resolution, s.loader, s.entry, list(s.pairs), s.to_workspace, overlay)
                   if s.pairs else {})
         atomic_write_overlay(s.target, overlay)
@@ -1408,6 +1418,8 @@ async def disable_pass(session, name, *, progress, report) -> PassResult:
     target = loader.user_overlay_path
     overlay = load_overlay(target)
     set_value_in_dict(overlay, f"{name}.enabled", False)
+    if entry.external:
+        _clear_record(overlay, name)
     atomic_write_overlay(target, overlay)
     progress.wrote = True
     report("wrote", (f"{name} disabled in {target}", ()))
@@ -1522,12 +1534,13 @@ def plugins_disable(name: Name, workspace: Workspace = False, config_dir: Config
 def plugins_install(
     source: Annotated[str, typer.Argument(help="A folder, or an https or ssh git URL, holding a plugin in the Claude Code layout.")],
     path: Annotated[Optional[str], typer.Option("--path", help="A folder inside it that holds the plugin.")] = None,
+    enable: Annotated[bool, typer.Option("--enable", help="Then show its report and ask to turn it on.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
     """Copy a plugin written for another host into this machine's config; none of its code runs."""
     from localharness.plugins.convert import LayoutError
     from localharness.plugins.discovery import EXTERNAL_DIR_NAME
-    from localharness.plugins.external import InstallError, install
+    from localharness.plugins.external import InstallError, enable_walk, install
 
     loader, _ = _build_layered_loader(config_dir, json_output=False)
     try:
@@ -1537,3 +1550,12 @@ def plugins_install(
         raise typer.Exit(code=2)
     dest = loader.global_config_dir / EXTERNAL_DIR_NAME / name
     console.print(Text(sanitize_for_display(INSTALLED.format(name=name, dest=dest))), soft_wrap=True)
+    ask = _stdin_is_a_terminal()
+    if not (enable and ask and local_operator(False)):
+        try:
+            shell_report("fit", enable_walk(loader.global_config_dir, name).lines)
+        except (InstallError, LayoutError) as exc:
+            shell_report("refused", str(exc))
+            raise typer.Exit(code=2)
+    if enable:
+        _switch(name, True, [], False, config_dir, ask=ask, install="none")

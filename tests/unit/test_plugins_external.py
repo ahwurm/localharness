@@ -338,3 +338,56 @@ def test_compared_set_holds_definitions_not_values(g, tmp_path, terminal) -> Non
     assert list(server["headers"]) == ["x-api-key"] and re.fullmatch(r"[0-9a-f]{64}", server["headers"]["x-api-key"])
     assert "literal-secret-value" not in (g / "overrides.yaml").read_text(encoding="utf-8")
     assert compared["hooks"] == [["SessionStart", "node hooks/x.js"]]
+
+
+def _src(tmp_path: Path) -> Path:
+    return make_plugin(tmp_path / "src-demo", "demo", files={"skills/works/SKILL.md": skill_md("works")})
+
+
+def test_install_enable_is_one_command_and_one_question(g, tmp_path, monkeypatch, terminal) -> None:
+    result = runner.invoke(app, ["plugins", "install", str(_src(tmp_path)), "--enable", "--config-dir", str(g)])
+
+    assert result.exit_code == 0, result.output
+    assert terminal.asked == [QUESTION] and "skills (1): works." in terminal.screen[0]
+    assert terminal.out.getvalue().count("skills (1): works.") == 1
+    assert _overrides(g)["demo"]["hash"] == walk(g / "external-plugins" / "demo", context_for(g)).hash
+
+    (g / "overrides.yaml").unlink()
+    terminal.asked.clear()
+    terminal.out.seek(0), terminal.out.truncate()
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: False)
+    result = runner.invoke(app, ["plugins", "install", str(_src(tmp_path)), "--enable", "--config-dir", str(g)])
+
+    assert result.exit_code == 2
+    assert EXTERNAL_NEEDS_PERSON.format(name="demo") in result.stderr
+    assert terminal.out.getvalue().count("skills (1): works.") == 1
+    assert terminal.asked == [] and _overrides(g) == {} and (g / "external-plugins" / "demo").is_dir()
+
+
+def test_disable_clears_the_record(g, tmp_path, terminal) -> None:
+    _install(g, tmp_path)
+    assert _enable_cmd(g).exit_code == 0 and set(_overrides(g)["demo"]) == {"enabled", "hash", "compared", "source"}
+
+    result = runner.invoke(app, ["plugins", "disable", "demo", "--config-dir", str(g)])
+
+    assert result.exit_code == 0 and _overrides(g)["demo"] == {"enabled": False}
+    (g / "overrides.yaml").write_text(yaml.safe_dump({"demo": {"enabled": True}}), encoding="utf-8")
+    assert "hash" not in _overrides(g)["demo"]
+    terminal.asked.clear()
+    assert _enable_cmd(g).exit_code == 0 and terminal.asked == [QUESTION] and "hash" in _overrides(g)["demo"]
+
+
+async def test_disable_clears_the_record_on_the_screen(g, tmp_path, terminal) -> None:
+    _install(g, tmp_path)
+    session = PluginSession(g, None, frozenset(), {}, {})
+
+    async def confirm(text, *, default, tail=""):
+        return True
+
+    await plugins_cmd.enable_pass(session, "demo", mode="enable", progress=PassProgress(), prompt=None,
+                                  confirm=confirm, report=_no_report, console=Console(file=io.StringIO()))
+    assert "hash" in _overrides(g)["demo"]
+
+    await plugins_cmd.disable_pass(session, "demo", progress=PassProgress(), report=_no_report)
+
+    assert _overrides(g)["demo"] == {"enabled": False}
