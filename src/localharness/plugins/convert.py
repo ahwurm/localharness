@@ -114,7 +114,11 @@ def _markdown(field: str, raw: object, files: Mapping[str, bytes], unread: list[
 
 
 def _hook_events(rel: str, files: Mapping[str, bytes], fix: str, unread: list[str]) -> Mapping[str, Any] | None:
-    data = _load(rel, files, fix)[1]
+    try:
+        data = _load(rel, files, fix)[1]
+    except LayoutError as exc:
+        unread.append(str(exc).removesuffix(f"; {fix}") + ", so its hooks are not read.")
+        return None
     events = data.get("hooks") if isinstance(data, dict) else None
     if isinstance(events, dict):
         return events

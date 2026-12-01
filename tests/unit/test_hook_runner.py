@@ -9,7 +9,7 @@ import yaml
 from localharness.plugins import external, hook_runner
 from localharness.plugins.external import Context, context_for, walk
 from localharness.plugins.hook_runner import EVENTS, Hook, plan, report, timeout_s
-from tests.external_plugin import make_plugin
+from tests.external_plugin import make_plugin, skill_md
 from tests.unit.test_plugins_external import QUESTION, _enabled, _forget, _overrides, _plugins, g, isolated, terminal  # noqa: F401 -- fixtures
 
 WHERE = "hooks: runs at session start in the folder you start in, and may write outside the plugin: "
@@ -207,3 +207,22 @@ def test_a_changed_timeout_asks_again(g, tmp_path, terminal):  # noqa: F811
     assert terminal.asked == [QUESTION]
     assert "demo: hook command node hooks/x.js timeout 5 s -> 60 s" in terminal.screen[0]
     assert _overrides(g)["demo"]["compared"]["hooks"] == hook_runner.compared_hooks(timed(60))
+
+
+def test_a_hooks_file_that_is_not_json_leaves_out_only_the_hooks(tmp_path):
+    config = tmp_path / "g"
+    config.mkdir()
+    folder = make_plugin(tmp_path / "p", files={"skills/works/SKILL.md": skill_md("works"), "hooks/hooks.json": "{not json"})
+    (folder / "hooks" / "hooks.json").write_bytes(b'{"hooks": \xff}')
+    line = "hooks/hooks.json is not valid JSON (not UTF-8 text), so its hooks are not read."
+
+    w = walk(folder, CTX)
+
+    assert [x for x in w.lines if "hooks/hooks.json" in x] == [line] and w.hooks == ()
+    (folder / "hooks" / "hooks.json").write_text("{not json", encoding="utf-8")
+    assert [x for x in walk(folder, CTX).lines if "hooks/hooks.json" in x] == [
+        "hooks/hooks.json is not valid JSON (Expecting property name enclosed in double quotes, line 1), so its hooks are not read."]
+
+    enable(config, folder)
+    loaded = external.load(config, "demo", context_for(config))
+    assert not isinstance(loaded, str) and loaded.hooks == () and "works" in loaded.skill_sources
