@@ -198,9 +198,31 @@ def server_configs(loaded: Loaded) -> list[MCPServerConfig]:
     return configs
 
 
+def _matches(final: Path, converted: tuple[tuple[str, bytes], ...]) -> bool:
+    want, seen, stack = dict(converted), set(), [final]
+    try:
+        while stack:
+            for entry in os.scandir(stack.pop()):
+                if entry.is_symlink():
+                    return False
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                    continue
+                rel = Path(entry.path).relative_to(final).as_posix()
+                if rel not in want or Path(entry.path).read_bytes() != want[rel]:
+                    return False
+                seen.add(rel)
+    except OSError:
+        return False
+    return seen == set(want)
+
+
 def _derive(config_dir: Path, name: str, converted: tuple[tuple[str, bytes], ...]) -> Path:
-    """Write the converted files into a fresh folder and swap it in whole, so nothing an earlier derived copy held survives."""
+    """The converted files in `<name>.derived`: left alone when they already match, else built under a unique name and swapped in whole."""
     holder = Path(config_dir) / discovery.EXTERNAL_DIR_NAME
+    final = holder / f"{name}.derived"
+    if _matches(final, converted):
+        return final
     staging = Path(tempfile.mkdtemp(prefix=f".{name}.derived-", dir=holder))
     old = holder / f".old-{staging.name}"
     try:
@@ -215,10 +237,16 @@ def _derive(config_dir: Path, name: str, converted: tuple[tuple[str, bytes], ...
             fd = os.open(staging.joinpath(*parts), _CREATE, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-        final = holder / f"{name}.derived"
-        if os.path.lexists(final):
+        if _matches(final, converted):
+            return final
+        with suppress(FileNotFoundError):
             os.rename(final, old)
-        os.rename(staging, final)
+        try:
+            os.rename(staging, final)
+        except OSError:
+            if _matches(final, converted):
+                return final
+            raise
         return final
     finally:
         _remove(staging)
@@ -316,11 +344,18 @@ def _write(parent: Any, name: str, data: bytes, mode: int) -> None:
         os.close(fd)
 
 
-def _top(folder: Path) -> Any:
+def _top(folder: Path, parts: tuple[str, ...] = ()) -> Any:
+    handle = None
     try:
-        return _enter(None, str(folder))
+        handle = _enter(None, str(folder))
+        for part in parts:
+            inner = _enter(handle, part)
+            _leave(handle)
+            handle = inner
+        return handle
     except OSError as exc:
-        shown = _shown(str(folder))
+        _leave(handle)
+        shown = _shown(posixpath.join(str(folder), *parts))
         raise InstallError(LINK.format(shown) if exc.errno == errno.ELOOP else f"{shown} is not a folder.") from exc
 
 
@@ -490,14 +525,14 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
 
 
 def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,
-         owner: str | None = None, expect: str | None = None) -> Walk:
-    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report; a hash other than `expect` returns before anything is parsed."""
+         owner: str | None = None, expect: str | None = None, parts: tuple[str, ...] = ()) -> Walk:
+    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report; a hash other than `expect` returns before anything is parsed; `parts` are folders entered below `root` by handle."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
     folders = total = 0
     stack: list[list[Any]] = []
     try:
-        stack.append([_top(root), None, "", []])
+        stack.append([_top(root, parts), None, "", []])
         stack[0][3] = _names(stack[0][0])
         if copy_to is not None:
             stack[0][1] = _top(copy_to)
@@ -575,13 +610,25 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def _subfolder(named: Path, path: str) -> Path:
+_LEFTOVER = re.compile(r"\.(staging-|clone-|old-|source-)|\.[a-z0-9_-]+\.derived-")
+
+
+def _sweep(holder: Path) -> None:
+    """Remove what a killed install or start left under `holder`, once it is older than a few minutes."""
+    discovery.recover_swaps(holder)
+    for entry in holder.iterdir():
+        if _LEFTOVER.match(entry.name) and discovery.stale(entry):
+            _remove(entry)
+
+
+def _subfolder(named: Path, path: str) -> tuple[Path, tuple[str, ...]]:
     shown = _shown(path)
     rel = posixpath.normpath(path)
     if path.startswith(("/", "\\")) or _DRIVE.match(path) or rel == ".." or rel.startswith("../"):
         raise InstallError(f"--path {shown} leads outside what you named; name a folder inside it.")
     here, walked = named, ""
-    for part in (p for p in rel.split("/") if p != "."):
+    parts = tuple(p for p in rel.split("/") if p != ".")
+    for part in parts:
         here, walked = here / part, f"{walked}{part}"
         try:
             mode = os.lstat(here).st_mode
@@ -592,7 +639,7 @@ def _subfolder(named: Path, path: str) -> Path:
         if not stat.S_ISDIR(mode):
             raise InstallError(f"--path {shown} is not a folder in what you named; name a folder inside it.")
         walked += "/"
-    return here
+    return here, parts
 
 
 def _name_refusal(name: str, config_dir: Path) -> str | None:
@@ -737,18 +784,19 @@ def stage(source: str, *, path: str | None, config_dir: Path) -> Staged:
         named = Path(source).expanduser().resolve()
         if not named.is_dir():
             raise InstallError(f"{_shown(source)} is not a folder.")
-        root = _subfolder(named, path) if path is not None else named
+        root, parts = _subfolder(named, path) if path is not None else (named, ())
     holder = config_dir / discovery.EXTERNAL_DIR_NAME
     work: Path | None = None
     try:
         ensure_private_dir(holder)
+        _sweep(holder)
         if git:
             named = clone(source, holder)
             work = named.parent
-            root = _subfolder(named, path) if path is not None else named
+            root, parts = _subfolder(named, path) if path is not None else (named, ())
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=holder))
         try:
-            name = plugin_name(walk(root, copy_to=staging).layout.name
+            name = plugin_name(walk(named, copy_to=staging, parts=parts).layout.name
                                or (_repo_name(source) if git and root == named else root.name))
             if (why := _name_refusal(name, config_dir)) is not None:
                 raise InstallError(f"{name}: {why}")
@@ -767,11 +815,17 @@ def stage(source: str, *, path: str | None, config_dir: Path) -> Staged:
 def commit(staged: Staged) -> None:
     """Put the staged copy in place of any installed one and record where it came from."""
     holder = staged.folder.parent
+    final = holder / staged.name
+    old = holder / f".old-{staged.name}.{staged.folder.name.removeprefix('.staging-')}"
     try:
-        old = holder / (".old-" + staged.folder.name.removeprefix(".staging-"))
-        if os.path.lexists(holder / staged.name):
-            os.rename(holder / staged.name, old)
-        os.rename(staged.folder, holder / staged.name)
+        if os.path.lexists(final):
+            os.rename(final, old)
+        try:
+            os.rename(staged.folder, final)
+        except OSError:
+            if os.path.lexists(old) and not os.path.lexists(final):
+                os.rename(old, final)
+            raise
         _remove(old)
         fd, temp = tempfile.mkstemp(prefix=".source-", dir=holder)
         with os.fdopen(fd, "w", encoding="utf-8") as record:

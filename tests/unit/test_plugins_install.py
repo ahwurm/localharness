@@ -17,6 +17,7 @@ from localharness.cli.app import app
 from localharness.plugins.convert import LayoutError, read_layout, with_plugin_root
 from localharness.plugins import external
 from localharness.plugins.external import InstallError, enable_walk, install, walk
+from localharness.plugins import discovery
 from localharness.plugins.discovery import EXTERNAL_DIR_NAME
 from tests.external_plugin import make_plugin, skill_md
 from tests.unit.agent.test_auto_mode import SETTINGS, WRITE, _ctx
@@ -542,3 +543,74 @@ def test_install_command_takes_a_git_url(tmp_path, cfg, monkeypatch):
     assert done.exit_code == 0
     assert f"demo: installed in {cfg / 'external-plugins' / 'demo'}" in " ".join(done.output.split())
     assert runner.invoke(app, ["plugins", "install", "ext::x", "--config-dir", str(cfg)]).exit_code == 2
+
+
+def _reinstalled(tmp_path: Path, cfg: Path, body: str = "one") -> Path:
+    install(str(make_plugin(tmp_path / "demo", files={"x.txt": body})), path=None, config_dir=cfg)
+    return cfg / "external-plugins"
+
+
+def test_a_failed_swap_leaves_the_old_copy_installed(tmp_path, cfg, monkeypatch):
+    holder = _reinstalled(tmp_path, cfg)
+    staged = external.stage(str(make_plugin(tmp_path / "demo", files={"x.txt": "two"})), path=None, config_dir=cfg)
+    real = os.rename
+
+    def rename(src, dst):
+        if Path(src) == staged.folder:
+            raise OSError(28, "No space left on device")
+        real(src, dst)
+
+    monkeypatch.setattr(external.os, "rename", rename)
+
+    with pytest.raises(InstallError):
+        external.commit(staged)
+
+    assert (holder / "demo" / "x.txt").read_text() == "one" and [p.name for p in holder.iterdir() if p.name.startswith(".old-")] == []
+
+
+def test_a_swap_killed_between_its_renames_is_put_back_on_the_next_run(tmp_path, cfg, monkeypatch):
+    holder = _reinstalled(tmp_path, cfg)
+    (holder / "demo").rename(holder / ".old-demo.abc123")
+
+    assert [d.name for d in discovery.discover(cfg) if d.source == "external"] == []
+    monkeypatch.setattr(discovery, "STALE_SECONDS", -1)
+
+    assert [d.name for d in discovery.discover(cfg) if d.source == "external"] == ["demo"]
+    assert (holder / "demo" / "x.txt").read_text() == "one" and not (holder / ".old-demo.abc123").exists()
+
+
+def test_install_sweeps_leftovers_older_than_a_few_minutes_and_nothing_else(tmp_path, cfg, monkeypatch):
+    holder = _reinstalled(tmp_path, cfg)
+    left = [".staging-aa", ".clone-bb", ".old-demo.cc", ".demo.derived-dd", ".source-ee"]
+    for name in left:
+        (holder / name).mkdir()
+        (holder / name / "f").write_text("x")
+
+    external.discard(external.stage(str(make_plugin(tmp_path / "other", "other")), path=None, config_dir=cfg))
+    assert all((holder / name).exists() for name in left)
+
+    monkeypatch.setattr(discovery, "STALE_SECONDS", -1)
+    external.discard(external.stage(str(make_plugin(tmp_path / "other", "other")), path=None, config_dir=cfg))
+
+    assert not any((holder / name).exists() for name in left)
+    assert sorted(p.name for p in holder.iterdir()) == ["demo", "demo.source.json"]
+
+
+def test_a_path_component_swapped_for_a_link_after_the_check_is_not_followed(tmp_path, cfg, monkeypatch):
+    named = tmp_path / "named"
+    make_plugin(named / "a" / "b", "inner")
+    elsewhere = make_plugin(tmp_path / "elsewhere" / "b", "outside")
+    real = external._subfolder
+
+    def swapped(folder, path):
+        found = real(folder, path)
+        shutil.rmtree(named / "a")
+        os.symlink(elsewhere.parent, named / "a")
+        return found
+
+    monkeypatch.setattr(external, "_subfolder", swapped)
+
+    with pytest.raises(InstallError):
+        install(str(named), path="a/b", config_dir=cfg)
+
+    assert _installed(cfg) == []

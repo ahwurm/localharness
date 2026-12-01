@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -465,6 +466,33 @@ async def test_a_server_refused_at_enable_does_not_start_unasked_later(g, tmp_pa
 
     _record(g)
     assert [s["name"] for s in external.load(g, "demo", context_for(g)).servers] == ["exa", "keyed"]
+
+
+def test_a_derived_copy_that_matches_is_left_alone_and_a_racing_session_is_no_failure(g, tmp_path, monkeypatch) -> None:
+    (g / "external-plugins").mkdir()
+    converted = (("skills/a/SKILL.md", b"one"),)
+    first = external._derive(g, "demo", converted)
+    inode = first.stat().st_ino
+
+    assert external._derive(g, "demo", converted) == first and first.stat().st_ino == inode
+    assert sorted(p.name for p in first.parent.iterdir()) == ["demo.derived"]
+
+    (first / "skills/a/SKILL.md").write_bytes(b"edited")
+    external._derive(g, "demo", converted)
+    assert (first / "skills/a/SKILL.md").read_bytes() == b"one"
+
+    shutil.rmtree(first)
+    real, other = os.rename, (("skills/a/SKILL.md", b"one"),)
+
+    def rename(src, dst):
+        if Path(dst) == first and not first.exists():
+            shutil.copytree(Path(src), first)
+        real(src, dst)
+
+    monkeypatch.setattr(external.os, "rename", rename)
+
+    assert external._derive(g, "demo", other) == first
+    assert (first / "skills/a/SKILL.md").read_bytes() == b"one" and sorted(p.name for p in first.parent.iterdir()) == ["demo.derived"]
 
 
 async def test_one_hostile_plugin_does_not_stop_the_others(g, tmp_path, monkeypatch) -> None:

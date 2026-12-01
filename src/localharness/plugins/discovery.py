@@ -18,12 +18,16 @@ import functools
 import importlib
 import importlib.metadata
 import importlib.util
+import os
+import re
 import sys
+import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from localharness.plugins.api import Plugin
+from localharness.plugins.api import PLUGIN_NAME_RE, Plugin
 
 PLUGIN_ENTRY_POINT_GROUP = "localharness.plugins"
 PLUGINS_DIR_NAME = "plugins"
@@ -35,6 +39,8 @@ LEGACY_ENTRY_POINT_GROUPS = ("localharness.tools", "localharness.hooks")
 LEGACY_API_DOC = ("https://github.com/ahwurm/localharness/blob/main/examples/plugin-template/"
                   "README.md#plugins-written-for-015")
 _LEGACY_MANIFEST = "manifest.yaml"  # a 0.15.0 folder plugin's declaration, beside no __init__.py
+STALE_SECONDS = 600
+_SWAPPED = re.compile(r"\.old-(.+)\.[A-Za-z0-9_]+")
 _NOT_LOADED = f"was built for the 0.15 plugin API and is no longer loaded — see {LEGACY_API_DOC}"
 
 
@@ -56,6 +62,23 @@ class DiscoveredPlugin:
         return " ".join(p for p in ("pip:", self.dist_name or self.target, self.dist_version) if p)
 
 
+def stale(path: Path) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return time.time() - max(info.st_mtime, info.st_ctime) > STALE_SECONDS
+
+
+def recover_swaps(held: Path) -> None:
+    """A reinstall killed between its two renames left `.old-<name>.<x>` and no `<name>`: put the old copy back."""
+    for entry in held.iterdir():
+        found = _SWAPPED.fullmatch(entry.name)
+        if found and PLUGIN_NAME_RE.fullmatch(found[1]) and stale(entry) and not os.path.lexists(held / found[1]):
+            with suppress(OSError):
+                os.rename(entry, held / found[1])
+
+
 def discover(global_config_dir: Path) -> list[DiscoveredPlugin]:
     """Every plugin the machine offers: entry points first (in importlib.metadata's order), then the
     global `plugins/` folder's subdirectories that hold an `__init__.py`, by name, then the real
@@ -72,6 +95,7 @@ def discover(global_config_dir: Path) -> list[DiscoveredPlugin]:
                   for d in sorted(folder.iterdir()) if (d / "__init__.py").is_file()]
     held = Path(global_config_dir) / EXTERNAL_DIR_NAME
     if held.is_dir():
+        recover_swaps(held)
         found += [DiscoveredPlugin(d.name, "external", str(d.absolute()))
                   for d in sorted(held.iterdir()) if "." not in d.name and d.is_dir() and not d.is_symlink()]
     return found
