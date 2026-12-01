@@ -263,9 +263,10 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   source asks again, showing the new source without credentials. Its agents are agents you can delegate to, and each holds at
   most what an agent file you write could: a Claude Code tool name maps to one local tool through one table, a name with no local
   tool (an MCP tool's too) is dropped and named in the fit report, web tools are dropped beside the shell, write or edit, an
-  agent with no tool list, or none that maps, gets the read-only set, and none holds an MCP tool. A key other than `name`,
-  `description` and `tools` is ignored and named in the fit report; `disallowedTools` is one, so a tool it denies is still held
-  when `tools` lists it. Its agents load below every agent you own: a built-in, machine or project agent of the same name
+  agent with no tool list, or none that maps to a tool it may hold, gets the read-only set and `skill`, a list of only `Task`
+  or `Skill` gets `skill` alone, and none holds an MCP tool. A key other than `name`, `description` and `tools` is ignored and
+  named in the fit report; `disallowedTools` is one, so a tool it denies is still held when `tools` lists it, and the report
+  names that tool and the agent. Its agents load below every agent you own: a built-in, machine or project agent of the same name
   wins, the plugin whose name sorts first keeps a name two plugins share, a name starting `mcp-` is refused, and the fit report
   and Info name an agent that is hidden. Its role reaches the agent fenced as the plugin's own text, under a header that names
   the plugin, and its reply is trusted as an agent file's is; the coding agent's list of agents shows only its name. Its
