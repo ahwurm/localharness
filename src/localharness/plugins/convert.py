@@ -275,6 +275,7 @@ class PluginAgent:
     dropped: tuple[str, ...]
     lost_web: bool
     delegates: bool
+    denied_held: tuple[str, ...] = ()
 
 
 def fill(text: str, values: Mapping[str, str]) -> str:
@@ -329,7 +330,9 @@ def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgen
             mapped = [t for t in mapped if t not in _WEB]
         config["tools"] = {"add": mapped}
     ignored = sorted({one_line(str(key))[:64] for key in data if key not in AGENT_KEYS})
-    return PluginAgent(name, config, tuple(ignored), tuple(dropped), lost_web, delegates)
+    denied = map_tools(data["disallowedTools"])[0] if data.get("disallowedTools") is not None else []
+    held = tuple(t for t in denied if t in config.get("tools", {}).get("add", ()))
+    return PluginAgent(name, config, tuple(ignored), tuple(dropped), lost_web, delegates, held)
 
 
 class _FlowLists(yaml.SafeDumper):

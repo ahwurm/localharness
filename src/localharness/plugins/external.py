@@ -680,6 +680,10 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
         f"{web} lose web tools (they list Bash, Write or Edit)" if web else "",
         f"{', '.join(capped(dropped, 8))} dropped (no local tool)" if dropped else "",
         f"{cannot} cannot delegate (they list Task)" if cannot else "") if part]
+    still = [f"{agent.name} still holds {', '.join(capped(list(agent.denied_held), 8))}, which it lists in tools"
+             for agent in found if agent.denied_held]
+    if still:
+        notes.insert(0, f"disallowedTools ignored: {'; '.join(capped(still, 5))}.")
     if not found:
         head = ["agents (0): none will load; the lines below say why."] if layout.agents else []
     else:

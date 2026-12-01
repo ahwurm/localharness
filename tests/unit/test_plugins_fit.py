@@ -340,6 +340,27 @@ def test_a_plugin_loads_at_most_100_agents_and_says_how_many_did_not(tmp_path):
     assert w.lines == ("agents (100): works.", "agents: only the first 100 load; 2 more will not run.")
 
 
+def test_the_report_names_a_tool_disallowedtools_denies_that_the_agent_still_holds(tmp_path):
+    root = make_plugin(tmp_path / "p", files={
+        "agents/reviewer.md": agent_md(tools="Read, Bash, Write", disallowedTools="Bash, Grep, WebFetch"),
+        "agents/careful.md": agent_md(tools="Read", disallowedTools="Bash"),
+        "agents/bare.md": agent_md(disallowedTools="Read")})
+    w = walk(root, CTX)
+
+    assert w.lines == (
+        "agents (3): runs differently. disallowedTools ignored.",
+        "disallowedTools ignored: reviewer still holds bash_exec, which it lists in tools.")
+    assert set(w.agents) == {"bare", "careful", "reviewer"}
+
+    many = make_plugin(tmp_path / "q", files={
+        f"agents/a{i}.md": agent_md(tools="Bash, Write", disallowedTools="Bash, Write") for i in range(7)})
+    (line,) = [line for line in walk(many, CTX).lines if line.startswith("disallowedTools ignored: ")]
+    assert line.count("still holds bash_exec, write, which it lists in tools") == 5 and line.endswith("; and 2 more.")
+
+    short = walk(make_plugin(tmp_path / "r", files={"agents/a.md": agent_md(tools="Read", disallowedTools="Bash")}), CTX)
+    assert short.lines == ("agents (1): runs differently. disallowedTools ignored.",)
+
+
 def test_agent_report_text_is_sanitised_and_capped(tmp_path):
     keys = {f"k{i}": "x" for i in range(12)}
     root = make_plugin(tmp_path / "p", files={"agents/a.md": agent_md(tools='"Read, Odd\\x1b[2J' + "y" * 200 + '"', **keys)})
