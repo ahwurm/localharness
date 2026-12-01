@@ -590,3 +590,61 @@ async def test_start_counts_loaded_external_plugins(tmp_path, monkeypatch) -> No
     await _start_async(None, False, False, str(tmp_path))
 
     assert any("plugins: boom" in line for line in printed)
+
+
+def test_staged_walk_shows_the_installed_path(g, tmp_path) -> None:
+    mcp = {"loc": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/index.js"]}}
+    src = make_plugin(tmp_path / "src-demo", "demo", files={".mcp.json": json.dumps(mcp)})
+
+    staged = external.stage(str(src), path=None, config_dir=g)
+
+    holder = g / "external-plugins"
+    (line,) = staged.walk.lines
+    assert line.startswith(f"mcp loc: works. runs a local process: node {holder / 'demo'}/server/") and ".staging-" not in line
+    assert not (holder / "demo").exists() and not (holder / "demo.source.json").exists()
+
+    external.commit(staged)
+
+    assert external.walk(external.copy_dir(g, "demo")).hash == staged.walk.hash
+    assert external.source_of(g, "demo") == {"source": str(src.resolve()), "path": None}
+    other = external.stage(str(make_plugin(tmp_path / "src-other", "other")), path=None, config_dir=g)
+    assert any(p.name.startswith(".staging-") for p in holder.iterdir())
+
+    external.discard(other)
+
+    assert not any(p.name.startswith(".staging-") for p in holder.iterdir()) and not (holder / "other").exists()
+
+
+def _server(**fields) -> dict:
+    return {"file": "", "name": "exa", "transport": "stdio", "command": "npx", "args": ["-y", "exa"], "env": {},
+            "url": "", "headers": {}} | fields
+
+
+def _compared(hooks=(), *servers) -> dict:
+    return {"hooks": [list(h) for h in hooks], "servers": list(servers)}
+
+
+def test_diff_line_is_sanitised_and_ordered() -> None:
+    source = {"source": "/a", "path": None}
+    record = {"hash": "sha256:x", "compared": _compared([("SessionStart", "node hooks/x.js")], _server()), "source": source}
+    staged = _compared([("SessionStart", "node hooks/x.js"), ("SessionStart", "node hooks/y.js")], _server(command="node"))
+
+    assert external.diff_line("demo", record, staged, {"source": "/b", "path": None}) == (
+        "demo: new hook command node hooks/y.js; server exa changed: command npx -> node; source changed")
+    assert external.diff_line("demo", record, record["compared"], dict(source)) is None
+
+    hdr, env = {"k": "a"}, {"T": "b"}
+    before = _compared([("Stop", "gone")], _server(name="old"), _server(name="same", env=env, headers=hdr),
+                       _server(name="web", transport="sse", url="http://a"))
+    after = _compared([], _server(name="same", env={"T": "c"}, headers={"k": "z"}),
+                      _server(name="web", transport="streamable_http", url="http://b", args=["q r"]), _server(name="fresh"))
+
+    assert external.diff_line("demo", {"compared": before, "source": source}, after, source) == (
+        "demo: hook command gone removed; new server fresh; "
+        "server same changed: env changed, headers changed; "
+        "server web changed: args -y exa -> 'q r', url http://a -> http://b, transport sse -> streamable_http; "
+        "server old removed")
+
+    loud = "\x1b[2J" + "x" * 300
+    line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared([("Stop", loud)]), source)
+    assert "\x1b" not in line and 100 - 5 <= len(line) - len("demo: new hook command ") <= 100

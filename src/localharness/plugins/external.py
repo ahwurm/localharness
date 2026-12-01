@@ -456,7 +456,8 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
             "hooks": hooks, "skills": tuple(name for name, _ in sources), "skill_sources": sources}
 
 
-def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None) -> Walk:
+def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,
+         owner: str | None = None) -> Walk:
     """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
@@ -515,7 +516,7 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
     files = tuple((rel, modes[rel], len(contents[rel])) for rel in sorted(contents))
     layout = read_layout(root, contents)
     report = {"converted": (), "lines": ()} if context is None else _report(
-        layout, contents, context, plugin_root or root, layout.name or root.name)
+        layout, contents, context, plugin_root or root, layout.name or owner or root.name)
     return Walk(files=files, hash=_digest(contents, modes), layout=layout, **report)
 
 
@@ -674,8 +675,18 @@ def clone(url: str, parent: Path) -> Path:
     return dest
 
 
-def install(source: str, *, path: str | None, config_dir: Path) -> tuple[str, Walk]:
-    """Copy a plugin from a folder or git URL into `<config dir>/external-plugins/<name>/`, running none of its code."""
+@dataclass(frozen=True)
+class Staged:
+    """A plugin copied and walked but not yet put in place: `walk` is what the person is shown, hashed and recorded."""
+
+    name: str
+    walk: Walk
+    folder: Path
+    source: dict
+
+
+def stage(source: str, *, path: str | None, config_dir: Path) -> Staged:
+    """Copy a plugin from a folder or git URL into a `.staging-*` folder and walk it as the folder it will become, running none of its code."""
     if source.startswith("-"):
         raise InstallError(GIT_DASH)
     git = is_git_url(source)
@@ -696,24 +707,82 @@ def install(source: str, *, path: str | None, config_dir: Path) -> tuple[str, Wa
             root = _subfolder(named, path) if path is not None else named
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=holder))
         try:
-            found = walk(root, copy_to=staging)
-            name = plugin_name(found.layout.name or (_repo_name(source) if git and root == named else root.name))
+            name = plugin_name(walk(root, copy_to=staging).layout.name
+                               or (_repo_name(source) if git and root == named else root.name))
             if (why := _name_refusal(name, config_dir)) is not None:
                 raise InstallError(f"{name}: {why}")
-            old = holder / (".old-" + staging.name.removeprefix(".staging-"))
-            if os.path.lexists(holder / name):
-                os.rename(holder / name, old)
-            os.rename(staging, holder / name)
-            _remove(old)
-            fd, temp = tempfile.mkstemp(prefix=".source-", dir=holder)
-            with os.fdopen(fd, "w", encoding="utf-8") as record:
-                json.dump({"source": source if git else str(named), "path": path}, record)
-            os.replace(temp, holder / f"{name}.source.json")
-        finally:
+            shown = walk(staging, context_for(config_dir), plugin_root=holder / name, owner=name)
+        except BaseException:
             _remove(staging)
+            raise
     except OSError as exc:
         raise InstallError(f"could not install into {_shown(str(holder))} ({exc.strerror}); check that it is writable.") from exc
     finally:
         if work is not None:
             _remove(work)
-    return name, found
+    return Staged(name, shown, staging, {"source": source if git else str(named), "path": path})
+
+
+def commit(staged: Staged) -> None:
+    """Put the staged copy in place of any installed one and record where it came from."""
+    holder = staged.folder.parent
+    try:
+        old = holder / (".old-" + staged.folder.name.removeprefix(".staging-"))
+        if os.path.lexists(holder / staged.name):
+            os.rename(holder / staged.name, old)
+        os.rename(staged.folder, holder / staged.name)
+        _remove(old)
+        fd, temp = tempfile.mkstemp(prefix=".source-", dir=holder)
+        with os.fdopen(fd, "w", encoding="utf-8") as record:
+            json.dump(staged.source, record)
+        os.replace(temp, holder / f"{staged.name}.source.json")
+    except OSError as exc:
+        raise InstallError(f"could not install into {_shown(str(holder))} ({exc.strerror}); check that it is writable.") from exc
+    finally:
+        _remove(staged.folder)
+
+
+def discard(staged: Staged) -> None:
+    _remove(staged.folder)
+
+
+def install(source: str, *, path: str | None, config_dir: Path) -> tuple[str, Walk]:
+    """Copy a plugin from a folder or git URL into `<config dir>/external-plugins/<name>/`, running none of its code."""
+    staged = stage(source, path=path, config_dir=config_dir)
+    commit(staged)
+    return staged.name, staged.walk
+
+
+def _items(compared_set: Any, key: str) -> list:
+    value = compared_set.get(key) if isinstance(compared_set, dict) else None
+    return value if isinstance(value, list) else []
+
+
+def _listed(value: Any) -> str:
+    return shlex.join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+
+def _server_changes(old: dict, new: dict) -> str:
+    parts = [f"{key} {_shown(_listed(old.get(key)))} -> {_shown(_listed(new.get(key)))}"
+             for key in ("command", "args", "url", "transport") if old.get(key) != new.get(key)]
+    return ", ".join(parts + [f"{key} changed" for key in ("env", "headers") if old.get(key) != new.get(key)])
+
+
+def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dict) -> str | None:
+    """What differs between the compared set and source recorded at enable and the staged ones, as one line, or None."""
+    def hooks(c: Any) -> list[tuple[str, ...]]:
+        return [tuple(map(str, h)) for h in _items(c, "hooks") if isinstance(h, (list, tuple)) and h]
+
+    def servers(c: Any) -> dict[str, dict]:
+        return {str(s.get("name")): s for s in _items(c, "servers") if isinstance(s, dict)}
+
+    before, after = hooks(record.get("compared")), hooks(staged_compared)
+    old, new = servers(record.get("compared")), servers(staged_compared)
+    parts = [f"new hook command {_shown(h[-1])}" for h in after if h not in before]
+    parts += [f"hook command {_shown(h[-1])} removed" for h in before if h not in after]
+    parts += [f"new server {_shown(n)}" for n in new if n not in old]
+    parts += [f"server {_shown(n)} changed: {what}" for n, s in new.items() if n in old and (what := _server_changes(old[n], s))]
+    parts += [f"server {_shown(n)} removed" for n in old if n not in new]
+    if record.get("source") != staged_source:
+        parts.append("source changed")
+    return f"{name}: " + "; ".join(parts) if parts else None
