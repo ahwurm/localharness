@@ -590,7 +590,10 @@ async def _list_servers(repl: Any) -> None:
 
 ADD_NAME_PROMPT = "Name, or paste an mcpServers JSON block: "
 PASTE_QUESTION = "Connect and save {name}?"
+PROJECT_QUESTION = "Save {name}?"
 PASTE_SENDS = "  sends {var} to {dest}"
+PROJECT_VAR = "  ${{{var}}} is not filled in from a project's file; add the server to your own agent file to use it."
+PROJECT_WAITS = "  It goes into {path}, which this session does not connect from; the next `localharness start` on a terminal asks about it."
 
 
 async def _save_entry(repl: Any, agent: str, path: Path, entry: dict, shown: list[dict]) -> bool | None:
@@ -621,6 +624,14 @@ def _destination(config: MCPServerConfig) -> str:
     return one_line(host)[:100] if host else "an address it cannot read"
 
 
+async def _refuses(repl: Any, name: str, config: MCPServerConfig) -> bool:
+    """Say so and return True when the definition carries a variable the harness owns."""
+    if (bad := next(((where, var) for where, var in var_refs(config) if harness_variable(var)), None)) is None:
+        return False
+    await _say(repl, f"{name}: " + REFUSED_VAR.format(where=bad[0], var=bad[1]), style="system.error")
+    return True
+
+
 async def _paste_one(repl: Any, agent: str, server: dict) -> None:
     """Show one pasted server, ask once, then save and connect it."""
     name = visible_text(server["name"])
@@ -629,22 +640,26 @@ async def _paste_one(repl: Any, agent: str, server: dict) -> None:
     except Exception as exc:
         await _say(repl, f"Invalid config: {one_line(str(exc))}", style="system.error")
         return
-    refs = var_refs(config)
-    if (bad := next(((where, var) for where, var in refs if harness_variable(var)), None)) is not None:
-        await _say(repl, f"{name}: " + REFUSED_VAR.format(where=bad[0], var=bad[1]), style="system.error")
+    if await _refuses(repl, name, config):
         return
     if (path := _agent_target(repl, agent)) is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
+    project = _in_workspace(repl, path)
     if shown := _unconfirmed(repl, path, server):
         await _say(repl, _save_lines(repl, path, server))
-    if not shown or _in_workspace(repl, path):
-        for _, var in refs:
+    waits = project and (bool(shown) or _withheld_note(repl, config, path, False) is not None)
+    for _, var in var_refs(config):
+        if project:
+            await _say(repl, PROJECT_VAR.format(var=var))
+        elif not shown:
             await _say(repl, PASTE_SENDS.format(var=var, dest=_destination(config)))
-    if not await _confirm(repl, PASTE_QUESTION.format(name=name)):
+    if waits:
+        await _say(repl, PROJECT_WAITS.format(path=visible_text(path)))
+    if not await _confirm(repl, (PROJECT_QUESTION if waits else PASTE_QUESTION).format(name=name)):
         await _say(repl, "Not saved.")
         return
-    config._expand = not _in_workspace(repl, path)
+    config._expand = not project
     if (person := await _save_entry(repl, agent, path, server, shown)) is None:
         return
     if (note := _withheld_note(repl, config, path, person)) is not None:
@@ -721,16 +736,24 @@ async def _add(repl: Any) -> None:
     if path is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
+    if await _refuses(repl, visible_text(server_name), config):
+        return
     config._expand = not _in_workspace(repl, path)
-    ok = await _try_connect(repl, config)
-
     entry = _build_entry(server_name, transport, command, args, url, env, headers)
     shown = _unconfirmed(repl, path, entry)
-    if shown:
+    ask_first = config._expand and bool(shown) and bool(var_refs(config))
+    if ask_first:
         await _say(repl, _save_lines(repl, path, entry))
-    if not await _confirm(repl, "Save?"):
-        await _say(repl, "Not saved.")
-        return
+        if not await _confirm(repl, PASTE_QUESTION.format(name=visible_text(server_name))):
+            await _say(repl, "Not saved.")
+            return
+    ok = await _try_connect(repl, config)
+    if not ask_first:
+        if shown:
+            await _say(repl, _save_lines(repl, path, entry))
+        if not await _confirm(repl, "Save?"):
+            await _say(repl, "Not saved.")
+            return
 
     person = await _save_entry(repl, name, path, entry, shown)
     if person is not None and ok:
@@ -799,6 +822,8 @@ async def _edit(repl: Any, name: str) -> None:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
         return
 
+    if await _refuses(repl, visible_text(name), config):
+        return
     entry = _build_entry(name, transport, command, args, url, env, headers, timeout)
     path = _agent_target(repl, agent_name)
     if path is None:

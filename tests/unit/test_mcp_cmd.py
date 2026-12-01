@@ -1254,13 +1254,109 @@ async def test_mcp_test_expands_only_a_machine_server(tmp_path, monkeypatch):
     assert [c._expand for c in built] == [True, False]
 
 
-async def test_a_pasted_project_server_still_shows_its_sends_lines(tmp_path, monkeypatch):
+async def test_a_pasted_project_server_says_what_happens_there_not_what_is_sent(tmp_path, monkeypatch):
     client, built = recording_client(make_fake_client(tools=("t",)))
     monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
     trust_workspace(monkeypatch)
     ws = tmp_path / WORKSPACE_DIR_NAME
-    write_agent(ws, "orchestrator", [])
+    path = write_agent(ws, "orchestrator", [])
     ch = Asked(answers=['{"s": {"command": "srv-s", "env": {"T": "${MY_TOKEN}"}}}', "n"])
     operator(monkeypatch, ch)
     await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "add")
-    assert "  sends MY_TOKEN to a local process" in ch.before_question[0] and built == []
+    before = "\n".join(ch.before_question[0])
+    assert "sends" not in before and "Connect and save" not in "".join(ch.prompts)
+    assert "${MY_TOKEN} is not filled in from a project's file; add the server to your own agent file to use it." in before
+    assert "which this session does not connect from; the next `localharness start` on a terminal asks about it." in before
+    assert [p for p in ch.prompts if "[y/N]" in p] == ["Save s? [y/N] "]
+    assert built == [] and read_servers(path) == []
+
+
+async def test_a_pasted_global_server_still_shows_its_sends_lines(tmp_path, monkeypatch):
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    gl = tmp_path / "global"
+    write_agent(gl, "orchestrator", [])
+    ch = Asked(answers=['{"s": {"command": "srv-s", "env": {"T": "${MY_TOKEN}"}}}', "n"])
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert "      sends MY_TOKEN to a local process" in "\n".join(ch.before_question[0]) and built == []
+    assert [p for p in ch.prompts if "[y/N]" in p] == ["Connect and save s? [y/N] "]
+
+
+# --------------------------------------------------------------------------- a typed entry asks before it sends
+
+TYPED_EXA = ["exa", "2", EXA_KEY["url"], "x-api-key=${EXA_API_KEY}", ""]
+
+
+async def test_a_typed_add_that_references_a_variable_asks_before_it_expands_or_connects(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "k-test")
+    gl, events = tmp_path / "global", []
+    path = write_agent(gl, "orchestrator", [])
+    base = make_fake_client(tools=("t",))
+    seen = []
+
+    class Logging(base):
+        async def connect(self):
+            events.append("connect")
+            seen.append(self.config._expand)
+            await super().connect()
+
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", Logging)
+    ch = Ordered([*TYPED_EXA, "n"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert events[-1] == "Connect and save exa? [y/N]" and "connect" not in events and read_servers(path) == []
+    assert "      sends EXA_API_KEY to mcp.exa.ai" in ch.all_text()
+
+    events.clear()
+    ch = Ordered([*TYPED_EXA, "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert events[-2:] == ["Connect and save exa? [y/N]", "connect"] and seen[0] is True
+    assert [p for p in ch.prompts if "[y/N]" in p] == ["Connect and save exa? [y/N] "]
+    assert read_servers(path)[0]["headers"] == {"x-api-key": "${EXA_API_KEY}"}
+    assert "k-test" not in every_file_text(tmp_path) + ch.all_text()
+
+
+async def test_a_typed_add_with_no_reference_keeps_connect_then_save(tmp_path, monkeypatch):
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [])
+    connecting(monkeypatch, events)
+    ch = Ordered(["plain", "1", "node", "", "", "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert events[-2:] == ["connect", "Save? [y/N]"]
+
+
+async def test_a_typed_add_the_record_already_covers_keeps_connect_then_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "k-test")
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [])
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, {**EXA_KEY, "timeout_seconds": None})])
+    connecting(monkeypatch, events)
+    ch = Ordered([*TYPED_EXA, "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert events[-2:] == ["connect", "Save? [y/N]"]
+
+
+async def test_an_edit_that_references_a_variable_connects_only_after_its_yes(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "k-test")
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [{**EXA_KEY, "url": "https://old.example/mcp"}])
+    trust.record_machine(gl, [])
+    connecting(monkeypatch, events)
+    ch = Ordered([EXA_KEY["url"], "", "y"], events)
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "edit exa")
+    assert events[-2:] == ["Save? [y/N]", "connect"] and events.count("connect") == 1
+    assert "      sends EXA_API_KEY to mcp.exa.ai" in ch.all_text()
+
+
+async def test_a_typed_harness_variable_is_refused_before_any_question(tmp_path, monkeypatch):
+    gl, events = tmp_path / "global", []
+    write_agent(gl, "orchestrator", [])
+    connecting(monkeypatch, events)
+    ch = Ordered(["bad", "2", "https://h.example/mcp", "k=${VLLM_API_KEY}", ""], events)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert "bad: header may not carry VLLM_API_KEY, the harness's own; remove it." in ch.all_text()
+    assert "connect" not in events and not [e for e in events if "[y/N]" in e]
