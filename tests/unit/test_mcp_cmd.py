@@ -61,6 +61,7 @@ class FakeManager:
         self._connected = list(connected)
         self._clients = dict(clients or {})
         self.said: dict[str, str] = {}
+        self.sources: dict[str, tuple[str, str]] = {}
 
     @property
     def connected_servers(self):
@@ -204,6 +205,50 @@ async def test_list_configured(tmp_path):
     assert "● connected" in text
     assert "○ not connected" in text
     assert "3 tools" in text
+
+
+def _held_by_others(tmp_path, *, extra=()):
+    gl = tmp_path / "global"
+    path = write_agent(gl, "orchestrator", [{"name": "ctx", "transport": "stdio", "command": "node"}, *extra])
+    client = make_fake_client(tools=("a",))
+    manager = FakeManager(connected=["ctx", "files", "docs"], clients={n: client(None) for n in ("ctx", "files", "docs")})
+    manager.sources.update(files=("plugin", "demo"), docs=("mcp.json", ""))
+    manager.said["plugin:demo:evil"] = "plugin demo's server evil did not start: you already have a server named evil; rename yours to keep both."
+    ch = FakeChannel()
+    return path, manager, ch, make_repl(config_dir=gl, channel=ch, manager=manager)
+
+
+async def test_mcp_lists_plugin_and_mcp_json_servers_and_points_edits_there(tmp_path):
+    path, manager, ch, repl = _held_by_others(tmp_path)
+    before = path.read_text()
+
+    await mcp_cmd.run_mcp_slash(repl, "")
+
+    lines = ch.all_text().splitlines()
+    row = {n: next(l for l in lines if l.startswith(n)) for n in ("ctx", "files", "docs")}
+    assert "[global]" in row["ctx"] and "[plugin demo]" in row["files"] and "[.mcp.json]" in row["docs"]
+    assert all("● connected" in r and r.endswith("1 tools") for r in row.values())
+    assert sum("held by agent" in l for l in lines) == 3
+    assert any(l.startswith("plugin demo's server evil did not start:") for l in lines)
+
+    ch.sent.clear()
+    for verb, name, line in (("edit", "files", "'files' comes from plugin demo; /plugins turns that plugin off."),
+                             ("test", "files", "'files' comes from plugin demo; /plugins turns that plugin off."),
+                             ("remove", "docs", "'docs' comes from the project's .mcp.json; edit that file to change it."),
+                             ("edit", "docs", "'docs' comes from the project's .mcp.json; edit that file to change it.")):
+        await mcp_cmd.run_mcp_slash(repl, f"{verb} {name}")
+        assert ch.sent.pop() [0] == line
+    assert ch.prompts == [] and path.read_text() == before and manager.connected_servers == ["ctx", "files", "docs"]
+
+
+async def test_removing_your_server_leaves_the_one_a_plugin_holds_under_that_name(tmp_path):
+    path, manager, ch, repl = _held_by_others(tmp_path, extra=[{"name": "files", "transport": "stdio", "command": "mine"}])
+    ch.answers = ["y"]
+
+    await mcp_cmd.run_mcp_slash(repl, "remove files")
+
+    assert [s["name"] for s in read_servers(path)] == ["ctx"]
+    assert manager.connected_servers == ["ctx", "files", "docs"] and manager.sources["files"] == ("plugin", "demo")
 
 
 async def test_list_provenance(tmp_path):

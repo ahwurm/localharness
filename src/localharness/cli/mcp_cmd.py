@@ -424,6 +424,28 @@ async def _say(repl: Any, text: str, style: str = "system.info") -> None:
         await ch.send_message(text, metadata={"style": style})
 
 
+FROM_PLUGIN = "'{name}' comes from plugin {plugin}; /plugins turns that plugin off."
+FROM_MCP_JSON = "'{name}' comes from the project's .mcp.json; edit that file to change it."
+
+
+def _held_by(repl: Any, name: str) -> tuple[str, str] | None:
+    """The plugin or .mcp.json this session's server of that name comes from, if either."""
+    manager = _mcp_manager(repl)
+    return manager.sources.get(name) if manager is not None else None
+
+
+async def _unknown(repl: Any, name: str) -> None:
+    """Say where a server this session holds from a plugin or .mcp.json is changed, or that the name is unknown."""
+    held = _held_by(repl, name)
+    shown = one_line(name)
+    if held is None:
+        await _say(repl, f"Unknown server '{name}'.")
+    elif held[0] == "plugin":
+        await _say(repl, FROM_PLUGIN.format(name=shown, plugin=one_line(held[1])))
+    else:
+        await _say(repl, FROM_MCP_JSON.format(name=shown))
+
+
 # ---------------------------------------------------------------------------
 # Hot-connect / hot-remove
 # ---------------------------------------------------------------------------
@@ -456,7 +478,7 @@ async def _hot_remove(repl: Any, name: str) -> None:
     """Hot-remove a server: unregister tools, disconnect, drop from manager."""
     registry = _tool_registry(repl)
     manager = _mcp_manager(repl)
-    if manager is None:
+    if manager is None or manager.sources.get(name) is not None:
         return
     client = manager.remove_client(name)
     if client is None:
@@ -518,17 +540,23 @@ async def _list_servers(repl: Any) -> None:
     withheld = _withheld_names(repl, name, servers, connected)
     withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))] if withheld else []
 
-    if not servers:
+    sources = manager.sources if manager is not None else {}
+    rows = [(str(ps.data.get("name") or ""), ps.data.get("transport") or "", f"[{ps.source}]") for ps in servers]
+    named = {r[0] for r in rows}
+    rows += [(n, getattr(getattr(manager.get_client(n), "_config", None), "transport", None) or "—", "")
+             for n in sources if n not in named]
+    if not rows:
         await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes, *withheld_line]))
         return
 
     lines = [f"MCP Servers — agent: {name}"]
     lines.append(f"{'Name':<16} {'Transport':<16} {'Status':<18} {'Source':<14} {'Tools'}")
     lines.append("─" * 80)
-    for ps in servers:
-        s = ps.data
-        sname = str(s.get("name") or "")
-        shown_name, transport = visible_text(sname), visible_text(s.get("transport") or "")
+    for sname, transport, source in rows:
+        shown_name, transport = visible_text(sname), visible_text(transport)
+        kind, owner = sources.get(sname, ("", ""))
+        if kind:
+            source = f"[plugin {visible_text(owner)}]" if kind == "plugin" else "[.mcp.json]"
         client = None
         if sname in connected:
             status = "● connected"
@@ -537,7 +565,7 @@ async def _list_servers(repl: Any) -> None:
         else:
             status = "○ not connected"
             tool_count = "—"
-        lines.append(f"{shown_name:<16} {transport:<16} {status:<18} [{ps.source}]{'':<7} {tool_count}")
+        lines.append(f"{shown_name:<16} {transport:<16} {status:<18} {source}{'':<7} {tool_count}")
         if sname in connected and client:
             held = _format_tool_names([t.info().name.removeprefix(f"{sname}__") for t in client.tools])
             lines.append(f"    held by agent {visible_text(mcp_agent_id(sname))}: {held}")
@@ -713,7 +741,7 @@ async def _edit(repl: Any, name: str) -> None:
     servers = _read_agent_servers(repl, agent_name)
     existing = _find_server(servers, name)
     if existing is None:
-        await _say(repl, f"Unknown server '{name}'.")
+        await _unknown(repl, name)
         return
 
     transport = str(existing.get("transport") or "stdio")
@@ -806,7 +834,7 @@ async def _test(repl: Any, name: str) -> None:
     servers = _read_agent_servers(repl, agent_name)
     existing = _find_server(servers, name)
     if existing is None:
-        await _say(repl, f"Unknown server '{name}'.")
+        await _unknown(repl, name)
         return
 
     # If already connected in the live session, just re-list its tools
@@ -843,7 +871,7 @@ async def _remove(repl: Any, name: str) -> None:
     servers = _read_agent_servers(repl, agent_name)
     existing = _find_server(servers, name)
     if existing is None:
-        await _say(repl, f"Unknown server '{name}'.")
+        await _unknown(repl, name)
         return
 
     if not await _confirm(repl, f"Remove MCP server '{name}'?"):
