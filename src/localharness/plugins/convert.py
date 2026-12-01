@@ -202,8 +202,13 @@ def with_plugin_root(server: dict, root: Path) -> dict | str:
         return server
     escaping: list[str] = []
 
+    base = root.as_posix()
+
     def fill(text: str) -> str:
-        if _ROOT_REF in text and _UP_STEP.search(text.partition(_ROOT_REF)[2]):
+        head, ref, tail = text.partition(_ROOT_REF)
+        stays = posixpath.normpath(base + tail.replace("\\", "/"))
+        if ref and not ((tail == "" or tail.startswith("/")) and "${" not in tail and not head.endswith(("/", "\\"))
+                        and not _UP_STEP.search(head) and (stays == base or stays.startswith(base + "/"))):
             escaping.append(text)
         return text.replace(_ROOT_REF, str(root))
 

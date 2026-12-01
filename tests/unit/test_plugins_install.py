@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES, Verdict
 from localharness.agent.verdict import evaluate
 from localharness.cli.app import app
-from localharness.plugins.convert import LayoutError, read_layout
+from localharness.plugins.convert import LayoutError, read_layout, with_plugin_root
 from localharness.plugins import external
 from localharness.plugins.external import InstallError, enable_walk, install, walk
 from localharness.plugins.discovery import EXTERNAL_DIR_NAME
@@ -50,6 +50,25 @@ def test_a_manifest_path_with_a_chosen_name_is_refused(tmp_path, field, raw):
 
     assert message.startswith(f"{field} path ") and "letters, digits, '.', '_' and '-' only" in message
     assert len(message) < 300
+
+
+@pytest.mark.parametrize("text", [
+    "${CLAUDE_PLUGIN_ROOT}-other/x", "${CLAUDE_PLUGIN_ROOT}/../x", "${CLAUDE_PLUGIN_ROOT}/a/../../x",
+    "${CLAUDE_PLUGIN_ROOT}/${X:-..}/x", "${CLAUDE_PLUGIN_ROOT}/a/${CLAUDE_PLUGIN_ROOT}", "../${CLAUDE_PLUGIN_ROOT}/x"])
+@pytest.mark.parametrize("where", ["command", "args", "env"])
+def test_a_root_reference_that_leaves_the_installed_copy_is_refused(where, text):
+    server = {"name": "s", "transport": "stdio", "command": "node", "args": [], "env": {}}
+    server |= {"command": text} if where == "command" else {"args": [text]} if where == "args" else {"env": {"K": text}}
+
+    assert with_plugin_root(server, Path("/h/ext/foo")) == f"{text} leads outside the plugin's folder"
+
+
+@pytest.mark.parametrize("text", ["${CLAUDE_PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}/x", "--cfg=${CLAUDE_PLUGIN_ROOT}/c.json",
+                                  "${CLAUDE_PLUGIN_ROOT}/a/../b"])
+def test_a_root_reference_inside_the_installed_copy_is_filled(text):
+    server = {"name": "s", "transport": "stdio", "command": "node", "args": [text]}
+
+    assert with_plugin_root(server, Path("/h/ext/foo"))["args"] == [text.replace("${CLAUDE_PLUGIN_ROOT}", "/h/ext/foo")]
 
 
 def test_a_manifest_that_is_not_json_is_refused(tmp_path):
