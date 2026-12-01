@@ -376,6 +376,6 @@ async def test_mcp_saves_are_numbered_past_what_the_folder_holds(proj, monkeypat
     await (await _server(proj, BIG, tool="検索"))()
     assert (folder / "12").read_text() == BIG
 
-    monkeypatch.setattr("localharness.core.run_folder.is_private", lambda: True)
+    monkeypatch.setattr("localharness.tools.builtin.web_tool.is_private", lambda: True)
     out = (await (await _server(proj, BIG))()).output
     assert str(folder / "13-docs") in out
