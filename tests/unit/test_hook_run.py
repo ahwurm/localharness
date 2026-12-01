@@ -367,6 +367,15 @@ async def test_commands_run_one_at_a_time_within_the_start_bound(tmp_path, monke
     assert await at_start([plugin("none", tmp_path)], cwd=tmp_path, session_id="s1") == ()
 
 
+async def test_a_stop_names_the_plugin_once_however_many_commands_it_skips(tmp_path):
+    stop = asyncio.Event()
+    stop.set()
+
+    (made,) = await go([plugin("demo", tmp_path, hook("echo a"), hook("echo b"), hook("echo c"))], tmp_path, stop=stop)
+
+    assert made == Ran("demo", notes=(STOPPED.format(name="demo"),))
+
+
 async def test_a_slow_start_shows_one_status_line(tmp_path, monkeypatch):
     monkeypatch.setattr(hook_runner, "WAIT_NOTICE_S", 0.2)
     log: list[str] = []

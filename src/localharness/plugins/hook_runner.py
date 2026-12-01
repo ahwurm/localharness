@@ -18,7 +18,7 @@ from typing import Any
 from localharness.core.sanitize import one_line, sanitize_for_display
 from localharness.plugins import convert
 
-# The events the host acts on; any other is ignored and named in the fit report, and a later event is one row here.
+# The events the host acts on; any other is ignored and named in the fit report.
 EVENTS: Mapping[str, str] = MappingProxyType({"SessionStart": "at session start"})
 DEFAULT_TIMEOUT_S = 30.0
 MAX_TIMEOUT_S = 60.0
@@ -470,7 +470,7 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                 count += 1
                 left = deadline - loop.time()
                 if stop.is_set():
-                    notes.append(STOPPED.format(name=plugin.name))
+                    notes += [n for n in (STOPPED.format(name=plugin.name),) if n not in notes]
                     continue
                 if left <= 0:
                     notes.append(SKIPPED.format(name=plugin.name, command=one_line(hook.shown)[:100]))
@@ -530,7 +530,6 @@ async def at_start(loaded: Sequence[Any], *, cwd: Path, session_id: str,
 async def for_session(loaded: Sequence[Any], resume: Any, *, cwd: Path, session_id: str,
                       show: Callable[[str], Callable[[], None]] | None = None) -> tuple[Ran, ...]:
     """Carry the results of plugins still loaded and run the rest."""
-    # One rule for a start, a wake and a rebuild: a wake carries nothing, since results live in memory only.
     names = {p.name for p in loaded}
     carried = tuple(r for r in resume.hooks if r.plugin in names) if resume is not None and not resume.slept else ()
     held = {r.plugin for r in carried}
