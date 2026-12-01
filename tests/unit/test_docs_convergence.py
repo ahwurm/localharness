@@ -36,6 +36,7 @@ from localharness.core.caps import Caps
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.orchestrator.task_flow.record import LIMITS, STAGES, panel_minutes, printed_bound
 from localharness.plugins.api import Plugin, plugin_summary
+from localharness.plugins import hook_runner
 from localharness.plugins.builtin import BUILTIN_PLUGINS
 from localharness.tools.base import ToolSchema
 from tests.unit.test_release_docs import _BLOB, _REPO, _github_anchors
@@ -1876,3 +1877,60 @@ def test_channel_docs_bites():
     for rel, needle in CHANNEL_DOC_NEEDLES:
         assert check_channel_docs({**texts, rel: _swap(texts[rel], needle, "x")}) == [f"{rel} does not say {needle}"]
     assert len(check_channel_docs({rel: "" for rel in texts})) == len(CHANNEL_DOC_NEEDLES)
+
+
+# ---------------------------------------------------------------- check: what a plugin's session-start commands do
+
+def missing(text: str, needles: Iterable[str]) -> list[str]:
+    flat = " ".join(text.split())
+    return [n for n in needles if n not in flat]
+
+
+def refused_env_names() -> str:
+    """The env names the code refuses, as the doc lists them."""
+    return ", ".join(f"`{p.removesuffix('.*')}*`" if p.endswith(".*") else f"`{p}`" for p in hook_runner.REFUSED_ENV.pattern.split("|"))
+
+
+def security_needles() -> list[str]:
+    h = hook_runner
+    return [
+        "Hooks have a timeout, the env file is data, and the copy is hashed at enable.",
+        "An external plugin's hook commands and MCP servers run as separate processes with your privileges",
+        "in the folder you start localharness in", "may write outside the plugin's folder",
+        "once for each time the plugin is turned on in that session",
+        "run with your permissions at the start of every session, in the folder you start in",
+        "session-start commands of an external plugin you turned on",
+        f"at most {h.MAX_COMMANDS} session-start commands", "one at a time",
+        f"at most {h.MAX_TIMEOUT_S:g} seconds and {h.DEFAULT_TIMEOUT_S:g} when it declares none",
+        f"at most {h.MAX_TOTAL_S:g} seconds on them in all", f"after {h.WAIT_NOTICE_S:g} seconds",
+        "the first Ctrl-C", "whole process group", "`CLAUDE_PLUGIN_ROOT`, `CLAUDE_ENV_FILE` and `CLAUDE_PROJECT_DIR`",
+        f"cut at {h.TEXT_CAP:,} characters", "does not mark the session as a reader of outside content",
+        f"{h.ENV_CAP // 1024} KiB", refused_env_names(), "and the harness's own",
+        "wakes from sleep", "every other hook event is ignored and named in the fit report",
+        "run none and see none of their text",
+    ]
+
+
+def changelog_needles() -> list[str]:
+    h = hook_runner
+    return ["Not carried over: plugins built on tool hooks", "run when the screen closes", "at the start of every session, in the folder you start in",
+            f"at most {h.MAX_COMMANDS}", f"at most {h.MAX_TIMEOUT_S:g} s", f"{h.TEXT_CAP:,} characters", "never at start",
+            "ignored and named in its fit report", "a hooks file that is not valid JSON", "runs it again", refused_env_names()]
+
+
+def stale_hook_sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.;]) ", " ".join(text.split())) if re.search(r"\bhooks?\b.*\bnot run\b|\bnot run\b.*\bhooks?\b", s)]
+
+
+def test_security_and_changelog_say_what_session_start_commands_do():
+    security, changelog = _read("SECURITY.md"), "\n".join(changelog_slice(_read("CHANGELOG.md")).splitlines())
+
+    assert missing(security, security_needles()) == []
+    assert missing(changelog, changelog_needles()) == []
+    assert stale_hook_sentences(security) == [] and stale_hook_sentences(changelog) == []
+
+    for needle in security_needles():
+        assert missing(_swap(security, needle, "x"), [needle]) == [needle]
+    for needle in changelog_needles():
+        assert missing(_swap(changelog, needle, "x"), [needle]) == [needle]
+    assert stale_hook_sentences("Its hook commands do not run in this version; its fit report names them.") != []

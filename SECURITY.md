@@ -212,7 +212,7 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   code will run with your permissions in every session; No leaves it off and the conversation goes
   on. An external plugin (one `localharness plugins install` copied) is asked about the same way from
   a shell too, and only by a person at a terminal: its fit report is printed first, one line per
-  component, and the question says its commands and MCP servers run with your permissions, may write
+  component, and the question says its commands and MCP servers run with your permissions at the start of every session, in the folder you start in, may write
   outside its folder and may send the variables the report lists to the servers it names. The report shows the command
   of every local server and the host of every remote one, also a server that needs a variable you have not set and one whose
   name you already use (that one does not run); only a server the report listed when you said yes starts, and any other
@@ -251,15 +251,15 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   are taken out, and it is named in the startup summary (`localharness doctor` names one that fails
   to load or configure); a tool of its that raises returns an error to the model instead of ending
   the turn.
-- **An external plugin's servers run outside the harness.** An external plugin's MCP servers run as
-  separate processes with your privileges (a remote one is a server you connect to), each held by
-  an agent of its own; the gate does not see what they do. Its installed copy is hashed whole when you turn it on (a `.git` folder is never copied, so nothing in the copy
+- **An external plugin's hook commands and servers run outside the harness.** An external plugin's hook commands and
+  MCP servers run as separate processes with your privileges (a remote one is a server you connect to), each server held by
+  an agent of its own; the gate does not see them. Its installed copy is hashed whole when you turn it on (a `.git` folder is never copied, so nothing in the copy
   is left out of the hash), the hash is compared at every start before anything the plugin wrote is read, and a copy that
   changed does not load until you reinstall it or turn it on again; a plugin whose files cannot be read is left out with one
   line and the others load. Every component of a skill's folder path, and of a `skills` or `commands` path in its manifest, must be
   letters, digits, `.`, `_` and `-` up to 64 characters (not `.` or `..`), so no text a plugin chose reaches a skill's directory line:
   a skill folder named otherwise does not load, and such a manifest path refuses the install; any other name the report shows goes through the
-  display sanitiser and is cut at 64. A plugin skill's `review:` critics and checks are ignored. A reinstall that changes a hook command, a server or the
+  display sanitiser and is cut at 64. A plugin skill's `review:` critics and checks are ignored. A reinstall that changes a hook command or its timeout, a server or the
   source asks again, showing the new source without credentials. Its agents are agents you can delegate to, and each holds at
   most what an agent file you write could: a Claude Code tool name maps to one local tool through one table, a name with no local
   tool (an MCP tool's too) is dropped and named in the fit report, web tools are dropped beside the shell, write or edit, an
@@ -273,7 +273,30 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   commands load as skills, fenced as the plugin's own text: `$ARGUMENTS` in a plugin's skill is what you typed after the
   command for that turn, one sanitised line cut at 4,000 characters, inside the fence; `${CLAUDE_PLUGIN_ROOT}` is filled with the
   installed copy's folder and `${CLAUDE_SKILL_DIR}` with the skill's own folder in it; a `` !`command` `` line is never run and
-  `$1` or `$ARGUMENTS[0]` is left as written. Its hook commands do not run in this version; its fit report names them.
+  `$1` or `$ARGUMENTS[0]` is left as written. Hooks have a timeout, the env file is data, and the copy is hashed at enable. Its session-start commands run with
+  your privileges in the folder you start localharness in, so a relative path in one is looked up there, and may write
+  outside the plugin's folder; a command that starts a background process and exits leaves it running. A plugin runs at most 10 session-start commands, each exactly as its fit report shows it (a command the report says will not run, such as one with a control character, repeated spaces, a length past 300 characters or a `${CLAUDE_PLUGIN_ROOT}` path that leaves the plugin's folder, does not run),
+  in a small environment: `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale variables and the proxy variables as set (a proxy URL's credentials
+  included) and never a provider key, plus `CLAUDE_PLUGIN_ROOT`, `CLAUDE_ENV_FILE` and `CLAUDE_PROJECT_DIR`. They run at the start of every session you start, once for each time the
+  plugin is turned on in that session (turned on in `/plugins`, they run when the screen closes or, for `/plugins enable NAME`, at the restart it makes; turned off, what they left is dropped), after its copy's hash is checked and before your first message; a session started with
+  `localharness mobile` runs them again each time it wakes from sleep, the same approved commands against their hash;
+  agents a session delegates to, a `/task` pipeline's agents and a reply's critics run none and see none of their
+  text, and every other hook event is ignored and named in the fit report. Commands run one at a time: each stops at
+  the plugin's declared timeout, at most 60 seconds and 30 when it declares none, a start spends at most 120 seconds
+  on them in all, a start still waiting after 2 seconds names the plugins whose commands it waits for, and the first
+  Ctrl-C stops the running command, skips the rest and lets the start go on; a command stopped by its timeout, the
+  total or Ctrl-C is killed with its whole process group. A command that fails adds nothing, the session starts
+  without it, and `/plugins` shows what happened, never the start. The first 64 KiB of what a command prints, when it
+  is text, joins the model's context in a section fenced and labelled with the plugin's name, cut at 10,000 characters
+  for each plugin and left out, with a line in `/plugins`, when the text of all plugins does not fit the served
+  window; it does not mark the session as a reader of outside content. The env file is a fresh owner-only file in a
+  temporary folder of its own, read once, to 64 KiB, when its command exits with status 0, as `export NAME=value`
+  lines with a plain or quoted value and never run: names that change what an approved command runs (`LD_*`, `DYLD_*`,
+  `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `PERL5*`, `RUBY*`, `GIT_*`,
+  `SHELLOPTS`, `BASHOPTS`, `IFS`, `CDPATH`, `HOME`, `PAGER`, `LESSOPEN`, `EDITOR`, `VISUAL`, `MANPAGER`, `BROWSER`,
+  `SSH_ASKPASS`, `XDG_CONFIG_HOME` and the harness's own) are refused, a PATH line may only add absolute folders,
+  after your own PATH, and the rest applies to the session's shell commands, those of agents it delegates to included,
+  under the variables the shell tool sets itself.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
   harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it
@@ -1217,7 +1240,8 @@ that this machine made or that were left half made, on a short background thread
 
 A local-first harness should reach nothing at start but what you configured. A start reaches the
 model server in your config (starting it first, when your config launches one) and, when you set
-them up, the MCP servers your agent files name and, as the `discord` channel, Discord — nothing
+them up, the MCP servers your agent files name, the MCP servers and session-start commands of an external plugin
+you turned on (which reach whatever their own code reaches) and, as the `discord` channel, Discord — nothing
 else. Two downloads can follow later, each once and only when it is needed:
 
 - `huggingface.co`, when memory's embedding model is not on this machine yet. The start summary
