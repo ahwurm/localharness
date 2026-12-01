@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import posixpath
 import re
 import shlex
@@ -269,20 +270,25 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     return _VARIABLE.sub(lambda m: values.get(m[1] or ARGUMENTS_VAR, m[0]), text)
 
 
-def _split(text: str) -> tuple[dict, str] | str:
+def _frame(text: str) -> tuple[list[str] | None, list[str]]:
     lines = text.split("\n")
     close = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)
-    if lines[0].rstrip() != "---" or close is None:
+    return (None, lines) if lines[0].rstrip() != "---" or close is None else (lines[1:close], lines[close + 1:])
+
+
+def _split(text: str) -> tuple[dict, str] | str:
+    front, rest = _frame(text)
+    if front is None:
         return {}, text
-    front = "\n".join(lines[1:close])
+    block = "\n".join(front)
     try:
-        data = yaml.safe_load(front)
-        anchored = any(isinstance(t, (yaml.AnchorToken, yaml.AliasToken)) for t in yaml.scan(front))
+        data = yaml.safe_load(block)
+        anchored = any(isinstance(t, (yaml.AnchorToken, yaml.AliasToken)) for t in yaml.scan(block))
     except Exception:
         data, anchored = None, True
     if anchored or not isinstance(data, dict | None):
         return "its frontmatter is not a YAML mapping"
-    return data or {}, "\n".join(lines[close + 1:])
+    return data or {}, "\n".join(rest)
 
 
 def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgent | str:
@@ -312,3 +318,34 @@ def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgen
         config["tools"] = {"add": mapped}
     ignored = sorted({one_line(str(key))[:64] for key in data if key not in AGENT_KEYS})
     return PluginAgent(name, config, tuple(ignored), tuple(dropped), lost_web, delegates)
+
+
+class _FlowLists(yaml.SafeDumper):
+    pass
+
+
+_FlowLists.add_representer(list, lambda dumper, items: dumper.represent_sequence("tag:yaml.org,2002:seq", items, flow_style=True))
+
+
+def with_keys(text: str, keys: Mapping[str, object]) -> str:
+    """The text with each key set as its frontmatter's last line, a frontmatter added when it has none."""
+    front, rest = _frame(text)
+    added = [line for key, value in keys.items() for line in yaml.dump(
+        {key: value}, Dumper=_FlowLists, default_flow_style=False, allow_unicode=True, sort_keys=False, width=math.inf).splitlines()]
+    return "\n".join(["---", *(front or []), *added, "---", *rest])
+
+
+def convert_command(stem: str, text: str, values: Mapping[str, str]) -> tuple[str, str] | str:
+    """A commands/*.md as a SKILL.md, or why it cannot be one."""
+    filled = fill(text, values)
+    split = _split(filled)
+    if isinstance(split, str):
+        return split
+    data, body = split
+    given = data.get("description")
+    description = one_line(given)[:_MAX_LINE] if isinstance(given, str) else ""
+    description = description or next(
+        (line for raw in body.splitlines() if (line := one_line(raw.lstrip("# ").strip())[:_MAX_LINE])), "")
+    if not description:
+        return "it has no description and no text"
+    return stem, with_keys(filled, {"name": stem} | ({"description": description} if description != given else {}))

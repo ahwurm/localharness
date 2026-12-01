@@ -2,17 +2,22 @@
 from __future__ import annotations
 
 from itertools import chain, combinations
+from pathlib import Path
 
 import pytest
+import yaml
 
 from localharness.agent.subagent import CONFIG_CHILD_DEFAULT_TOOLS, _config_child_allowed
 from localharness.config.models import AgentConfig
+from localharness.config.skills import Skill, check_text
 from localharness.plugins.convert import (
     CLAUDE_TOOLS,
     PluginAgent,
     convert_agent,
+    convert_command,
     fill,
     map_tools,
+    with_keys,
 )
 from localharness.tools.capabilities import CoResidenceError
 from localharness.tools.mcp import MCPToolWrapper
@@ -108,3 +113,20 @@ def test_fill_substitutes_once_and_leaves_positional():
         "a 1 --auto ${CLAUDE_PLUGIN_ROOT} $ARGUMENTS b /p/x /p/skills/s/y $ARGUMENTS[0] $1 !`git status` "
         "@docs/g.md $ARGUMENTSX ${CLAUDE_PLUGIN_DATA}")
     assert fill(text, {}) == text
+
+
+def test_command_converts_to_a_skill_the_loader_accepts():
+    path = Path("commands/plan.md")
+    name, text = convert_command("plan", "---\ndescription: Plan a phase.\nargument-hint: <n>\n---\nPlan $ARGUMENTS.\n", {})
+    loaded = check_text("plugin", "plan", text, path, frozenset())
+    assert name == "plan" and isinstance(loaded, Skill) and (loaded.name, loaded.description) == ("plan", "Plan a phase.")
+    loaded = check_text("plugin", "review", convert_command("review", "# Review the diff\nLook at it.\n", {})[1], path, frozenset())
+    assert isinstance(loaded, Skill) and loaded.description == "Review the diff"
+    assert convert_command("x", "---\n---\n", {}) == "it has no description and no text"
+    for given, shown in (("'a: b'", "a: b"), ("|\n  one\n  two", "one two")):
+        loaded = check_text("plugin", "x", convert_command("x", f"---\ndescription: {given}\n---\nbody\n", {})[1], path, frozenset())
+        assert isinstance(loaded, Skill) and loaded.description == shown
+
+    keyed = with_keys("---\nname: x\n---\nbody", {"name": "y", "tools": ["read"]})
+    assert yaml.safe_load(keyed.split("---\n")[1]) == {"name": "y", "tools": ["read"]} and keyed.endswith("---\nbody")
+    assert with_keys("body", {"name": "y"}) == "---\nname: y\n---\nbody"
