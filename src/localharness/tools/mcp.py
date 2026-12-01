@@ -80,7 +80,7 @@ SERVER_EXITED = "{name}: `{command}` exited ({stderr}); check the command runs b
 NEEDS_OAUTH = "{name}: needs sign-in (OAuth), which this version does not support; use its API-key form if it has one."
 
 _HTTP_TYPES = ("http", "streamable-http", "streamable_http")
-_TEXT = (str, int, float, bool)
+MAX_SERVER_NAME = 64
 
 
 def _encodable(text: str) -> str:
@@ -93,10 +93,16 @@ def _server_entry(name: str, entry: Any) -> dict | str:
         json.dumps([name, entry], ensure_ascii=False).encode("utf-8")
     except (UnicodeEncodeError, RecursionError, ValueError):
         return "carries text that cannot be encoded; fix the entry"
+    if not name or len(name) > MAX_SERVER_NAME or not re.search(r"[A-Za-z0-9]", name):
+        return f"name must be 1 to {MAX_SERVER_NAME} characters with a letter or digit; rename the entry"
     if not isinstance(entry, dict):
         return "is not a JSON object; fix the entry"
     if "oauth" in entry:
         return "needs sign-in (OAuth); use its API-key form"
+    if entry.get("disabled") is True:
+        return "is marked disabled, so it is not started; remove disabled to use it"
+    if "cwd" in entry:
+        return "cwd is not supported; start it from a command that changes folder first"
     kind = entry.get("type")
     if kind is not None and kind not in (*_HTTP_TYPES, "stdio"):
         return f"transport {_encodable(one_line(str(kind)))[:32]} is not supported; use its http form if it has one"
@@ -115,10 +121,12 @@ def _server_entry(name: str, entry: Any) -> dict | str:
     key = "headers" if http else "env"
     pairs = entry.get(key)
     if pairs is not None:
-        if not isinstance(pairs, dict) or not all(isinstance(v, _TEXT) for v in pairs.values()):
+        if not isinstance(pairs, dict):
             return "env and headers must map names to text; fix the entry"
+        if (bad := next(((k, v) for k, v in pairs.items() if not isinstance(v, str)), None)) is not None:
+            return f"{'header' if http else 'env'} {one_line(str(bad[0]))[:32]} is {json.dumps(bad[1])[:20]}, not text; put its value in quotes"
         if pairs:
-            out[key] = {k: str(v) for k, v in pairs.items()}
+            out[key] = dict(pairs)
     return out
 
 

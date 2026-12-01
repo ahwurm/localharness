@@ -1347,7 +1347,7 @@ def test_parser_reads_flat_and_wrapped_shapes():
     http = {"name": "context7", "transport": "streamable_http", "url": "https://mcp.context7.com/mcp"}
     wrapped = json.dumps({"mcpServers": {"context7": {"type": "http", "url": http["url"], "description": "docs"}}})
     assert mcp_mod.parse_mcp_servers(wrapped) == ([http], [])
-    flat = '{"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"], "env": {"DEBUG": 1}}}'
+    flat = '{"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"], "env": {"DEBUG": "1"}}}'
     assert mcp_mod.parse_mcp_servers(flat) == (
         [{"name": "playwright", "transport": "stdio", "command": "npx", "args": ["@playwright/mcp@latest"],
           "env": {"DEBUG": "1"}}], [])
@@ -1364,7 +1364,7 @@ def test_parser_names_what_it_cannot_run():
 
     assert reasons('{"a": {}}') == [("a", "names no command or url; add one")]
     assert reasons('{"b": {"command": "x", "args": "--y"}}') == [("b", "args must be a list of text; fix the entry")]
-    assert reasons('{"c": {"command": "x", "env": {"K": ["v"]}}}') == [
+    assert reasons('{"c": {"command": "x", "env": ["v"]}}') == [
         ("c", "env and headers must map names to text; fix the entry")]
     assert reasons('{"d": {"url": "https://h.example/mcp", "oauth": {"clientId": "x"}}}') == [
         ("d", "needs sign-in (OAuth); use its API-key form")]
@@ -1613,3 +1613,38 @@ def test_a_harness_variable_is_refused_in_any_case(var):
 @pytest.mark.parametrize("var", ["MY_TOKEN", "my_llama", "exa_api_key", "HOME"])
 def test_a_variable_that_is_not_the_harnesss_is_not_refused(var):
     assert not mcp_mod.harness_variable(var)
+
+
+@pytest.mark.parametrize("entry, key, shown", [
+    ('{"command": "x", "env": {"DEBUG": true}}', "env DEBUG", "true"),
+    ('{"command": "x", "env": {"N": 3}}', "env N", "3"),
+    ('{"command": "x", "env": {"F": 1.5}}', "env F", "1.5"),
+    ('{"command": "x", "env": {"Z": null}}', "env Z", "null"),
+    ('{"command": "x", "env": {"L": ["v"]}}', "env L", '["v"]'),
+    ('{"url": "https://h.example/m", "headers": {"X-On": false}}', "header X-On", "false"),
+])
+def test_a_json_value_that_is_not_text_is_refused_naming_the_server_and_key(entry, key, shown):
+    servers, skipped = mcp_mod.parse_mcp_servers('{"s": ' + entry + "}")
+    assert servers == [] and skipped == [("s", f"{key} is {shown}, not text; put its value in quotes")]
+
+
+def test_the_parser_refuses_names_the_harness_cannot_run():
+    run = {"command": "x"}
+    for name in ("", "a" * 65, "---", "\x1b[;"):
+        servers, skipped = mcp_mod.parse_mcp_servers(json.dumps({name: run}))
+        assert servers == [] and len(skipped) == 1 and "name" in skipped[0][1], repr(name)
+    ok = ["a", "a" * 64, "Exa Search", "x_1.y"]
+    assert [s["name"] for s in mcp_mod.parse_mcp_servers(json.dumps({n: run for n in ok}))[0]] == ok
+
+
+def test_a_disabled_entry_is_not_offered_and_says_so():
+    text = json.dumps({"off": {"command": "x", "disabled": True}, "on": {"command": "x", "disabled": False},
+                       "plain": {"command": "x"}})
+    servers, skipped = mcp_mod.parse_mcp_servers(text)
+    assert [s["name"] for s in servers] == ["on", "plain"]
+    assert skipped == [("off", "is marked disabled, so it is not started; remove disabled to use it")]
+
+
+def test_a_cwd_is_named_as_unsupported_not_dropped():
+    servers, skipped = mcp_mod.parse_mcp_servers(json.dumps({"s": {"command": "x", "cwd": "/srv"}}))
+    assert servers == [] and skipped == [("s", "cwd is not supported; start it from a command that changes folder first")]
