@@ -1029,6 +1029,16 @@ async def _questions(s: PassState, *, prompt: Any) -> PassState:
     return replace(s, pairs=tuple(pairs), asked=True)
 
 
+def _next_start_line(config_dir: Path, name: str, walk: Any) -> str | None:
+    """The restart line for a plugin with a session-start command turned on while a session runs elsewhere."""
+    from localharness.config.session_presence import live_sessions
+    from localharness.plugins import external, hook_runner
+
+    if live_sessions(config_dir) and hook_runner.plan(walk.layout.hooks, external.copy_dir(config_dir, name)).runs:
+        return HOOK_NEXT_START.format(name=name)
+    return None
+
+
 async def _write(s: PassState, *, report: Any) -> PassState:
     from localharness.config.loader import ConfigLoader
     from localharness.plugins.resolve import resolve
@@ -1052,12 +1062,8 @@ async def _write(s: PassState, *, report: Any) -> PassState:
         tail = "" if s.in_session else " — takes effect on the next `localharness start`"
         shown_values = tuple((path, redact_text(value)) for path, value in values.items())
         report("wrote", (f"{s.name} {'saved' if rerun else s.verb + 'd'} in {s.target}{tail}", shown_values))
-        if s.walk is not None and not rerun and not s.in_session:
-            from localharness.config.session_presence import live_sessions
-            from localharness.plugins import external, hook_runner
-            if live_sessions(s.loader.global_config_dir) and hook_runner.plan(
-                    s.walk.layout.hooks, external.copy_dir(s.loader.global_config_dir, s.name)).runs:
-                report("note", HOOK_NEXT_START.format(name=s.name))
+        if s.walk is not None and not rerun and not s.in_session and (line := _next_start_line(s.loader.global_config_dir, s.name, s.walk)):
+            report("note", line)
     fresh_loader = fresh = after = row = None
     if s.m is not None or s.verify:
         # What was just written, read through a NEW loader over the same layers: ConfigLoader caches
@@ -1623,6 +1629,8 @@ def _reinstall(loader: ConfigLoader, staged: Staged, record: dict, workspace: An
     external.commit(staged)
     _keep(loader, name, {"enabled": True, **external.record(staged.walk, staged.source)})
     _said(REINSTALLED_CHANGED.format(name=name, dest=dest))
+    if line := _next_start_line(loader.global_config_dir, name, staged.walk):
+        shell_report("note", line)
 
 
 def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: bool, config_dir: Optional[str],

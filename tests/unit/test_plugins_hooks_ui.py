@@ -152,3 +152,65 @@ async def test_plugins_shows_a_session_start_problem(externals_only, tmp_path):
     drawn = _text(plugins_cmd.info_renderable(hostile, resolution.plan.entry("demo")))
     assert "\x1b" not in drawn and "bad" in drawn
     assert PluginSession(layers.g, None, frozenset(), {}, {}).notes == {}
+
+
+def _source(tmp_path: Path, name: str, *commands: str) -> Path:
+    events = {"SessionStart": [{"hooks": [{"type": "command", "command": c} for c in commands]}]}
+    return make_plugin(tmp_path / f"src-{name}", name, files={"hooks/hooks.json": json.dumps({"hooks": events})} if commands else {})
+
+
+def _plugins(g: Path, *args: str):
+    return runner.invoke(app, ["plugins", *args, "--config-dir", str(g)])
+
+
+def test_install_enable_mid_session_names_the_restart(g, tmp_path, terminal):
+    hooked, plain = _source(tmp_path, "demo", "echo hi"), _source(tmp_path, "plain")
+    _live(g, tmp_path)
+
+    shown = _plugins(g, "install", str(hooked), "--enable")
+
+    assert shown.exit_code == 0, shown.output
+    out = terminal.out.getvalue()
+    assert out.count(LINE) == 1 and _overrides(g)["demo"]["enabled"] is True
+
+    terminal.out.seek(0)
+    terminal.out.truncate()
+    assert _plugins(g, "install", str(plain), "--enable").exit_code == 0
+    assert MARK not in terminal.out.getvalue()
+
+    terminal.out.seek(0)
+    terminal.out.truncate()
+    terminal.answer = False
+    (g / "overrides.yaml").unlink()
+    assert _plugins(g, "install", str(hooked), "--enable").exit_code == 0
+    assert MARK not in terminal.out.getvalue()
+
+
+def test_install_enable_without_a_running_session_names_nothing(g, tmp_path, terminal):
+    assert _plugins(g, "install", str(_source(tmp_path, "demo", "echo hi")), "--enable").exit_code == 0
+
+    assert MARK not in terminal.out.getvalue() and _overrides(g)["demo"]["enabled"] is True
+
+
+def test_a_changed_reinstall_mid_session_names_the_restart(g, tmp_path, terminal):
+    src = _source(tmp_path, "demo", "echo hi")
+    assert _plugins(g, "install", str(src), "--enable").exit_code == 0
+    _live(g, tmp_path)
+    terminal.out.seek(0)
+    terminal.out.truncate()
+
+    assert _plugins(g, "install", str(src)).exit_code == 0
+    assert MARK not in terminal.out.getvalue()
+
+    _source(tmp_path, "demo", "echo changed")
+    shown = _plugins(g, "install", str(src))
+
+    assert shown.exit_code == 0, shown.output
+    assert terminal.out.getvalue().count(LINE) == 1
+
+    terminal.out.seek(0)
+    terminal.out.truncate()
+    _source(tmp_path, "demo", "echo again")
+    terminal.answer = False
+    assert _plugins(g, "install", str(src)).exit_code == 0
+    assert MARK not in terminal.out.getvalue()
