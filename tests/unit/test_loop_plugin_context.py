@@ -95,3 +95,14 @@ async def test_a_loop_without_plugin_text_builds_the_prompt_it_always_did(bus):
     await empty.run_turn("hi")
     assert plain_llm.roles == empty_llm.roles
     assert "## Plugin " not in plain_llm.roles[0] and "plugin-context" not in plain_llm.roles[0]
+
+
+def test_plugin_text_counts_in_the_fixed_prompt_and_floor(bus):
+    bare, _ = _plain(bus)
+    same, _ = _plain(bus, plugin_context=())
+    loaded, _ = _plain(bus, plugin_context=(("demo", "x " * 3000),))
+    assert same.fixed_tokens() == bare.fixed_tokens() and same.floor() == bare.floor()
+    added = loaded.fixed_tokens() - bare.fixed_tokens()
+    estimate = loaded._ctx._token_counter.estimate_messages([{"role": "system", "content": loaded._plugin_sections()}])
+    assert added > 0 and abs(added - estimate) <= 16
+    assert loaded.floor() >= bare.floor()

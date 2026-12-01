@@ -1432,7 +1432,7 @@ class AgentLoop:
             skills=self._skill_listing(),
             index=self._index,
             scratch=self._scratch_named(),
-        ) + self._private_line()
+        ) + self._private_line() + self._plugin_sections()
         return fixed_tokens(self._ctx._token_counter, prompt, schemas)
 
     def _private_run(self):
