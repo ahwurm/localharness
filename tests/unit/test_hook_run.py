@@ -5,7 +5,9 @@ import asyncio
 import json
 import os
 import re
+import signal
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +15,7 @@ import pytest
 
 from localharness.core import fence
 from localharness.core.sanitize import one_line
+from localharness.plugins import hook_runner
 from localharness.plugins.hook_runner import (
     BINARY,
     CUT,
@@ -20,8 +23,13 @@ from localharness.plugins.hook_runner import (
     ENV_REFUSED,
     EXITED,
     NOT_STARTED,
+    STOPPED,
+    TIMED_OUT,
+    TIMED_OUT_AT_CAP,
+    WAITING,
     Hook,
     Ran,
+    at_start,
     run,
 )
 from localharness.tools.builtin import bash_tool
@@ -193,3 +201,106 @@ async def test_injected_text_is_fenced_labelled_and_capped(tmp_path, bus):
             + f"\n</plugin-context {tag}>") in role
     assert "a" * 10_001 not in role
     assert runs[0].notes == ("demo: session-start text cut at 10,000 characters; shorten the hook's output.",)
+
+
+SLEEPING = 'sleep 30 & echo $! > "$CLAUDE_PROJECT_DIR/child.pid"; wait'
+
+
+async def test_hook_timeout_kills_group_and_names_plugin(tmp_path, monkeypatch):
+    pid_file = tmp_path / "child.pid"
+    started = time.monotonic()
+    try:
+        slow, ok = await go([plugin("demo", tmp_path, hook(SLEEPING, 1.0)), plugin("ok", tmp_path, hook("printf fine"))],
+                            tmp_path, bound=5)
+    finally:
+        forget(pid_file)
+
+    assert time.monotonic() - started < 5
+    assert slow == Ran("demo", notes=("demo: session-start command timed out after 1 s; its declared timeout is the fix.",))
+    assert slow.notes == (TIMED_OUT.format(name="demo", seconds=1.0),)
+    assert await reaped(int(pid_file.read_text()))
+    assert ok == Ran("ok", "fine")
+
+    monkeypatch.setattr(hook_runner, "MAX_TIMEOUT_S", 1.0)
+    second = tmp_path / "second"
+    second.mkdir()
+    try:
+        (capped,) = await go([plugin("demo", tmp_path, hook(SLEEPING, 1.0))], second, bound=5)
+    finally:
+        forget(second / "child.pid")
+    assert capped.notes == ("demo: session-start command timed out after 1 s, the longest one may run; it added nothing to this session.",)
+    assert capped.notes == (TIMED_OUT_AT_CAP.format(name="demo", seconds=1.0),)
+    assert await reaped(int((second / "child.pid").read_text()))
+
+
+async def test_stop_press_cancels_hook(tmp_path, default_sigint):
+    pid_file = tmp_path / "child.pid"
+    before = signal.getsignal(signal.SIGINT)
+    loop = asyncio.get_running_loop()
+
+    def press_once_running() -> None:
+        if pid_file.exists() and pid_file.read_text().strip().isdigit():
+            os.kill(os.getpid(), signal.SIGINT)
+        else:
+            loop.call_later(0.05, press_once_running)
+
+    loop.call_later(0.05, press_once_running)
+    started = time.monotonic()
+    try:
+        (made,) = await asyncio.wait_for(
+            at_start([plugin("demo", tmp_path, hook(SLEEPING, 30.0))], cwd=tmp_path, session_id="s1"), 5)
+    finally:
+        forget(pid_file)
+
+    assert time.monotonic() - started < 5
+    assert made == Ran("demo", notes=("demo: session-start command stopped (Ctrl-C); it runs again at the next start.",))
+    assert made.notes == (STOPPED.format(name="demo"),)
+    assert await reaped(int(pid_file.read_text()))
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+async def test_commands_run_one_at_a_time_within_the_start_bound(tmp_path, monkeypatch):
+    order = tmp_path / "order.txt"
+    def timed(label: str) -> Hook:
+        return hook(f'echo {label} $(date +%s.%N) >> "$CLAUDE_PROJECT_DIR/order.txt"; sleep 0.4; printf x')
+
+    started = time.monotonic()
+    made = await go([plugin("b", tmp_path, timed("b")), plugin("a", tmp_path, timed("a")), plugin("none", tmp_path)],
+                    tmp_path, bound=5)
+
+    assert time.monotonic() - started >= 0.8
+    assert made == (Ran("a", "x"), Ran("b", "x"))
+    at = {label: float(when) for label, when in (line.split() for line in order.read_text().splitlines())}
+    assert at["b"] - at["a"] >= 0.35
+
+    monkeypatch.setattr(hook_runner, "MAX_TOTAL_S", 1.0)
+    started = time.monotonic()
+    a, b, c = await go([plugin("a", tmp_path, hook("sleep 0.7; printf x")), plugin("b", tmp_path, hook("sleep 5")),
+                        plugin("c", tmp_path, hook("printf y"))], tmp_path, bound=5)
+
+    assert time.monotonic() - started < 3
+    assert a == Ran("a", "x") and b.text == "" and c.text == ""
+    assert re.fullmatch(r"b: session-start command stopped after [0-9.]+ s, when this start's 120 s for session-start "
+                        r"commands ran out; it runs again at the next start\.", b.notes[0])
+    assert c.notes == (("c: session-start command `printf y` did not run: this start's 120 s for session-start commands "
+                        "had run out; it runs at the next start."),)
+    assert await at_start([], cwd=tmp_path, session_id="s1") == ()
+    assert await at_start([plugin("none", tmp_path)], cwd=tmp_path, session_id="s1") == ()
+
+
+async def test_a_slow_start_shows_one_status_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook_runner, "WAIT_NOTICE_S", 0.2)
+    log: list[str] = []
+
+    def show(text: str):
+        log.append(text)
+        return lambda: log.append("removed")
+
+    await asyncio.wait_for(at_start([plugin("demo", tmp_path, hook("sleep 0.6"))], cwd=tmp_path, session_id="s1", show=show), 5)
+
+    assert log == ["waiting for the session-start command of demo; Ctrl-C skips it", "removed"]
+    assert log[0] == WAITING.format(names="demo")
+
+    log.clear()
+    await asyncio.wait_for(at_start([plugin("demo", tmp_path, hook("true"))], cwd=tmp_path, session_id="s1", show=show), 5)
+    assert log == []

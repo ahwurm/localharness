@@ -348,7 +348,8 @@ async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, 
             job.close()
 
 
-async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asyncio.Event) -> tuple[Ran, ...]:
+async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asyncio.Event,
+              pending: list[str] | None = None) -> tuple[Ran, ...]:
     """Every session-start command of every loaded plugin, one at a time within the start's bound; what each plugin left."""
     plugins = sorted((p for p in loaded if p.hooks), key=lambda p: p.name)
     if not plugins:
@@ -356,6 +357,8 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
     loop = asyncio.get_running_loop()
     deadline = loop.time() + MAX_TOTAL_S
     made: list[Ran] = []
+    if pending is not None:
+        pending[:] = [p.name for p in plugins]
     with tempfile.TemporaryDirectory(prefix="localharness-hooks-", ignore_cleanup_errors=True) as folder:
         count = 0
         for plugin in plugins:
@@ -397,4 +400,27 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                 text = text[:TEXT_CAP]
                 notes.append(CUT.format(name=plugin.name))
             made.append(Ran(plugin.name, text, tuple(env), tuple(path), tuple(notes)))
+            if pending is not None:
+                pending.remove(plugin.name)
     return tuple(made)
+
+
+async def at_start(loaded: Sequence[Any], *, cwd: Path, session_id: str,
+                   show: Callable[[str], Callable[[], None]] | None = None) -> tuple[Ran, ...]:
+    """Run them at a root session's start; the first Ctrl-C stops them and the start goes on."""
+    from localharness.core.interrupt import sigint_cancels
+
+    if not any(p.hooks for p in loaded):
+        return ()
+    stop, pending, removers = asyncio.Event(), [], []
+    task = asyncio.ensure_future(run(loaded, cwd=cwd, session_id=session_id, stop=stop, pending=pending))
+    timer = asyncio.get_running_loop().call_later(
+        WAIT_NOTICE_S, lambda: removers.append(show(WAITING.format(names=", ".join(pending))))) if show else None
+    try:
+        async with sigint_cancels(task, cancel=stop.set):
+            return await task
+    finally:
+        if timer is not None:
+            timer.cancel()
+        for remove in removers:
+            remove()
