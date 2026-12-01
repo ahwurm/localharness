@@ -37,7 +37,7 @@ def claude_call(arguments: dict) -> dict:
     """An agent call's arguments with Claude Code's subagent_type and prompt read as agent_id and task; ours wins when both are given."""
     out = {k: v for k, v in arguments.items() if k not in dict(ALIASES)}
     for alias, ours in ALIASES:
-        if alias in arguments and ours not in out:
+        if alias in arguments and not out.get(ours):
             out[ours] = arguments[alias]
     return out
 

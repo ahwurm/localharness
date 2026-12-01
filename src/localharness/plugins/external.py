@@ -37,7 +37,7 @@ from localharness.plugins import discovery, hook_runner, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
-    NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, LayoutError, PluginAgent, convert_agent, convert_command, fill,
+    NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, PluginAgent, convert_agent, convert_command, fill,
     _frame, hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 

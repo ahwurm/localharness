@@ -62,7 +62,11 @@ def test_agent_that_cannot_convert_says_why():
         "its name must be lower-case letters, digits and hyphens, at most 64 characters")
     assert convert_agent("a", "---\nname: a\n---\n", {}) == "it has no text after its frontmatter to be its role"
     assert convert_agent("a", "---\n- x\n---\nbody\n", {}) == "its frontmatter is not a YAML mapping"
-    assert convert_agent("a", "---\nname: [\n---\nbody\n", {}) == "its frontmatter is not a YAML mapping"
+    assert convert_agent("a", "---\nname: [\n---\nbody\n", {}) == (
+        "its frontmatter is not valid YAML; fix the YAML between the --- lines, and quote a value that has ': ' in it")
+    assert convert_agent("a", "---\ndescription: Use when: asked\n---\nbody\n", {}).startswith("its frontmatter is not valid YAML")
+    assert convert_agent("a", "---\nx: &r 1\ny: *r\n---\nbody\n", {}) == (
+        "its frontmatter uses YAML anchors or aliases; write each value out in full")
 
 
 def test_map_tools_only_narrows():

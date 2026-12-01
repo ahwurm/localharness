@@ -121,6 +121,12 @@ def test_ours_wins_beside_its_alias_and_other_keys_stay():
     assert resolved([call])[0].arguments == {"agent_id": "explore", "task": "t", "x": 1}
 
 
+@pytest.mark.parametrize("empty", ["", None])
+def test_an_empty_agent_id_does_not_beat_a_named_subagent_type(empty):
+    call = ToolCall("agent", {"agent_id": empty, "subagent_type": "explore", "prompt": "p"}, id="c")
+    assert resolved([call])[0].arguments == {"agent_id": "explore", "task": "p"}
+
+
 async def _registry():
     registry = ToolRegistry()
     await registry.register(AgentTool(agent_runner=None), scope="global")

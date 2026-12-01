@@ -298,8 +298,10 @@ def _split(text: str) -> tuple[dict, str] | str:
         data = yaml.safe_load(block)
         anchored = any(isinstance(t, (yaml.AnchorToken, yaml.AliasToken)) for t in yaml.scan(block))
     except Exception:
-        data, anchored = None, True
-    if anchored or not isinstance(data, dict | None):
+        return "its frontmatter is not valid YAML; fix the YAML between the --- lines, and quote a value that has ': ' in it"
+    if anchored:
+        return "its frontmatter uses YAML anchors or aliases; write each value out in full"
+    if not isinstance(data, dict | None):
         return "its frontmatter is not a YAML mapping"
     return data or {}, "\n".join(rest)
 
