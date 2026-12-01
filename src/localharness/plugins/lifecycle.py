@@ -380,7 +380,10 @@ async def doctor_rows(resolution: Resolution, *, paths: PluginPaths) -> list[Doc
 
 async def _doctor_row(resolution: Resolution, name: str, paths: PluginPaths) -> DoctorRow:
     if (held := resolution.plan.entry(name)) is not None and held.external:
-        return DoctorRow(name, "on", "", bundled=False)
+        from localharness.plugins import external
+
+        line = external.integrity(paths.global_config_dir, name)
+        return DoctorRow(name, "on", "", bundled=False) if line is None else DoctorRow(name, "failed", f"failed — {line}")
     ctx = plugin_context(resolution, name, bus=EventBus(), registry=ToolRegistry(),
                          hooks=HookSystem(), llm=None, paths=paths)
     entry = resolution.plan.entry(name)

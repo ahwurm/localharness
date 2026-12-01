@@ -117,8 +117,12 @@ CHANGED_WHILE_READING = ("{name} changed while you were reading its report; noth
 REINSTALLED = "{name}: reinstalled in {dest}; nothing it runs changed, so your answer stands, and none of its code ran."
 NOT_REFRESHED = ("{name}: reinstalled, but no person confirmed it here, so it stays off; run localharness plugins "
                  "enable {name} at a terminal.")
+REINSTALLED_CHANGED = "{name}: reinstalled in {dest}; the changes you confirmed are in place, and none of its code ran."
+REINSTALL_NEEDS_PERSON = ("{name}: its hook commands, servers or source changed, so the copy was not replaced; repeat "
+                          "localharness plugins install (or localharness plugins update {name}) at a terminal to review them.")
 UNCHANGED = "{name}: nothing changed; the installed copy stays as it was."
 NO_SOURCE = "{name} has no install record; install it again with localharness plugins install."
+NOT_LOADED_STATE = "on — did not load (Info shows why)"
 OVERRIDE_SAVED = "saved on this machine, but "
 OVERRIDE_LINE = ("{saved}this project turns it {state} ({file}) and that still wins — "
                  "localharness plugins {flip} {name} --workspace changes it")
@@ -213,9 +217,13 @@ def plugins_list(json_output: Json = False, config_dir: ConfigDir = None) -> Non
         hint = unowned_hint(dotpath.removeprefix("agent."), under_agent=dotpath.startswith("agent."))
         err_console.print("[yellow]⚠[/yellow] " + escape(f"{_where(dotpath, file, line)}: {hint}"),
                           soft_wrap=True)
+    from localharness.plugins import external
+
     entries = resolution.plan.entries
+    shown = {e.name: NOT_LOADED_STATE if e.external and e.state == "on" and external.integrity(loader.global_config_dir, e.name)
+             else e.display for e in entries}
     if json_output:
-        typer.echo(_json.dumps([{"name": e.name, "what_it_does": e.summary, "state": e.display,
+        typer.echo(_json.dumps([{"name": e.name, "what_it_does": e.summary, "state": shown[e.name],
                                  "state_kind": e.state, "from": e.source,
                                  "enable_command": e.enable_command} for e in entries], indent=2))
         return
@@ -231,7 +239,7 @@ def plugins_list(json_output: Json = False, config_dir: ConfigDir = None) -> Non
     for column in ("NAME", "WHAT IT DOES", "STATE", "FROM"):
         table.add_column(column, no_wrap=column == "NAME", overflow="fold")
     for e in entries:
-        table.add_row(*(escape(cell) for cell in (e.name, e.summary, e.display, e.source)))
+        table.add_row(*(escape(cell) for cell in (e.name, e.summary, shown[e.name], e.source)))
     console.print(table)
 
 
@@ -279,13 +287,18 @@ def _info_settings(resolution: Resolution, loader: ConfigLoader, entry: PlanEntr
     return settings, note
 
 
-def _fit_report(config_dir: Path, name: str) -> tuple[str, ...]:
+def _project_root(workspace: Any) -> Path | None:
+    return Path(workspace).resolve().parent if workspace is not None else None
+
+
+def _fit_report(config_dir: Path, name: str, workspace: Any = None) -> tuple[str, ...]:
     """The installed copy's fit report, walked again now; a copy that cannot be walked gives its one failure line."""
     from localharness.plugins import external
     from localharness.plugins.convert import LayoutError
     from localharness.plugins.discovery import EXTERNAL_DIR_NAME
     try:
-        walked = external.walk(Path(config_dir) / EXTERNAL_DIR_NAME / name, external.context_for(Path(config_dir)))
+        walked = external.walk(Path(config_dir) / EXTERNAL_DIR_NAME / name,
+                               external.context_for(Path(config_dir), _project_root(workspace), name))
     except (external.InstallError, LayoutError) as exc:
         return (str(exc),)
     record = external.machine_record(Path(config_dir), name)
@@ -331,7 +344,7 @@ def info_renderable(session, entry) -> RenderableType:
     if note:
         parts.append(Text(f"  {note}"))
     if entry.external:
-        parts += [Text("Fit report:"), *(_info_text(f"  {line}") for line in _fit_report(session.cfg_path, name))]
+        parts += [Text("Fit report:"), *(_info_text(f"  {line}") for line in _fit_report(session.cfg_path, name, session.workspace))]
     if m is not None and m.sections:
         *rest, last_section = [f"{s}:" for s in m.sections]
         parts.append(_info_text(f"  {', '.join(rest)} and {last_section} keep their pre-plugin names" if rest
@@ -959,7 +972,7 @@ async def _external_question(s: PassState, *, confirm: Any, report: Any) -> Pass
 
     def walked() -> Any:
         try:
-            return external.enable_walk(s.loader.global_config_dir, s.name)
+            return external.enable_walk(s.loader.global_config_dir, s.name, _project_root(s.workspace))
         except (external.InstallError, LayoutError) as exc:
             raise Refusal(str(exc), ())
 
@@ -1555,7 +1568,7 @@ def _said(text: str) -> None:
     console.print(Text(sanitize_for_display(text)), soft_wrap=True)
 
 
-def _reinstall(loader: ConfigLoader, staged: Staged, record: dict) -> None:
+def _reinstall(loader: ConfigLoader, staged: Staged, record: dict, workspace: Any = None) -> None:
     """The reinstall rules for a plugin that has an enable record: keep the answer unless what runs or where it came from changed."""
     from localharness.plugins import external
     from localharness.plugins.convert import LayoutError
@@ -1573,14 +1586,14 @@ def _reinstall(loader: ConfigLoader, staged: Staged, record: dict) -> None:
         _said(REINSTALLED.format(name=name, dest=dest))
         return
     if not person:
-        shell_report("refused", EXTERNAL_NEEDS_PERSON.format(name=name))
+        shell_report("refused", REINSTALL_NEEDS_PERSON.format(name=name))
         raise typer.Exit(code=2)
     shell_report("fit", (line, *staged.walk.lines))
     if not asyncio.run(_confirmed(partial(confirm_line, console=console), EXTERNAL_CONFIRM.format(name=name), False)):
         _said(UNCHANGED.format(name=name))
         return
     try:
-        again = external.walk(staged.folder, external.context_for(loader.global_config_dir),
+        again = external.walk(staged.folder, external.context_for(loader.global_config_dir, _project_root(workspace), name),
                               plugin_root=dest, owner=name).hash
     except (external.InstallError, LayoutError, OSError):
         again = None
@@ -1589,20 +1602,21 @@ def _reinstall(loader: ConfigLoader, staged: Staged, record: dict) -> None:
         raise typer.Exit(code=1)
     external.commit(staged)
     _keep(loader, name, {"enabled": True, **external.record(staged.walk, staged.source)})
-    _said(REINSTALLED.format(name=name, dest=dest))
+    _said(REINSTALLED_CHANGED.format(name=name, dest=dest))
 
 
-def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: bool, config_dir: Optional[str]) -> None:
+def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: bool, config_dir: Optional[str],
+                  workspace: Any = None) -> None:
     from localharness.plugins import external
     from localharness.plugins.convert import LayoutError
 
     cfg = loader.global_config_dir
     try:
-        staged = external.stage(source, path=path, config_dir=cfg)
+        staged = external.stage(source, path=path, config_dir=cfg, project_root=_project_root(workspace))
         try:
             record = external.machine_record(cfg, staged.name)
             if record is not None and isinstance(record.get("hash"), str) and record["hash"]:
-                return _reinstall(loader, staged, record)
+                return _reinstall(loader, staged, record, workspace)
             external.commit(staged)
         finally:
             external.discard(staged)
@@ -1625,8 +1639,8 @@ def plugins_install(
     config_dir: ConfigDir = None,
 ) -> None:
     """Copy a plugin written for another host into this machine's config; none of its code runs."""
-    loader, _ = _build_layered_loader(config_dir, json_output=False)
-    _install_flow(loader, source, path, enable, config_dir)
+    loader, workspace = _build_layered_loader(config_dir, json_output=False)
+    _install_flow(loader, source, path, enable, config_dir, workspace)
 
 
 @plugins_app.command("update")
@@ -1635,8 +1649,8 @@ def plugins_update(name: Name, config_dir: ConfigDir = None) -> None:
     from localharness.plugins.api import PLUGIN_NAME_RE
     from localharness.plugins.external import source_of
 
-    loader, _ = _build_layered_loader(config_dir, json_output=False)
+    loader, workspace = _build_layered_loader(config_dir, json_output=False)
     if not PLUGIN_NAME_RE.fullmatch(name) or not (recorded := source_of(loader.global_config_dir, name)):
         shell_report("refused", NO_SOURCE.format(name=name))
         raise typer.Exit(code=2)
-    _install_flow(loader, recorded["source"], recorded["path"], False, config_dir)
+    _install_flow(loader, recorded["source"], recorded["path"], False, config_dir, workspace)

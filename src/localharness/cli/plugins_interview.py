@@ -47,7 +47,7 @@ ROW_STATES = MappingProxyType({
     "starts": "on — starts {at_close}",
     "stops": "off {at_close}",
     "rebinds": "on — changed, applies {at_close}",
-    "load_failed": "on — did not load (Info shows why)",
+    "load_failed": plugins_cmd.NOT_LOADED_STATE,
     "not_running": "on — not running; {rerun} starts it",
     "needs_extra_argv": "needs {extra} — {install}",
     "needs_extra_manual": "needs {extra} — {show_install}",

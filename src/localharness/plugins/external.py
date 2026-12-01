@@ -100,13 +100,29 @@ class Context:
     environ: Mapping[str, str]
 
 
-def context_for(config_dir: Path) -> Context:
-    """What the machine already has: its skills by origin, harness commands, own MCP servers and environment."""
+def _earlier(config_dir: Path, owner: str | None) -> skill_rules.Plugins:
+    """The other turned-on plugins that sort before `owner`, whose skills win a name at start, by the folders their last start derived."""
+    holder = Path(config_dir) / discovery.EXTERNAL_DIR_NAME
+    found: dict[str, tuple[Path, dict[str, Path]]] = {}
+    try:
+        others = sorted(p.name for p in holder.iterdir()) if owner else ()
+    except OSError:
+        return found
+    for other in others:
+        skills = holder / f"{other}.derived" / "skills"
+        if other < owner and PLUGIN_NAME_RE.fullmatch(other) and (machine_record(config_dir, other) or {}).get("enabled") is True:
+            with suppress(OSError):
+                found[other] = (skills, {entry: skills / entry for entry in os.listdir(skills)})
+    return found
+
+
+def context_for(config_dir: Path, project_root: Path | None = None, owner: str | None = None) -> Context:
+    """What the machine already has: its skills by origin, harness commands, own MCP servers and environment; with a project root and an owner, the skills that hide the owner's at start."""
     from localharness.cli.slash_commands import SLASH_COMMANDS
     from localharness.config import trust
 
     return Context(
-        skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, None).skills},
+        skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, project_root, _earlier(config_dir, owner)).skills},
         commands=frozenset(c.name.lstrip("/") for c in SLASH_COMMANDS),
         servers=frozenset(e["name"] for e in trust.machine_snapshot(config_dir) if e["kind"] == "mcp_server"),
         environ=dict(os.environ))
@@ -143,9 +159,9 @@ def compared(w: Walk) -> dict:
     return {"hooks": [list(hook) for hook in w.hooks], "servers": [project_server_entry("", s) for s in w.servers]}
 
 
-def enable_walk(config_dir: Path, name: str) -> Walk:
+def enable_walk(config_dir: Path, name: str, project_root: Path | None = None) -> Walk:
     """The installed copy walked with its fit report: what is shown, hashed and recorded at enable."""
-    return walk(copy_dir(config_dir, name), context_for(Path(config_dir)))
+    return walk(copy_dir(config_dir, name), context_for(Path(config_dir), project_root, name))
 
 
 def record(w: Walk, source: dict) -> dict:
@@ -273,6 +289,18 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
         return DERIVED_FAILED.format(name=name, reason=getattr(exc, "strerror", None) or type(exc).__name__)
     return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
                   servers, notes)
+
+
+def integrity(config_dir: Path, name: str) -> str | None:
+    """The line `load` refuses a plugin with when its copy changed or no hash was recorded, or None when the copy matches."""
+    record = machine_record(Path(config_dir), name)
+    expected = record.get("hash") if record else None
+    try:
+        if isinstance(expected, str) and expected and walk(copy_dir(config_dir, name), expect=expected).hash == expected:
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    return CHANGED.format(name=name)
 
 
 def _shown(text: str) -> str:
@@ -773,7 +801,7 @@ class Staged:
     source: dict
 
 
-def stage(source: str, *, path: str | None, config_dir: Path) -> Staged:
+def stage(source: str, *, path: str | None, config_dir: Path, project_root: Path | None = None) -> Staged:
     """Copy a plugin from a folder or git URL into a `.staging-*` folder and walk it as the folder it will become, running none of its code."""
     if source.startswith("-"):
         raise InstallError(GIT_DASH)
@@ -800,7 +828,7 @@ def stage(source: str, *, path: str | None, config_dir: Path) -> Staged:
                                or (_repo_name(source) if git and root == named else root.name))
             if (why := _name_refusal(name, config_dir)) is not None:
                 raise InstallError(f"{name}: {why}")
-            shown = walk(staging, context_for(config_dir), plugin_root=holder / name, owner=name)
+            shown = walk(staging, context_for(config_dir, project_root, name), plugin_root=holder / name, owner=name)
         except BaseException:
             _remove(staging)
             raise

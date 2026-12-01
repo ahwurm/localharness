@@ -123,11 +123,40 @@ def test_no_path_imports_an_external_plugin(g, tmp_path, monkeypatch) -> None:
 
 async def test_doctor_rows_hold_an_external_plugin_without_a_class(g, tmp_path) -> None:
     _install(g, tmp_path)
-    _enable(g)
+    _record(g)
 
     rows = await doctor_rows(resolve(ConfigLoader(config_dir=g)), paths=_paths(g))
 
     assert [(r.name, r.state, r.bundled) for r in rows] == [("demo", "on", False)]
+
+
+def _list_state(g: Path) -> str:
+    listed = runner.invoke(app, ["plugins", "list", "--config-dir", str(g)])
+    row = next(line for line in listed.stdout.splitlines() if line.startswith("demo"))
+    assert json.loads(runner.invoke(app, ["plugins", "list", "--json", "--config-dir", str(g)]).stdout)[0]["state"] in row
+    return row
+
+
+async def test_doctor_and_list_show_what_start_shows_for_a_changed_or_unhashed_copy(g, tmp_path) -> None:
+    copy = _install(g, tmp_path)
+    _enable(g)
+
+    (row,) = await doctor_rows(resolve(ConfigLoader(config_dir=g)), paths=_paths(g))
+
+    assert (row.state, row.detail) == ("failed", f"failed — {CHANGED.format(name='demo')}")
+    assert plugins_cmd.NOT_LOADED_STATE in _list_state(g)
+    assert (await _start(g)).failed == {"demo": CHANGED.format(name="demo")}
+
+    _record(g)
+    (row,) = await doctor_rows(resolve(ConfigLoader(config_dir=g)), paths=_paths(g))
+
+    assert (row.state, row.detail) == ("on", "") and plugins_cmd.NOT_LOADED_STATE not in _list_state(g)
+
+    (copy / "extra.txt").write_text("late", encoding="utf-8")
+    (row,) = await doctor_rows(resolve(ConfigLoader(config_dir=g)), paths=_paths(g))
+
+    assert row.state == "failed" and plugins_cmd.NOT_LOADED_STATE in _list_state(g)
+    assert plugins_cmd.NOT_LOADED_STATE == ROW_STATES["load_failed"]
 
 
 def test_project_cannot_enable_external_plugin(tmp_path, monkeypatch, fake_home) -> None:
@@ -468,6 +497,26 @@ async def test_a_server_refused_at_enable_does_not_start_unasked_later(g, tmp_pa
     assert [s["name"] for s in external.load(g, "demo", context_for(g)).servers] == ["exa", "keyed"]
 
 
+async def test_the_fit_report_names_a_skill_a_project_or_an_earlier_plugin_hides(g, tmp_path) -> None:
+    _install(g, tmp_path, "alpha", files={"skills/shared/SKILL.md": skill_md("shared")})
+    _install(g, tmp_path, "zeta", files={"skills/review/SKILL.md": skill_md("review"), "skills/shared/SKILL.md": skill_md("shared")})
+    (g / "overrides.yaml").write_text(yaml.safe_dump({
+        name: {"enabled": True, **external.record(external.enable_walk(g, name), external.source_of(g, name))}
+        for name in ("alpha", "zeta")}), encoding="utf-8")
+    assert [loaded.name for loaded in (await _start(g)).external] == ["alpha", "zeta"]
+    project = tmp_path / "proj"
+    (project / ".localharness" / "skills" / "review").mkdir(parents=True)
+    (project / ".localharness" / "skills" / "review" / "SKILL.md").write_text(skill_md("review"), encoding="utf-8")
+
+    hidden = ("skills (0): none will load; the lines below say why.",
+              "skill review: hidden by the project skill of that name.",
+              "skill shared: hidden by the plugin skill of that name.")
+
+    assert external.enable_walk(g, "zeta", project).lines == hidden
+    assert plugins_cmd._fit_report(g, "zeta", project / ".localharness") == hidden
+    assert external.enable_walk(g, "alpha", project).lines == ("skills (1): works.",)
+
+
 def test_a_derived_copy_that_matches_is_left_alone_and_a_racing_session_is_no_failure(g, tmp_path, monkeypatch) -> None:
     (g / "external-plugins").mkdir()
     converted = (("skills/a/SKILL.md", b"one"),)
@@ -801,6 +850,8 @@ def test_changed_hook_set_asks_again(g, tmp_path, terminal) -> None:
     assert _plugins(g, "install", str(src)).exit_code == 0
 
     after = _overrides(g)["demo"]
+    assert plugins_cmd.REINSTALLED_CHANGED.format(name="demo", dest=copy) in terminal.out.getvalue()
+    assert "nothing it runs changed" not in terminal.out.getvalue().split(UNCHANGED.format(name="demo"))[-1]
     assert after["compared"]["hooks"] == [["SessionStart", "node hooks/y.js"]] and after["enabled"] is True
     assert after["hash"] == walk(copy).hash != before and _staging(g) == []
 
@@ -857,7 +908,8 @@ def test_reinstall_without_a_person_keeps_the_copy_off(g, tmp_path, terminal, mo
     _hooks(src, "node hooks/y.js")
     result = _plugins(g, "update", "demo")
 
-    assert result.exit_code == 2 and EXTERNAL_NEEDS_PERSON.format(name="demo") in result.stderr
+    assert result.exit_code == 2 and plugins_cmd.REINSTALL_NEEDS_PERSON.format(name="demo") in result.stderr
+    assert "localharness plugins install" in result.stderr and "enable" not in plugins_cmd.REINSTALL_NEEDS_PERSON
     assert terminal.asked == [] and walk(copy).hash == before and _staging(g) == [] and _overrides(g)["demo"] == kept
 
 
