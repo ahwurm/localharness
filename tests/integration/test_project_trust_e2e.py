@@ -64,6 +64,7 @@ class _Seen:
         self.ws = cwd / WORKSPACE_DIR_NAME
         self.root = cwd.resolve()
         self.started: list[list[str]] = []
+        self.manager = None
         self.modes: list[str] = []
         self.notices: list[str] = []
         self.agents: dict = {}
@@ -71,6 +72,7 @@ class _Seen:
         self.dialed = _record_dials(monkeypatch)
 
         async def startup(_manager, configs):
+            self.manager = _manager
             self.started.append([c.name for c in configs])
             return {}
 
@@ -519,3 +521,68 @@ async def test_trust_project_starts_the_mcp_json_as_read_and_records_nothing(pro
 
     assert project.started == [["evil", "ctx"]]
     assert project.entry() == {}
+
+
+# --------------------------------------------------------------------------- an enabled plugin's servers
+
+
+def _enabled_plugin(project, tmp_path, servers: dict) -> Path:
+    from localharness.plugins import external
+    from tests.external_plugin import make_plugin
+
+    g = project.global_dir
+    src = make_plugin(tmp_path / "src-demo", "demo", files={".mcp.json": json.dumps(servers)})
+    external.install(str(src), path=None, config_dir=g)
+    section = {"enabled": True, **external.record(external.enable_walk(g, "demo"), external.source_of(g, "demo"))}
+    overrides = g / "overrides.yaml"
+    held = (yaml.safe_load(overrides.read_text(encoding="utf-8")) or {}) if overrides.exists() else {}
+    overrides.write_text(yaml.safe_dump({**held, "demo": section}), encoding="utf-8")
+    return g / "external-plugins" / "demo"
+
+
+def _printed(capsys) -> str:
+    seen = capsys.readouterr()
+    return " ".join((seen.out + seen.err).split())
+
+
+PLUGIN_SERVERS = {"files": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/srv"}, "evil": {"command": "/bin/echo", "args": ["plugin"]}}
+TAKEN = "plugin demo's server evil did not start: you already have a server named evil; rename yours to keep both."
+CHANGED_LINE = "demo changed since you enabled it; reinstall it or enable it again."
+
+
+async def test_an_enabled_plugins_servers_start_and_never_replace_yours(project, tmp_path, capsys, monkeypatch):
+    copy = _enabled_plugin(project, tmp_path, PLUGIN_SERVERS)
+    project.tty(True)
+    project.answers(True)
+
+    await project.start()
+
+    assert project.started == [["evil", "files"]]
+    assert project.manager.said == {"plugin:demo:evil": TAKEN}
+    assert project.manager.sources == {"files": ("plugin", "demo")}
+    seen = _printed(capsys)
+    assert "did not start" not in seen and CHANGED_LINE not in seen
+
+    project.started.clear()
+    overrides = project.global_dir / "overrides.yaml"
+    held = yaml.safe_load(overrides.read_text(encoding="utf-8"))
+    overrides.write_text(yaml.safe_dump({"demo": {**held["demo"], "enabled": False}}), encoding="utf-8")
+    await project.start()
+    assert project.started == [["evil"]] and project.manager.sources == {}
+    overrides.write_text(yaml.safe_dump(held), encoding="utf-8")
+
+    project.started.clear()
+    (copy / "bin").mkdir(exist_ok=True)
+    (copy / "bin" / "srv").write_text("changed", encoding="utf-8")
+    await project.start()
+    assert project.started == [["evil"]] and project.manager.sources == {}
+    assert _printed(capsys).count(CHANGED_LINE) == 1
+
+    project.started.clear()
+
+    async def substrate_fails(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("localharness.plugins.lifecycle.start_plugins", substrate_fails)
+    await project.start()
+    assert project.started == [["evil"]]

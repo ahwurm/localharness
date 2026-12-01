@@ -170,6 +170,19 @@ def machine_record(config_dir: Path, name: str) -> dict | None:
     return section if isinstance(section, dict) else None
 
 
+def server_configs(loaded: Loaded) -> list[MCPServerConfig]:
+    """The plugin's MCP servers as configs, with the installed folder filled in by the host."""
+    configs = []
+    for server in loaded.servers:
+        filled = with_plugin_root(server, loaded.root)
+        if isinstance(filled, str):
+            continue
+        config = MCPServerConfig.model_validate(filled)
+        config._expand = True  # the plugin's own definition: its variables and destinations were in the report the person confirmed
+        configs.append(config)
+    return configs
+
+
 def _derive(config_dir: Path, name: str, converted: tuple[tuple[str, bytes], ...]) -> Path:
     """Write the converted files into a fresh folder and swap it in whole, so nothing an earlier derived copy held survives."""
     holder = Path(config_dir) / discovery.EXTERNAL_DIR_NAME

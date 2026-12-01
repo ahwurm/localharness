@@ -101,6 +101,9 @@ SAMPLING_LINE = ("sampling: temperature {temp} from {rung} "
                  "(the model's own is {own} — unset {rung} to use it)")
 # A landing's selection (last_served / active_endpoint / pending_preset) that could not be written: the
 # server is up and the session goes on (D-07).
+SERVER_NAME_TAKEN = "plugin {plugin}'s server {name} did not start: you already have a server named {name}; rename yours to keep both."
+SERVER_NAME_TAKEN_BY_PLUGIN = ("plugin {plugin}'s server {name} did not start: plugin {other} already has a server named {name}; "
+                               "turn one of them off.")
 PERSIST_FAILED_LINE = "Serving, but persisting the selection failed: {exc}"
 PRESET_CONFLICT_LINE = "--preset and --scripts name different presets ({a}, {b})"
 RESUMED_LINE = "Awake again, continuing the conversation that went to sleep (sitting {previous})."
@@ -2937,6 +2940,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 markup=False, soft_wrap=True)
         # --- 6. MCP client manager (soft) ---
         mcp_manager: Any = None  # an MCPClientManager when a server is configured
+        mcp_sources: dict[str, tuple[str, str]] = {}
+        mcp_said: dict[str, str] = {}
         try:
             mcp_configs = agent_config.tools.mcp_servers
             if mcp_configs:
@@ -2950,13 +2955,31 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 recorded = _trust_mod.recorded_executables(project_root)
                 approved = None if trust_flag else (recorded["servers"] if recorded else [])
                 taken = {c.name for c in mcp_configs}
-                mcp_configs = [*mcp_configs, *(
+                from_json = [
                     MCPServerConfig.model_validate(s) for s in _trust_mod.mcp_json_servers(workspace)
                     if s["name"] not in taken
-                    and (approved is None or _trust_mod.project_server_entry(_trust_mod.MCP_JSON, s) in approved))]
+                    and (approved is None or _trust_mod.project_server_entry(_trust_mod.MCP_JSON, s) in approved)]
+                mcp_configs = [*mcp_configs, *from_json]
+                mcp_sources.update((c.name, ("mcp.json", "")) for c in from_json)
+            if plugin_result is not None and plugin_result.external:
+                from localharness.plugins.external import server_configs
+                holder = {c.name: mcp_sources.get(c.name) for c in mcp_configs}
+                for loaded in sorted(plugin_result.external, key=lambda loaded: loaded.name):
+                    for config in server_configs(loaded):
+                        if config.name not in holder:
+                            mcp_configs = [*mcp_configs, config]
+                            holder[config.name] = mcp_sources[config.name] = ("plugin", loaded.name)
+                            continue
+                        other = holder[config.name]
+                        line, names = ((SERVER_NAME_TAKEN_BY_PLUGIN, {"other": one_line(other[1])})
+                                       if other and other[0] == "plugin" else (SERVER_NAME_TAKEN, {}))
+                        mcp_said[f"plugin:{loaded.name}:{config.name}"] = line.format(
+                            plugin=one_line(loaded.name), name=one_line(config.name), **names)
             if mcp_configs:
                 from localharness.tools.mcp import MCPClientManager
                 mcp_manager = MCPClientManager(tool_registry, save_root=downloads_root)
+                mcp_manager.sources.update(mcp_sources)
+                mcp_manager.said.update(mcp_said)
                 results = await mcp_manager.startup(mcp_configs)
                 mcp_connected = sum(1 for v in results.values() if v > 0)
                 mcp_failed = sum(1 for v in results.values() if v == 0)

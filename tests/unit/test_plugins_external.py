@@ -769,3 +769,18 @@ def test_reinstall_without_a_person_keeps_the_copy_off(g, tmp_path, terminal, mo
 
     assert result.exit_code == 2 and EXTERNAL_NEEDS_PERSON.format(name="demo") in result.stderr
     assert terminal.asked == [] and walk(copy).hash == before and _staging(g) == [] and _overrides(g)["demo"] == kept
+
+
+def test_plugin_server_configs_set_the_root_and_expand(tmp_path) -> None:
+    root = tmp_path / "demo"
+    loaded = external.Loaded("demo", root, root / "skills", {}, (
+        {"name": "files", "transport": "stdio", "command": "${CLAUDE_PLUGIN_ROOT}/bin/srv",
+         "args": ["--root", "${CLAUDE_PLUGIN_ROOT}"], "env": {"K": "${MY_K}"}},
+        {"name": "web", "transport": "streamable_http", "url": "https://h.example/${CLAUDE_PLUGIN_ROOT}"}))
+
+    (files,) = external.server_configs(loaded)
+
+    assert files.name == "files" and files.command == f"{root}/bin/srv" and files.args == ["--root", str(root)]
+    assert files.env["K"].get_secret_value() == "${MY_K}"
+    assert files.env["CLAUDE_PLUGIN_ROOT"].get_secret_value() == str(root)
+    assert files._expand is True
