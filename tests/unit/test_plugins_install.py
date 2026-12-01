@@ -438,3 +438,22 @@ def test_clone_without_git_says_so(cfg, monkeypatch):
         install(URL, path=None, config_dir=cfg)
 
     assert str(caught.value) == external.GIT_MISSING and git.calls == []
+
+
+def test_install_command_takes_a_git_url(tmp_path, cfg, monkeypatch):
+    tree = make_plugin(tmp_path / "tree", manifest=False, files={"skills/a/SKILL.md": skill_md("a")})
+
+    def copy_in(url, parent):
+        dest = tmp_path / "work" / "repo"
+        shutil.copytree(tree, dest)
+        return dest
+
+    monkeypatch.setattr(external, "clone", copy_in)
+    runner = CliRunner()
+
+    helped = runner.invoke(app, ["plugins", "install", "--help"], env={"COLUMNS": "200"})
+    assert "https or ssh git URL" in helped.output
+    done = runner.invoke(app, ["plugins", "install", URL.replace("p.git", "demo.git"), "--config-dir", str(cfg)])
+    assert done.exit_code == 0
+    assert f"demo: installed in {cfg / 'external-plugins' / 'demo'}" in " ".join(done.output.split())
+    assert runner.invoke(app, ["plugins", "install", "ext::x", "--config-dir", str(cfg)]).exit_code == 2

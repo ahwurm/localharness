@@ -287,7 +287,7 @@ steers which skill a model picks ("Under the Hood of SKILL.md", https://arxiv.or
 and the malicious skills found in public marketplaces hid their payload in a "Prerequisites" install
 step (Snyk's ToxicSkills audit,
 https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/): there is no hub here;
-`localharness plugins install` copies a plugin from a folder you name, runs none of its code, and it
+`localharness plugins install` copies a plugin from a folder or git URL you name, runs none of its code, and it
 does nothing until you turn it on; the bundled `skill-creator` writes no install or setup step. Every skills
 directory except the bundled one is a protected path: the protected list under the approval gate holds `skills/**`, and
 `.agents/skills/` is protected beside it, so a write there asks with no "always" in `guarded`,

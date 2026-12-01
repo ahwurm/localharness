@@ -14,8 +14,9 @@
   between the two halves of a terminal session's restart; `switch_decision` decides, before the
   session tears down, whether that restart happens at all, and `plugins_overview` is bare `/plugins`.
 
-- `install SOURCE [--path SUB]` copies a plugin written in the Claude Code layout into the config
-  dir's `external-plugins/<name>/`; it runs none of its code. Anyone with a shell as this user (the
+- `install SOURCE [--path SUB]` copies a plugin written in the Claude Code layout, from a folder or an
+  https or ssh git URL, into the config dir's `external-plugins/<name>/`; it runs none of its code. A git
+  URL is cloned with no repository hooks, no submodules and https or ssh only. Anyone with a shell as this user (the
   agent's shell tool included) can run it; it writes only `external-plugins/`, turns nothing on and
   starts nothing.
 
@@ -1453,7 +1454,7 @@ def plugins_disable(name: Name, workspace: Workspace = False, config_dir: Config
 
 @plugins_app.command("install")
 def plugins_install(
-    source: Annotated[str, typer.Argument(help="A folder holding a plugin in the Claude Code layout.")],
+    source: Annotated[str, typer.Argument(help="A folder, or an https or ssh git URL, holding a plugin in the Claude Code layout.")],
     path: Annotated[Optional[str], typer.Option("--path", help="A folder inside it that holds the plugin.")] = None,
     config_dir: ConfigDir = None,
 ) -> None:
