@@ -35,7 +35,8 @@ class ToolOutcome(TypedDict):
     ``call`` is the call-only signature of the tool name and arguments, ``ok`` is
     whether the call ran and succeeded, ``denied`` whether the permission gate refused
     it and ``staged`` whether the gate staged it for a human. ``result`` is the
-    :func:`result_digest` of the exact content the model was given.
+    :func:`result_digest` of the exact content the model was given. ``outside`` is set when the
+    result carried the outside-content flag: the reply of a server's agent, or one relayed from it.
     """
 
     call: str
@@ -43,6 +44,7 @@ class ToolOutcome(TypedDict):
     denied: bool
     staged: bool
     result: NotRequired[str]
+    outside: NotRequired[bool]
 
 
 class ToolProvenance(TypedDict):
@@ -88,6 +90,13 @@ def harness_message(content: str, subtype: str) -> Message:
 def is_harness_message(message: Message) -> bool:
     metadata = message.get("_lh")
     return isinstance(metadata, dict) and metadata.get("origin") == "harness"
+
+
+def is_outside_reply(message: Message) -> bool:
+    """Whether the loop stamped this tool message as carrying outside content."""
+    stamp = message.get("_lh")
+    outcome = stamp.get("outcome") if isinstance(stamp, dict) else None
+    return isinstance(outcome, dict) and outcome.get("outside") is True
 
 
 def provider_messages(messages: list[Message]) -> list[Message]:

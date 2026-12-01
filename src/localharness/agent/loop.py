@@ -36,6 +36,7 @@ from localharness.core.types import (
     harness_message,
     human_message,
     is_harness_message,
+    is_outside_reply,
     provider_messages,
     result_digest,
 )
@@ -183,6 +184,7 @@ def _tool_message(
     ok: bool,
     denied: bool = False,
     staged: bool = False,
+    outside: bool = False,
 ) -> Message:
     """A tool-role message stamped with a private outcome the model never sees.
 
@@ -199,6 +201,7 @@ def _tool_message(
             denied=denied,
             staged=staged,
             result=result_digest(content),
+            **({"outside": True} if outside else {}),
         ))
     except Exception:  # noqa: BLE001 — unstamped is the safe direction
         log.debug("could not stamp tool message for %s", getattr(tool_call, "name", "?"))
@@ -2883,6 +2886,7 @@ class AgentLoop:
                 # Dispatch the tool call against the agent's registry.
                 result_content = ""
                 is_error = False
+                outside = False
                 result_truncated = False
                 original_length: int | None = None
                 artifact: ArtifactRef | None = None
@@ -2891,6 +2895,7 @@ class AgentLoop:
                     try:
                         result = await self._dispatch_tool(session, tool_call)
                         is_error = not result.success
+                        outside = bool(result.metadata.get("outside"))
                         # Error results carry their message in .error with output "" —
                         # forward it or the model sees an empty result it can't react to.
                         result_content = (result.output if result.success
@@ -2920,7 +2925,7 @@ class AgentLoop:
                     result_content = "No tool registry available."
                     is_error = True
 
-                session.push(_tool_message(tool_call, result_content, ok=not is_error))
+                session.push(_tool_message(tool_call, result_content, ok=not is_error, outside=outside))
 
                 await self._bus.publish(Observation(
                     agent_id=session.agent_id,
@@ -3199,6 +3204,7 @@ class AgentLoop:
         from localharness.orchestrator.task_flow.panel import CLASSLESS_TOOLS, WRITE_TOOLS
         messages = session.messages[session.turn_start_idx:]
         bodies = {m.get("tool_call_id"): text_of(m.get("content")) for m in messages if m.get("role") == "tool"}
+        outside = {m.get("tool_call_id") for m in messages if m.get("role") == "tool" and is_outside_reply(m)}
         store = getattr(self._ctx, "_content_store", None)
         calls: list[tuple[str, str | None, str]] = []
         paths: list[str] = []
@@ -3214,6 +3220,8 @@ class AgentLoop:
                 if not isinstance(arguments, dict):
                     arguments = {}
                 origin = self._tools.result_origin(name, arguments) if self._tools is not None else None
+                if call.get("id") in outside:
+                    origin = "untrusted"
                 calls.append((name, origin, str(arguments.get("command") or "") if name == "bash_exec" else ""))
                 if name in WRITE_TOOLS | {"read", "load_document"} and isinstance(arguments.get("path"), str):
                     paths.append(arguments["path"])
@@ -3717,15 +3725,16 @@ class AgentLoop:
             session.actions_taken += 1
             self._mark_instruction_calls(tool_call)
             result_content = ""
-            success = False
+            success = outside = False
             if self._tools is not None:
                 try:
                     result = await self._dispatch_tool(session, tool_call)
                     result_content = result.output
                     success = result.success
+                    outside = bool(result.metadata.get("outside"))
                 except Exception as exc:
                     result_content = f"Error: {exc}"
-            session.push(_tool_message(tool_call, result_content, ok=success))
+            session.push(_tool_message(tool_call, result_content, ok=success, outside=outside))
             executed += 1
 
         return StepResult(

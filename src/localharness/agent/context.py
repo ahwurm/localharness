@@ -15,7 +15,7 @@ from typing import Any, Literal, NamedTuple
 
 from localharness.agent.taint import under_downloads
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS
-from localharness.core.types import Message, is_harness_message, provider_messages, result_digest
+from localharness.core.types import Message, is_harness_message, is_outside_reply, provider_messages, result_digest
 from localharness.core.content import content_image_tokens, drop_images, text_of, with_text
 
 
@@ -717,7 +717,7 @@ def _evict_large_tool_results(
         m = out[i]
         body = m.get("content") or ""
         name, hint, path, arguments = meta.get(m.get("tool_call_id") or "", ("", "", "", {}))
-        origin: Origin = result_origin(name, arguments) if name else "untrusted"
+        origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
         saved = name == "read" and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
         approx_tokens = len(body) // APPROX_CHARS_PER_TOKEN

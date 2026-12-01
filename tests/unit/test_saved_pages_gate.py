@@ -638,6 +638,60 @@ async def test_a_child_that_inherited_a_mark_does_not_relay_it_back(make):
     assert r.gate.taint.replier(AGENT) == "mcp-ctx"
 
 
+def evicted_origins(r, messages: list | None = None) -> list[str]:
+    store = ContentStore()
+    stubbed, _ = _evict_large_tool_results(r.loop.messages() if messages is None else messages, store, threshold_chars=1,
+                                           keep_last=0, result_origin=r.registry.result_origin)
+    return [store.origin(h) for m in stubbed if m.get("role") == "tool" for h in re.findall(r"tool_result_get\('([^']+)'\)", m["content"])]
+
+
+def replayed(r) -> list[dict]:
+    """The root's messages as a file holds them: tool calls as plain data, read back from JSON."""
+    wire = [{**m, "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
+                                 for c in m["tool_calls"]]} if m.get("tool_calls") else m for m in r.loop.messages()]
+    return json.loads(json.dumps(wire))
+
+
+async def test_a_relayed_reply_evicted_from_the_root_is_stored_untrusted(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [ask_server()]})
+    await r.run(ask_server("mid"))
+    assert evicted_origins(r) == ["untrusted"]
+
+
+async def test_a_plain_childs_reply_evicted_from_the_root_is_still_stored_trusted(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [("read", {"path": str(r.ws / "notes.md")})]})
+    await r.run(ask_server("mid"))
+    assert evicted_origins(r) == ["trusted"]
+
+
+async def test_a_server_agents_own_reply_evicted_from_the_root_is_stored_untrusted(make):
+    r = await make("auto", asker=Asker())
+    await with_server_agent(r)
+    await r.run(ask_server())
+    assert evicted_origins(r) == ["untrusted"]
+
+
+async def test_a_relayed_reply_stays_untrusted_in_a_context_read_back_from_a_file_and_one_that_lost_its_call(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [ask_server()]})
+    await r.run(ask_server("mid"))
+    restored = replayed(r)
+    assert evicted_origins(r, restored) == ["untrusted"]
+    assert evicted_origins(r, [m for m in restored if not m.get("tool_calls")]) == ["untrusted"]
+
+
+async def test_a_relayed_reply_is_put_in_the_turns_evidence_untrusted(make):
+    r = await make("auto", asker=Asker())
+    await with_relays(r, {"mid": [ask_server()]})
+    await r.run(ask_server("mid"))
+    r.loop._ctx = SimpleNamespace(_content_store=r.store)
+    session = SimpleNamespace(messages=replayed(r), turn_start_idx=0, turn_started=float("inf"))
+    _, _, handles = r.loop._turn_evidence(session)
+    assert [r.store.origin(h) for h in handles] == ["untrusted"]
+
+
 async def test_a_failure_that_names_a_server_agents_text_marks_the_caller(make):
     r = await make("auto", asker=Asker())
 

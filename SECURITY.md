@@ -1517,8 +1517,9 @@ tools may not fetch through an exec tool such as `bash_exec`. Built-in tools, MC
 wrapper declares them untrusted) and plugin tools are judged the same way, whatever scope they
 arrive in.
 An MCP tool is held only by its server's own agent; no other agent resolves or runs it, by any
-spelling, and an agent file that lists one is refused. A reply from that agent is fenced and stored as
-outside content; this stops handle laundering and does not stop an injection carried in its summary.
+spelling, and an agent file that lists one is refused. A reply from that agent, or one an agent relayed from it, is fenced and stored as
+outside content (the loop marks the stored tool message, so a wake and a compaction keep the mark; a conversation rebuilt from
+anything that does not carry it stores a relayed reply by the call's name alone, as an ordinary result); this stops handle laundering and does not stop an injection carried in its summary.
 
 The `task` tool declares its results untrusted, a label: the manifests and the docs it returns are
 written by the model and by child agents from repository files.
