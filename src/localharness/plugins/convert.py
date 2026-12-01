@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-from collections.abc import Mapping
+import shlex
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +17,10 @@ HOOKS_FILE = "hooks/hooks.json"
 MCP_FILE = ".mcp.json"
 _BUNDLE = re.compile(r"\.(mcpb|dxt)$", re.IGNORECASE)
 _DRIVE = re.compile(r"[A-Za-z]:")
+PLUGIN_ROOT_VAR = "CLAUDE_PLUGIN_ROOT"  # the host's path to the installed copy: set by the host, never by the person
+_ROOT_PREFIX = "${" + PLUGIN_ROOT_VAR
+_ROOT_REF = _ROOT_PREFIX + "}"
+_UP_STEP = re.compile(r"(^|[/\\])\.\.([/\\]|$)")
 _TAILS = {"commands": " or an object", "hooks": ", an object or a list of them",
           "mcpServers": ", an object or a list of them"}
 
@@ -159,3 +164,42 @@ def read_layout(folder: Path, files: Mapping[str, bytes]) -> Layout:
         name=name.strip() or None if isinstance(name, str) else None,
         skills=tuple(dict.fromkeys(skills)), commands=tuple(dict.fromkeys(commands)), command_map=command_map,
         agents=tuple(dict.fromkeys(agents)), hooks=tuple(hooks), mcp=tuple(mcp), unread=tuple(unread))
+
+
+def _hooks_in(groups: Any) -> Iterable[Mapping[str, Any]]:
+    for group in groups if isinstance(groups, list) else ():
+        hooks = group.get("hooks") if isinstance(group, Mapping) else None
+        yield from (h for h in hooks if isinstance(h, Mapping)) if isinstance(hooks, list) else ()
+
+
+def hook_commands(maps: Iterable[Mapping[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """Every command hook as (event, command), read as data and never run."""
+    found: dict[tuple[str, str], None] = {}
+    for events in maps:
+        for event, groups in events.items() if isinstance(events, Mapping) else ():
+            for hook in _hooks_in(groups):
+                command, args = hook.get("command"), hook.get("args")
+                if hook.get("type") == "command" and isinstance(command, str):
+                    exec_form = isinstance(args, list) and all(isinstance(a, str) for a in args)
+                    found[(str(event), shlex.join([command, *args]) if exec_form else command)] = None
+    return tuple(found)
+
+
+def with_plugin_root(server: dict, root: Path) -> dict | str:
+    """The server with the installed folder filled into a local server's command, args and env, or why it must not run."""
+    if any(_ROOT_PREFIX in text for text in (server.get("url", ""), *server.get("headers", {}).values())):
+        return f"{_ROOT_REF} is filled in only in a local server's command, args and env"
+    if server.get("transport") != "stdio":
+        return server
+    escaping: list[str] = []
+
+    def fill(text: str) -> str:
+        if _ROOT_REF in text and _UP_STEP.search(text.partition(_ROOT_REF)[2]):
+            escaping.append(text)
+        return text.replace(_ROOT_REF, str(root))
+
+    out = dict(server, command=fill(server["command"]))
+    if "args" in server:
+        out["args"] = [fill(a) for a in server["args"]]
+    out["env"] = {**{k: fill(v) for k, v in server.get("env", {}).items()}, PLUGIN_ROOT_VAR: str(root)}
+    return f"{_shown(escaping[0])} leads outside the plugin's folder" if escaping else out

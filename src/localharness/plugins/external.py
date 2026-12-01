@@ -7,6 +7,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -24,6 +25,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from localharness.config import skills as skill_rules
+from localharness.config.models import MCPServerConfig
 from localharness.config.plugin_sections import CORE_AGENT_KEYS, CORE_HARNESS_KEYS
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.core.private_files import ensure_private_dir
@@ -31,12 +33,14 @@ from localharness.core.sanitize import one_line
 from localharness.plugins import discovery, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
-from localharness.plugins.convert import Layout, read_layout
+from localharness.plugins.convert import PLUGIN_ROOT_VAR, Layout, hook_commands, read_layout, with_plugin_root
+from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
 MAX_DIRS = 2_000
 MAX_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 64
+LATER = "will not run; this version reads a plugin's skills and MCP servers only."
 GIT_PROTOCOLS = "https:ssh"
 CLONE_SECONDS = 120
 CLONE_BYTES = 2 * MAX_BYTES
@@ -81,6 +85,8 @@ class Walk:
     layout: Layout
     skills: tuple[str, ...] = ()
     skill_sources: tuple[tuple[str, str], ...] = ()
+    servers: tuple[dict, ...] = ()
+    hooks: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -252,9 +258,12 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             continue
         elif name in context.skills:
             hidden.add(name)
+            notes.append(f"skill {_name(name)}: hidden by the {context.skills[name]} skill of that name.")
         elif len(kept) >= skill_rules.MAX_PLUGIN:
             over += 1
         else:
+            if name in context.commands:
+                notes.append(f"skill {name}: /{name} is a harness command, so it loads only as skill('{name}').")
             kept[name] = folder
             converted.append((f"skills/{name}/SKILL.md", text.encode()))
     head = [f"skills ({len(kept)}): works." if kept else "skills (0): none will load; the lines below say why."] if found else []
@@ -262,7 +271,83 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     return tuple(converted), tuple(kept.items()), (*head, *notes, *tail)
 
 
-def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None) -> Walk:
+def _dest(server: dict) -> str:
+    if server["transport"] == "stdio":
+        return "a local process"
+    try:
+        host = urlsplit(server["url"]).hostname
+    except ValueError:
+        host = None
+    return _name(host or re.split(r"[?#]", server["url"])[0])
+
+
+def _joined(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _judge_server(server: dict, context: Context, plugin_root: Path) -> tuple[bool, list[str]]:
+    """Whether the server will run, and its report lines."""
+    shown = _name(server["name"])
+    refusal = f"mcp {shown}: will not run: "
+    if server["name"] in context.servers:
+        return False, [refusal + f"you already have a server named {shown}; rename yours to keep both."]
+    filled = with_plugin_root(server, plugin_root)
+    if isinstance(filled, str):
+        return False, [refusal + filled + "."]
+    config = MCPServerConfig(**server)
+    refs = var_refs(config)
+    for where, var in refs:
+        if harness_variable(var):
+            return False, [refusal + REFUSED_VAR.format(where=where, var=var)]
+    dest = _dest(server)
+    found = [m.groups() for v in (*config.env.values(), *config.headers.values()) for m in VAR_REF.finditer(v.get_secret_value())]
+    unset = dict.fromkeys(var for var, default in found if default is None and var != PLUGIN_ROOT_VAR and var not in context.environ)
+    if unset:
+        return True, ["mcp " + UNSET_VAR.format(name=shown, var=var) + f" It goes to {dest}." for var in unset]
+    names = [var for var in dict.fromkeys(var for _, var in refs) if var != PLUGIN_ROOT_VAR]
+    goes = f" {_joined(names)} {'goes' if len(names) == 1 else 'go'} to {dest}." if names else ""
+    if server["transport"] != "stdio":
+        return True, [f"mcp {shown}: works.{goes}"]
+    command = one_line(shlex.join([filled["command"], *filled.get("args", [])]))[:100]
+    return True, [f"mcp {shown}: works. runs a local process: {command}.{goes}"]
+
+
+def _servers(layout: Layout, context: Context, plugin_root: Path) -> tuple[tuple[dict, ...], list[str]]:
+    entries: dict[str, dict | str] = {}
+    lines: list[str] = []
+    for where, text in layout.mcp:
+        servers, skipped = parse_mcp_servers(text)
+        for name, reason in skipped:
+            if name == "" and reason.startswith("not "):
+                lines.append(f"mcp: will not run: {_name(where)} is {reason}; fix the file.")
+            else:
+                entries[name] = reason
+        entries.update((server["name"], server) for server in servers)
+    running: list[dict] = []
+    for name, entry in entries.items():
+        if isinstance(entry, str):
+            lines.append(f"mcp {_name(name)}: will not run: {entry}.")
+            continue
+        runs, shown = _judge_server(entry, context, plugin_root)
+        running += [entry] if runs else []
+        lines += shown
+    return tuple(running), lines
+
+
+def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path, owner: str) -> dict[str, Any]:
+    """Every report line in its order, and what each component converts to; a later phase's component adds its line here."""
+    converted, sources, lines = _skills(layout, contents, context, owner)
+    servers, mcp_lines = _servers(layout, context, plugin_root)
+    hooks = hook_commands(layout.hooks)
+    later = [f"{kind} ({count}): {LATER}" for kind, count in
+             (("agents", len(layout.agents)), ("commands", len(layout.commands) + len(layout.command_map))) if count]
+    if hooks:
+        later.append(f"hooks ({len(hooks)}): {LATER} Commands: " + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + ".")
+    return {"converted": converted, "lines": (*lines, *mcp_lines, *later, *layout.unread), "servers": servers,
+            "hooks": hooks, "skills": tuple(name for name, _ in sources), "skill_sources": sources}
+
+
+def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None) -> Walk:
     """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
@@ -320,13 +405,9 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
             _leave(dst)
     files = tuple((rel, modes[rel], len(contents[rel])) for rel in sorted(contents))
     layout = read_layout(root, contents)
-    converted: tuple[tuple[str, bytes], ...] = ()
-    sources: tuple[tuple[str, str], ...] = ()
-    lines: tuple[str, ...] = ()
-    if context is not None:
-        converted, sources, lines = _skills(layout, contents, context, layout.name or root.name)
-    return Walk(files=files, converted=converted, hash=_digest(contents, modes), lines=lines, layout=layout,
-                skills=tuple(name for name, _ in sources), skill_sources=sources)
+    report = {"converted": (), "lines": ()} if context is None else _report(
+        layout, contents, context, plugin_root or root, layout.name or root.name)
+    return Walk(files=files, hash=_digest(contents, modes), layout=layout, **report)
 
 
 def plugin_name(raw: str) -> str:
