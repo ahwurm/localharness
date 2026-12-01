@@ -45,6 +45,7 @@ LATER = "will not run; this version reads a plugin's skills and MCP servers only
 GIT_PROTOCOLS = "https:ssh"
 CLONE_SECONDS = 120
 CLONE_BYTES = 2 * MAX_BYTES
+CLONE_ERR_BYTES = 1 << 20
 
 LINK = "{} is a symbolic link; a plugin installs only from plain files and folders, so replace the link with what it points to."
 NOT_REGULAR = "{} is not a regular file (a pipe, socket or device); remove it from the plugin."
@@ -56,6 +57,7 @@ GIT_MISSING = "git is not installed; install git, or download the plugin and ins
 CLONE_SLOW = "{url}: the clone took longer than {seconds} s and was stopped; clone it yourself and install its folder."
 CLONE_BIG = ("{url}: the clone grew past {mib} MiB or {files:,} files and was stopped; "
              "a plugin installs only below 50 MiB and 2,000 files.")
+CLONE_NOISY = "{url}: git wrote more than {kib} KiB of messages and was stopped; clone it yourself and install its folder."
 CLONE_FAILED = ("{url}: git clone failed ({tail}); check the URL opens in a browser, "
                 "or clone it yourself and install its folder.")
 _PROXIES = tuple(f"{p}_PROXY" for p in ("HTTP", "HTTPS", "NO", "ALL"))
@@ -635,7 +637,7 @@ def clone_argv(url: str, dest: Path) -> list[str]:
 def clone_env() -> dict[str, str]:
     # an inherited GIT_* variable can re-point what git reads or runs, and nothing of the harness's own environment is git's business
     kept = {k: v for k, v in os.environ.items() if k in _GIT_ENV or k.startswith("LC_")}
-    return kept | {"GIT_ALLOW_PROTOCOL": GIT_PROTOCOLS, "GIT_TERMINAL_PROMPT": "0"}
+    return kept | {"GIT_ALLOW_PROTOCOL": GIT_PROTOCOLS, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
 
 
 def _grown(dest: Path) -> tuple[int, int]:
@@ -665,10 +667,12 @@ def _stop(proc: Any) -> None:
     proc.wait()
 
 
-def _await(proc: Any, dest: Path, shown: str) -> None:
+def _await(proc: Any, dest: Path, shown: str, err: Any) -> None:
     start = time.monotonic()
     while True:
         done = proc.poll() is not None
+        if os.fstat(err.fileno()).st_size > CLONE_ERR_BYTES:
+            raise InstallError(CLONE_NOISY.format(url=shown, kib=CLONE_ERR_BYTES >> 10))
         size, files = _grown(dest)
         if size > CLONE_BYTES or files > MAX_FILES:
             raise InstallError(CLONE_BIG.format(url=shown, mib=CLONE_BYTES >> 20, files=MAX_FILES))
@@ -700,7 +704,7 @@ def clone(url: str, parent: Path) -> Path:
             proc = subprocess.Popen(clone_argv(url, dest), env=clone_env(), cwd=work, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=err, start_new_session=os.name == "posix")
             try:
-                _await(proc, dest, shown)
+                _await(proc, dest, shown, err)
             except BaseException:
                 _stop(proc)
                 raise

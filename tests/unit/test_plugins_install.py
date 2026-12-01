@@ -330,6 +330,7 @@ class FakeGit:
                     target.write_bytes(data)
                 if said:
                     kwargs["stderr"].write(said.encode())
+                    kwargs["stderr"].flush()
                 if exits:
                     proc.returncode = code
 
@@ -418,7 +419,7 @@ def test_clone_arguments_and_caps(tmp_path, cfg, monkeypatch):
                             "--no-recurse-submodules", "--", URL, str(dest)]
     env = call["env"]
     assert env["GIT_ALLOW_PROTOCOL"] == "https:ssh" and env["GIT_TERMINAL_PROMPT"] == "0"
-    allowed = set(external._GIT_ENV) | {"GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT"}
+    allowed = set(external._GIT_ENV) | {"GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT", "GIT_LFS_SKIP_SMUDGE"}
     assert all(key in allowed or key.startswith("LC_") for key in env) and env["LC_ALL"] == "C"
     assert not {"GIT_DIR", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "VLLM_API_KEY", "LOCALHARNESS_X", "SOME_TOKEN"} & set(env)
     assert Path(call["cwd"]).parent == holder and str(call["cwd"]) != os.getcwd()
@@ -454,6 +455,27 @@ def test_clone_arguments_and_caps(tmp_path, cfg, monkeypatch):
     assert str(caught.value) == (f"{URL}: the clone grew past 1 MiB or 2,000 files and was stopped; "
                                  "a plugin installs only below 50 MiB and 2,000 files.")
     assert big.kills
+    _no_leftovers(cfg)
+
+
+def test_clone_never_downloads_lfs_objects(cfg, monkeypatch):
+    git = FakeGit(monkeypatch)
+    monkeypatch.setenv("GIT_LFS_SKIP_SMUDGE", "0")
+
+    external.clone(URL, _holder(cfg))
+
+    assert git.calls[0]["env"]["GIT_LFS_SKIP_SMUDGE"] == "1"
+
+
+def test_clone_stops_a_process_that_floods_its_message_file(cfg, monkeypatch):
+    monkeypatch.setattr(external, "CLONE_ERR_BYTES", 1024)
+    git = FakeGit(monkeypatch, exits=False, said="remote: " + "x" * 2000)
+
+    with pytest.raises(InstallError) as caught:
+        external.clone(URL, _holder(cfg))
+
+    assert str(caught.value) == f"{URL}: git wrote more than 1 KiB of messages and was stopped; clone it yourself and install its folder."
+    assert git.kills
     _no_leftovers(cfg)
 
 
