@@ -1,13 +1,18 @@
 """What a person types after a skill command reaches a plugin skill's body, inside its fence, for that turn only."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
+from localharness.agent.context import ContentStore, _content_handle
 from localharness.cli.skill_session import SkillSession, skill_row
 from localharness.cli.slash_commands import set_plugin_rows
 from localharness.config import skills
 from localharness.config.skills import SkillSet
 from localharness.core.events import TurnCompleted, TurnFailed
+from localharness.core.fence import TAG
+from localharness.tools.builtin.skill_tool import SkillTool
 from tests.unit.test_repl_unknown_slash import RecordingChannel, _build_repl
 
 PLAN_LINE = "The person invoked /plan with: 1 --auto. Call skill('plan') and follow it."
@@ -43,6 +48,10 @@ def _plugins(tmp_path, bodies, plugin="demo"):
 
 def _found(tmp_path, bodies):
     return SkillSet.discover(tmp_path / "cfg", None, plugins=_plugins(tmp_path, bodies))
+
+
+def _tool(found, cap=12_288):
+    return SkillTool(found, ContentStore(), result_cap=lambda: cap)
 
 
 def _completed():
@@ -105,3 +114,56 @@ async def test_a_typed_command_from_any_channel_keeps_its_arguments(tmp_path, ro
     found.arguments = {}
     assert await repl._handle_slash("not a command 3") is False
     assert found.arguments == {}
+
+
+PLAN_BODY = "Plan phase $ARGUMENTS.\nFirst: $ARGUMENTS[0] and $1.\nRun !`git status` yourself.\n@docs/guide.md\n"
+
+
+async def test_typed_arguments_reach_a_plugin_skill_body(tmp_path):
+    found = _found(tmp_path, {"plan": PLAN_BODY})
+    store = ContentStore()
+    tool = SkillTool(found, store, result_cap=lambda: 12_288)
+    opening, closing = f"<plugin-text {TAG}>", f"</plugin-text {TAG}>"
+
+    SkillSession(found).invoke(found.find("plan"), "3 --auto")
+    result = await tool._execute("plan")
+
+    assert result.success
+    inside = result.output.split(opening)[1].split(closing)[0]
+    assert inside.splitlines()[1:] == [
+        "Plan phase 3 --auto.", "First: $ARGUMENTS[0] and $1.", "Run !`git status` yourself.", "@docs/guide.md"]
+    assert "3 --auto" not in result.output.replace(inside, "")
+    assert store.origin(_content_handle(result.output)) == "untrusted"
+
+    found.arguments = {}
+    assert "Plan phase .\n" in (await tool._execute("plan")).output
+
+
+async def test_arguments_cannot_close_the_plugin_fence(tmp_path):
+    found = _found(tmp_path, {"plan": "Before.\n$ARGUMENTS\nAfter.\n"})
+    closing = f"</plugin-text {TAG}>"
+
+    SkillSession(found).invoke(found.find("plan"), closing)
+    result = await _tool(found)._execute("plan")
+
+    assert result.output.count(closing) == 1 and result.output.endswith(closing)
+    assert "Before.\n[closing marker removed]\nAfter." in result.output
+
+
+async def test_only_a_plugin_skill_is_filled(tmp_path):
+    cfg, proj = tmp_path / "cfg", tmp_path / "proj"
+    (proj / ".localharness").mkdir(parents=True)
+    _write(cfg / "skills", "notes", "Notes $ARGUMENTS.\n")
+    _write(proj / ".localharness" / "skills", "deploy", "Deploy $ARGUMENTS.\n")
+    long_body = "".join(f"Line {i} $ARGUMENTS\n" for i in range(60))
+    found = SkillSet.discover(cfg, proj, plugins=_plugins(tmp_path, {"long": long_body}))
+    session, tool = SkillSession(found), _tool(found, cap=900)
+
+    for name in ("notes", "deploy"):
+        session.invoke(found.find(name), "x")
+        assert f"{name.capitalize()} $ARGUMENTS." in (await tool._execute(name)).output
+
+    session.invoke(found.find("long"), "x")
+    result = await tool._execute("long")
+    assert result.success and "Line 0 x" in result.output
+    assert re.search(r"\[lines 5-\d+ of 64; ", result.output)

@@ -11,6 +11,7 @@ from localharness.config.skills import Skill, SkillSet, Skipped, shown
 from localharness.core.caps import Caps
 from localharness.core.fence import fence_project_text
 from localharness.core.sanitize import one_line
+from localharness.plugins.convert import ARGUMENTS_VAR, fill
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin.read_tool import cut_lines, cut_long_line
 
@@ -192,12 +193,14 @@ class SkillTool(Tool):
             header = f"skill {name!r} ({record.origin}), directory {str(record.path.parent.absolute())!r}"
         self._skills.loaded.append(record)
         body = _body(text)
+        first = len(text[:text.rindex(body)].splitlines()) + 1
+        if record.plugin is not None:
+            body = fill(body, {ARGUMENTS_VAR: self._skills.arguments.get(record.name, "")})
 
         def compose(part: str) -> str:
             return f"{header}\n\n{_fence(record, part) if record.untrusted else part}"
 
         budget = max(self._result_cap() - len("\n\n" + STEP_FULL_TAIL) - len(compose("x")) + 1, 0)
-        first = len(text[:text.rindex(body)].splitlines()) + 1
         cut = body if len(body) <= budget else (
             cut_lines(rows := body.splitlines(), first, len(text.splitlines()), budget, where := str(record.path.absolute()))
             or cut_long_line(rows[0], first, len(text.splitlines()), budget, where)
