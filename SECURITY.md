@@ -278,7 +278,7 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   outside the plugin's folder; a command that starts a background process and exits leaves it running. A plugin runs at most 10 session-start commands, each run by `bash -c` exactly as the plugin wrote it, with the installed folder in `CLAUDE_PLUGIN_ROOT` and shown in the fit report with that folder filled in (a command the report says will not run, such as one with a control character, repeated spaces, a length past 300 characters or a `${CLAUDE_PLUGIN_ROOT}` reference followed by a `..` step or by anything but `/`, a word end or the end of the text, does not run),
   in a small environment: `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale variables and the proxy variables as set (a proxy URL's credentials
   included) and never a provider key, plus `CLAUDE_PLUGIN_ROOT`, `CLAUDE_ENV_FILE` and `CLAUDE_PROJECT_DIR`. They run at the start of every session you start, once for each time the
-  plugin is turned on in that session (turned on in `/plugins`, they run when the screen closes or, for `/plugins enable NAME`, at the restart it makes; turned off, what they left is dropped), after its copy's hash is checked and before your first message; a session started with
+  plugin is turned on in that session (turned on in `/plugins`, they run when the screen closes or, for `/plugins enable NAME`, at the restart it makes; turned off, what they left is dropped; turned on from a shell while a session runs elsewhere, they run the next time a session starts, or the next time a running session's `/plugins` screen closes after a change, and the shell says so), after its copy's hash is checked and before your first message; a session started with
   `localharness mobile` runs them again each time it wakes from sleep, the same approved commands against their hash;
   agents a session delegates to, a `/task` pipeline's agents and a reply's critics run none and see none of their
   text, a session-start entry whose `matcher` names only another source (`resume`, `clear`, `compact`) is skipped at a start and named in the fit report, and every other hook event is ignored and named in the fit report. Commands run one at a time: each stops at
@@ -288,8 +288,8 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   total or Ctrl-C is killed with its whole process group. A command that fails adds nothing, the session starts
   without it, and `/plugins` shows what happened, never the start. The first 64 KiB of what a command prints, when it
   is text, joins the model's context in a section fenced and labelled with the plugin's name, cut at 10,000 characters
-  for each plugin and left out, with a line in `/plugins`, when the text of all plugins does not fit the served
-  window; it does not mark the session as a reader of outside content. A command's output is read until it exits and for at most 0.25 seconds after,
+  for each plugin; when the start then does not fit the served window, the text of the plugin whose name sorts last is left out, then
+  the one before it, until it fits, each with a line in `/plugins` naming that plugin; it does not mark the session as a reader of outside content. A command's output is read until it exits and for at most 0.25 seconds after,
   inside the 120 seconds, so a background process still holding the pipe neither delays the start nor adds to what is read, and output that starts like JSON
   but was cut at 64 KiB or is not valid JSON adds nothing and is named in `/plugins`. The env file is a fresh owner-only file in a
   temporary folder of its own, read once, to 64 KiB, when its command exits with status 0, as `export NAME=value`

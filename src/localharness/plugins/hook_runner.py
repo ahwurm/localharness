@@ -163,6 +163,7 @@ ENV_NOT_ABSOLUTE = "{name}: its env file adds {folder} to PATH, which is not an 
 ENV_TOO_BIG = "{name}: its env file is past 64 KiB; only its first 64 KiB was read."
 ENV_TOTAL = "{name}: its environment would take the plugins' 64 KiB for shell commands past the limit; what did not fit was left out."
 ENV_NOT_FILE = "{name}: its env file was replaced by something other than a plain file, so it was not read."
+ENV_REMOVED = "{name}: its session-start command removed its env file, so none of it was read."
 _HEAD = re.compile(r"export[ \t]+([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 _PLAIN = re.compile(r"[A-Za-z0-9_./:@%+,=-]+")
 _SYSTEM_PATH = re.compile(r"\$PATH(?![A-Za-z0-9_])|\$\{PATH\}")
@@ -304,7 +305,8 @@ OUT_OF_TIME = ("{name}: session-start command stopped after {seconds:g} s, when 
                "commands ran out; it runs again at the next start.")
 SKIPPED = ("{name}: session-start command `{command}` did not run: this start's 120 s for session-start commands "
            "had run out; it runs at the next start.")
-LEFT_OUT = "{name}: session-start text left out: it does not fit the served {window:,}-token window; serve a larger window (context_window)."
+LEFT_OUT = ("{name}: session-start text left out: the start does not fit the served {window:,}-token window with it; "
+            "serve a larger window (context_window).")
 NO_BASH = "bash not found — install Git for Windows (git-bash) or point LOCALHARNESS_BASH at a bash executable"
 
 
@@ -464,7 +466,8 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                     notes.append(SKIPPED.format(name=plugin.name, command=one_line(hook.shown)[:100]))
                     continue
                 try:
-                    text, filed, note = await _one(plugin.name, Path(plugin.root), hook, Path(folder) / f"{count}.env", cwd=Path(cwd),
+                    env_file = Path(folder) / f"{count}.env"
+                    text, filed, note = await _one(plugin.name, Path(plugin.root), hook, env_file, cwd=Path(cwd),
                                                    session_id=session_id, stop=stop, wait=min(hook.timeout, left), deadline=deadline)
                 except Exception as exc:  # noqa: BLE001 — a command that cannot start never stops the session starting
                     text, filed, note = None, None, NOT_STARTED.format(
@@ -477,7 +480,7 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                 if text:
                     texts.append(text)
                 if filed is None:
-                    notes.append(ENV_NOT_FILE.format(name=plugin.name))
+                    notes.append((ENV_NOT_FILE if os.path.lexists(env_file) else ENV_REMOVED).format(name=plugin.name))
                 else:
                     assigned, added, problems = parse_env(filed[0], plugin.name, cut=filed[1])
                     env += assigned
@@ -530,6 +533,12 @@ def context(runs: Sequence[Ran]) -> tuple[tuple[str, str], ...]:
     return tuple((r.plugin, r.text) for r in runs if r.text)
 
 
-def left_out(runs: Sequence[Ran], window: int) -> tuple[Ran, ...]:
-    """Each result's text dropped, with a note naming the window and the fix."""
-    return tuple(replace(r, text="", notes=(*r.notes, LEFT_OUT.format(name=r.plugin, window=window))) if r.text else r for r in runs)
+def left_out(runs: Sequence[Ran], window: int, fits: Callable[[tuple[tuple[str, str], ...]], bool]) -> tuple[Ran, ...]:
+    """Text dropped from the last plugin first until what is left fits, each drop with a note naming the plugin, the window and the fix."""
+    kept = list(runs)
+    for i in reversed(range(len(kept))):
+        if fits(context(kept)):
+            break
+        if kept[i].text:
+            kept[i] = replace(kept[i], text="", notes=(*kept[i].notes, LEFT_OUT.format(name=kept[i].plugin, window=window)))
+    return tuple(kept)

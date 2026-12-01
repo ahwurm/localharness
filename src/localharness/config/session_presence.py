@@ -81,6 +81,16 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def same_process(session: LiveSession) -> bool | None:
+    """Whether the pid is still the process that wrote the record: False when it started later, None when the OS cannot say."""
+    try:
+        ticks = int(Path(f"/proc/{session.pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines() if line.startswith("btime"))
+        return boot + ticks / os.sysconf("SC_CLK_TCK") <= session.started_at + 5
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+        return None
+
+
 def _key(workspace: str | Path) -> str:
     """REALPATH, like the trust and grant stores. A symlinked project path is the same project,
     and two sessions reaching the same `history.jsonl` by different names is precisely the case

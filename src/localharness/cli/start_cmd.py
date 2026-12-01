@@ -3461,8 +3461,12 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             plugin_context=hook_runner.context(hook_runs),
         )
         if agent_loop.plugin_context and not _fits(agent_loop.floor()):  # a plugin's text never ends the start
-            hook_runs = hook_runner.left_out(hook_runs, _served)
-            agent_loop.plugin_context = ()
+            def _fits_with(pairs: tuple[tuple[str, str], ...]) -> bool:
+                agent_loop.plugin_context = pairs
+                return _fits(agent_loop.floor())
+
+            hook_runs = hook_runner.left_out(hook_runs, _served, _fits_with)
+            agent_loop.plugin_context = hook_runner.context(hook_runs)
         from localharness.agent.subagent import builtin_role_floors
         from localharness.provider.lifecycle import record_floor
         _full_floor = agent_loop.floor()

@@ -26,7 +26,10 @@ from tests.unit.test_plugins_interview import FakeChannel, _rows, _run
 from tests.unit.test_plugins_pass import layers  # noqa: F401 -- fixture
 
 runner = CliRunner()
-LINE = "demo: its session-start command runs at the next start; restart to use it."
+LINE = ("demo: its session-start command runs the next time a session starts, or the next time a running session's "
+        "/plugins screen closes after a change.")
+MAYBE = ("demo: its session-start command runs the next time a session starts, or, if a session is running, the next "
+         "time its /plugins screen closes after a change.")
 MARK = "session-start command runs"
 EVERY_START = ("demo is a plugin you installed. Turning it on lets its commands and MCP servers run with your "
                "permissions at the start of every session, in the folder you start in, write outside its folder, "
@@ -78,6 +81,24 @@ def test_enable_mid_session_names_the_restart(g, tmp_path, terminal):
         terminal.out.truncate()
         assert _shell_enable(g, name).exit_code == 0
         assert MARK not in terminal.out.getvalue()
+
+
+def test_a_record_whose_pid_is_a_later_process_prints_no_line_and_one_that_cannot_be_told_hedges(g, tmp_path, terminal, monkeypatch):
+    _hooked(g, tmp_path, "demo", "echo hi")
+    _live(g, tmp_path)
+    record = session_presence.presence_dir(g) / f"{os.getpid()}.json"
+    row = json.loads(record.read_text())
+    assert session_presence.same_process(session_presence.live_sessions(g)[0]) is True
+
+    record.write_text(json.dumps({**row, "started_at": row["started_at"] - 10**8}))
+    assert session_presence.same_process(session_presence.live_sessions(g)[0]) is False
+    assert _shell_enable(g).exit_code == 0
+    assert MARK not in terminal.out.getvalue()
+
+    monkeypatch.setattr(session_presence, "same_process", lambda session: None)
+    (g / "overrides.yaml").unlink()
+    assert _shell_enable(g).exit_code == 0
+    assert terminal.out.getvalue().count(MAYBE) == 1 and MAYBE == plugins_cmd.HOOK_NEXT_START_MAYBE.format(name="demo")
 
 
 def test_no_line_without_a_running_session_and_none_after_a_no(g, tmp_path, terminal):

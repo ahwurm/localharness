@@ -81,10 +81,26 @@ def test_resume_carries_hooks_in_memory_only(tmp_path):
     assert take_asleep(path, workspace="/w").hooks == ()
 
 
-def test_left_out_names_plugin_window_and_fix():
-    note = "a: session-start text left out: it does not fit the served 14,000-token window; serve a larger window (context_window)."
+LEFT_OUT = ("{name}: session-start text left out: the start does not fit the served 14,000-token window with it; "
+            "serve a larger window (context_window).")
 
-    assert left_out((Ran("a", "t", notes=("x",)), Ran("b", "")), 14_000) == (Ran("a", "", notes=("x", note)), Ran("b", ""))
+
+def total(limit: int):
+    return lambda pairs: sum(len(text) for _, text in pairs) <= limit
+
+
+def test_left_out_drops_the_last_plugins_text_first_until_the_rest_fits():
+    runs = (Ran("a", "aa", notes=("x",)), Ran("b", "bbbb"), Ran("c", "cc"), Ran("d", ""))
+
+    assert left_out(runs, 14_000, lambda pairs: False) == (
+        Ran("a", "", notes=("x", LEFT_OUT.format(name="a"))), Ran("b", "", notes=(LEFT_OUT.format(name="b"),)),
+        Ran("c", "", notes=(LEFT_OUT.format(name="c"),)), Ran("d", ""))
+    assert left_out(runs, 14_000, total(6)) == (*runs[:2], Ran("c", "", notes=(LEFT_OUT.format(name="c"),)), runs[3])
+    assert left_out(runs, 14_000, total(2)) == (
+        runs[0], Ran("b", "", notes=(LEFT_OUT.format(name="b"),)), Ran("c", "", notes=(LEFT_OUT.format(name="c"),)), runs[3])
+    assert left_out(runs, 14_000, total(99)) == runs
+    assert LEFT_OUT.format(name="a") == (
+        "a: session-start text left out: the start does not fit the served 14,000-token window with it; serve a larger window (context_window).")
 
 
 async def _start_serving(tmp_path, monkeypatch, window: int) -> SimpleNamespace:
@@ -132,8 +148,7 @@ async def test_text_that_does_not_fit_the_served_window_is_left_out(tmp_path, mo
     seen = await _start_serving(tmp_path, monkeypatch, 14_000)
 
     assert seen.context == () and seen.floors == [12_000]
-    assert seen.sessions[0].notes["demo"] == (
-        "demo: session-start text left out: it does not fit the served 14,000-token window; serve a larger window (context_window).",)
+    assert seen.sessions[0].notes["demo"] == (LEFT_OUT.format(name="demo"),)
 
 
 async def test_text_that_fits_the_served_window_is_kept(tmp_path, monkeypatch):

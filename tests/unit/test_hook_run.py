@@ -21,6 +21,7 @@ from localharness.plugins.hook_runner import (
     BINARY,
     CUT,
     ENV_NOT_FILE,
+    ENV_REMOVED,
     ENV_REFUSED,
     ENV_TOTAL,
     EXITED,
@@ -237,6 +238,10 @@ async def test_env_file_of_a_successful_command_is_applied(tmp_path):
     replaced = 'rm "$CLAUDE_ENV_FILE"; ln -s /etc/hostname "$CLAUDE_ENV_FILE"'
     (made,) = await go([plugin("demo", tmp_path, hook(replaced))], tmp_path)
     assert made == Ran("demo", notes=(ENV_NOT_FILE.format(name="demo"),))
+
+    (made,) = await go([plugin("demo", tmp_path, hook('rm "$CLAUDE_ENV_FILE"; printf kept'))], tmp_path)
+    assert made == Ran("demo", "kept", notes=(ENV_REMOVED.format(name="demo"),))
+    assert ENV_REMOVED.format(name="demo") == "demo: its session-start command removed its env file, so none of it was read."
 
 
 async def test_commands_and_plugins_share_one_cap_on_the_environment(tmp_path):

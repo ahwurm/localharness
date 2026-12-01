@@ -110,7 +110,10 @@ EXTERNAL_CONFIRM = ("{name} is a plugin you installed. Turning it on lets its co
                     "your permissions at the start of every session, in the folder you start in, write outside its "
                     "folder, and send the variables the report lists to the servers it names. Turn it on?")
 # Printed for a shell enable while a session runs elsewhere; a session's own rebuild runs the command.
-HOOK_NEXT_START = "{name}: its session-start command runs at the next start; restart to use it."
+HOOK_NEXT_START = ("{name}: its session-start command runs the next time a session starts, or the next time a running "
+                   "session's /plugins screen closes after a change.")
+HOOK_NEXT_START_MAYBE = ("{name}: its session-start command runs the next time a session starts, or, if a session is running, "
+                         "the next time its /plugins screen closes after a change.")
 EXTERNAL_NEEDS_PERSON = ("{name}: an external plugin is turned on only at a terminal, where its report and question "
                          "can be read; run localharness plugins enable {name} there.")
 EXTERNAL_NO_SETTINGS = "{name} takes no settings; leave out --set."
@@ -1031,11 +1034,12 @@ async def _questions(s: PassState, *, prompt: Any) -> PassState:
 
 def _next_start_line(config_dir: Path, name: str, walk: Any) -> str | None:
     """The restart line for a plugin with a session-start command turned on while a session runs elsewhere."""
-    from localharness.config.session_presence import live_sessions
+    from localharness.config import session_presence
     from localharness.plugins import external, hook_runner
 
-    if live_sessions(config_dir) and hook_runner.plan(walk.layout.hooks, external.copy_dir(config_dir, name)).runs:
-        return HOOK_NEXT_START.format(name=name)
+    same = [session_presence.same_process(s) for s in session_presence.live_sessions(config_dir)]
+    if any(r is not False for r in same) and hook_runner.plan(walk.layout.hooks, external.copy_dir(config_dir, name)).runs:
+        return (HOOK_NEXT_START if True in same else HOOK_NEXT_START_MAYBE).format(name=name)
     return None
 
 
