@@ -65,13 +65,19 @@ servers, which run with `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale variab
 as set (a proxy URL's credentials included), the MCP SDK's own defaults (`LOGNAME`, `SHELL`, `TERM` and `USER`
 on Linux and macOS; `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
 `SYSTEMDRIVE`, `SYSTEMROOT` and `USERNAME` on Windows) and the `env` set there, or connect with the
-headers set there — start only in a project you trusted, and only the set you approved; the `.mcp.json` beside a
-project's `.localharness/` is read only in a trusted project once that approved set covers it. `${VAR}` and
-`${VAR:-default}` expand only in the `env` and `headers` of a server your machine's own files define or an external plugin you turned on (whose
+headers set there — start only in a project you trusted, and only the set you approved. The `.mcp.json` beside a
+project's `.localharness/` is read before any question, and only as data, so the question can list its servers: a plain file
+(a link, a pipe or a folder is never read) of at most 256 KiB, parsed as JSON for at most 64 servers, with no MCP SDK behind it.
+A file that cannot be read that way is withheld with one line, and nothing in it is expanded, connected or run until a Yes covers
+the servers you were shown. `${VAR}` and
+`${VAR:-default}` expand only in the `env` and `headers` of a server your machine's own files define and your machine's record covers, or of an external plugin you turned on (whose
 `${CLAUDE_PLUGIN_ROOT}`, and only that name, is filled in with its installed folder in a local server's
-command, arguments and environment, never in a URL or header), when it
+command, arguments and environment, never in a URL or header, and only as a whole path component: the reference must be followed by `/` or end the text, and the result must stay inside the installed copy), when it
 connects and never into the stored text; never in `url`, `command` or `args` (that one name apart), never in a project's file, and never for
-`LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch, which is refused. The trust question `localharness start` asks in
+`LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch, which is refused in any letter case. A value filled in
+(four characters or more) is masked, as a stored value is, in the server's errors, logs and notice lines; a successful tool result is not masked,
+because the server holds the value and may return it. `/mcp add` asks before it fills in or connects an entry that carries `${VAR}` and that your machine's
+record does not already cover: the question names each variable and where it goes (`sends EXA_API_KEY to mcp.exa.ai`), and an entry for a project's file is never filled in. The trust question `localharness start` asks in
 a project lists them when there are any (so does the question about a workspace outside your
 project), and a Yes records exactly what you were shown: each server's command, arguments,
 environment-variable names, URL and header names. No, or no terminal to ask, starts none of them:
@@ -207,7 +213,10 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   on. An external plugin (one `localharness plugins install` copied) is asked about the same way from
   a shell too, and only by a person at a terminal: its fit report is printed first, one line per
   component, and the question says its commands and MCP servers run with your permissions, may write
-  outside its folder and may send the variables the report lists to the servers it names. A project
+  outside its folder and may send the variables the report lists to the servers it names. The report shows the command
+  of every local server and the host of every remote one, also a server that needs a variable you have not set and one whose
+  name you already use (that one does not run); only a server the report listed when you said yes starts, and any other
+  says so at start and in the plugin's Info, with the command that turns the plugin on again to review it. A project
   can never turn one on. A plugin that ships with LocalHarness can be switched on or
   off per project, like any other setting, so a project's `.localharness/config.yaml` can switch on
   `mobile` or `dispatch`; the bind address, `mobile.public_url`, the Discord token, allow-list and
@@ -244,14 +253,21 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   the turn.
 - **An external plugin's servers run outside the harness.** An external plugin's MCP servers run as
   separate processes with your privileges (a remote one is a server you connect to), each held by
-  an agent of its own; the gate does not see what they do. Its installed copy is hashed when you turn it on and checked at every start, and a
-  copy that changed since does not load until you reinstall it or turn it on again. Its hook
+  an agent of its own; the gate does not see what they do. Its installed copy is hashed whole when you turn it on (a `.git` folder is never copied, so nothing in the copy
+  is left out of the hash), the hash is compared at every start before anything the plugin wrote is read, and a copy that
+  changed does not load until you reinstall it or turn it on again; a plugin whose files cannot be read is left out with one
+  line and the others load. Every component of a skill's folder path, and of a `skills` or `commands` path in its manifest, must be
+  letters, digits, `.`, `_` and `-` up to 64 characters (not `.` or `..`), so no text a plugin chose reaches a skill's directory line:
+  a skill folder named otherwise does not load, and such a manifest path refuses the install; any other name the report shows goes through the
+  display sanitiser and is cut at 64. A plugin skill's `review:` critics and checks are ignored. A reinstall that changes a hook command, a server or the
+  source asks again, showing the new source without credentials. Its hook
   commands, agents and commands do not run in this version; its fit report names them.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
   harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it
-  copies and the copies derived from it, is protected the same way, so that what is later read from
-  it cannot be edited through a file tool.
+  copies and the copies derived from it, is protected the same way, so a write there through a file tool asks with no "always" in
+  `guarded`, `trusted` and `auto`, is denied in `read-only` and is allowed without an ask in `unattended`
+  ([saved-page exception](#saved-pages-under-unattended)), as for `skills/**` below.
 
 **What this does NOT cover.** A malicious plugin you turned on: nothing here contains code that
 means harm once it runs. A plugin that hangs instead of failing: containment catches errors, not
