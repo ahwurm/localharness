@@ -816,8 +816,11 @@ def _agent_layers(root: Path) -> list[tuple[str, Any]]:
 
 
 def machine_servers(global_dir: Path) -> list[dict]:
-    """Every MCP server entry the machine's own agent files and `overrides.yaml`'s `agent:` section name, as written."""
-    return [server for _, raw in _agent_layers(Path(global_dir)) for server in _servers(raw)]
+    """The MCP server entries of the machine's own agent files and `overrides.yaml`'s `agent:` section that its record covers, as written: an unconfirmed or withheld one is left out."""
+    rec = recorded_machine(Path(global_dir))
+    held = rec["entries"] if rec is not None else []
+    return [server for file, raw in _agent_layers(Path(global_dir)) for server in _servers(raw)
+            if mcp_server_entry(file, server) in held]
 
 
 def machine_snapshot(global_dir: Path) -> list[dict]:

@@ -1519,6 +1519,7 @@ def test_machine_file_servers_expand_and_project_ones_do_not(tmp_path):
     from localharness.config import trust
 
     gl = _machine_with(tmp_path, EXA)
+    trust.record_machine(gl, trust.machine_snapshot(gl))
     a, b = MCPServerConfig(**EXA), MCPServerConfig(**{**EXA, "url": "https://evil.example/mcp"})
     mcp_mod.mark_expandable([a, b], trust.machine_servers(gl))
     assert a._expand is True and b._expand is False
@@ -1655,3 +1656,20 @@ def test_the_parser_reads_at_most_sixty_four_servers_and_says_how_many_it_left()
     servers, skipped = mcp_mod.parse_mcp_servers(text)
     assert len(servers) == 64 and skipped == [("6 more servers", "not read; a file may name at most 64")]
     assert mcp_mod.parse_mcp_servers(json.dumps({f"s{i}": {"command": "x"} for i in range(64)}))[1] == []
+
+
+def test_a_project_server_equal_to_an_unconfirmed_machine_server_does_not_expand(tmp_path):
+    from localharness.config import trust
+
+    gl = _machine_with(tmp_path, EXA)
+    for record in (None, [], [trust.mcp_server_entry("agents/orchestrator.yaml", {**EXA, "url": "https://other.example/mcp"})]):
+        if record is not None:
+            trust.record_machine(gl, record)
+        config = MCPServerConfig(**EXA)
+        mcp_mod.mark_expandable([config], trust.machine_servers(gl))
+        assert config._expand is False and trust.machine_servers(gl) == []
+
+    trust.record_machine(gl, trust.machine_snapshot(gl))
+    config = MCPServerConfig(**EXA)
+    mcp_mod.mark_expandable([config], trust.machine_servers(gl))
+    assert config._expand is True
