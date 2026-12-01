@@ -479,7 +479,10 @@ class ToolRegistry:
         by_group = [n for n, s in visible.items()
                     if wanted in (s.group.lower(), s.group.lower().rsplit(".", 1)[-1])]
         close = difflib.get_close_matches(name, list(visible), n=3, cutoff=self.SUGGEST_CUTOFF)
-        near = list(dict.fromkeys([*by_group, *close]))
+        from localharness.plugins.convert import CLAUDE_TOOLS
+
+        local = next((tool for claude, tool in CLAUDE_TOOLS.items() if claude.lower() == wanted), None)
+        near = [local] if local in visible else list(dict.fromkeys([*by_group, *close]))
         tail = (f" Did you mean: {', '.join(near)}?" if near
                 else f" Callable tools: {', '.join(sorted(visible)) or 'none'}.")
         return ToolResult(

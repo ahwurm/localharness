@@ -148,3 +148,43 @@ async def test_cut_marker_names_saved_path():
     await reg.register(Big(), scope="global")
     result = await reg.dispatch("big", {}, "agent-1", "", ToolConfig(inherit=["global"]))
     assert result.output == cut_output("x" * 30_000, 12_288, path)
+
+
+class _TaskStub(Tool):
+    ran = False
+
+    def info(self) -> ToolSchema:
+        return ToolSchema(name="task", description="A task list.",
+                          parameters={"type": "object", "properties": {}, "required": []},
+                          ingest="none", host="safe")
+
+    async def _execute(self, **kwargs) -> ToolResult:
+        type(self).ran = True
+        return self.ok("ran")
+
+
+async def test_wrong_claude_tool_name_gets_the_tables_name():
+    from localharness.tools.builtin.agent_tool import AgentTool
+
+    async def idle(*a, **k):
+        return ""
+
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    await reg.register(AgentTool(agent_runner=idle), scope="global")
+    await reg.register(_TaskStub(), scope="global")
+    web = ["web_fetch", "web_page_query", "web_search"]
+    cfg = ToolConfig(inherit=["global"], deny=web)
+
+    async def said(name, config=cfg):
+        res = await reg.dispatch(name, {}, "a", "", config)
+        assert res.success is False and res.error_type == "not_found"
+        return res.error
+
+    assert await said("Task") == "Unknown tool 'Task'. Did you mean: agent?"
+    assert await said("Bash") == "Unknown tool 'Bash'. Did you mean: bash_exec?"
+    assert await said("bash") == "Unknown tool 'bash'. Did you mean: bash_exec?"
+    assert (await said("Bash", ToolConfig(inherit=["global"], deny=[*web, "bash_exec"]))).startswith("Unknown tool 'Bash'. Callable tools: ")
+    for name in ("TodoWrite", "AskUserQuestion"):
+        assert (await said(name)).startswith(f"Unknown tool '{name}'. Callable tools: ")
+    assert _TaskStub.ran is False
