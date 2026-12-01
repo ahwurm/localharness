@@ -10,6 +10,7 @@ from localharness.plugins import external, hook_runner
 from localharness.plugins.external import Context, context_for, walk
 from localharness.plugins.hook_runner import EVENTS, Hook, plan, report, timeout_s
 from tests.external_plugin import make_plugin
+from tests.unit.test_plugins_external import QUESTION, _enabled, _forget, _overrides, _plugins, g, isolated, terminal  # noqa: F401 -- fixtures
 
 WHERE = "hooks: runs at session start in the folder you start in, and may write outside the plugin: "
 RELATIVE = "a relative path in it is looked up in the folder you start in"
@@ -163,8 +164,46 @@ def test_every_command_that_runs_is_in_the_compared_set(tmp_path):
     items = external.compared(external.walk(copy, context_for(config)))["hooks"]
 
     assert len(loaded.hooks) == 3
-    fills = [[event, command.replace("${CLAUDE_PLUGIN_ROOT}", str(copy)), *rest] for event, command, *rest in items]
+    fills = [[event, command.replace("${CLAUDE_PLUGIN_ROOT}", str(copy)), timeout] for event, command, timeout in items]
     for hook in loaded.hooks:
-        assert [item[:2] for item in fills].count(["SessionStart", hook.command]) == 1
+        assert fills.count(["SessionStart", hook.command, hook.timeout]) == 1
     assert [event for event, *_ in items] == ["SessionStart"] * 4 + ["PostToolUse"]
     assert items[3][1] == "node ${CLAUDE_PLUGIN_ROOT}/../x.js" and items[4][1] == "./fmt.sh"
+
+
+def timed(timeout, other=None) -> tuple[dict, ...]:
+    return ({**start(command("node hooks/x.js", timeout=timeout)),
+             "PostToolUse": [{"hooks": [command("./fmt.sh", timeout=other)]}]},)
+
+
+def write_hooks(src: Path, timeout: float) -> None:
+    (src / "hooks").mkdir(exist_ok=True)
+    (src / "hooks" / "hooks.json").write_text(json.dumps({"hooks": timed(timeout)[0]}), encoding="utf-8")
+
+
+def test_a_changed_timeout_asks_again(g, tmp_path, terminal):  # noqa: F811
+    assert hook_runner.compared_hooks(timed(5)) == [["SessionStart", "node hooks/x.js", 5.0], ["PostToolUse", "./fmt.sh", None]]
+    assert hook_runner.compared_hooks(timed(5, 7)) == hook_runner.compared_hooks(timed(5, 99))
+    source = {"source": "/a", "path": None}
+
+    def record(maps):
+        return {"hash": "sha256:x", "compared": {"hooks": hook_runner.compared_hooks(maps), "servers": []}, "source": source}
+
+    assert external.diff_line("demo", record(timed(5)), record(timed(60))["compared"], source) == (
+        "demo: hook command node hooks/x.js timeout 5 s -> 60 s")
+    assert external.diff_line("demo", record(timed(5, 7)), record(timed(5, 99))["compared"], source) is None
+
+    src, copy = _enabled(g, tmp_path, terminal)
+    write_hooks(src, 5)
+    assert _plugins(g, "install", str(src)).exit_code == 0 and terminal.asked == [QUESTION]
+    assert _overrides(g)["demo"]["compared"]["hooks"] == hook_runner.compared_hooks(timed(5))
+    _forget(terminal)
+
+    assert _plugins(g, "install", str(src)).exit_code == 0 and terminal.asked == []
+
+    write_hooks(src, 60)
+    assert _plugins(g, "install", str(src)).exit_code == 0
+
+    assert terminal.asked == [QUESTION]
+    assert "demo: hook command node hooks/x.js timeout 5 s -> 60 s" in terminal.screen[0]
+    assert _overrides(g)["demo"]["compared"]["hooks"] == hook_runner.compared_hooks(timed(60))

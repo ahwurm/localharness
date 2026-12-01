@@ -85,3 +85,11 @@ def report(p: Plan) -> tuple[str, ...]:
         named = ", ".join(one_line(event)[:64] for event in p.ignored[:10])
         parts.append(f"{named}{f' and {len(p.ignored) - 10} more' if len(p.ignored) > 10 else ''} ignored.")
     return (*(["hooks: " + " ".join(parts)] if parts else []), *p.refused)
+
+
+def compared_hooks(maps: Iterable[Mapping[str, Any]]) -> list[list]:
+    """Each hook command with the timeout it would run with, for the compared set."""
+    first: dict[tuple[str, str], list] = {}
+    for e in convert.hook_entries(maps):
+        first.setdefault((e.event, e.command), [e.event, e.command, timeout_s(e.timeout) if e.event in EVENTS else None])
+    return list(first.values())

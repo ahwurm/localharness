@@ -379,7 +379,7 @@ def test_compared_set_holds_definitions_not_values(g, tmp_path, terminal) -> Non
     assert (server["url"], server["transport"]) == ("https://mcp.exa.ai/mcp", "streamable_http")
     assert list(server["headers"]) == ["x-api-key"] and re.fullmatch(r"[0-9a-f]{64}", server["headers"]["x-api-key"])
     assert "literal-secret-value" not in (g / "overrides.yaml").read_text(encoding="utf-8")
-    assert compared["hooks"] == [["SessionStart", "node hooks/x.js"]]
+    assert compared["hooks"] == [["SessionStart", "node hooks/x.js", 30.0]]
 
 
 def _src(tmp_path: Path) -> Path:
@@ -768,15 +768,15 @@ def _compared(hooks=(), *servers) -> dict:
 
 def test_diff_line_is_sanitised_and_ordered() -> None:
     source = {"source": "/a", "path": None}
-    record = {"hash": "sha256:x", "compared": _compared([("SessionStart", "node hooks/x.js")], _server()), "source": source}
-    staged = _compared([("SessionStart", "node hooks/x.js"), ("SessionStart", "node hooks/y.js")], _server(command="node"))
+    record = {"hash": "sha256:x", "compared": _compared([("SessionStart", "node hooks/x.js", 30.0)], _server()), "source": source}
+    staged = _compared([("SessionStart", "node hooks/x.js", 30.0), ("SessionStart", "node hooks/y.js", 30.0)], _server(command="node"))
 
     assert external.diff_line("demo", record, staged, {"source": "/b", "path": None}) == (
         "demo: new hook command node hooks/y.js; server exa changed: command npx -> node; source changed to /b")
     assert external.diff_line("demo", record, record["compared"], dict(source)) is None
 
     hdr, env = {"k": "a"}, {"T": "b"}
-    before = _compared([("Stop", "gone")], _server(name="old"), _server(name="same", env=env, headers=hdr),
+    before = _compared([("Stop", "gone", None)], _server(name="old"), _server(name="same", env=env, headers=hdr),
                        _server(name="web", transport="sse", url="http://a"))
     after = _compared([], _server(name="same", env={"T": "c"}, headers={"k": "z"}),
                       _server(name="web", transport="streamable_http", url="http://b", args=["q r"]), _server(name="fresh"))
@@ -792,7 +792,7 @@ def test_diff_line_is_sanitised_and_ordered() -> None:
     assert line == "demo: source changed to https://h.example/p.git (path sub)" and "tok3n" not in line and "s3cr3t" not in line
 
     loud = "\x1b[2J" + "x" * 300
-    line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared([("Stop", loud)]), source)
+    line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared([("Stop", loud, None)]), source)
     assert "\x1b" not in line and 100 - 5 <= len(line) - len("demo: new hook command ") <= 100
 
 
@@ -872,7 +872,7 @@ def test_changed_hook_set_asks_again(g, tmp_path, terminal) -> None:
     after = _overrides(g)["demo"]
     assert plugins_cmd.REINSTALLED_CHANGED.format(name="demo", dest=copy) in terminal.out.getvalue()
     assert "nothing it runs changed" not in terminal.out.getvalue().split(UNCHANGED.format(name="demo"))[-1]
-    assert after["compared"]["hooks"] == [["SessionStart", "node hooks/y.js"]] and after["enabled"] is True
+    assert after["compared"]["hooks"] == [["SessionStart", "node hooks/y.js", 30.0]] and after["enabled"] is True
     assert after["hash"] == walk(copy).hash != before and _staging(g) == []
 
     _hooks(src, "node hooks/z.js")

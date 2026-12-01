@@ -198,7 +198,7 @@ def compared(w: Walk) -> dict:
     """Each hook command and each MCP server's definition, with digests of its env and header values and never the values."""
     from localharness.config.trust import project_server_entry
 
-    return {"hooks": [list(hook) for hook in w.hooks], "servers": [project_server_entry("", s) for s in w.servers]}
+    return {"hooks": hook_runner.compared_hooks(w.layout.hooks), "servers": [project_server_entry("", s) for s in w.servers]}
 
 
 def enable_walk(config_dir: Path, name: str, project_root: Path | None = None) -> Walk:
@@ -1097,16 +1097,22 @@ def _source_text(source: Any) -> str:
 
 def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dict) -> str | None:
     """What differs between the compared set and source recorded at enable and the staged ones, as one line, or None."""
-    def hooks(c: Any) -> list[tuple[str, ...]]:
-        return [tuple(map(str, h)) for h in _items(c, "hooks") if isinstance(h, (list, tuple)) and h]
+    def hooks(c: Any) -> dict[tuple[str, str], Any]:
+        return {(str(h[0]), str(h[1])): h[2] if len(h) > 2 else None
+                for h in _items(c, "hooks") if isinstance(h, (list, tuple)) and len(h) >= 2}
+
+    def seconds(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
 
     def servers(c: Any) -> dict[str, dict]:
         return {str(s.get("name")): s for s in _items(c, "servers") if isinstance(s, dict)}
 
     before, after = hooks(record.get("compared")), hooks(staged_compared)
     old, new = servers(record.get("compared")), servers(staged_compared)
-    parts = [f"new hook command {_shown(h[-1])}" for h in after if h not in before]
-    parts += [f"hook command {_shown(h[-1])} removed" for h in before if h not in after]
+    parts = [f"new hook command {_shown(h[1])}" for h in after if h not in before]
+    parts += [f"hook command {_shown(h[1])} removed" for h in before if h not in after]
+    parts += [f"hook command {_shown(h[1])} timeout {before[h]:g} s -> {after[h]:g} s"
+              for h in after if h in before and seconds(before[h]) and seconds(after[h]) and before[h] != after[h]]
     parts += [f"new server {_shown(n)}" for n in new if n not in old]
     parts += [f"server {_shown(n)} changed: {what}" for n, s in new.items() if n in old and (what := _server_changes(old[n], s))]
     parts += [f"server {_shown(n)} removed" for n in old if n not in new]
