@@ -510,3 +510,16 @@ def test_a_server_without_references_keeps_its_record(g):
     assert entry["vars"] == [["GITHUB_TOKEN", "api.github.example"]]
     earlier = {k: v for k, v in entry.items() if k != "vars"}
     assert ws_mod.uncovered([plain, earlier], trust.machine_snapshot(g)) == [entry]
+
+
+def test_a_lone_surrogate_in_an_agent_file_never_raises_from_the_machine_snapshot(g):
+    (g / ORCH).parent.mkdir(parents=True, exist_ok=True)
+    (g / ORCH).write_text(
+        'name: o\nrole: R\ntools:\n  mcp_servers:\n    - {name: "s\\ud800", transport: stdio, command: "c\\ud800",'
+        ' args: ["a\\udfff"], env: {K: "\\ud800"}}\n    - {name: u, transport: streamable_http, url: "https://h.example/m",'
+        ' headers: {K: "${X}\\ud800"}}\n', encoding="utf-8")
+    snap = trust.machine_snapshot(g)
+    assert len(snap) == 2 and snap == trust.machine_snapshot(g)
+    ws_mod.machine_diff([], snap).encode("utf-8")
+    trust.record_machine(g, snap)
+    assert trust.recorded_machine(g)["fingerprint"] == trust.fingerprint(snap)

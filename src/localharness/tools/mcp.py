@@ -83,15 +83,23 @@ _HTTP_TYPES = ("http", "streamable-http", "streamable_http")
 _TEXT = (str, int, float, bool)
 
 
+def _encodable(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _server_entry(name: str, entry: Any) -> dict | str:
     """One mcpServers entry as an agent-file entry, or the reason it cannot run."""
+    try:
+        json.dumps([name, entry], ensure_ascii=False).encode("utf-8")
+    except (UnicodeEncodeError, RecursionError, ValueError):
+        return "carries text that cannot be encoded; fix the entry"
     if not isinstance(entry, dict):
         return "is not a JSON object; fix the entry"
     if "oauth" in entry:
         return "needs sign-in (OAuth); use its API-key form"
     kind = entry.get("type")
     if kind is not None and kind not in (*_HTTP_TYPES, "stdio"):
-        return f"transport {one_line(str(kind))[:32]} is not supported; use its http form if it has one"
+        return f"transport {_encodable(one_line(str(kind)))[:32]} is not supported; use its http form if it has one"
     http = kind in _HTTP_TYPES or (kind is None and not entry.get("command") and bool(entry.get("url")))
     target = entry.get("url" if http else "command")
     if not isinstance(target, str) or not target:
@@ -133,7 +141,7 @@ def parse_mcp_servers(text: str) -> tuple[list[dict], list[tuple[str, str]]]:
         if isinstance(built, dict):
             servers.append(built)
         else:
-            skipped.append((one_line(str(name))[:64], built))
+            skipped.append((_encodable(one_line(str(name)))[:64], built))
     return servers, skipped
 
 

@@ -518,6 +518,9 @@ NOT_STARTED_DECLINED_EARLIER = (
 NOT_STARTED_UNASKED = ("they changed since you trusted this project (or were never shown to you) — "
                        "run `localharness start` on a terminal to review them, or {one_run}")
 MCP_NOT_STARTED_LINE = "Not starting the MCP servers in {files}: {why}"
+MCP_JSON_LEFT_OUT = "The project's .mcp.json was left out: {reason}."
+MCP_JSON_ENTRY_LEFT_OUT = "The project's .mcp.json leaves out {name}: {reason}."
+SHOWN_REASON, SHOWN_ENTRIES, SHOWN_NAME = 200, 5, 64
 NEXT_START_REVIEW_NOTICE = ("Its MCP servers start after you review them at the next "
                             "`localharness start` on a terminal.")
 
@@ -609,7 +612,7 @@ def _confirm_or_no(question: str) -> bool:
 
 
 _UNSHOWABLE = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]")
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff\ud800-\udfff]")
 
 
 def visible_text(text: object) -> str:
@@ -629,6 +632,15 @@ def shown_path(path: object) -> str:
     if home and home != "~" and (text == home or text.startswith(home.rstrip(os.sep) + os.sep)):
         text = "~" + text[len(home.rstrip(os.sep)):]
     return visible_text(text)
+
+
+def mcp_json_notes(problems: list[tuple[str, str]]) -> list[str]:
+    """The lines saying why a project's `.mcp.json`, or a server in it, was left out: each sanitised and cut, at most five servers named."""
+    lines = [MCP_JSON_LEFT_OUT.format(reason=visible_text(reason)[:SHOWN_REASON]) for name, reason in problems if not name]
+    named = [(name, reason) for name, reason in problems if name]
+    lines += [MCP_JSON_ENTRY_LEFT_OUT.format(name=visible_text(name)[:SHOWN_NAME], reason=visible_text(reason)[:SHOWN_REASON])
+              for name, reason in named[:SHOWN_ENTRIES]]
+    return lines + ([f"and {len(named) - SHOWN_ENTRIES} more left out."] if len(named) > SHOWN_ENTRIES else [])
 
 
 # ------------------------------------------------------------------ the incumbent sentence

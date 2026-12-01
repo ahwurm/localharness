@@ -784,6 +784,19 @@ async def test_list_counts_a_withheld_mcp_json(tmp_path):
     assert "⚠" not in ch.all_text()
 
 
+@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)])
+async def test_list_names_a_project_mcp_json_it_cannot_read_and_still_lists(tmp_path, text):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [])
+    (tmp_path / ".mcp.json").write_text(text, encoding="utf-8")
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "")
+    text = ch.all_text()
+    text.encode("utf-8")
+    lines = [l for l in text.splitlines() if ".mcp.json" in l]
+    assert len(lines) == 1 and len(lines[0]) < 300
+
+
 def test_tool_names_are_one_line_each_and_counted():
     assert mcp_cmd._format_tool_names(["a", "b\x1b[2Jc", "c", "d", "e", "f", "g"]) == "a, bc, c, d, e and 2 more"
     assert mcp_cmd._format_tool_names(["x" * 60]) == "x" * 47 + "…"

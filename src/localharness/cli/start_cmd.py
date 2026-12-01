@@ -1838,7 +1838,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     # The RAW flag value, not cfg_path: "was this explicit" does not survive resolution.
     from localharness.cli.workspace import (
         MCP_NOT_STARTED_LINE, TRUST_PROJECT_ENV, MachineTrust, ProjectTrust, _stdin_is_a_terminal,
-        decide_machine_trust, decide_project_trust, resolve_workspace_layer, settle_startup_trust)
+        decide_machine_trust, decide_project_trust, mcp_json_notes, resolve_workspace_layer, settle_startup_trust)
     interactive = False if no_input else None
     if mobile_channel is not None:
         # The mobile channel is already live and a client is already attached (its SSE connection is
@@ -2930,8 +2930,10 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 warnings.append(f"{_name} (plugin {_plugin}) held by delegates only")
 
         project_root = Path(workspace).resolve().parent if workspace is not None else None
-        mcp_json_named = workspace is not None and not project_trust.executables and bool(
-            _trust_mod.mcp_json_servers(workspace))
+        mcp_json_found, mcp_json_problems = _trust_mod.mcp_json_read(workspace) if workspace is not None else ([], [])
+        mcp_json_named = not project_trust.executables and bool(mcp_json_found)
+        for note in mcp_json_notes(mcp_json_problems):
+            err_console.print(note, markup=False, soft_wrap=True)
         if loader.project_mcp_skipped or mcp_json_named:
             err_console.print(MCP_NOT_STARTED_LINE.format(
                 files=", ".join([*loader.project_mcp_skipped,

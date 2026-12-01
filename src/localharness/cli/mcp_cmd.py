@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 import yaml
 
 from localharness.cli.workspace import (
-    MACHINE_UNASKED, executables_diff, local_operator, machine_diff, uncovered, untrusted_remedy, visible_text,
+    MACHINE_UNASKED, executables_diff, local_operator, machine_diff, mcp_json_notes, uncovered, untrusted_remedy,
+    visible_text,
 )
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
@@ -536,7 +537,9 @@ async def _list_servers(repl: Any) -> None:
     manager = _mcp_manager(repl)
     connected = set(manager.connected_servers) if manager else set()
 
-    notes = [*(manager.said.values() if manager is not None else ()), *_dropped_lines(repl, name)]
+    workspace = getattr(repl, "_workspace", None)
+    notes = [*(manager.said.values() if manager is not None else ()), *_dropped_lines(repl, name),
+             *(mcp_json_notes(trust.mcp_json_read(Path(workspace))[1]) if workspace is not None else ())]
     withheld = _withheld_names(repl, name, servers, connected)
     withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))] if withheld else []
 

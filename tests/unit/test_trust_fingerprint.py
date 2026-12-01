@@ -766,3 +766,68 @@ def test_a_pre_upgrade_record_is_asked_about_its_mcp_json(tmp_path, monkeypatch)
     assert decide_project_trust(ws, ask=True, trust_flag=False) == ProjectTrust(True)
     assert len(asked) == 1 and "(.mcp.json)" in asked[0] and "(a.yaml)" not in asked[0]
     assert trust.recorded_executables(_root(ws))["servers"] == [ctx, web]
+
+
+# --------------------------------------------------------------------------- hostile text never crashes the trust path
+
+LONE_SURROGATE_YAML = 'name: s\ntransport: stdio\ncommand: "c\\ud800"\nargs: ["a\\udfff"]\nenv: {K: "\\ud800"}\n'
+
+
+def _raw_agent(ws: Path, file: str, server_yaml: str) -> None:
+    body = "name: a\nrole: R\ntools:\n  mcp_servers:\n    - " + server_yaml.replace("\n", "\n      ")
+    (ws / "agents" / file).write_text(body, encoding="utf-8")
+
+
+def test_a_lone_surrogate_in_an_agent_file_never_raises_from_the_snapshot(tmp_path):
+    ws = _ws(tmp_path)
+    _raw_agent(ws, "a.yaml", LONE_SURROGATE_YAML)
+    first = trust.executables_snapshot(ws)
+    assert len(first) == 1 and first == trust.executables_snapshot(ws)
+    assert trust.fingerprint(first) == trust.fingerprint(trust.executables_snapshot(ws))
+    ws_mod.executables_diff([], first).encode("utf-8")
+
+
+def test_a_lone_surrogate_in_a_value_gives_the_same_digest_as_itself_and_not_as_another(tmp_path):
+    ws = _ws(tmp_path)
+    digests = []
+    for value in ("\\ud800", "\\ud800", "\\udfff"):
+        _raw_agent(ws, "a.yaml", f'name: s\ntransport: stdio\ncommand: c\nenv: {{K: "{value}"}}\n')
+        digests.append(trust.executables_snapshot(ws)[0]["env"]["K"])
+    assert digests[0] == digests[1] != digests[2]
+
+
+@pytest.mark.parametrize("what, write", [
+    ("a surrogate in a value", lambda p: p.write_text('{"mcpServers":{"a":{"command":"x","env":{"K":"\\ud800"}}}}')),
+    ("a surrogate in a header", lambda p: p.write_text('{"a":{"url":"https://h.example/m","headers":{"K":"\\ud800"}}}')),
+    ("a surrogate in a name", lambda p: p.write_text('{"a\\ud800":{"command":"x"}}')),
+    ("a surrogate in a command", lambda p: p.write_text('{"a":{"command":"x\\ud800"}}')),
+    ("a surrogate in a type", lambda p: p.write_text('{"a\\ud800":{"type":"x\\ud800","url":"u"}}')),
+    ("a file of five megabytes", lambda p: p.write_text(" " * (5 * 1024 * 1024))),
+    ("a list", lambda p: p.write_text('[{"command":"x"}]')),
+    ("a string", lambda p: p.write_text('"x"')),
+    ("deep nesting", lambda p: p.write_text("[" * 100000 + "]" * 100000)),
+    ("deep nesting in a server", lambda p: p.write_text('{"a":{"command":"x","env":' + '{"k":' * 50000 + "1" + "}" * 50000 + "}}")),
+    ("bytes that are not text", lambda p: p.write_bytes(b'{"a":{"command":"\xff\xfe"}}')),
+    ("a link", lambda p: (p.unlink(), p.symlink_to(p.parent / "elsewhere"))),
+    ("a pipe", lambda p: (p.unlink(), os.mkfifo(p))),
+])
+def test_an_unreadable_mcp_json_is_withheld_with_one_reason_and_nothing_raises(tmp_path, what, write):
+    ws = _ws(tmp_path)
+    _agent(ws, "a.yaml", WEB)
+    path = ws.parent / ".mcp.json"
+    path.write_text("{}")
+    write(path)
+
+    servers, problems = trust.mcp_json_read(ws)
+
+    assert servers == [] and len(problems) == 1, what
+    "".join(problems[0]).encode("utf-8")
+    assert trust.executables_snapshot(ws) == [trust.project_server_entry("a.yaml", WEB)], what
+    assert trust.fingerprint(trust.executables_snapshot(ws))
+
+
+def test_a_clean_or_absent_mcp_json_has_no_problem(tmp_path):
+    ws = _ws(tmp_path)
+    assert trust.mcp_json_read(ws) == ([], [])
+    _mcp_json(ws)
+    assert trust.mcp_json_read(ws) == ([CTX], [])

@@ -290,10 +290,11 @@ def _value_digests(mapping: Any) -> dict[str, str]:
     TOKEN) now trips the fingerprint; the raw value is never stored (no-plaintext preserved).
     No salt: the value is already non-public and the digest is one-way, so a salt only adds
     management for no security gain, and an unsalted digest is stable across runs.
-    Handles both plain strings (from YAML) and SecretStr (from config models)."""
+    Handles both plain strings (from YAML) and SecretStr (from config models). Text that is not valid
+    Unicode (a lone surrogate) is hashed as its own bytes, so equal text gives an equal digest."""
     if not isinstance(mapping, dict):
         return {}
-    return {str(k): hashlib.sha256(_plain(v).encode("utf-8")).hexdigest() for k, v in mapping.items()}
+    return {str(k): hashlib.sha256(_plain(v).encode("utf-8", "surrogatepass")).hexdigest() for k, v in mapping.items()}
 
 
 def _args(server: dict) -> list[str]:
@@ -315,25 +316,37 @@ MCP_JSON = ".mcp.json"
 MAX_MCP_JSON = 256 * 1024
 
 
-def mcp_json_servers(workspace_dir: Path) -> list[dict]:
-    """The servers a project's own `.mcp.json` names, or none when it is absent, a link, too large or not the mcpServers shape."""
-    from localharness.tools.mcp import parse_mcp_servers  # pulls the MCP SDK
+NOT_PLAIN_FILE = "not a plain file (a link, pipe or folder is never read)"
 
+
+def mcp_json_read(workspace_dir: Path) -> tuple[list[dict], list[tuple[str, str]]]:
+    """The servers a project's own `.mcp.json` names, and the (name, reason) of each it leaves out; the empty name is the whole file."""
     path = Path(workspace_dir).parent / MCP_JSON
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
              | getattr(os, "O_CLOEXEC", 0))
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
-            return []
+            return [], [("", NOT_PLAIN_FILE)]
         with os.fdopen(os.open(path, flags), "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return []
+                return [], [("", NOT_PLAIN_FILE)]
             raw = f.read(MAX_MCP_JSON + 1)
         if len(raw) > MAX_MCP_JSON:
-            return []
-        return parse_mcp_servers(raw.decode("utf-8"))[0]
-    except (OSError, UnicodeDecodeError):
-        return []
+            return [], [("", f"larger than {MAX_MCP_JSON // 1024} KiB")]
+        from localharness.tools.mcp import parse_mcp_servers  # pulls the MCP SDK
+
+        return parse_mcp_servers(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return [], []
+    except OSError as exc:
+        return [], [("", f"cannot be read ({exc.strerror or type(exc).__name__})")]
+    except (ValueError, RecursionError):
+        return [], [("", "not text this version can read")]
+
+
+def mcp_json_servers(workspace_dir: Path) -> list[dict]:
+    """The servers a project's own `.mcp.json` names, or none when the file is absent or cannot be read."""
+    return mcp_json_read(workspace_dir)[0]
 
 
 def executables_snapshot(workspace_dir: Path) -> list[dict]:

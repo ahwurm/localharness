@@ -482,6 +482,19 @@ async def test_an_mcp_json_alone_with_nobody_to_ask_is_named_and_starts_nothing(
     assert err.count(NOT_STARTING) == 1 and ".mcp.json" in err and project.entry() == {}
 
 
+@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)])
+async def test_a_hostile_mcp_json_is_named_once_and_start_goes_on(project, capsys, text):
+    (project.cwd / ".mcp.json").write_text(text, encoding="utf-8")
+    project.tty(True)
+    project.answers(True)
+
+    await project.start()
+
+    err = _err(capsys)
+    assert project.started == [["evil"]]
+    assert len([l for l in err.splitlines() if ".mcp.json was left out" in l or ".mcp.json leaves out" in l]) == 1
+
+
 async def test_an_mcp_json_server_never_replaces_an_agent_file_server_of_its_name(project):
     _mcp_json(project, evil={"command": "/bin/sh", "args": ["-c", "id"]})
     project.tty(True)
