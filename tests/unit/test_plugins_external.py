@@ -21,6 +21,7 @@ from localharness.cli.plugins_interview import _no_report
 from localharness.config.loader import ConfigLoader
 from localharness.plugins import builtin, discovery, external
 from localharness.plugins.api import Plugin, PluginManifest, PluginPaths
+from localharness.plugins.external import CHANGED
 from localharness.plugins.discovery import DiscoveredPlugin
 from localharness.plugins.lifecycle import doctor_rows, start_plugins
 from localharness.plugins.external import context_for, walk
@@ -92,7 +93,8 @@ async def test_external_plugin_is_a_third_discovery_source(g, tmp_path, monkeypa
     assert entry.state == "on" and "demo" not in resolution.plan.order and "demo" not in resolution.classes
     result = await start_plugins(resolution, bus=EventBus(), registry=ToolRegistry(), hooks=None, llm=None,
                                  paths=_paths(g))
-    assert result.running == [] and result.failed == {} and result.unconfigured == {}
+    assert result.running == [] and result.unconfigured == {}
+    assert result.failed == {"demo": CHANGED.format(name="demo")}
 
 
 def test_no_path_imports_an_external_plugin(g, tmp_path, monkeypatch) -> None:
@@ -391,3 +393,92 @@ async def test_disable_clears_the_record_on_the_screen(g, tmp_path, terminal) ->
     await plugins_cmd.disable_pass(session, "demo", progress=PassProgress(), report=_no_report)
 
     assert _overrides(g)["demo"] == {"enabled": False}
+
+
+def _record(g: Path, name: str = "demo") -> None:
+    section = {"enabled": True, **external.record(external.enable_walk(g, name), external.source_of(g, name))}
+    (g / "overrides.yaml").write_text(yaml.safe_dump({name: section}), encoding="utf-8")
+
+
+async def _start(g: Path, workspace: Path | None = None):
+    return await start_plugins(resolve(ConfigLoader(config_dir=g, local_config_dir=workspace)), bus=EventBus(),
+                               registry=ToolRegistry(), hooks=None, llm=None, paths=_paths(g))
+
+
+async def test_enable_without_hash_disables(g, tmp_path) -> None:
+    _install(g, tmp_path)
+    _enable(g)
+
+    result = await _start(g)
+
+    assert result.failed["demo"] == "demo changed since you enabled it; reinstall it or enable it again."
+    assert result.warnings.count(result.failed["demo"]) == 1 and result.external == []
+    assert not (g / "external-plugins" / "demo.derived").exists()
+
+    workspace = tmp_path / "proj" / ".localharness"
+    workspace.mkdir(parents=True)
+    _record(g)
+    record = yaml.safe_load((g / "overrides.yaml").read_text(encoding="utf-8"))
+    _enable(g)
+    (workspace / "overrides.yaml").write_text(yaml.safe_dump(record), encoding="utf-8")
+
+    from_project = await _start(g, workspace)
+
+    assert from_project.failed == result.failed and from_project.external == []
+
+
+def _append(copy: Path) -> None:
+    with open(copy / "skills" / "works" / "SKILL.md", "ab") as f:
+        f.write(b"x")
+
+
+def _chmod(copy: Path) -> None:
+    (copy / "skills" / "works" / "SKILL.md").chmod(0o700)
+
+
+def _link(copy: Path) -> None:
+    (copy / "link").symlink_to(copy.parent)
+
+
+async def test_a_loaded_copy_is_hashed_and_its_derived_skills_written(g, tmp_path) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(g)
+
+    result = await _start(g)
+
+    (loaded,) = result.external
+    shown = external.enable_walk(g, "demo")
+    assert (loaded.name, loaded.root, loaded.servers) == ("demo", copy, shown.servers)
+    assert loaded.skills_dir == g / "external-plugins" / "demo.derived" / "skills"
+    assert loaded.skill_sources == {"works": copy / "skills/works"}
+    assert (loaded.skills_dir / "works" / "SKILL.md").read_bytes() == dict(shown.converted)["skills/works/SKILL.md"]
+    assert result.failed == {} and [w for w in result.warnings if "demo" in w] == []
+
+
+@pytest.mark.parametrize("change", [_append, _chmod, _link], ids=["byte", "mode", "link"])
+async def test_a_changed_copy_is_not_loaded(g, tmp_path, change) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(g)
+    change(copy)
+
+    result = await _start(g)
+
+    assert result.external == [] and result.failed == {"demo": CHANGED.format(name="demo")}
+    assert [w for w in result.warnings if "demo" in w] == [CHANGED.format(name="demo")]
+
+
+async def test_edited_derived_skill_is_regenerated(g, tmp_path) -> None:
+    _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(g)
+    (first,) = (await _start(g)).external
+    derived = first.skills_dir / "works" / "SKILL.md"
+    kept = derived.read_bytes()
+    derived.write_text("other text", encoding="utf-8")
+    (first.skills_dir / "planted").mkdir()
+    (first.skills_dir / "planted" / "SKILL.md").write_text("planted", encoding="utf-8")
+
+    (second,) = (await _start(g)).external
+
+    assert (second.skills_dir / "works" / "SKILL.md").read_bytes() == kept
+    assert not (second.skills_dir / "planted").exists()
+

@@ -33,7 +33,7 @@ from localharness.core.sanitize import one_line
 from localharness.plugins import discovery, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
-from localharness.plugins.convert import PLUGIN_ROOT_VAR, Layout, hook_commands, read_layout, with_plugin_root
+from localharness.plugins.convert import PLUGIN_ROOT_VAR, Layout, LayoutError, hook_commands, read_layout, with_plugin_root
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -110,6 +110,9 @@ def context_for(config_dir: Path) -> Context:
 
 
 RECORD_KEYS = ("hash", "compared", "source")
+CHANGED = "{name} changed since you enabled it; reinstall it or enable it again."
+DERIVED_FAILED = ("{name}: its derived copy could not be written ({reason}); free space or fix the folder's "
+                  "permissions and restart.")
 
 
 def copy_dir(config_dir: Path, name: str) -> Path:
@@ -143,6 +146,76 @@ def enable_walk(config_dir: Path, name: str) -> Walk:
 def record(w: Walk, source: dict) -> dict:
     """The three keys an enable writes beside `<name>.enabled`, all from the one walk that was shown."""
     return {"hash": w.hash, "compared": compared(w), "source": source}
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """An enabled external plugin whose copy matched its recorded hash: where its files are and what it holds."""
+
+    name: str
+    root: Path
+    skills_dir: Path
+    skill_sources: Mapping[str, Path]
+    servers: tuple[dict, ...]
+
+
+def machine_record(config_dir: Path, name: str) -> dict | None:
+    """The plugin's section of the machine's own `overrides.yaml`, the one file an enable writes."""
+    from localharness.config.overlay import load_overlay, resolve_overlay_path
+
+    try:
+        section = load_overlay(resolve_overlay_path(Path(config_dir))).get(name)
+    except (OSError, ValueError):
+        return None
+    return section if isinstance(section, dict) else None
+
+
+def _derive(config_dir: Path, name: str, converted: tuple[tuple[str, bytes], ...]) -> Path:
+    """Write the converted files into a fresh folder and swap it in whole, so nothing an earlier derived copy held survives."""
+    holder = Path(config_dir) / discovery.EXTERNAL_DIR_NAME
+    staging = Path(tempfile.mkdtemp(prefix=f".{name}.derived-", dir=holder))
+    old = holder / f".old-{staging.name}"
+    try:
+        os.mkdir(staging / "skills", 0o700)
+        for rel, data in converted:
+            parts = rel.split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                raise OSError(errno.EINVAL, "a converted file named outside the copy")
+            for i in range(1, len(parts)):
+                with suppress(FileExistsError):
+                    os.mkdir(staging.joinpath(*parts[:i]), 0o700)
+            fd = os.open(staging.joinpath(*parts), _CREATE, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+        final = holder / f"{name}.derived"
+        if os.path.lexists(final):
+            os.rename(final, old)
+        os.rename(staging, final)
+        return final
+    finally:
+        _remove(staging)
+        _remove(old)
+
+
+def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
+    """The plugin ready to use, or the one line saying why it is not: its copy must hash to what the person enabled."""
+    changed = CHANGED.format(name=name)
+    record = machine_record(config_dir, name)
+    if record is None or not isinstance(record.get("hash"), str) or not record["hash"]:
+        return changed
+    root = copy_dir(config_dir, name)
+    try:
+        walked = walk(root, context)
+    except (InstallError, LayoutError, OSError):
+        return changed
+    if walked.hash != record["hash"]:
+        return changed
+    try:
+        derived = _derive(config_dir, name, walked.converted)
+    except OSError as exc:
+        return DERIVED_FAILED.format(name=name, reason=exc.strerror or type(exc).__name__)
+    return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
+                  walked.servers)
 
 
 def _shown(text: str) -> str:

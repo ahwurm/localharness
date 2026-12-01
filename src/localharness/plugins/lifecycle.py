@@ -18,6 +18,9 @@ Around the stages, core also decides: each plugin's context, every path in it co
 in the memory slot; the plugins' slash rows, each importing its target only when the command first
 runs; and, for doctor, every plugin's row without a session.
 
+An external plugin is not a class and is not among the stages: it is loaded by checking its installed
+copy's hash against the one recorded at enable and writing its derived copy; none of its code runs here.
+
 Named residuals — what containment does NOT cover:
 - Hooks. A pluggy hook implementation a failed plugin registered on ctx.hooks is unregistered with
   it. A raw ToolRegistry hook (ctx.tools.register_pre_hook / register_post_hook) is not, and stays
@@ -56,6 +59,7 @@ from localharness.tools.hooks import HookSystem
 from localharness.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
+    from localharness.plugins.external import Loaded
     from localharness.plugins.resolve import Resolution
     from localharness.provider.client import LLMClient
 
@@ -88,6 +92,7 @@ class LifecycleResult:
     artifact_roots: dict[str, Path] = field(default_factory=dict)
     slot: MemorySlot = field(default_factory=MemorySlot)
     slash_rows: tuple[SlashCommand, ...] = ()
+    external: list[Loaded] = field(default_factory=list)
 
     @property
     def loaded_names(self) -> list[str]:
@@ -261,6 +266,18 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
         if dep is None:
             return None
         return f"requires {dep}, which {'failed' if dep in result.failed else 'is unconfigured'} this session"
+
+    if externals := [e.name for e in resolution.plan.entries if e.external and e.state == "on"]:
+        from localharness.plugins import external
+
+        context = external.context_for(paths.global_config_dir)
+        for name in externals:
+            got = external.load(paths.global_config_dir, name, context)
+            if isinstance(got, str):
+                result.failed[name] = got
+                result.warnings.append(got)
+            else:
+                result.external.append(got)
 
     try:
         for stage in (create, configure, contribute, start):
