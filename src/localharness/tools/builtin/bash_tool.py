@@ -4,7 +4,9 @@ import contextlib
 import os
 import re
 import signal
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from localharness.core.run_folder import command_env
@@ -254,6 +256,8 @@ async def _kill_and_reap(
 
 class BashExecTool(Tool):
     timeout_s: float = 60.0
+    # The session's plugin env-file assignments, set once at start; the harness's own variables below always win.
+    plugin_env: Mapping[str, str] = MappingProxyType({})
 
     def __init__(self, workspace_root: str | None = None, run: Any = None) -> None:
         super().__init__(workspace_root)
@@ -354,7 +358,7 @@ class BashExecTool(Tool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=cwd,
-                env={**os.environ, **command_env(self.run_folder, self.workspace_root)},
+                env={**os.environ, **self.plugin_env, **command_env(self.run_folder, self.workspace_root)},
                 **({} if os.name == "nt" else {"start_new_session": True}),
             )
             job = _WindowsJob() if os.name == "nt" else None

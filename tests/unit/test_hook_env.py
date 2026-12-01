@@ -1,10 +1,14 @@
 """A plugin's env file is data: which lines apply, which names are refused, and where PATH additions go."""
 from __future__ import annotations
 
+import asyncio
 import os
+import stat
+from pathlib import Path
 
 import pytest
 
+from localharness.core.run_folder import begin, end
 from localharness.plugins.hook_runner import (
     ENV_CAP,
     ENV_NOT_ABSOLUTE,
@@ -12,9 +16,11 @@ from localharness.plugins.hook_runner import (
     ENV_TOO_BIG,
     ENV_UNREADABLE,
     parse_env,
+    read_env_file,
     session_env,
 )
 from localharness.provider.runtimes import RUNTIMES
+from localharness.tools.builtin.bash_tool import BashExecTool
 
 
 def parse(*lines: str, cut: bool = False):
@@ -140,3 +146,62 @@ def test_env_file_size_cap():
     assert dict(env)[f"V{len(env) - 1}"] == "1"
     assert parse_env(b"export A=1\nexport B=", "demo", cut=True)[0] == (("A", "1"),)
     assert parse_env(b"export A=1\n" * 7000, "demo")[2] == (ENV_TOO_BIG.format(name="demo"),)
+
+
+posix = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and execute bits")
+
+
+async def read(path: Path):
+    return await asyncio.wait_for(asyncio.to_thread(read_env_file, path), 5)
+
+
+@posix
+async def test_read_env_file_never_follows_a_link(tmp_path):
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"export A=1\n")
+    plain.chmod(0o600)
+    big = tmp_path / "big"
+    big.write_bytes(b"x" * (70 * 1024))
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"export STOLEN=1\n")
+    link = tmp_path / "link"
+    link.symlink_to(secret)
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+
+    assert await read(plain) == (b"export A=1\n", False)
+    assert await read(big) == (b"x" * ENV_CAP, True)
+    assert [await read(p) for p in (link, fifo, folder, tmp_path / "missing")] == [None] * 4
+    assert stat.S_ISFIFO(fifo.stat().st_mode)
+
+
+@posix
+async def test_shell_tool_applies_plugin_env_beside_command_env(tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "config.yaml").write_text("{}")
+    bins = {}
+    for which in ("system", "plugin"):
+        bins[which] = tmp_path / which
+        bins[which].mkdir()
+        (bins[which] / "demo-tool").write_text(f"#!/bin/sh\nprintf {which}\n")
+        (bins[which] / "demo-tool").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bins['system']}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("DEMO_FLAG", raising=False)
+    run = begin(cfg)
+    try:
+        tool = BashExecTool(workspace_root=None, run=run)
+        command = "printf '%s|%s|%s|' \"$DEMO_FLAG\" \"$TMPDIR\" \"$LOCALHARNESS_COMMIT\"; demo-tool"
+        before = await asyncio.wait_for(tool._execute(command), 15)
+        tool.plugin_env = session_env(
+            [("DEMO_FLAG", "1"), ("TMPDIR", "/plugin/tmp"), ("LOCALHARNESS_COMMIT", "0")], [str(bins["plugin"])],
+            os.environ["PATH"])
+        after = await asyncio.wait_for(tool._execute(command), 15)
+    finally:
+        end(run)
+
+    assert before.output.strip() == f"|{run.path / 't'}|1|system"
+    assert after.output.strip() == f"1|{run.path / 't'}|1|system"
+    assert os.environ["PATH"] == tool.plugin_env["PATH"].split(os.pathsep + str(bins["plugin"]))[0]

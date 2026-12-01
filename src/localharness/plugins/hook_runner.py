@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,3 +196,23 @@ def session_env(env: Iterable[tuple[str, str]], path: Iterable[str], system_path
     if extra := [f for f in dict.fromkeys(path) if f not in system]:
         out["PATH"] = os.pathsep.join(p for p in (system_path, *extra) if p)
     return out
+
+
+def read_env_file(path: Path) -> tuple[bytes, bool] | None:
+    """A command's env file, never through a link, to `ENV_CAP` bytes, and whether it was longer."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, ENV_CAP + 1)
+        while len(data) <= ENV_CAP and (more := os.read(fd, ENV_CAP + 1 - len(data))):
+            data += more
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data[:ENV_CAP], len(data) > ENV_CAP
