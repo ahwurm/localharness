@@ -448,7 +448,8 @@ def _subfolder(named: Path, path: str) -> Path:
 
 def _name_refusal(name: str, config_dir: Path) -> str | None:
     candidates = [(c.manifest.name, "built in") for c in bundled_plugins()]
-    candidates += [(d.name, d.from_label) for d in discovery.discover(config_dir)] + [(name, "external")]
+    candidates += [(d.name, d.from_label) for d in discovery.discover(config_dir) if d.source != "external"]
+    candidates.append((name, "external"))
     return plan.name_refusals(candidates, CORE_HARNESS_KEYS | CORE_AGENT_KEYS)[-1]
 
 

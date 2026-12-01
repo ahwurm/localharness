@@ -32,10 +32,11 @@ from localharness.plugins.discovery import DiscoveredPlugin
 PlanState = Literal["on", "off", "available", "failed", "skipped", "refused", "needs-extra"]
 """What the plan decided for one plugin.
 
-- on: it loads this session, at its place in LoadPlan.order.
+- on: it loads this session, at its place in LoadPlan.order. An external plugin is on when enabled
+  and is in no order: it has no class to start.
 - off: a bundled plugin that is not enabled; none of its code runs.
 - available: an installed plugin that is not enabled. Only its metadata was read — it was never
-  imported — so what it does is unknown until you enable it.
+  imported — so what it does is unknown until you enable it. An external plugin is never imported.
 - failed: enabled, but it cannot run — importing it raised, its settings are invalid, or a plugin
   it `requires` is not on.
 - skipped: enabled, but its `requires_localharness` excludes this version (or is not a range).
@@ -47,6 +48,8 @@ PlanState = Literal["on", "off", "available", "failed", "skipped", "refused", "n
   as "on (install … to use it)"; it does not load.
 """
 
+EXTERNAL_KIND = "external plugin (Claude Code layout)"
+EXTERNAL_SUMMARY = "an external plugin in the Claude Code layout; plugins info shows what it holds"
 _NOT_ON = {"available": "available but not enabled", "needs-extra": "missing its install extra"}
 
 
@@ -66,6 +69,7 @@ class PlanEntry:
     summary: str                         # WHAT IT DOES, or "(not loaded)"
     reason: str = ""
     manifest: PluginManifest | None = None
+    external: bool = False               # set by the discovery source, never read from the plugin
 
     @property
     def enable_command(self) -> str | None:
@@ -157,12 +161,12 @@ def build_load_plan(*, bundled: Sequence[type[Plugin]], discovered: Sequence[Dis
     plugin name → the reason its settings are invalid; it fails a plugin that is on, and a plugin
     that is off stays off.
     """
-    candidates = [(c.manifest.name, "built in", c) for c in bundled] + [
-        (d.name, d.from_label, None) for d in discovered]
-    refusals = name_refusals([(name, source) for name, source, _ in candidates], core_keys)
+    candidates = [(c.manifest.name, "built in", c, False) for c in bundled] + [
+        (d.name, d.from_label, None, d.source == "external") for d in discovered]
+    refusals = name_refusals([(name, source) for name, source, _, _ in candidates], core_keys)
     entries = [_check(name, source, cls, refusal, enabled=enabled, imported=imported,
-                      version=version, extra_installed=extra_installed, invalid=invalid)
-               for (name, source, cls), refusal in zip(candidates, refusals, strict=True)]
+                      version=version, extra_installed=extra_installed, invalid=invalid, external=external)
+               for (name, source, cls, external), refusal in zip(candidates, refusals, strict=True)]
 
     claims = [e.name for e in entries if e.state == "on" and _kind(e) == "memory"]
     if len(claims) > 1:
@@ -181,8 +185,11 @@ def build_load_plan(*, bundled: Sequence[type[Plugin]], discovered: Sequence[Dis
 def _check(name: str, source: str, bundled_cls: type[Plugin] | None, refusal: str | None, *,
            enabled: Mapping[str, bool], imported: Mapping[str, type[Plugin] | BaseException],
            version: str, extra_installed: Callable[[str], bool],
-           invalid: Mapping[str, str]) -> PlanEntry:
+           invalid: Mapping[str, str], external: bool = False) -> PlanEntry:
     """One candidate through the per-plugin checks; the first that fails decides."""
+    if external:
+        state = "refused" if refusal is not None else "on" if enabled.get(name, False) else "available"
+        return PlanEntry(name, False, state, source, EXTERNAL_SUMMARY, refusal or "", None, True)
     bundled = bundled_cls is not None
 
     def entry(state: PlanState, reason: str = "", cls: type[Plugin] | None = bundled_cls) -> PlanEntry:
@@ -263,7 +270,7 @@ def _first(entries: list[PlanEntry]) -> dict[str, PlanEntry]:
 def _cascade(entries: list[PlanEntry]) -> list[PlanEntry]:
     """Fail every on plugin whose `requires` names one that is not on, until nothing changes."""
     while True:
-        first = _first(entries)
+        first = _first([e for e in entries if not e.external])
         unmet: dict[str, str] = {}
         for e in entries:
             miss = next((r for r in _deps(e, soft=False)
@@ -284,7 +291,7 @@ def _unmet(name: str, dep: PlanEntry | None) -> str:
 def _order(entries: list[PlanEntry]) -> tuple[list[str], list[str]]:
     """Kahn's algorithm over the on plugins — `requires` plus `uses` naming an on plugin — ties in
     display order: (start order, one dependency cycle among what is left, or [] when none is)."""
-    on = [e for e in entries if e.state == "on"]
+    on = [e for e in entries if e.state == "on" and not e.external]
     names = {e.name for e in on}
     deps = {e.name: [d for d in dict.fromkeys(_deps(e, soft=True)) if d in names] for e in on}
     order: list[str] = []

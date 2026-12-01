@@ -80,7 +80,7 @@ def resolve(loader: ConfigLoader, *, agent_name: str | None = None, version: str
        workspace value is dropped with a warning) and defaults to False — its manifest is not even
        read before it is enabled. A value that is not true or false warns and keeps the default.
     3. Import ONLY an installed plugin that is enabled and whose name the plan admits (valid, not a
-       core key, not taken). Whatever its import raises, SystemExit included, goes to the plan: a
+       core key, not taken); an external plugin is data and is never imported. Whatever its import raises, SystemExit included, goes to the plan: a
        refused plugin's code never runs and the harness never exits because of a plugin.
     4. Settings, for every plugin in hand — every bundled one, on or off, and every imported one:
        its layers merged and narrowed at its ConfigModel's GLOBAL_ONLY paths (plus `enabled` for a
@@ -141,7 +141,7 @@ def resolve(loader: ConfigLoader, *, agent_name: str | None = None, version: str
 
     imported: dict[str, type[Plugin] | BaseException] = {}
     for d in admitted_found:
-        if enabled[d.name]:
+        if enabled[d.name] and d.source != "external":
             try:
                 imported[d.name] = discovery.load_plugin_class(d)
             except (Exception, SystemExit) as exc:
