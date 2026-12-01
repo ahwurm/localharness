@@ -25,6 +25,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent.parent
 MAX_ENTRIES = 256
 MAX_PROJECT = 32
 MAX_SKILLS = 64
+MAX_PLUGIN = 400
 MAX_NAME = 64
 MAX_DESCRIPTION = 1024
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -211,8 +212,11 @@ def _check(label: str, lexical_dir: Path, real_dir: Path, entry: str, bundled: f
     if not os.path.lexists(skill_md):
         return None
     text = _load(skill_md, lexical_dir, real_dir)
-    if isinstance(text, Skipped):
-        return text
+    return text if isinstance(text, Skipped) else check_text(label, entry, text, skill_md, bundled)
+
+
+def check_text(label: str, entry: str, text: str, skill_md: Path, bundled: frozenset[str]) -> Skill | Skipped:
+    """The checks discovery applies to a SKILL.md's text."""
     data = _parse(text)
     if isinstance(data, tuple):
         return _skip(data, skill_md.parent, path=skill_md)

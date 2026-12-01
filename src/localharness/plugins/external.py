@@ -14,13 +14,18 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import yaml
+
+from localharness.config import skills as skill_rules
 from localharness.config.plugin_sections import CORE_AGENT_KEYS, CORE_HARNESS_KEYS
+from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.core.private_files import ensure_private_dir
 from localharness.core.sanitize import one_line
 from localharness.plugins import discovery, plan
@@ -74,6 +79,28 @@ class Walk:
     hash: str
     lines: tuple[str, ...]
     layout: Layout
+    skills: tuple[str, ...] = ()
+    skill_sources: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Context:
+    skills: Mapping[str, str]
+    commands: frozenset[str]
+    servers: frozenset[str]
+    environ: Mapping[str, str]
+
+
+def context_for(config_dir: Path) -> Context:
+    """What the machine already has: its skills by origin, harness commands, own MCP servers and environment."""
+    from localharness.cli.slash_commands import SLASH_COMMANDS
+    from localharness.config import trust
+
+    return Context(
+        skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, None).skills},
+        commands=frozenset(c.name.lstrip("/") for c in SLASH_COMMANDS),
+        servers=frozenset(e["name"] for e in trust.machine_snapshot(config_dir) if e["kind"] == "mcp_server"),
+        environ=dict(os.environ))
 
 
 def _shown(text: str) -> str:
@@ -161,8 +188,82 @@ def _digest(contents: dict[str, bytes], modes: dict[str, int]) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def walk(root: Path, *, copy_to: Path | None = None) -> Walk:
-    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout."""
+def _name(text: str) -> str:
+    return one_line(text)[:64]
+
+
+def _skill_folders(layout: Layout, contents: Mapping[str, bytes]) -> list[str]:
+    found: list[str] = []
+    for base in layout.skills:
+        prefix = base + "/" if base else ""
+        if prefix + "SKILL.md" in contents:
+            found.append(base)
+            continue
+        found += sorted({k[:-9] for k in contents if k.startswith(prefix) and k.endswith("/SKILL.md")
+                         and k[len(prefix):-9] and "/" not in k[len(prefix):-9]})
+    return list(dict.fromkeys(found))
+
+
+def _with_name(text: str, name: str) -> str:
+    lines = text.split("\n")
+    close = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---")
+    plain = skill_rules.NAME.fullmatch(name) and yaml.safe_load(name) == name
+    lines.insert(close, f"name: {name if plain else json.dumps(name)}")
+    return "\n".join(lines)
+
+
+def _judge(folder: str, data: bytes, basename: str, bundled: frozenset[str]) -> tuple[str, str, skill_rules.Skill | skill_rules.Skipped]:
+    path = Path(folder) / "SKILL.md"
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return basename, "", skill_rules._skip(skill_rules.UNREADABLE, path.parent, path=path)
+    front = skill_rules._parse(text)
+    chosen = front.get("name") if isinstance(front, dict) else None
+    named = isinstance(chosen, str) and chosen.strip() != ""
+    name = chosen if named else basename
+    if isinstance(front, dict) and not named:
+        text = _with_name(text, name)
+    if len(text.encode()) > MAX_REFERENCE_BYTES:
+        return name, text, skill_rules._skip(skill_rules.TOO_LARGE, path.parent, path=path)
+    return name, text, skill_rules.check_text("plugin", name, text, path, bundled)
+
+
+def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, owner: str):
+    bundled = frozenset(n for n, origin in context.skills.items() if origin == "bundled")
+    kept: dict[str, str] = {}
+    hidden: set[str] = set()
+    said: set[str] = set()
+    converted: list[tuple[str, bytes]] = []
+    notes: list[str] = []
+    found = over = 0
+    for folder in _skill_folders(layout, contents):
+        found += 1
+        name, text, result = _judge(folder, contents[f"{folder}/SKILL.md" if folder else "SKILL.md"],
+                                    posixpath.basename(folder) or owner, bundled)
+        if isinstance(result, skill_rules.Skipped):
+            notes.append(f"skill {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
+        elif name in kept:
+            if name not in said:
+                said.add(name)
+                notes.append(f"skill {_name(name)}: will not run: another skill of this plugin has that name; "
+                             f"the one in {_name(kept[name] or '.')} loads.")
+        elif name in hidden:
+            continue
+        elif name in context.skills:
+            hidden.add(name)
+        elif len(kept) >= skill_rules.MAX_PLUGIN:
+            over += 1
+        else:
+            kept[name] = folder
+            converted.append((f"skills/{name}/SKILL.md", text.encode()))
+    head = [f"skills ({len(kept)}): works." if kept else "skills (0): none will load; the lines below say why."] if found else []
+    tail = [f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run."] if over else []
+    return tuple(converted), tuple(kept.items()), (*head, *notes, *tail)
+
+
+def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None) -> Walk:
+    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
     folders = total = 0
@@ -218,7 +319,14 @@ def walk(root: Path, *, copy_to: Path | None = None) -> Walk:
             _leave(src)
             _leave(dst)
     files = tuple((rel, modes[rel], len(contents[rel])) for rel in sorted(contents))
-    return Walk(files=files, converted=(), hash=_digest(contents, modes), lines=(), layout=read_layout(root, contents))
+    layout = read_layout(root, contents)
+    converted: tuple[tuple[str, bytes], ...] = ()
+    sources: tuple[tuple[str, str], ...] = ()
+    lines: tuple[str, ...] = ()
+    if context is not None:
+        converted, sources, lines = _skills(layout, contents, context, layout.name or root.name)
+    return Walk(files=files, converted=converted, hash=_digest(contents, modes), lines=lines, layout=layout,
+                skills=tuple(name for name, _ in sources), skill_sources=sources)
 
 
 def plugin_name(raw: str) -> str:
