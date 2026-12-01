@@ -8,6 +8,7 @@ spawns anything: the decision is a value (`cli.workspace.ProjectTrust`) the load
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -659,3 +660,109 @@ async def test_a_yes_in_session_for_a_project_without_servers_says_nothing_more(
 
     assert notices == []
     assert trust.recorded_executables(project)["fingerprint"] == ""
+
+
+# --------------------------------------------------------------------------- the project's .mcp.json
+
+CTX = {"name": "ctx", "transport": "stdio", "command": "npx", "args": ["-y", "ctx-mcp"]}
+
+
+def _mcp_json(ws: Path, args: list[str] | None = None, *, extra: dict | None = None) -> Path:
+    path = ws.parent / ".mcp.json"
+    servers = {"ctx": {"command": "npx", "args": args or ["-y", "ctx-mcp"]}, **(extra or {})}
+    path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    return path
+
+
+def test_mcp_json_change_asks_again(tmp_path, monkeypatch):
+    ws = _ws(tmp_path)
+    _agent(ws, "a.yaml", WEB)
+    _mcp_json(ws)
+    _approve(ws)
+    _never_asked(monkeypatch)
+    assert decide_project_trust(ws, ask=True, trust_flag=False) == ProjectTrust(True)
+
+    _mcp_json(ws, ["-y", "other-mcp"])
+    asked = _answers(monkeypatch, False)
+    assert not decide_project_trust(ws, ask=True, trust_flag=False).executables
+    assert len(asked) == 1 and "~ ctx (.mcp.json): npx -y other-mcp" in asked[0]
+
+    two = _ws(tmp_path, "two")
+    _agent(two, "a.yaml", WEB)
+    _approve(two)
+    _mcp_json(two)
+    asked = _answers(monkeypatch, False)
+    assert not decide_project_trust(two, ask=True, trust_flag=False).executables
+    assert len(asked) == 1 and "+ ctx (.mcp.json): npx -y ctx-mcp" in asked[0]
+
+
+def test_mcp_json_is_in_the_snapshot_and_never_follows_a_link(tmp_path):
+    ws = _ws(tmp_path)
+    _agent(ws, "a.yaml", WEB)
+    agent_only = trust.executables_snapshot(ws)
+    assert agent_only == [trust.project_server_entry("a.yaml", WEB)]
+    path = _mcp_json(ws)
+
+    assert trust.mcp_json_servers(ws) == [CTX]
+    assert trust.project_server_entry(".mcp.json", CTX) in trust.executables_snapshot(ws)
+
+    real = tmp_path / "elsewhere.json"
+    real.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    broken = {
+        "a link": lambda: (path.unlink(), path.symlink_to(real)),
+        "too large": lambda: path.write_text(path.read_text(encoding="utf-8") + " " * (257 * 1024)),
+        "not json": lambda: path.write_text("{not json"),
+        "an unsupported server": lambda: path.write_text(
+            json.dumps({"x": {"type": "sse", "url": "https://h.example"}})),
+        "a pipe": lambda: (path.unlink(), os.mkfifo(path)),
+    }
+    for what, make in broken.items():
+        path.unlink(missing_ok=True)
+        _mcp_json(ws)
+        make()
+        assert trust.mcp_json_servers(ws) == [], what
+        assert trust.executables_snapshot(ws) == agent_only, what
+
+
+def test_the_trust_question_is_true_for_mcp_json(tmp_path, monkeypatch):
+    ws = _ws(tmp_path)
+    _approve(ws)
+    _mcp_json(ws)
+    asked = _answers(monkeypatch, False)
+
+    decide_project_trust(ws, ask=True, trust_flag=False)
+
+    assert "The MCP servers this project starts have changed" in asked[0]
+    assert "(.mcp.json)" in asked[0] and "agent files" not in asked[0]
+
+
+def test_a_new_projects_question_is_true_for_mcp_json(standing_in, monkeypatch):
+    from localharness.cli.workspace import settle_startup_trust
+
+    _mcp_json(standing_in / WORKSPACE_DIR_NAME)
+    asked = _answers(monkeypatch, True)
+
+    settle_startup_trust(None)
+
+    assert "It starts these programs (MCP servers):" in asked[0]
+    assert "(.mcp.json)" in asked[0] and "agent files" not in asked[0]
+    assert trust.project_server_entry(".mcp.json", CTX) in trust.recorded_executables(
+        standing_in)["servers"]
+
+
+def test_a_pre_upgrade_record_is_asked_about_its_mcp_json(tmp_path, monkeypatch):
+    ws = _ws(tmp_path)
+    _agent(ws, "a.yaml", WEB)
+    _mcp_json(ws)
+    trust.trust_store_path().write_text(yaml.safe_dump({str(_root(ws)): {"trusted": True}}),
+                                        encoding="utf-8")
+    web, ctx = (trust.project_server_entry("a.yaml", WEB), trust.project_server_entry(".mcp.json", CTX))
+
+    _never_asked(monkeypatch)
+    assert not decide_project_trust(ws, ask=False, trust_flag=False).executables
+    assert trust.recorded_executables(_root(ws))["servers"] == [web]
+
+    asked = _answers(monkeypatch, True)
+    assert decide_project_trust(ws, ask=True, trust_flag=False) == ProjectTrust(True)
+    assert len(asked) == 1 and "(.mcp.json)" in asked[0] and "(a.yaml)" not in asked[0]
+    assert trust.recorded_executables(_root(ws))["servers"] == [ctx, web]

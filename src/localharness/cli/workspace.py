@@ -506,10 +506,10 @@ TRUST_PROJECT_ENV = "LOCALHARNESS_TRUST_PROJECT"
 """`=1`: trust the project you are in for this run only (any command that starts a session —
 `mobile` and `acp` have no `--trust-project`). Nothing is recorded and nothing is asked."""
 
-SERVERS_SUFFIX = "\nIts agent files start these programs (MCP servers):\n{diff}"
+SERVERS_SUFFIX = "\nIt starts these programs (MCP servers):\n{diff}"
 
 EXECUTABLES_CHANGED_QUESTION = (
-    "The MCP servers this project's agent files start have changed since you trusted it:\n"
+    "The MCP servers this project starts have changed since you trusted it:\n"
     "{diff}\nStart them?")
 
 NOT_STARTED_DECLINED = "you said No to them — start asks again next time"
@@ -572,10 +572,15 @@ def decide_project_trust(workspace: Optional[Path], *, ask: bool, trust_flag: bo
         if trust.is_trusted(root) is True or trust.is_trusted(workspace) is True or not snap:
             # A record made for THIS project before this release (or by hand): its Yes predates
             # the list, and adopting what it holds now is the upgrade's one silent step. Or there
-            # is nothing to start.
-            trust.record_executables(root, snap)
-            return ProjectTrust(True)
-        stored = trust.NOTHING_APPROVED  # trusted only through a parent folder: never shown
+            # is nothing to start. `.mcp.json` was never read before, so a record that predates
+            # it never covers it.
+            agent_servers = [e for e in snap if e["file"] != trust.MCP_JSON]
+            trust.record_executables(root, agent_servers)
+            if len(agent_servers) == len(snap):
+                return ProjectTrust(True)
+            stored = trust.recorded_executables(root)
+        else:
+            stored = trust.NOTHING_APPROVED  # trusted only through a parent folder: never shown
     if stored["fingerprint"] == trust.fingerprint(snap):
         return ProjectTrust(True)
     # Whole entries, never names: two servers may share a name and MCPClientManager.startup

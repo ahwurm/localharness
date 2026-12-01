@@ -311,10 +311,35 @@ def project_server_entry(file: str, server: dict) -> dict:
             "headers": _value_digests(server.get("headers"))}
 
 
+MCP_JSON = ".mcp.json"
+MAX_MCP_JSON = 256 * 1024
+
+
+def mcp_json_servers(workspace_dir: Path) -> list[dict]:
+    """The servers a project's own `.mcp.json` names, or none when it is absent, a link, too large or not the mcpServers shape."""
+    from localharness.tools.mcp import parse_mcp_servers  # pulls the MCP SDK
+
+    path = Path(workspace_dir).parent / MCP_JSON
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return []
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return []
+            raw = f.read(MAX_MCP_JSON + 1)
+        if len(raw) > MAX_MCP_JSON:
+            return []
+        return parse_mcp_servers(raw.decode("utf-8"))[0]
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
 def executables_snapshot(workspace_dir: Path) -> list[dict]:
     """What a project's own agent files would start or connect to: every `tools.mcp_servers` entry
-    in `<workspace>/agents/*.yaml`, as {file, name, transport, command, args, env, url, headers}
-    with env and header NAMES only (values are often secrets: never stored, never shown), sorted by
+    in `<workspace>/agents/*.yaml`, and each server the project's `.mcp.json` names, as
+    {file, name, transport, command, args, env, url, headers} with env and header NAMES only (values are often secrets: never stored, never shown), sorted by
     file, name, then the entry's canonical JSON (two servers may share a name: their order in the
     file never changes the fingerprint). A file that does not parse, or is not a mapping, is
     skipped — the loader warns about it and loads nothing from it; so is a file that leads outside
@@ -325,6 +350,7 @@ def executables_snapshot(workspace_dir: Path) -> list[dict]:
     out: list[dict] = []
     for path in layer_files(workspace_dir, "agents", contained=True):
         out += [project_server_entry(path.name, s) for s in _servers(_read_yaml(path))]
+    out += [project_server_entry(MCP_JSON, s) for s in mcp_json_servers(workspace_dir)]
     return sorted(out, key=lambda e: (e["file"], e["name"], _canonical(e)))
 
 
