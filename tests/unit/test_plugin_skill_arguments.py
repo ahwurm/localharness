@@ -73,8 +73,6 @@ async def test_invoke_keeps_the_typed_arguments_for_the_turn(tmp_path):
     assert (line, notices) == (PLAN_LINE, ())
     assert found.arguments == {"plan": "1 --auto"}
 
-    session.invoke(found.find("other"), "x")
-    assert found.arguments == {"other": "x"}
     session.invoke(found.find("plan"), "a\x1b[2J\nb   c")
     assert found.arguments == {"plan": "a b c"}
     session.invoke(found.find("plan"), "y" * 5_000)
@@ -97,6 +95,37 @@ async def test_invoke_keeps_the_typed_arguments_for_the_turn(tmp_path):
     found.skills[0].path.write_bytes(b"\xff")
     session.invoke(found.skills[0], "unreadable")
     assert found.arguments == {"plan": "kept"}
+
+
+async def test_two_skills_typed_in_one_turn_are_both_filled(tmp_path):
+    found = _found(tmp_path, {"plan": "Plan $ARGUMENTS.\n", "other": "Other $ARGUMENTS.\n"})
+    session, tool = SkillSession(found), _tool(found)
+
+    session.invoke(found.find("plan"), "1")
+    session.arm("plan")
+    session.invoke(found.find("other"), "2")
+    session.arm("other")
+
+    assert found.arguments == {"plan": "1", "other": "2"}
+    assert "Plan 1." in (await tool._execute("plan")).output
+    assert "Other 2." in (await tool._execute("other")).output
+
+
+async def test_a_cancelled_turn_leaves_no_arguments_for_the_next_one(tmp_path):
+    found = _found(tmp_path, {"plan": "Plan $ARGUMENTS.\n"})
+    session, tool = SkillSession(found), _tool(found)
+
+    session.invoke(found.find("plan"), "fix the secret in a.py")
+    session.arm()
+    assert found.arguments == {"plan": "fix the secret in a.py"}
+
+    session.arm()
+    assert found.arguments == {}
+    assert "Plan ." in (await tool._execute("plan")).output
+
+    session.invoke(found.find("plan"), "again")
+    session.arm()
+    assert found.arguments == {"plan": "again"}
 
 
 async def test_a_typed_command_from_any_channel_keeps_its_arguments(tmp_path, rows):

@@ -71,10 +71,12 @@ class SkillSession:
             notice = None
         seen.add(digest)
         self._stash = record.name
-        self.skill_set.arguments = {record.name: one_line(args)[:Caps.BLOCK]}
+        self.skill_set.arguments[record.name] = one_line(args)[:Caps.BLOCK]
         return LINE.format(name=record.name, args=f" with: {args}" if args else ""), (notice,) if notice else ()
 
     def arm(self, name=None):
+        if name is None and self._stash is None:
+            self.skill_set.arguments.clear()
         self._armed = name if name is not None else self._stash
         self._stash = None
         self._called = set()
