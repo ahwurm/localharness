@@ -67,8 +67,10 @@ on Linux and macOS; `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT
 `SYSTEMDRIVE`, `SYSTEMROOT` and `USERNAME` on Windows) and the `env` set there, or connect with the
 headers set there — start only in a project you trusted, and only the set you approved; the `.mcp.json` beside a
 project's `.localharness/` is read only in a trusted project once that approved set covers it. `${VAR}` and
-`${VAR:-default}` expand only in the `env` and `headers` of a server your machine's own files define, when it
-connects and never into the stored text; never in `url`, `command` or `args`, never in a project's file, and never for
+`${VAR:-default}` expand only in the `env` and `headers` of a server your machine's own files define or an external plugin you turned on (whose
+`${CLAUDE_PLUGIN_ROOT}`, and only that name, is filled in with its installed folder in a local server's
+command, arguments and environment, never in a URL or header), when it
+connects and never into the stored text; never in `url`, `command` or `args` (that one name apart), never in a project's file, and never for
 `LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch, which is refused. The trust question `localharness start` asks in
 a project lists them when there are any (so does the question about a workspace outside your
 project), and a Yes records exactly what you were shown: each server's command, arguments,
@@ -240,6 +242,11 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   are taken out, and it is named in the startup summary (`localharness doctor` names one that fails
   to load or configure); a tool of its that raises returns an error to the model instead of ending
   the turn.
+- **An external plugin's servers run outside the harness.** An external plugin's MCP servers run as
+  separate processes with your privileges (a remote one is a server you connect to), each held by
+  an agent of its own; the gate does not see what they do. Its installed copy is hashed when you turn it on and checked at every start, and a
+  copy that changed since does not load until you reinstall it or turn it on again. Its hook
+  commands, agents and commands do not run in this version; its fit report names them.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
   harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it
