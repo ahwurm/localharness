@@ -1814,6 +1814,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     from localharness.config.paths import global_config_dir, resolve_config_dir, resolve_runtime_path
     from localharness.core.bus import EventBus
     from localharness.core.agent_dir import _migrate_legacy_root_agent_dir
+    from localharness.plugins import hook_runner
     from localharness.plugins.api import PluginPaths, SessionInfo
     from localharness.plugins.lifecycle import start_plugins, stop_plugins
     from localharness.plugins.slot import MemorySlot
@@ -2929,6 +2930,21 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # started, and it is empty with memory off or when memory failed to start.
         memory_slot = plugin_result.slot if plugin_result is not None else MemorySlot()
 
+        # Plugins' session-start commands run here, once per plugin per enablement and after the hash check;
+        # nothing about them is printed but a slow start's status.
+        def _status(text: str) -> Callable[[], None]:
+            status = err_console.status(Text(text))
+            status.start()
+            return status.stop
+
+        hook_runs = await hook_runner.for_session(
+            tuple(plugin_result.external) if plugin_result is not None else (), resume,
+            cwd=Path.cwd(), session_id=sitting_id, show=_status)
+        from localharness.tools.builtin.bash_tool import BashExecTool
+        if bash_tool := next((t for t in tool_registry.global_tools() if isinstance(t, BashExecTool)), None):
+            bash_tool.plugin_env = hook_runner.session_env(
+                (p for r in hook_runs for p in r.env), (d for r in hook_runs for d in r.path), os.environ.get("PATH", ""))
+
         # --- Capability floor (P-A) for the ROOT agent, read off DECLARATIONS (SAFE-02) ---
         # Strips every GLOBAL tool that declares — or, undeclared, defaults to — ingest: untrusted:
         # the web verbs today, any plugin tool that ingests, any tool that declares nothing. It runs
@@ -3439,6 +3455,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             effort_ratios=_effort_ratios,
             request_note=flow.note,
             reply_panel=flow.reply_panel,
+            plugin_context=hook_runner.context(hook_runs),
         )
         from localharness.agent.subagent import builtin_role_floors
         from localharness.provider.lifecycle import record_floor
@@ -3671,7 +3688,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
 
                     session = PluginSession(
                         cfg_path, workspace, running, dict(plugin_result.unconfigured) if plugin_result is not None else {},
-                        dict(plugin_result.failed) if plugin_result is not None else {}, touched)
+                        dict(plugin_result.failed) if plugin_result is not None else {}, touched,
+                        notes={r.plugin: r.notes for r in hook_runs if r.notes})
                     return await plugins_interview.run(channel, session, should_reload)
                 return await switch_decision(name, verb == "enable", running, cfg_path, workspace)
             except Exception as exc:  # noqa: BLE001 — a config broken mid-session never ends it
@@ -3812,7 +3830,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             restart_request = Restart(request, Resume(
                 action=request, agent_name=agent_name_str, conversation=tuple(conversation),
                 prior_context=prior, eviction_store=eviction_store, queued=repl.queued,
-                gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn, task=flow.record))
+                gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn, task=flow.record,
+                hooks=hook_runs))
             if request == SLEEP_ACTION:
                 write_asleep(asleep_file, restart_request.resume, workspace=os.getcwd())
                 log.info("session %s asleep at %s", sitting_id, asleep_file)
