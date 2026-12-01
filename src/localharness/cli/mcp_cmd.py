@@ -22,7 +22,8 @@ from localharness.config.models import MCPServerConfig
 from localharness.core.sanitize import one_line
 from localharness.tools.capabilities import mcp_agent_id
 from localharness.tools.mcp import (
-    REFUSED_VAR, MCPConnectionError, MCPServerClient, harness_variable, parse_mcp_servers, shown_text, var_refs,
+    REFUSED_VAR, MCPConnectionError, MCPServerClient, harness_variable, mark_expandable, parse_mcp_servers, shown_text,
+    var_refs,
 )
 
 # ---------------------------------------------------------------------------
@@ -606,6 +607,7 @@ async def _paste_one(repl: Any, agent: str, server: dict) -> None:
     if not await _confirm(repl, PASTE_QUESTION.format(name=name)):
         await _say(repl, "Not saved.")
         return
+    config._expand = not _in_workspace(repl, path)
     if (person := await _save_entry(repl, agent, path, server, shown)) is None:
         return
     if (note := _withheld_note(repl, config, path, person)) is not None:
@@ -678,13 +680,14 @@ async def _add(repl: Any) -> None:
         await _say(repl, f"Invalid config: {exc}", style="system.error")
         return
 
-    ok = await _try_connect(repl, config)
-
-    entry = _build_entry(server_name, transport, command, args, url, env, headers)
     path = _agent_target(repl, name)
     if path is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
+    config._expand = not _in_workspace(repl, path)
+    ok = await _try_connect(repl, config)
+
+    entry = _build_entry(server_name, transport, command, args, url, env, headers)
     shown = _unconfirmed(repl, path, entry)
     if shown:
         await _say(repl, _save_lines(repl, path, entry))
@@ -764,6 +767,7 @@ async def _edit(repl: Any, name: str) -> None:
     if path is None:
         await _say(repl, "Could not determine agent file path.", style="system.error")
         return
+    config._expand = not _in_workspace(repl, path)
     ok = None if _withheld_note(repl, config, path, False) else await _try_connect(repl, config)
     shown = _unconfirmed(repl, path, entry)
     if shown:
@@ -823,6 +827,7 @@ async def _test(repl: Any, name: str) -> None:
         await _say(repl, note, style="system.error")
         return
 
+    mark_expandable([config], trust.machine_servers(Path(repl._config_dir)))
     await _try_connect(repl, config)
 
 

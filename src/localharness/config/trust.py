@@ -741,6 +741,22 @@ def autostart_env_failure(global_dir: Path) -> str | None:
     return None if confirmed == captured else AUTOSTART_ENV_CHANGED
 
 
+def _agent_layers(root: Path) -> list[tuple[str, Any]]:
+    """(file, parsed agent layer) for each `<root>/agents/*.yaml` and the `agent:` section of `overrides.yaml`, which the loader merges under every agent file."""
+    from localharness.config.loader import layer_files
+
+    out = [(f"agents/{path.name}", _read_yaml(path)) for path in layer_files(root, "agents")]
+    overrides = _read_yaml(root / "overrides.yaml") if (root / "overrides.yaml").is_file() else None
+    if isinstance(overrides, dict) and isinstance(overrides.get("agent"), dict):
+        out.append(("overrides.yaml", overrides["agent"]))
+    return out
+
+
+def machine_servers(global_dir: Path) -> list[dict]:
+    """Every MCP server entry the machine's own agent files and `overrides.yaml`'s `agent:` section name, as written."""
+    return [server for _, raw in _agent_layers(Path(global_dir)) for server in _servers(raw)]
+
+
 def machine_snapshot(global_dir: Path) -> list[dict]:
     """What your machine's own files would start, load or loosen: for every `<global>/agents/*.yaml`
     each `tools.mcp_servers` entry ({kind: "mcp_server", file: "agents/<f>", name, shown: command +
@@ -783,15 +799,8 @@ def machine_snapshot(global_dir: Path) -> list[dict]:
         return found + loosenings(file, raw)
 
     out: list[dict] = []
-    for path in layer_files(root, "agents"):
-        out += agent_entries(f"agents/{path.name}", _read_yaml(path))
-    # The `agent:` section of overrides.yaml is every agent's default layer (the loader merges it
-    # under each agent file), so what it starts, loads or loosens is fingerprinted the same way:
-    # a server put there — by `python_exec`, or a shell write the settings-file rule does not read —
-    # waits for the same one Yes as a server put in an agent file. (config.yaml cannot carry one.)
-    overrides = _read_yaml(root / "overrides.yaml") if (root / "overrides.yaml").is_file() else None
-    if isinstance(overrides, dict) and isinstance(overrides.get("agent"), dict):
-        out += agent_entries("overrides.yaml", overrides["agent"])
+    for file, raw in _agent_layers(root):
+        out += agent_entries(file, raw)
     # The two settings files themselves: the `org:` section's permissions reach every agent (its
     # mode is the one an agent with none of its own runs in; its ask lists feed every gate), and
     # the `server:` section names what start executes when the model server is down. Code the

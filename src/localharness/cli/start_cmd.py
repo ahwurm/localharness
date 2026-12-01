@@ -2930,7 +2930,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             if mcp_configs:
                 # Imported only for a configured server: the MCP client pulls mcp, starlette and
                 # uvicorn, which a stock start never needs.
-                from localharness.tools.mcp import MCPClientManager
+                from localharness.tools.mcp import MCPClientManager, mark_expandable
+                # Only definitions in the machine's own files expand; nothing appended later is marked here.
+                mark_expandable(mcp_configs, _trust_mod.machine_servers(cfg_path))
                 mcp_manager = MCPClientManager(tool_registry, save_root=downloads_root)
                 results = await mcp_manager.startup(mcp_configs)
                 mcp_connected = sum(1 for v in results.values() if v > 0)

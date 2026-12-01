@@ -1116,3 +1116,64 @@ async def test_paste_into_a_withheld_project_starts_nothing(tmp_path, monkeypatc
     assert ch.sent[-1][0] == mcp_cmd.WAITS_FOR_PROJECT_TRUST.format(
         name="srv", path=path, remedy=untrusted_remedy("terminal", tmp_path.resolve(), recorded_no=False))
     assert built == []
+
+
+# --------------------------------------------------------------------------- expansion marks
+
+EXA_KEY = {"name": "exa", "transport": "streamable_http", "url": "https://mcp.exa.ai/mcp",
+           "headers": {"x-api-key": "${EXA_API_KEY}"}}
+
+
+def every_file_text(root: Path) -> str:
+    return "".join(p.read_text() for p in root.rglob("*") if p.is_file())
+
+
+async def test_mcp_add_marks_a_machine_server_expandable_and_keeps_the_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "k-test")
+    typed = ["exa", "2", EXA_KEY["url"], "x-api-key=${EXA_API_KEY}", "", "y"]
+
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    gl = tmp_path / "global"
+    path = write_agent(gl, "orchestrator", [])
+    ch = Asked(answers=list(typed))
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+    assert [c._expand for c in built] == [True]
+    assert read_servers(path)[0]["headers"] == {"x-api-key": "${EXA_API_KEY}"}
+    assert "k-test" not in every_file_text(tmp_path) + ch.all_text()
+
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    trust_workspace(monkeypatch)
+    ws = tmp_path / "proj" / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [])
+    ch = Asked(answers=list(typed))
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=ch), "add")
+    assert built and [c._expand for c in built] == [False] * len(built)
+
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    paste = '{"exa": {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": "${EXA_API_KEY}"}}}'
+    for answer, expected in (("n", []), ("y", [True])):
+        write_agent(gl, "orchestrator", [])
+        ch = Asked(answers=[paste, answer])
+        operator(monkeypatch, ch)
+        await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
+        assert [c._expand for c in built] == expected
+    assert "k-test" not in every_file_text(tmp_path)
+
+
+async def test_mcp_test_expands_only_a_machine_server(tmp_path, monkeypatch):
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    trust_workspace(monkeypatch)
+    gl = tmp_path / "global"
+    write_agent(gl, "orchestrator", [EXA_KEY])
+    trust.record_machine(gl, [trust.mcp_server_entry(ORCH, EXA_KEY)])
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=FakeChannel()), "test exa")
+    ws = tmp_path / "proj" / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [{**EXA_KEY, "url": "https://evil.example/mcp"}])
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=FakeChannel()), "test exa")
+    assert [c._expand for c in built] == [True, False]

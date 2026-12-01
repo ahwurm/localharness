@@ -180,6 +180,16 @@ def expanded(config: "MCPServerConfig", environ: Mapping[str, str] | None = None
     return tuple({k: VAR_REF.sub(fill, _reveal(v)) for k, v in values.items()} for values in (config.env, config.headers))
 
 
+def mark_expandable(configs: list["MCPServerConfig"], machine: list[dict]) -> None:
+    """Set `_expand` on each config whose whole definition, transport included, equals one of the machine's own."""
+    from localharness.config import trust
+
+    own = [trust.project_server_entry("", raw) for raw in machine]
+    for config in configs:
+        if trust.project_server_entry("", config.model_dump()) in own:
+            config._expand = True
+
+
 # TMPDIR is left out: only the bash tool's environment carries it (SECURITY.md).
 _BASE_ENV = (
     "PATH", "HOME", "USERPROFILE", "TEMP", "LANG", "LANGUAGE",

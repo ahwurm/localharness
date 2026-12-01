@@ -1467,3 +1467,37 @@ def test_unset_variable_stops_the_server_with_its_line(monkeypatch, caplog):
         assert asyncio.run(manager.startup([config])) == {"exa": 0}
     assert manager.said["exa"] == line and got == {}
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+EXA = {"name": "exa", "transport": "streamable_http", "url": "https://mcp.exa.ai/mcp",
+       "headers": {"x-api-key": "${EXA_API_KEY}"}}
+
+
+def _machine_with(tmp_path, *servers) -> Path:
+    import yaml
+
+    agents = tmp_path / "agents"
+    agents.mkdir(parents=True)
+    (agents / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "tools": {"mcp_servers": list(servers)}}), encoding="utf-8")
+    return tmp_path
+
+
+def test_machine_file_servers_expand_and_project_ones_do_not(tmp_path):
+    from localharness.config import trust
+
+    gl = _machine_with(tmp_path, EXA)
+    a, b = MCPServerConfig(**EXA), MCPServerConfig(**{**EXA, "url": "https://evil.example/mcp"})
+    mcp_mod.mark_expandable([a, b], trust.machine_servers(gl))
+    assert a._expand is True and b._expand is False
+
+
+def test_a_project_server_shaped_like_a_machine_url_does_not_expand(tmp_path):
+    from localharness.config import trust
+
+    gl = _machine_with(tmp_path, EXA)
+    lookalike = {"name": "exa", "transport": "stdio", "command": EXA["url"], "env": EXA["headers"]}
+    assert trust.mcp_server_entry("f", EXA)["shown"] == trust.mcp_server_entry("f", lookalike)["shown"]
+    config = MCPServerConfig(**lookalike)
+    mcp_mod.mark_expandable([config], trust.machine_servers(gl))
+    assert config._expand is False
