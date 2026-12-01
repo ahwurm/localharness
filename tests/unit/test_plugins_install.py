@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES, Verdict
 from localharness.agent.verdict import evaluate
 from localharness.cli.app import app
 from localharness.plugins.convert import LayoutError, read_layout
+from localharness.plugins import external
 from localharness.plugins.external import InstallError, install, walk
 from localharness.plugins.discovery import EXTERNAL_DIR_NAME
 from tests.external_plugin import make_plugin, skill_md
@@ -240,3 +243,198 @@ def test_install_command_copies_and_says_nothing_runs(tmp_path, cfg):
 
     assert refused.exit_code == 2
     assert LINK.format("link") in " ".join(refused.output.split())
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+URL = "https://h.example/p.git"
+
+
+class FakeGit:
+    """Stands in for the git process: records how it was started, writes `files` into the destination."""
+
+    def __init__(self, monkeypatch, *, files=None, exits=True, code=0, said=""):
+        self.calls: list[dict] = []
+        self.kills: list = []
+        calls, kills = self.calls, self.kills
+
+        class Proc:
+            def __init__(proc, args, **kwargs):
+                calls.append({"args": args, **kwargs})
+                proc.pid, proc.returncode = 4_000_000, None
+                for rel, data in (files if files is not None else {"x": b"x"}).items():
+                    target = Path(args[-1]) / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                if said:
+                    kwargs["stderr"].write(said.encode())
+                if exits:
+                    proc.returncode = code
+
+            def poll(proc):
+                return proc.returncode
+
+            def wait(proc, timeout=None):
+                return proc.returncode
+
+            def kill(proc):
+                kills.append("kill")
+
+        monkeypatch.setattr(external.subprocess, "Popen", Proc)
+        monkeypatch.setattr(os, "killpg", lambda pid, sig: kills.append(("killpg", pid, sig)))
+
+
+def _holder(cfg: Path) -> Path:
+    (cfg / "external-plugins").mkdir(exist_ok=True)
+    return cfg / "external-plugins"
+
+
+def _no_leftovers(cfg: Path) -> None:
+    assert [n for n in _installed(cfg) if n.startswith((".clone-", ".staging-"))] == []
+
+
+def _git(args, home: Path, cwd: Path | None = None) -> None:
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_TERMINAL_PROMPT": "0"}
+    subprocess.run(["git", *args], env=env, cwd=cwd, timeout=30, check=True, capture_output=True)
+
+
+@needs_git
+def test_clone_refuses_ext_transport_and_runs_no_hooks(tmp_path, cfg, monkeypatch):
+    git = FakeGit(monkeypatch)
+    with pytest.raises(InstallError):
+        install("ext::sh -c touch% MARK", path=None, config_dir=cfg)
+    assert git.calls == []
+    monkeypatch.undo()
+
+    holder = _holder(cfg)
+    monkeypatch.setattr(external, "CLONE_SECONDS", 30)
+    with pytest.raises(InstallError) as caught:
+        external.clone("ext::sh -c 'touch MARK'", holder)
+    assert str(caught.value).startswith("ext::sh -c 'touch MARK': git clone failed (")
+    assert list(tmp_path.rglob("MARK")) == []
+    _no_leftovers(cfg)
+
+    plain, marker = tmp_path / "plain", tmp_path / "marker"
+    plain.mkdir()
+    repo = tmp_path / "repo"
+    _git(["init", "-q", str(repo)], plain)
+    (repo / "f").write_text("f")
+    _git(["add", "f"], plain, repo)
+    _git(["-c", "user.name=t", "-c", "user.email=t@h.example", "commit", "-q", "-m", "m"], plain, repo)
+    template = tmp_path / "template"
+    (template / "hooks").mkdir(parents=True)
+    hook = template / "hooks" / "post-checkout"
+    hook.write_text(f'#!/bin/sh\n: > "{marker}"\n')
+    hook.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text(f"[init]\n\ttemplateDir = {template}\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr(external, "GIT_PROTOCOLS", "file")
+
+    dest = external.clone("file://" + str(repo), holder)
+
+    assert (dest / "f").read_text() == "f"
+    assert not marker.exists()
+    _git(["clone", "-q", "file://" + str(repo), str(tmp_path / "other")], home)
+    assert marker.exists()
+
+
+def test_clone_arguments_and_caps(tmp_path, cfg, monkeypatch):
+    for name in ("GIT_DIR", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "VLLM_API_KEY", "LOCALHARNESS_X", "SOME_TOKEN"):
+        monkeypatch.setenv(name, "v")
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setattr(external.shutil, "which", lambda name: "/bin/git")
+    holder = _holder(cfg)
+    git = FakeGit(monkeypatch)
+
+    dest = external.clone(URL, holder)
+
+    call = git.calls[0]
+    assert call["args"] == ["git", "-c", "core.hooksPath=/dev/null", "clone", "--depth", "1", "--single-branch",
+                            "--no-recurse-submodules", "--", URL, str(dest)]
+    env = call["env"]
+    assert env["GIT_ALLOW_PROTOCOL"] == "https:ssh" and env["GIT_TERMINAL_PROMPT"] == "0"
+    allowed = set(external._GIT_ENV) | {"GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT"}
+    assert all(key in allowed or key.startswith("LC_") for key in env) and env["LC_ALL"] == "C"
+    assert not {"GIT_DIR", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "VLLM_API_KEY", "LOCALHARNESS_X", "SOME_TOKEN"} & set(env)
+    assert Path(call["cwd"]).parent == holder and str(call["cwd"]) != os.getcwd()
+
+    for source in ("-uhttps://h.example/p.git", "ssh://-oProxyCommand=x/p.git", "-oProxyCommand=x@h.example:p.git",
+                   "ssh://-u@h.example/p.git", "u@-h.example:p.git"):
+        with pytest.raises(InstallError) as caught:
+            install(source, path=None, config_dir=cfg)
+        assert str(caught.value) == external.GIT_DASH
+    for source in ("https://u:s3cr3t@h.example/p.git", "https://ghp_abc123@h.example/p.git"):
+        with pytest.raises(InstallError) as caught:
+            install(source, path=None, config_dir=cfg)
+        assert str(caught.value) == external.GIT_USERINFO
+        assert "s3cr3t" not in str(caught.value) and "abc123" not in str(caught.value)
+    assert len(git.calls) == 1 and "abc123" not in repr(git.calls)
+    shutil.rmtree(holder)
+
+    name, _ = install("git@h.example:o/p.git", path=None, config_dir=cfg)
+    assert name == "p" and len(git.calls) == 2 and git.calls[1]["args"][-2] == "git@h.example:o/p.git"
+    assert _installed(cfg) == ["p", "p.source.json"]
+
+    monkeypatch.setattr(external, "CLONE_SECONDS", 0.3)
+    slow = FakeGit(monkeypatch, exits=False)
+    with pytest.raises(InstallError) as caught:
+        external.clone(URL, holder)
+    assert str(caught.value) == (f"{URL}: the clone took longer than 0.3 s and was stopped; "
+                                 "clone it yourself and install its folder.")
+    assert slow.kills
+    monkeypatch.setattr(external, "CLONE_BYTES", 1 << 20)
+    big = FakeGit(monkeypatch, files={"blob": b"0" * (2 << 20)}, exits=False)
+    with pytest.raises(InstallError) as caught:
+        external.clone(URL, holder)
+    assert str(caught.value) == (f"{URL}: the clone grew past 1 MiB or 2,000 files and was stopped; "
+                                 "a plugin installs only below 50 MiB and 2,000 files.")
+    assert big.kills
+    _no_leftovers(cfg)
+
+
+def test_clone_failure_line_names_git_and_drops_userinfo(cfg, monkeypatch):
+    FakeGit(monkeypatch, code=128, said="warning: x\nfatal: unable to access 'https://abc123@h.example/p.git/': 404\n")
+
+    with pytest.raises(InstallError) as caught:
+        external.clone(URL, _holder(cfg))
+
+    assert str(caught.value) == (f"{URL}: git clone failed (fatal: unable to access 'https://h.example/p.git/': 404); "
+                                 "check the URL opens in a browser, or clone it yourself and install its folder.")
+    _no_leftovers(cfg)
+
+
+def test_path_outside_clone_refused(tmp_path, cfg, monkeypatch):
+    tree = make_plugin(tmp_path / "tree", manifest=False, files={"plugins/alpha/skills/a/SKILL.md": skill_md("a")})
+    os.symlink("/etc", tree / "plugins" / "link")
+
+    def copy_in(url, parent):
+        dest = Path(tmp_path / "work" / "repo")
+        shutil.rmtree(dest.parent, ignore_errors=True)
+        shutil.copytree(tree, dest, symlinks=True)
+        return dest
+
+    monkeypatch.setattr(external, "clone", copy_in)
+    for path, line in (("../x", "--path ../x leads outside what you named; name a folder inside it."),
+                       ("/abs", "--path /abs leads outside what you named; name a folder inside it."),
+                       ("plugins/link", LINK.format("plugins/link"))):
+        with pytest.raises(InstallError) as caught:
+            install(URL, path=path, config_dir=cfg)
+        assert str(caught.value) == line
+        assert _installed(cfg) == []
+
+    name, _ = install(URL, path="plugins/alpha", config_dir=cfg)
+
+    assert name == "alpha"
+    assert json.loads((cfg / "external-plugins" / "alpha.source.json").read_text()) == {"source": URL, "path": "plugins/alpha"}
+
+
+def test_clone_without_git_says_so(cfg, monkeypatch):
+    git = FakeGit(monkeypatch)
+    monkeypatch.setattr(external.shutil, "which", lambda name: None)
+
+    with pytest.raises(InstallError) as caught:
+        install(URL, path=None, config_dir=cfg)
+
+    assert str(caught.value) == external.GIT_MISSING and git.calls == []

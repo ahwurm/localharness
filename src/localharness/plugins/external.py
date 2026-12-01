@@ -8,12 +8,17 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import stat
+import subprocess
 import tempfile
+import time
 import unicodedata
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from localharness.config.plugin_sections import CORE_AGENT_KEYS, CORE_HARNESS_KEYS
 from localharness.core.private_files import ensure_private_dir
@@ -27,10 +32,26 @@ MAX_FILES = 2_000
 MAX_DIRS = 2_000
 MAX_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 64
+GIT_PROTOCOLS = "https:ssh"
+CLONE_SECONDS = 120
+CLONE_BYTES = 2 * MAX_BYTES
 
 LINK = "{} is a symbolic link; a plugin installs only from plain files and folders, so replace the link with what it points to."
 NOT_REGULAR = "{} is not a regular file (a pipe, socket or device); remove it from the plugin."
 UNREADABLE = "{} could not be read or copied ({}); fix that or remove it."
+GIT_DASH = "a git URL, its host or its user name may not begin with '-'; check the URL."
+GIT_USERINFO = ("a git URL with a name or token before '@' is not used, because the source is stored and shown; "
+                "use an ssh URL or git's credential helper.")
+GIT_MISSING = "git is not installed; install git, or download the plugin and install its folder."
+CLONE_SLOW = "{url}: the clone took longer than {seconds} s and was stopped; clone it yourself and install its folder."
+CLONE_BIG = ("{url}: the clone grew past {mib} MiB or {files:,} files and was stopped; "
+             "a plugin installs only below 50 MiB and 2,000 files.")
+CLONE_FAILED = ("{url}: git clone failed ({tail}); check the URL opens in a browser, "
+                "or clone it yourself and install its folder.")
+_PROXIES = tuple(f"{p}_PROXY" for p in ("HTTP", "HTTPS", "NO", "ALL"))
+_GIT_ENV = ("PATH", "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "SYSTEMROOT", "TEMP", "LANG", "LANGUAGE",
+            "SSH_AUTH_SOCK", *_PROXIES, *(p.lower() for p in _PROXIES))
+_SCP_URL = re.compile(r"([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):(?!//)\S+")
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SPECIAL_BITS = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
 _BY_HANDLE = os.open in os.supports_dir_fd
@@ -242,19 +263,142 @@ def _name_refusal(name: str, config_dir: Path) -> str | None:
     return plan.name_refusals(candidates, CORE_HARNESS_KEYS | CORE_AGENT_KEYS)[-1]
 
 
+def is_git_url(text: str) -> bool:
+    """An https or ssh URL, or the scp form `user@host:path`."""
+    return text.startswith(("https://", "ssh://")) or _SCP_URL.fullmatch(text) is not None
+
+
+def _check_url(url: str) -> None:
+    try:
+        if url.startswith(("https://", "ssh://")):
+            parts = urlsplit(url)
+            user, host = parts.username, parts.hostname
+            userinfo = parts.password is not None or (parts.scheme == "https" and "@" in parts.netloc)
+        else:
+            user, host = _SCP_URL.fullmatch(url).group(1, 2)  # type: ignore[union-attr]
+            userinfo = False
+    except ValueError:
+        raise InstallError(f"{_shown(url)} is not a folder.") from None
+    if (user or "").startswith("-") or (host or "").startswith("-"):
+        raise InstallError(GIT_DASH)
+    if userinfo:
+        raise InstallError(GIT_USERINFO)
+
+
+def _repo_name(url: str) -> str:
+    last = posixpath.basename((urlsplit(url).path if url.startswith(("https://", "ssh://")) else url.split(":", 1)[1]).rstrip("/"))
+    return last.removesuffix(".git")
+
+
+def clone_argv(url: str, dest: Path) -> list[str]:
+    return ["git", "-c", "core.hooksPath=/dev/null", "clone", "--depth", "1", "--single-branch",
+            "--no-recurse-submodules", "--", url, str(dest)]
+
+
+def clone_env() -> dict[str, str]:
+    # an inherited GIT_* variable can re-point what git reads or runs, and nothing of the harness's own environment is git's business
+    kept = {k: v for k, v in os.environ.items() if k in _GIT_ENV or k.startswith("LC_")}
+    return kept | {"GIT_ALLOW_PROTOCOL": GIT_PROTOCOLS, "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _grown(dest: Path) -> tuple[int, int]:
+    size = files = 0
+    stack = [(str(dest), False)]
+    while stack:
+        here, in_git = stack.pop()
+        with suppress(OSError), os.scandir(here) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append((entry.path, in_git or entry.name == ".git"))
+                else:
+                    size += info.st_size
+                    files += not in_git
+    return size, files
+
+
+def _stop(proc: Any) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "posix":
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    else:
+        proc.kill()
+    proc.wait()
+
+
+def _await(proc: Any, dest: Path, shown: str) -> None:
+    start = time.monotonic()
+    while True:
+        done = proc.poll() is not None
+        size, files = _grown(dest)
+        if size > CLONE_BYTES or files > MAX_FILES:
+            raise InstallError(CLONE_BIG.format(url=shown, mib=CLONE_BYTES >> 20, files=MAX_FILES))
+        if done:
+            return
+        if time.monotonic() - start > CLONE_SECONDS:
+            raise InstallError(CLONE_SLOW.format(url=shown, seconds=CLONE_SECONDS))
+        time.sleep(0.25)
+
+
+def _tail(err: Any) -> str:
+    from localharness.provider.server import strip_url_credentials  # pulls httpx: only on a failure
+
+    err.seek(0, os.SEEK_END)
+    err.seek(max(0, err.tell() - 4096))
+    lines = [line for line in err.read().decode("utf-8", "replace").splitlines() if line.strip()]
+    return strip_url_credentials(one_line(lines[-1]) if lines else "no message")[:200]
+
+
+def clone(url: str, parent: Path) -> Path:
+    """`git clone` of `url` into a new `.clone-*` folder under `parent`: no hooks, no submodules, https and ssh only."""
+    if shutil.which("git") is None:
+        raise InstallError(GIT_MISSING)
+    shown = one_line(url)[:200]
+    work = Path(tempfile.mkdtemp(prefix=".clone-", dir=parent))
+    dest = work / "repo"
+    try:
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(clone_argv(url, dest), env=clone_env(), cwd=work, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=err, start_new_session=os.name == "posix")
+            try:
+                _await(proc, dest, shown)
+            except BaseException:
+                _stop(proc)
+                raise
+            if proc.returncode != 0:
+                raise InstallError(CLONE_FAILED.format(url=shown, tail=_tail(err)))
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    return dest
+
+
 def install(source: str, *, path: str | None, config_dir: Path) -> tuple[str, Walk]:
-    """Copy a plugin from a folder into `<config dir>/external-plugins/<name>/`, running none of its code."""
-    named = Path(source).expanduser().resolve()
-    if not named.is_dir():
-        raise InstallError(f"{_shown(source)} is not a folder.")
-    root = _subfolder(named, path) if path is not None else named
+    """Copy a plugin from a folder or git URL into `<config dir>/external-plugins/<name>/`, running none of its code."""
+    if source.startswith("-"):
+        raise InstallError(GIT_DASH)
+    git = is_git_url(source)
+    if git:
+        _check_url(source)
+    else:
+        named = Path(source).expanduser().resolve()
+        if not named.is_dir():
+            raise InstallError(f"{_shown(source)} is not a folder.")
+        root = _subfolder(named, path) if path is not None else named
     holder = config_dir / discovery.EXTERNAL_DIR_NAME
+    work: Path | None = None
     try:
         ensure_private_dir(holder)
+        if git:
+            named = clone(source, holder)
+            work = named.parent
+            root = _subfolder(named, path) if path is not None else named
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=holder))
         try:
             found = walk(root, copy_to=staging)
-            name = plugin_name(found.layout.name or root.name)
+            name = plugin_name(found.layout.name or (_repo_name(source) if git and root == named else root.name))
             if (why := _name_refusal(name, config_dir)) is not None:
                 raise InstallError(f"{name}: {why}")
             old = holder / (".old-" + staging.name.removeprefix(".staging-"))
@@ -264,10 +408,13 @@ def install(source: str, *, path: str | None, config_dir: Path) -> tuple[str, Wa
             _remove(old)
             fd, temp = tempfile.mkstemp(prefix=".source-", dir=holder)
             with os.fdopen(fd, "w", encoding="utf-8") as record:
-                json.dump({"source": str(named), "path": path}, record)
+                json.dump({"source": source if git else str(named), "path": path}, record)
             os.replace(temp, holder / f"{name}.source.json")
         finally:
             _remove(staging)
     except OSError as exc:
         raise InstallError(f"could not install into {_shown(str(holder))} ({exc.strerror}); check that it is writable.") from exc
+    finally:
+        if work is not None:
+            _remove(work)
     return name, found
