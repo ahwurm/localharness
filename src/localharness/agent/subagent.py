@@ -563,7 +563,6 @@ def _schemas(cfg: AgentConfig, registry: Any) -> list:
 
 def offline_floor(cfg: AgentConfig) -> int:
     """A config agent's window floor counted offline from its own fields, pricing every tool a session may hold."""
-    from pathlib import Path
     from localharness.agent.context import TokenCounter
     from localharness.tools.builtin import builtin_tools
     from localharness.tools.builtin.git_read_tool import GitReadTool

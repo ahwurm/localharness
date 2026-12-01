@@ -157,8 +157,8 @@ def _window(config_dir: Path) -> int | None:
         return None
 
 
-def context_for(config_dir: Path, project_root: Path | None = None, owner: str | None = None) -> Context:
-    """What the machine already has: its skills by origin, agents, harness commands, own MCP servers and environment; with a project root and an owner, what hides the owner's skills and agents at start."""
+def context_for(config_dir: Path, project_root: Path | None = None, owner: str | None = None, *, priced: bool = True) -> Context:
+    """What the machine already has: its skills by origin, agents, harness commands, own MCP servers and environment; with a project root and an owner, what hides the owner's skills and agents at start; `priced` adds the window the fit report prices agents against."""
     from localharness.cli.slash_commands import SLASH_COMMANDS
     from localharness.config import trust
 
@@ -167,11 +167,13 @@ def context_for(config_dir: Path, project_root: Path | None = None, owner: str |
         skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, project_root, _earlier(config_dir, owner)).skills},
         commands=frozenset(c.name.lstrip("/") for c in SLASH_COMMANDS),
         servers=frozenset(e["name"] for e in trust.machine_snapshot(config_dir) if e["kind"] == "mcp_server"),
-        environ=dict(os.environ), agents=agents, plugin_agents=plugin_agents, window=_window(config_dir))
+        environ=dict(os.environ), agents=agents, plugin_agents=plugin_agents,
+        window=_window(config_dir) if priced else None)
 
 
 RECORD_KEYS = ("hash", "compared", "source")
 CHANGED = "{name} changed since you enabled it; reinstall it or enable it again."
+NOT_LOADED = "{name} could not be loaded ({reason}); reinstall it, or run localharness plugins disable {name}."
 UNREVIEWED = ("mcp {server}: did not start; you have not reviewed it as part of {name}. "
               "Run localharness plugins enable {name} again to review it.")
 DERIVED_FAILED = ("{name}: its derived copy could not be written ({reason}); free space or fix the folder's "
@@ -310,6 +312,10 @@ def _derive(config_dir: Path, name: str, converted: tuple[tuple[str, bytes], ...
         _remove(old)
 
 
+def not_loaded(name: str, exc: BaseException) -> str:
+    return NOT_LOADED.format(name=name, reason=one_line(f"{type(exc).__name__}: {exc}")[:160])
+
+
 def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
     """The plugin ready to use, or the one line saying why it is not: its copy must hash to what the person enabled."""
     changed = CHANGED.format(name=name)
@@ -322,8 +328,8 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
         if walked.hash != record["hash"]:
             return changed
         servers, notes = unreviewed(name, walked.servers, record)
-    except Exception:  # noqa: BLE001 - whatever a plugin's files do, it is one plugin that does not load
-        return changed
+    except Exception as exc:  # noqa: BLE001 - whatever a plugin's files do, it is one plugin that does not load
+        return not_loaded(name, exc)
     try:
         derived = _derive(config_dir, name, walked.converted)
     except Exception as exc:  # noqa: BLE001
@@ -340,8 +346,8 @@ def integrity(config_dir: Path, name: str) -> str | None:
     try:
         if isinstance(expected, str) and expected and walk(copy_dir(config_dir, name), expect=expected).hash == expected:
             return None
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        return not_loaded(name, exc)
     return CHANGED.format(name=name)
 
 

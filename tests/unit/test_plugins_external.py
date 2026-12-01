@@ -567,6 +567,55 @@ async def test_one_hostile_plugin_does_not_stop_the_others(g, tmp_path, monkeypa
     assert again.external == [] and set(again.failed) == {"bad", "good"}
 
 
+async def test_a_plugin_that_fails_to_load_is_not_called_changed_and_the_others_load(g, tmp_path, monkeypatch) -> None:
+    _install(g, tmp_path, "bad", files={"skills/s/SKILL.md": skill_md("s")})
+    _install(g, tmp_path, "good", files={"skills/t/SKILL.md": skill_md("t")})
+    (g / "overrides.yaml").write_text(yaml.safe_dump({
+        name: {"enabled": True, **external.record(external.enable_walk(g, name), external.source_of(g, name))}
+        for name in ("bad", "good")}), encoding="utf-8")
+    real = external.unreviewed
+
+    def unreviewed(name, servers, record):
+        if name == "bad":
+            raise ValueError("boom \x1b[2J" + "x" * 300)
+        return real(name, servers, record)
+
+    monkeypatch.setattr(external, "unreviewed", unreviewed)
+
+    result = await _start(g)
+
+    line = result.failed["bad"]
+    assert line.startswith("bad could not be loaded (ValueError: boom ") and "\x1b" not in line and len(line) < 300
+    assert "changed since" not in line and line.endswith("; reinstall it, or run localharness plugins disable bad.")
+    assert result.warnings == [line] and [loaded.name for loaded in result.external] == ["good"]
+
+    monkeypatch.setattr(external, "load", lambda *a: (_ for _ in ()).throw(RecursionError()))
+    again = await _start(g)
+
+    assert again.failed["good"].startswith("good could not be loaded (RecursionError") and "changed since" not in again.failed["good"]
+
+    monkeypatch.setattr(external, "walk", lambda *a, **k: (_ for _ in ()).throw(OSError("gone")))
+    assert external.integrity(g, "good").startswith("good could not be loaded (OSError: gone)")
+
+
+async def test_start_prices_no_agent_against_the_window(g, tmp_path, monkeypatch) -> None:
+    (g / "agents").mkdir()
+    (g / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump(
+        {"name": "orchestrator", "role": "R", "context": {"max_context_tokens": 24_576}}), encoding="utf-8")
+    _install(g, tmp_path, files={"agents/helper.md": "---\ntools: Read\n---\nHelps.\n"})
+    _record(g)
+    priced: list[str] = []
+    real = external._window
+    monkeypatch.setattr(external, "_window", lambda config_dir: priced.append("window") or real(config_dir))
+    monkeypatch.setattr("localharness.agent.subagent.offline_floor", lambda config: priced.append("floor") or 1)
+
+    result = await _start(g)
+
+    assert [loaded.name for loaded in result.external] == ["demo"] and priced == []
+    assert any("agents (1): works." == line for line in plugins_cmd._fit_report(g, "demo"))
+    assert priced == ["window", "floor"]
+
+
 def test_a_matching_copy_that_cannot_be_parsed_is_one_line_not_a_crash(g, tmp_path) -> None:
     copy = _install(g, tmp_path, files={".mcp.json": "{}"})
     (copy / ".mcp.json").write_text("[" * 200_000, encoding="utf-8")
@@ -604,7 +653,7 @@ async def test_a_loaded_copy_is_hashed_and_its_derived_skills_written(g, tmp_pat
     assert result.failed == {} and [w for w in result.warnings if "demo" in w] == []
 
 
-@pytest.mark.parametrize("change", [_append, _chmod, _link], ids=["byte", "mode", "link"])
+@pytest.mark.parametrize("change", [_append, _chmod], ids=["byte", "mode"])
 async def test_a_changed_copy_is_not_loaded(g, tmp_path, change) -> None:
     copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
     _record(g)
@@ -614,6 +663,19 @@ async def test_a_changed_copy_is_not_loaded(g, tmp_path, change) -> None:
 
     assert result.external == [] and result.failed == {"demo": CHANGED.format(name="demo")}
     assert [w for w in result.warnings if "demo" in w] == [CHANGED.format(name="demo")]
+
+
+async def test_a_copy_that_cannot_be_walked_says_why_it_was_not_loaded(g, tmp_path) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(g)
+    _link(copy)
+
+    result = await _start(g)
+
+    (line,) = result.warnings
+    assert result.external == [] and result.failed == {"demo": line}
+    assert line.startswith("demo could not be loaded (InstallError: link is a symbolic link; a plugin installs only from plain files")
+    assert "changed since" not in line
 
 
 async def test_edited_derived_skill_is_regenerated(g, tmp_path) -> None:

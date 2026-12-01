@@ -270,12 +270,12 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
     if externals := [e.name for e in resolution.plan.entries if e.external and e.state == "on"]:
         from localharness.plugins import external
 
-        context = external.context_for(paths.global_config_dir)
+        context = external.context_for(paths.global_config_dir, priced=False)
         for name in externals:
             try:
                 got = external.load(paths.global_config_dir, name, context)
-            except Exception:  # noqa: BLE001 - one plugin's files never stop the others
-                got = external.CHANGED.format(name=name)
+            except Exception as exc:  # noqa: BLE001 - one plugin's files never stop the others
+                got = external.not_loaded(name, exc)
             if isinstance(got, str):
                 result.failed[name] = got
                 result.warnings.append(got)
