@@ -272,7 +272,10 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
 
         context = external.context_for(paths.global_config_dir)
         for name in externals:
-            got = external.load(paths.global_config_dir, name, context)
+            try:
+                got = external.load(paths.global_config_dir, name, context)
+            except Exception:  # noqa: BLE001 - one plugin's files never stop the others
+                got = external.CHANGED.format(name=name)
             if isinstance(got, str):
                 result.failed[name] = got
                 result.warnings.append(got)

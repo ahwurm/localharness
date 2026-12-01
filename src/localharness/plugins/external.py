@@ -231,16 +231,16 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
         return changed
     root = copy_dir(config_dir, name)
     try:
-        walked = walk(root, context)
-    except (InstallError, LayoutError, OSError):
-        return changed
-    if walked.hash != record["hash"]:
+        walked = walk(root, context, expect=record["hash"])
+        if walked.hash != record["hash"]:
+            return changed
+        servers, notes = unreviewed(name, walked.servers, record)
+    except Exception:  # noqa: BLE001 - whatever a plugin's files do, it is one plugin that does not load
         return changed
     try:
         derived = _derive(config_dir, name, walked.converted)
-    except OSError as exc:
-        return DERIVED_FAILED.format(name=name, reason=exc.strerror or type(exc).__name__)
-    servers, notes = unreviewed(name, walked.servers, record)
+    except Exception as exc:  # noqa: BLE001
+        return DERIVED_FAILED.format(name=name, reason=getattr(exc, "strerror", None) or type(exc).__name__)
     return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
                   servers, notes)
 
@@ -488,8 +488,8 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
 
 
 def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,
-         owner: str | None = None) -> Walk:
-    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report."""
+         owner: str | None = None, expect: str | None = None) -> Walk:
+    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report; a hash other than `expect` returns before anything is parsed."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
     folders = total = 0
@@ -545,10 +545,16 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
             _leave(src)
             _leave(dst)
     files = tuple((rel, modes[rel], len(contents[rel])) for rel in sorted(contents))
-    layout = read_layout(root, contents)
-    report = {"converted": (), "lines": ()} if context is None else _report(
-        layout, contents, context, plugin_root or root, layout.name or owner or root.name)
-    return Walk(files=files, hash=_digest(contents, modes), layout=layout, **report)
+    digest = _digest(contents, modes)
+    if expect is not None and digest != expect:
+        return Walk(files=files, hash=digest, layout=Layout(None, (), (), {}, (), (), (), ()), converted=(), lines=())
+    try:
+        layout = read_layout(root, contents)
+        report = {"converted": (), "lines": ()} if context is None else _report(
+            layout, contents, context, plugin_root or root, layout.name or owner or root.name)
+    except RecursionError:
+        raise InstallError("a file of the plugin nests data too deeply to be read; fix or remove it.") from None
+    return Walk(files=files, hash=digest, layout=layout, **report)
 
 
 def plugin_name(raw: str) -> str:

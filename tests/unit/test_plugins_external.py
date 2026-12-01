@@ -467,6 +467,38 @@ async def test_a_server_refused_at_enable_does_not_start_unasked_later(g, tmp_pa
     assert [s["name"] for s in external.load(g, "demo", context_for(g)).servers] == ["exa", "keyed"]
 
 
+async def test_one_hostile_plugin_does_not_stop_the_others(g, tmp_path, monkeypatch) -> None:
+    hostile = _install(g, tmp_path, "bad", files={".mcp.json": "{}"})
+    _install(g, tmp_path, "good", files={"skills/s/SKILL.md": skill_md("s")})
+    (g / "overrides.yaml").write_text(yaml.safe_dump({
+        name: {"enabled": True, **external.record(external.enable_walk(g, name), external.source_of(g, name))}
+        for name in ("bad", "good")}), encoding="utf-8")
+    (hostile / ".mcp.json").write_text("[" * 200_000, encoding="utf-8")
+    parsed: list[str] = []
+    real = external.read_layout
+    monkeypatch.setattr(external, "read_layout", lambda folder, files: parsed.append(folder.name) or real(folder, files))
+
+    result = await _start(g)
+
+    assert result.failed == {"bad": CHANGED.format(name="bad")} and result.warnings == [CHANGED.format(name="bad")]
+    assert [loaded.name for loaded in result.external] == ["good"]
+    assert "bad" not in parsed
+
+    monkeypatch.setattr(external, "load", lambda *a: (_ for _ in ()).throw(RecursionError()))
+    again = await _start(g)
+
+    assert again.external == [] and set(again.failed) == {"bad", "good"}
+
+
+def test_a_matching_copy_that_cannot_be_parsed_is_one_line_not_a_crash(g, tmp_path) -> None:
+    copy = _install(g, tmp_path, files={".mcp.json": "{}"})
+    (copy / ".mcp.json").write_text("[" * 200_000, encoding="utf-8")
+
+    with pytest.raises(external.InstallError, match="nests data too deeply"):
+        external.enable_walk(g, "demo")
+    assert "nests data too deeply" in plugins_cmd._fit_report(g, "demo")[0]
+
+
 def _append(copy: Path) -> None:
     with open(copy / "skills" / "works" / "SKILL.md", "ab") as f:
         f.write(b"x")
