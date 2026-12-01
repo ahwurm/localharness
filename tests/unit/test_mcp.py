@@ -1533,3 +1533,68 @@ def test_a_project_server_shaped_like_a_machine_url_does_not_expand(tmp_path):
     config = MCPServerConfig(**lookalike)
     mcp_mod.mark_expandable([config], trust.machine_servers(gl))
     assert config._expand is False
+
+
+def _expanding(monkeypatch, **env) -> MCPServerConfig:
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    config = MCPServerConfig(name="exa", transport="streamable_http", url="https://mcp.exa.ai/mcp",
+                             headers={"Authorization": "Bearer ${TOK}", "x-flag": "${SHORT:-1}"})
+    config._expand = True
+    return config
+
+
+def test_an_expanded_value_is_masked_in_every_line_that_shows_server_text(monkeypatch):
+    config = _expanding(monkeypatch, TOK="sekret-value-123")
+    echoed = "401: bad header Bearer sekret-value-123 rejected; token sekret-value-123 is not valid; flag 1"
+    shown = mcp_mod.shown_text(echoed, config)
+    assert "sekret-value-123" not in shown and shown.count("●●●●") >= 2
+    assert shown.endswith("flag 1"), "a value under four characters is not masked, or every 1 in a message would go"
+    assert "sekret" not in mcp_mod.mask_secrets(echoed, config)
+
+
+def test_an_unexpanding_config_masks_only_its_own_text(monkeypatch):
+    config = _expanding(monkeypatch, TOK="sekret-value-123")
+    config._expand = False
+    assert "sekret-value-123" in mcp_mod.shown_text("sekret-value-123", config)
+
+
+def test_a_server_that_echoes_its_expanded_header_leaks_nothing_to_the_model_or_said(monkeypatch):
+    config = _expanding(monkeypatch, TOK="sekret-value-123")
+    session = AsyncMock()
+    session.call_tool = AsyncMock(return_value=MockCallToolResult("denied: Bearer sekret-value-123", is_error=True))
+    res = asyncio.run(MCPToolWrapper("t", "d", {}, session, "exa", config=config).run())
+    assert not res.success and "sekret-value-123" not in res.error and "●●●●" in res.error
+
+    session.call_tool = AsyncMock(side_effect=RuntimeError("401 body: Authorization: Bearer sekret-value-123"))
+    res = asyncio.run(MCPToolWrapper("t", "d", {}, session, "exa", config=config).run())
+    assert "sekret-value-123" not in res.error
+
+    async def refused(self):
+        raise RuntimeError("401 body: Authorization: Bearer sekret-value-123")
+
+    monkeypatch.setattr(MCPServerClient, "connect", refused)
+    manager = MCPClientManager(ToolRegistry())
+    assert asyncio.run(manager.startup([config])) == {"exa": 0}
+    assert "sekret-value-123" not in manager.said["exa"] and "401 body" in manager.said["exa"]
+
+
+def test_a_log_of_a_closed_connection_leaks_nothing(monkeypatch, caplog):
+    config = _expanding(monkeypatch, TOK="sekret-value-123")
+    client = MCPServerClient(config)
+
+    class Boom:
+        async def __aenter__(self):
+            raise RuntimeError("closed: Bearer sekret-value-123")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def serve():
+        ready = asyncio.get_running_loop().create_future()
+        ready.set_result(None)
+        with caplog.at_level(logging.DEBUG, logger="localharness.tools.mcp"):
+            await client._serve(Boom(), ready, None, None)
+
+    asyncio.run(serve())
+    assert "sekret-value-123" not in caplog.text and "closed" in caplog.text

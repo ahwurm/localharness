@@ -216,11 +216,26 @@ _SECRET_FLAG = re.compile(
     r"(?<![\w-])(--?[\w-]*(?:key|token|secret|password|authorization)[\w-]*(?:=|\s+))('[^']*'|\"[^\"]*\"|\S+)", re.IGNORECASE)
 
 
+MIN_MASKED = 4
+
+
+def _filled_secrets(config: "MCPServerConfig") -> list[str]:
+    """The values `${VAR}` filled into an expanding server's env and headers, each whole and each variable alone, at least MIN_MASKED long."""
+    if not config._expand:
+        return []
+    try:
+        env, headers = expanded(config)
+    except MCPConnectionError:
+        return []
+    alone = (os.environ.get(var, "") for _, var in var_refs(config))
+    return sorted({v for v in (*env.values(), *headers.values(), *alone) if len(v) >= MIN_MASKED}, key=len, reverse=True)
+
+
 def mask_secrets(text: str, config: "MCPServerConfig") -> str:
-    """`text` with the config's url and every env and header value masked, and any bearer, api_key or secret-named flag value."""
+    """`text` with the config's url, every env and header value as stored and as filled in (values under four characters excepted), and any bearer, api_key or secret-named flag value masked."""
     masked = text.replace(config.url, "●●●●") if config.url else text
-    for v in (*config.env.values(), *config.headers.values()):
-        if val := _reveal(v):
+    for val in (*(_reveal(v) for v in (*config.env.values(), *config.headers.values())), *_filled_secrets(config)):
+        if val:
             masked = masked.replace(val, "●●●●")
     return _SECRET_FLAG.sub(r"\1●●●●", scrub(masked, (), patterns=LOGGED_KEY_PATTERNS))
 
@@ -344,7 +359,7 @@ class MCPToolWrapper(Tool):
             return ToolResult(
                 output=output,
                 success=not is_error,
-                error=output if is_error else None,
+                error=(mask_secrets(output, self._config) if self._config else output) if is_error else None,
                 error_type="execution_error" if is_error else None,
                 duration_ms=int((time.monotonic() - start) * 1000),
                 metadata=metadata,
@@ -544,7 +559,7 @@ class MCPServerClient:
             if not ready.done():
                 ready.set_exception(_connect_error(self._config, exc, tail() if tail else None))
             else:
-                self._log.debug(f"MCP server '{self._config.name}' closed: {exc!r}")
+                self._log.debug(f"MCP server '{self._config.name}' closed: {shown_text(repr(exc), self._config, 300)}")
             if any(isinstance(e, (KeyboardInterrupt, SystemExit)) for e in _leaves(exc)):
                 raise
         finally:
@@ -827,5 +842,5 @@ class MCPClientManager:
             await client.connect()
             return client.is_connected
         except Exception as exc:
-            self._log.error(f"MCP manual reconnect failed for '{server_name}': {exc}")
+            self._log.error(f"MCP manual reconnect failed for '{server_name}': {shown_text(str(exc), client._config, 300)}")
             return False
