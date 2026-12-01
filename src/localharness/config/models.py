@@ -1174,6 +1174,14 @@ class AgentConfig(BaseModel):
         """The budget fields the loader kept from a workspace (empty unless it set them)."""
         return self._budget_kept_from_workspace
 
+    # Set by the loader or the walk for a plugin's converted agent, never a YAML key.
+    _from_plugin: str | None = PrivateAttr(default=None)
+
+    @property
+    def from_plugin(self) -> str | None:
+        """The plugin that wrote this agent's role, or None for a hand-written agent."""
+        return self._from_plugin
+
     def __getattr__(self, name: str) -> Any:
         try:
             return super().__getattr__(name)  # type: ignore[misc]  # pydantic's private-attr lookup
