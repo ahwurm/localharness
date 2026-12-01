@@ -74,6 +74,7 @@ class Resume:
     step_stopped: bool = False       # the step was stopped (Ctrl-C, Ctrl-D, a refusal or an error)
     turn: int = 0                    # AgentLoop.turn: the rebuilt loop's next turn is this plus one
     task: Any = None                 # the open task record, by reference; never written to the file, never read back
+    hooks: tuple = ()                # this session's session-start results, carried across a /plugins rebuild; never written to the file
 
     @property
     def slept(self) -> bool:

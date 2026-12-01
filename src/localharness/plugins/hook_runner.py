@@ -424,3 +424,19 @@ async def at_start(loaded: Sequence[Any], *, cwd: Path, session_id: str,
             timer.cancel()
         for remove in removers:
             remove()
+
+
+async def for_session(loaded: Sequence[Any], resume: Any, *, cwd: Path, session_id: str,
+                      show: Callable[[str], Callable[[], None]] | None = None) -> tuple[Ran, ...]:
+    """Carry the results of plugins still loaded and run the rest."""
+    # One rule for a start, a wake and a rebuild: a wake carries nothing, since results live in memory only.
+    names = {p.name for p in loaded}
+    carried = tuple(r for r in resume.hooks if r.plugin in names) if resume is not None and not resume.slept else ()
+    held = {r.plugin for r in carried}
+    new = await at_start([p for p in loaded if p.name not in held], cwd=cwd, session_id=session_id, show=show)
+    return tuple(sorted((*carried, *new), key=lambda r: r.plugin))
+
+
+def context(runs: Sequence[Ran]) -> tuple[tuple[str, str], ...]:
+    """The (plugin, text) pairs the root loop is given."""
+    return tuple((r.plugin, r.text) for r in runs if r.text)
