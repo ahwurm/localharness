@@ -1122,9 +1122,12 @@ def _source_text(source: Any) -> str:
 
 def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dict) -> str | None:
     """What differs between the compared set and source recorded at enable and the staged ones, as one line, or None."""
-    def hooks(c: Any) -> dict[tuple[str, str], Any]:
-        return {(str(h[0]), str(h[1])): h[2] if len(h) > 2 else None
+    def hooks(c: Any) -> dict[tuple[str, str, str], Any]:
+        return {(str(h[0]), str(h[1]), str(h[3]) if len(h) > 3 else ""): h[2] if len(h) > 2 else None
                 for h in _items(c, "hooks") if isinstance(h, (list, tuple)) and len(h) >= 2}
+
+    def named(h: tuple[str, str, str]) -> str:
+        return _shown(h[1]) + (f" with matcher {_shown(h[2])}" if h[2] else "")
 
     def seconds(value: Any) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -1134,9 +1137,9 @@ def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dic
 
     before, after = hooks(record.get("compared")), hooks(staged_compared)
     old, new = servers(record.get("compared")), servers(staged_compared)
-    parts = [f"new hook command {_shown(h[1])}" for h in after if h not in before]
-    parts += [f"hook command {_shown(h[1])} removed" for h in before if h not in after]
-    parts += [f"hook command {_shown(h[1])} timeout {before[h]:g} s -> {after[h]:g} s"
+    parts = [f"new hook command {named(h)}" for h in after if h not in before]
+    parts += [f"hook command {named(h)} removed" for h in before if h not in after]
+    parts += [f"hook command {named(h)} timeout {before[h]:g} s -> {after[h]:g} s"
               for h in after if h in before and seconds(before[h]) and seconds(after[h]) and before[h] != after[h]]
     parts += [f"new server {_shown(n)}" for n in new if n not in old]
     parts += [f"server {_shown(n)} changed: {what}" for n, s in new.items() if n in old and (what := _server_changes(old[n], s))]

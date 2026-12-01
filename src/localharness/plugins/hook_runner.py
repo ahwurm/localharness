@@ -36,6 +36,7 @@ class Hook:
     timeout: float
     rooted: bool
     shown: str
+    matcher: str = ""
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Plan:
     runs: tuple[Hook, ...]
     ignored: tuple[str, ...]
     refused: tuple[str, ...]
+    not_at_start: tuple[str, ...] = ()
 
 
 def timeout_s(value: Any) -> float:
@@ -68,16 +70,35 @@ def _leaves(command: str) -> bool:
     return False
 
 
+def _starts(matcher: Any) -> bool:
+    """Whether a SessionStart matcher selects a fresh start, whose source is `startup`."""
+    text = matcher.strip() if isinstance(matcher, str) else matcher
+    if text in (None, "", "*"):
+        return True
+    try:
+        return isinstance(text, str) and re.fullmatch(text, "startup") is not None
+    except (re.error, OverflowError, RecursionError):
+        return False
+
+
+def _shown_matcher(matcher: Any) -> str:
+    return "" if matcher in (None, "", "*") else one_line(str(matcher))[:64]
+
+
 def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
     """Which hook commands run at a start, decided from the files alone."""
     runs: list[Hook] = []
     refused: list[str] = []
     ignored: dict[str, None] = {}
+    elsewhere: dict[str, None] = {}
     seen: set[str] = set()
     over = 0
     for entry in convert.hook_entries(maps):
         if entry.event not in EVENTS:
             ignored[entry.event] = None
+            continue
+        if not _starts(entry.matcher):
+            elsewhere[one_line(str(entry.matcher))[:64]] = None
             continue
         if entry.command in seen:
             continue
@@ -91,29 +112,39 @@ def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
         elif len(command) > MAX_COMMAND or one_line(command) != command:
             refused.append(f"hooks: will not run: {UNSHOWABLE.format(shown=one_line(command[:1000])[:100])}.")
         else:
-            runs.append(Hook(command, timeout_s(entry.timeout), bool(_ROOT.search(command)), _ROOT.sub(lambda _: str(root), command)))
+            runs.append(Hook(command, timeout_s(entry.timeout), bool(_ROOT.search(command)),
+                              _ROOT.sub(lambda _: str(root), command), _shown_matcher(entry.matcher)))
     if over:
         refused.append(f"hooks: will not run: {over} more session-start commands past the first {MAX_COMMANDS}.")
-    return Plan(tuple(runs), tuple(ignored), tuple(refused))
+    return Plan(tuple(runs), tuple(ignored), tuple(refused), tuple(elsewhere))
+
+
+def _named(items: Sequence[str]) -> str:
+    return f"{', '.join(items[:10])}{f' and {len(items) - 10} more' if len(items) > 10 else ''}"
 
 
 def report(p: Plan) -> tuple[str, ...]:
     """The fit report's hooks lines."""
     parts = []
     if p.runs:
-        shown = "; ".join(f"{h.shown} ({h.timeout:g} s{'' if h.rooted else f', {RELATIVE}'})" for h in p.runs)
+        shown = "; ".join(
+            f"{h.shown} ({', '.join([f'{h.timeout:g} s', *([f'matcher {h.matcher}'] if h.matcher else []), *([] if h.rooted else [RELATIVE])])})"
+            for h in p.runs)
         parts.append(RUNS.format(when=EVENTS["SessionStart"], commands=shown))
+    if p.not_at_start:
+        parts.append(f"SessionStart matcher {_named(p.not_at_start)} not run at start.")
     if p.ignored:
-        named = ", ".join(one_line(event)[:64] for event in p.ignored[:10])
-        parts.append(f"{named}{f' and {len(p.ignored) - 10} more' if len(p.ignored) > 10 else ''} ignored.")
+        parts.append(f"{_named([one_line(event)[:64] for event in p.ignored])} ignored.")
     return (*(["hooks: " + " ".join(parts)] if parts else []), *p.refused)
 
 
 def compared_hooks(maps: Iterable[Mapping[str, Any]]) -> list[list]:
     """Each hook command with the timeout it would run with, for the compared set."""
-    first: dict[tuple[str, str], list] = {}
+    first: dict[tuple[str, str, str], list] = {}
     for e in convert.hook_entries(maps):
-        first.setdefault((e.event, e.command), [e.event, e.command, timeout_s(e.timeout) if e.event in EVENTS else None])
+        matcher = "" if e.matcher is None else str(e.matcher)
+        first.setdefault((e.event, e.command, matcher), [e.event, e.command, timeout_s(e.timeout) if e.event in EVENTS else None,
+                                                         *([matcher] if matcher else [])])
     return list(first.values())
 
 ENV_CAP = 64 * 1024

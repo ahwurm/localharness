@@ -184,10 +184,10 @@ def read_layout(folder: Path, files: Mapping[str, bytes]) -> Layout:
         agents=tuple(dict.fromkeys(agents)), hooks=tuple(hooks), mcp=tuple(mcp), unread=tuple(unread))
 
 
-def _hooks_in(groups: Any) -> Iterable[Mapping[str, Any]]:
+def _hooks_in(groups: Any) -> Iterable[tuple[Any, Mapping[str, Any]]]:
     for group in groups if isinstance(groups, list) else ():
         hooks = group.get("hooks") if isinstance(group, Mapping) else None
-        yield from (h for h in hooks if isinstance(h, Mapping)) if isinstance(hooks, list) else ()
+        yield from ((group.get("matcher"), h) for h in hooks if isinstance(h, Mapping)) if isinstance(hooks, list) else ()
 
 
 @dataclass(frozen=True)
@@ -195,6 +195,7 @@ class HookEntry:
     event: str
     command: str
     timeout: Any
+    matcher: Any = None
 
 
 def _word(text: str) -> str:
@@ -207,11 +208,11 @@ def hook_entries(maps: Iterable[Mapping[str, Any]]) -> tuple[HookEntry, ...]:
     found: list[HookEntry] = []
     for events in maps:
         for event, groups in events.items() if isinstance(events, Mapping) else ():
-            for hook in _hooks_in(groups):
+            for matcher, hook in _hooks_in(groups):
                 command, args = hook.get("command"), hook.get("args")
                 if hook.get("type") == "command" and isinstance(command, str):
                     exec_form = isinstance(args, list) and all(isinstance(a, str) for a in args)
-                    found.append(HookEntry(str(event), " ".join(map(_word, [command, *args])) if exec_form else command, hook.get("timeout")))
+                    found.append(HookEntry(str(event), " ".join(map(_word, [command, *args])) if exec_form else command, hook.get("timeout"), matcher))
     return tuple(found)
 
 

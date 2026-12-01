@@ -1906,7 +1906,7 @@ def security_needles() -> list[str]:
         "the first Ctrl-C", "whole process group", "`CLAUDE_PLUGIN_ROOT`, `CLAUDE_ENV_FILE` and `CLAUDE_PROJECT_DIR`",
         f"cut at {h.TEXT_CAP:,} characters", "does not mark the session as a reader of outside content",
         f"{h.ENV_CAP // 1024} KiB", f"past {h.ENV_TOTAL_CAP // 1024} KiB in all", refused_env_names(), "and the harness's own",
-        "wakes from sleep", "every other hook event is ignored and named in the fit report",
+        "wakes from sleep", "every other hook event is ignored and named in the fit report", "whose `matcher` names only another source",
         "run none and see none of their text",
     ]
 

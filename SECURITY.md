@@ -281,7 +281,7 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   plugin is turned on in that session (turned on in `/plugins`, they run when the screen closes or, for `/plugins enable NAME`, at the restart it makes; turned off, what they left is dropped), after its copy's hash is checked and before your first message; a session started with
   `localharness mobile` runs them again each time it wakes from sleep, the same approved commands against their hash;
   agents a session delegates to, a `/task` pipeline's agents and a reply's critics run none and see none of their
-  text, and every other hook event is ignored and named in the fit report. Commands run one at a time: each stops at
+  text, a session-start entry whose `matcher` names only another source (`resume`, `clear`, `compact`) is skipped at a start and named in the fit report, and every other hook event is ignored and named in the fit report. Commands run one at a time: each stops at
   the plugin's declared timeout, at most 60 seconds and 30 when it declares none, a start spends at most 120 seconds
   on them in all, a start still waiting after 2 seconds names the plugins whose commands it waits for, and the first
   Ctrl-C stops the running command, skips the rest and lets the start go on; a command stopped by its timeout, the

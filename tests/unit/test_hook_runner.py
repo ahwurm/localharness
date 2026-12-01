@@ -37,16 +37,68 @@ def test_event_table_runs_session_start_and_ignores_the_rest(tmp_path):
     p = plan(maps, root)
 
     assert EVENTS == {"SessionStart": "at session start"}
-    assert p.runs == (Hook('node "${CLAUDE_PLUGIN_ROOT}/hooks/a.js"', 5.0, True, f'node "{root}/hooks/a.js"'),
-                      Hook("echo hi", 30.0, False, "echo hi"))
+    assert p.runs == (Hook('node "${CLAUDE_PLUGIN_ROOT}/hooks/a.js"', 5.0, True, f'node "{root}/hooks/a.js"', "startup|clear"),
+                      Hook("echo hi", 30.0, False, "echo hi", "startup|clear"))
     assert p.ignored == ("PostToolUse", "Stop") and p.refused == ()
     assert report(p) == (
-        f'{WHERE}node "{root}/hooks/a.js" (5 s); echo hi (30 s, {RELATIVE}). PostToolUse, Stop ignored.',)
+        f'{WHERE}node "{root}/hooks/a.js" (5 s, matcher startup|clear); echo hi (30 s, matcher startup|clear, {RELATIVE}). '
+        "PostToolUse, Stop ignored.",)
 
-    compact = plan(({"SessionStart": [{"matcher": "compact", "hooks": [command("echo c")]}]},), root)
-    assert [h.command for h in compact.runs] == ["echo c"]
     assert report(plan(({"PostToolUse": [{"hooks": [command("x")]}]},), root)) == ("hooks: PostToolUse ignored.",)
     assert report(plan((), root)) == () and report(plan(({},), root)) == ()
+
+
+def matched(matcher) -> hook_runner.Plan:
+    return plan(({"SessionStart": [{"matcher": matcher, "hooks": [command("echo m")]}]},), Path("/r"))
+
+
+@pytest.mark.parametrize("matcher", ["", "*", "startup", "startup|clear", "start.*", " startup ", "clear|startup|compact"])
+def test_a_matcher_that_names_startup_runs_at_a_start(matcher):
+    p = matched(matcher)
+
+    assert [h.command for h in p.runs] == ["echo m"] and p.not_at_start == ()
+    assert p.runs[0].matcher == ("" if matcher in ("", "*") else matcher.strip())
+
+
+def test_an_absent_matcher_runs_at_a_start():
+    p = plan((start(command("echo m")),), Path("/r"))
+
+    assert [h.command for h in p.runs] == ["echo m"] and p.runs[0].matcher == ""
+
+
+@pytest.mark.parametrize("matcher", ["resume", "clear", "compact", "resume|clear|compact", "[", 5, ["startup"]])
+def test_a_matcher_that_names_no_start_does_not_run_and_is_named(matcher):
+    p = matched(matcher)
+
+    assert p.runs == () and p.refused == () and p.not_at_start == (str(matcher),)
+    assert report(p) == (f"hooks: SessionStart matcher {matcher} not run at start.",)
+
+
+def test_commands_of_other_matchers_are_named_once_and_capped():
+    maps = ({"SessionStart": [{"matcher": "resume", "hooks": [command("a"), command("b")]},
+                              {"matcher": "x\x1b[2J" + "y" * 100, "hooks": [command("c")]},
+                              {"hooks": [command("d")]}]},)
+
+    (line,) = report(plan(maps, Path("/r")))
+
+    assert line.startswith(f"hooks: runs {EVENTS['SessionStart']}") and line.count("matcher resume") == 1 and "\x1b" not in line
+    assert line.endswith(f"SessionStart matcher resume, x{'y' * 63} not run at start.")
+
+
+def test_the_matcher_is_part_of_the_compared_set_and_a_change_asks_again():
+    def maps(matcher):
+        return ({"SessionStart": [{"matcher": matcher, "hooks": [command("echo m", timeout=5)]}]},)
+
+    assert hook_runner.compared_hooks(maps("compact")) == [["SessionStart", "echo m", 5.0, "compact"]]
+    assert hook_runner.compared_hooks(maps("")) == hook_runner.compared_hooks(maps(None)) == [["SessionStart", "echo m", 5.0]]
+    source = {"source": "/a", "path": None}
+
+    def record(matcher):
+        return {"hash": "sha256:x", "compared": {"hooks": hook_runner.compared_hooks(maps(matcher)), "servers": []}, "source": source}
+
+    assert external.diff_line("demo", record(""), record("compact")["compared"], source) == (
+        "demo: new hook command echo m with matcher compact; hook command echo m removed")
+    assert external.diff_line("demo", record("compact"), record("compact")["compared"], source) is None
 
 
 def test_session_start_commands_that_cannot_run_say_why(tmp_path):
