@@ -44,6 +44,8 @@ from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_vari
 MAX_FILES = 2_000
 MAX_DIRS = 2_000
 MAX_BYTES = 50 * 1024 * 1024
+MAX_AGENTS = 100
+MAX_COMMANDS = 400
 MAX_DEPTH = 64
 HIDDEN_AGENT = "agent {name}: hidden by {holder} of that name."
 GIT_PROTOCOLS = "https:ssh"
@@ -544,10 +546,10 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     found = dict.fromkeys(notes, 0)
     dropped: dict[str, None] = {}
     reads: list[tuple[str, str, str, str, str]] = []
-    over = 0
+    over = dict.fromkeys(notes, 0)
+    loaded = dict.fromkeys(notes, 0)
 
     def place(label: str, judged: tuple, folder: str, own: str) -> None:
-        nonlocal over
         name, text, result, tools = judged
         if isinstance(result, skill_rules.Skipped):
             notes[label].append(f"{label} {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
@@ -561,9 +563,10 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         elif name in context.skills:
             hidden.add(name)
             notes[label].append(f"{label} {_name(name)}: hidden by the {context.skills[name]} skill of that name.")
-        elif len(kept) >= skill_rules.MAX_PLUGIN:
-            over += 1
+        elif len(kept) >= skill_rules.MAX_PLUGIN or label == "command" and loaded[label] >= MAX_COMMANDS:
+            over[label] += 1
         else:
+            loaded[label] += 1
             if name in context.commands:
                 notes[label].append(f"{label} {name}: /{name} is a harness command, so it loads only as skill('{name}').")
             kept[name], labels[name] = folder, label
@@ -605,8 +608,9 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     holding = [rel for rel, data in contents.items() if b"$ARGUMENTS" in data]
     for label, name, folder, own, body in reads:
         lines += _unsubstituted(label, name, folder, body, [rel for rel in holding if rel != own])
-    if over:
-        lines.append(f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run.")
+    for label, cap in (("skill", skill_rules.MAX_PLUGIN), ("command", MAX_COMMANDS)):
+        if over[label]:
+            lines.append(f"{label}s: only the first {cap} load; {over[label]} more will not run.")
     commands = tuple(name for name, kind in labels.items() if kind == "command")
     return tuple(converted), tuple(kept.items()), tuple(name for name in kept if name not in commands), commands, tuple(lines)
 
@@ -621,6 +625,7 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
     converted: list[tuple[str, bytes]] = []
     notes: list[str] = []
     unfit: set[str] = set()
+    over = 0
     for path in layout.agents:
         stem = posixpath.basename(path).removesuffix(".md")
         refused = f"agent {_name(stem)}: will not run: "
@@ -657,6 +662,9 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
                 said.add(name)
                 notes.append(f"{refused}another agent of this plugin has that name; the one in {_name(kept[name][0])} loads.")
             continue
+        if len(kept) >= MAX_AGENTS:
+            over += 1
+            continue
         kept[name] = (path, agent)
         config._from_plugin = owner
         if context.window is not None and (needed := offline_floor(config)) > context.window:
@@ -676,7 +684,7 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
         head = ["agents (0): none will load; the lines below say why."] if layout.agents else []
     else:
         head = [f"agents ({len(found)}): " + (f"runs differently. {'; '.join(parts)}." if parts else "works.")]
-    return tuple(converted), tuple(kept), (*head, *notes)
+    return tuple(converted), tuple(kept), (*head, *notes, *([f"agents: only the first {MAX_AGENTS} load; {over} more will not run."] if over else []))
 
 
 def _dest(server: dict) -> str:

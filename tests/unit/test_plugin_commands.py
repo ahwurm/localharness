@@ -91,6 +91,15 @@ def test_commands_load_as_skills(tmp_path):
     assert "commands (1): works." in w.lines
 
 
+def test_a_plugin_loads_at_most_400_commands_and_says_how_many_did_not(tmp_path):
+    root = make_plugin(tmp_path / "p", files={f"commands/c{i:03}.md": command_md() for i in range(402)})
+    w = walk(root, CTX)
+
+    assert len(w.commands) == 400 and w.commands[-1] == "c399"
+    assert [line for line in w.lines if "only the first" in line] == ["commands: only the first 400 load; 2 more will not run."]
+    assert "commands (400): works." in w.lines
+
+
 def test_a_command_file_name_follows_the_identifier_rule(tmp_path):
     root = make_plugin(tmp_path / "p", files={"commands/my cmd.md": command_md(), "commands/ok.md": command_md()})
     w = walk(root, CTX)

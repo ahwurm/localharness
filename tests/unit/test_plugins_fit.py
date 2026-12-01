@@ -332,6 +332,14 @@ def test_agent_lines_name_what_conversion_drops_and_hides(tmp_path):
     assert none.converted == ()
 
 
+def test_a_plugin_loads_at_most_100_agents_and_says_how_many_did_not(tmp_path):
+    root = make_plugin(tmp_path / "p", files={f"agents/a{i:03}.md": agent_md(tools="Read") for i in range(102)})
+    w = walk(root, CTX)
+
+    assert len(w.agents) == 100 and w.agents[-1] == "a099" and len(w.converted) == 100
+    assert w.lines == ("agents (100): works.", "agents: only the first 100 load; 2 more will not run.")
+
+
 def test_agent_report_text_is_sanitised_and_capped(tmp_path):
     keys = {f"k{i}": "x" for i in range(12)}
     root = make_plugin(tmp_path / "p", files={"agents/a.md": agent_md(tools='"Read, Odd\\x1b[2J' + "y" * 200 + '"', **keys)})
