@@ -561,6 +561,18 @@ def _schemas(cfg: AgentConfig, registry: Any) -> list:
     return floor_schemas(registry, cfg.name, cfg.division or "", cfg.tools)
 
 
+def offline_floor(cfg: AgentConfig) -> int:
+    """A config agent's window floor counted offline from its own fields, pricing every tool a session may hold."""
+    from pathlib import Path
+    from localharness.agent.context import TokenCounter
+    from localharness.tools.builtin import builtin_tools
+    from localharness.tools.builtin.git_read_tool import GitReadTool
+    from localharness.tools.builtin.skill_tool import skill_schema
+    held = {s.name: s for s in (*(t.info() for t in builtin_tools(lambda: 0)), GitReadTool(Path.cwd()).info(), skill_schema())}
+    schemas = [held[n] for n in dict.fromkeys(_config_child_allowed(cfg)) if n in held]
+    return role_floor(cfg, schemas, counter=TokenCounter(offline=True), llm=None, max_response_tokens=None)
+
+
 def builtin_role_floors(base_registry: Any, counter: Any, llm: Any,
                         children_budget: ChildrenBudgetConfig | None) -> dict[str, int]:
     from localharness.tools.registry import ToolRegistry
@@ -574,6 +586,7 @@ def builtin_role_floors(base_registry: Any, counter: Any, llm: Any,
 
 
 UNFIT_SERVER = "{server}: its agent needs {needed} and this session serves {window:,}; use a larger window the launch planner's fit rules allow."
+UNFIT_AGENT = "agent {name}: will not run: needs {needed}; yours is {window:,}. Fix: use a larger window the launch planner's fit rules allow."
 UNKNOWN_WINDOW = "window not known; size not checked"
 
 
@@ -589,8 +602,7 @@ def _refuse_below_floor(cfg: AgentConfig, registry: Any, ctx: Any, llm: Any) -> 
         server = next((s.group.removeprefix("mcp/") for s in schemas if s.group.startswith("mcp/")), None)
         if server is not None:
             raise ValueError(UNFIT_SERVER.format(server=server, needed=window_phrase(needed), window=window))
-        raise ValueError(
-            f"{cfg.name} needs {window_phrase(needed)} and the server serves {window:,}; not delegated.")
+        raise ValueError(UNFIT_AGENT.format(name=cfg.name, needed=window_phrase(needed), window=window))
 
 
 def fit_window(cfg: AgentConfig, base_registry: Any, ctx: Any, llm: Any) -> str | None:

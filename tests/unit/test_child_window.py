@@ -109,7 +109,8 @@ async def test_a_child_below_its_floor_is_not_delegated(bus, monkeypatch):
     tool = await _agent_tool(lambda: 4_096, bus, monkeypatch, ran)
     res = await tool.run(agent_id="web-researcher", task="t")
     assert not res.success
-    assert res.error == "web-researcher needs an 8,448-token window and the server serves 4,096; not delegated."
+    assert res.error == ("agent web-researcher: will not run: needs an 8,448-token window; yours is 4,096. "
+                         "Fix: use a larger window the launch planner's fit rules allow.")
     assert ran == []
 
 
@@ -127,7 +128,8 @@ async def test_a_child_at_its_floor_runs(bus, monkeypatch):
 async def test_every_builtin_is_checked_before_its_first_turn(bus, monkeypatch, agent_id):
     ran: list = []
     res = await (await _agent_tool(lambda: 4_096, bus, monkeypatch, ran)).run(agent_id=agent_id, task="t")
-    assert res.error == f"{agent_id} needs an 8,448-token window and the server serves 4,096; not delegated."
+    assert res.error == (f"agent {agent_id}: will not run: needs an 8,448-token window; yours is 4,096. "
+                         "Fix: use a larger window the launch planner's fit rules allow.")
     assert ran == []
 
 
@@ -135,7 +137,8 @@ async def test_every_builtin_is_checked_before_its_first_turn(bus, monkeypatch, 
 async def test_the_cruncher_is_checked_before_its_first_leaf(bus, monkeypatch):
     ran: list = []
     res = await (await _agent_tool(lambda: 4_096, bus, monkeypatch, ran)).run(agent_id="cruncher", task="t")
-    assert res.error == "cruncher needs an 8,448-token window and the server serves 4,096; not delegated."
+    assert res.error == ("agent cruncher: will not run: needs an 8,448-token window; yours is 4,096. "
+                         "Fix: use a larger window the launch planner's fit rules allow.")
     assert ran == []
 
 
@@ -150,7 +153,70 @@ async def test_a_config_child_is_checked(bus, monkeypatch):
         load_agent=lambda n: AgentConfig(name=n, role="r"),
     )
     res = await tool.run(agent_id="scribe", task="t")
-    assert res.error == "scribe needs an 8,448-token window and the server serves 4,096; not delegated."
+    assert res.error == ("agent scribe: will not run: needs an 8,448-token window; yours is 4,096. "
+                         "Fix: use a larger window the launch planner's fit rules allow.")
+
+
+def _big_plugin_agent():
+    from localharness.config.models import AgentConfig
+    from localharness.plugins.convert import convert_agent
+    converted = convert_agent("big", "---\nname: big\ntools: Read, Grep\n---\n" + "word " * 24_000, {})
+    cfg = AgentConfig.model_validate(converted.config)
+    cfg._from_plugin = "demo"
+    return cfg
+
+
+@pytest.mark.asyncio
+async def test_converted_agent_refused_at_delegation_in_the_reports_words(bus, monkeypatch):
+    import re
+    from localharness.agent.context import TokenCounter
+    from localharness.tools.builtin import register_builtin_tools
+    ran: list = []
+    tool = await _agent_tool(lambda: 24_576, bus, monkeypatch, ran)
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    cfg = _big_plugin_agent()
+    tool._agent_runner = subagent.make_explore_agent_runner(
+        llm=object(), bus=bus, base_registry=reg, permission_evaluator=object(),
+        get_parent_session_id=lambda: "sid", token_counter=TokenCounter(offline=True), window=lambda: 24_576,
+        load_agent=lambda n: cfg,
+    )
+    res = await tool.run(agent_id="big", task="t")
+    pattern = (re.escape(subagent.UNFIT_AGENT).replace(r"\{name\}", "big")
+               .replace(r"\{needed\}", r"an? [\d,]+-token window").replace(r"\{window:,\}", "24,576"))
+    assert re.fullmatch(pattern, res.error or ""), res.error
+    assert ran == []
+
+
+class _SkillStub:
+    def info(self):
+        from localharness.tools.builtin.skill_tool import skill_schema
+        return skill_schema()
+
+    async def run(self, **kwargs):
+        raise AssertionError
+
+
+@pytest.mark.asyncio
+async def test_offline_floor_never_prices_below_delegation():
+    from localharness.agent.context import TokenCounter
+    from localharness.config.models import AgentConfig
+    from localharness.tools.builtin import register_builtin_tools
+    base = ToolRegistry()
+    await register_builtin_tools(base)
+    await base.register(_SkillStub(), scope="global")
+    counted = dict(counter=TokenCounter(offline=True), llm=None, max_response_tokens=None)
+
+    def delegated(cfg, registry):
+        child = ToolRegistry.from_allowed(subagent._config_child_allowed(cfg), base_registry=registry, agent_id=cfg.name)
+        return subagent.role_floor(cfg, subagent._schemas(cfg, child), **counted)
+
+    cfg = _big_plugin_agent()
+    assert subagent.offline_floor(cfg) == delegated(cfg, base)
+
+    plain = AgentConfig(name="plain", role="r")
+    assert "git_read" in subagent._config_child_allowed(plain)
+    assert subagent.offline_floor(plain) >= delegated(plain, base)
 
 
 @pytest.mark.asyncio

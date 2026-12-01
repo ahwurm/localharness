@@ -2,11 +2,32 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from localharness.tools.registry import ToolRegistry
 
 log = logging.getLogger(__name__)
+
+
+def builtin_tools(result_cap: Callable[[], int], *, workspace_root: str | None = None, run: Any = None,
+                  save_root: Path | None = None) -> list:
+    """The built-in tools register_builtin_tools registers, built without a registry."""
+    from localharness.tools.builtin.bash_tool import BashExecTool
+    from localharness.tools.builtin.chunk_tool import ChunkTool
+    from localharness.tools.builtin.edit_tool import EditTool
+    from localharness.tools.builtin.glob_tool import GlobTool
+    from localharness.tools.builtin.grep_tool import GrepTool
+    from localharness.tools.builtin.load_document_tool import LoadDocumentTool
+    from localharness.tools.builtin.read_tool import ReadTool
+    from localharness.tools.builtin.web_tool import WebFetchTool, WebPageQueryTool, WebSearchTool
+    from localharness.tools.builtin.write_tool import WriteTool
+
+    return [GlobTool(), GrepTool(), ReadTool(result_cap=result_cap),
+            WriteTool(workspace_root=workspace_root), EditTool(workspace_root=workspace_root),
+            BashExecTool(workspace_root=workspace_root, run=run),
+            WebSearchTool(), WebFetchTool(save_root=save_root),
+            WebPageQueryTool(result_cap=result_cap),
+            ChunkTool(), LoadDocumentTool()]
 
 
 async def register_builtin_tools(
@@ -27,23 +48,9 @@ async def register_builtin_tools(
     pins pass, `git_read` is registered rooted there; None (no boundary, the bench, components, the
     mobile replay) registers none; a pin failure registers none and says nothing - doctor explains.
     `run`: the session's run folder; its scratch and temp folder reach the bash tool's environment."""
-    from localharness.tools.builtin.bash_tool import BashExecTool
-    from localharness.tools.builtin.chunk_tool import ChunkTool
-    from localharness.tools.builtin.edit_tool import EditTool
-    from localharness.tools.builtin.glob_tool import GlobTool
-    from localharness.tools.builtin.grep_tool import GrepTool
-    from localharness.tools.builtin.load_document_tool import LoadDocumentTool
-    from localharness.tools.builtin.read_tool import ReadTool
-    from localharness.tools.builtin.web_tool import WebFetchTool, WebPageQueryTool, WebSearchTool
-    from localharness.tools.builtin.write_tool import WriteTool
-
     save_root = run.state if run is not None and run.private else boundary
-    for tool in [GlobTool(), GrepTool(), ReadTool(result_cap=lambda: registry.result_size_cap_chars),
-                 WriteTool(workspace_root=workspace_root), EditTool(workspace_root=workspace_root),
-                 BashExecTool(workspace_root=workspace_root, run=run),
-                 WebSearchTool(), WebFetchTool(save_root=save_root),
-                 WebPageQueryTool(result_cap=lambda: registry.result_size_cap_chars),
-                 ChunkTool(), LoadDocumentTool()]:
+    for tool in builtin_tools(lambda: registry.result_size_cap_chars, workspace_root=workspace_root, run=run,
+                              save_root=save_root):
         await registry.register(tool, scope="global")
 
     if eviction_store is not None:

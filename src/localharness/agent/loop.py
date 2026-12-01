@@ -500,7 +500,7 @@ _EMPTY_TURN_NOTICE_NO_CAP = (
 _EMPTY_TURN_NOTICE_NO_CAP_THINKING_OFF = (
     "No answer was produced this turn: the model returned an empty reply twice "
     "(finish_reason=length). The reply reached the served window with thinking already off — "
-    "shorten the task or serve a larger window."
+    "shorten the task or use a larger window."
 )
 # #152: NOT a member of _is_harness_nudge's exact-match set — it is a template (it names the
 # repeat count), and unlike the act-guard nudge it never asks for the CONFIRMED
