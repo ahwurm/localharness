@@ -254,9 +254,20 @@ def _info_settings(resolution: Resolution, loader: ConfigLoader, entry: PlanEntr
     if not settings and name in resolution.enabled:
         settings = [(f"{name}.enabled", "bool", resolution.enabled[name],
                      _switch_layer(loader, name, entry.bundled), not entry.bundled)]
-        note = ("Its other settings are listed once it is enabled." if entry.state == "available"
-                else "Its other settings are listed once it loads.")
+        note = (None if entry.external else "Its other settings are listed once it is enabled."
+                if entry.state == "available" else "Its other settings are listed once it loads.")
     return settings, note
+
+
+def _fit_report(config_dir: Path, name: str) -> tuple[str, ...]:
+    """The installed copy's fit report, walked again now; a copy that cannot be walked gives its one failure line."""
+    from localharness.plugins import external
+    from localharness.plugins.convert import LayoutError
+    from localharness.plugins.discovery import EXTERNAL_DIR_NAME
+    try:
+        return external.walk(Path(config_dir) / EXTERNAL_DIR_NAME / name, external.context_for(Path(config_dir))).lines
+    except (external.InstallError, LayoutError) as exc:
+        return (str(exc),)
 
 
 def _info_text(text: str) -> Text:
@@ -266,6 +277,7 @@ def _info_text(text: str) -> Text:
 def info_renderable(session, entry) -> RenderableType:
     """The body of `plugins info`, drawn over the session's layers; every string is text, never markup."""
     from localharness.config.loader import ConfigLoader
+    from localharness.plugins.plan import EXTERNAL_KIND
     from localharness.plugins.resolve import resolve
 
     name, m = entry.name, entry.manifest
@@ -275,6 +287,8 @@ def info_renderable(session, entry) -> RenderableType:
     setup_cmd = _set_spelling(name, m.setup) if m is not None and m.setup else None
     last = (session.touched.get(name) or Touch(False, False, None)).probe
     lines = [("state", entry.display), ("what it does", entry.summary), ("from", entry.source)]
+    if entry.external:
+        lines.append(("kind", EXTERNAL_KIND))
     if m is not None:
         lines += [("version", m.version), ("kind", m.kind)] + [
             (label, ", ".join(values)) for label, values in (
@@ -294,6 +308,8 @@ def info_renderable(session, entry) -> RenderableType:
                                    Text("Settings:"), Padding(table, (0, 0, 0, 2), expand=False)]
     if note:
         parts.append(Text(f"  {note}"))
+    if entry.external:
+        parts += [Text("Fit report:"), *(_info_text(f"  {line}") for line in _fit_report(session.cfg_path, name))]
     if m is not None and m.sections:
         *rest, last_section = [f"{s}:" for s in m.sections]
         parts.append(_info_text(f"  {', '.join(rest)} and {last_section} keep their pre-plugin names" if rest
@@ -1412,11 +1428,13 @@ def plugins_overview(running: frozenset[str], global_config_dir: Path, workspace
     """Bare `/plugins`: every plugin, whether it runs in this session (else the plan's own state
     text), and how to switch one here."""
     from localharness.config.loader import ConfigLoader
+    from localharness.plugins.plan import EXTERNAL_TAG
     from localharness.plugins.resolve import resolve
     entries = resolve(ConfigLoader(config_dir=global_config_dir, local_config_dir=workspace)).plan.entries
     width = max((len(e.name) for e in entries), default=0)
     lines = ["Plugins:"] + [f"  {e.name.ljust(width)}  "
                             + ("running in this session" if e.name in running else e.display)
+                            + (EXTERNAL_TAG if e.external else "")
                             for e in entries]
     return "\n".join([*lines, "/plugins enable <name> turns one on here; /plugins disable <name> turns one off."])
 

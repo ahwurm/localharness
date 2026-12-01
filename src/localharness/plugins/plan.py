@@ -49,6 +49,7 @@ PlanState = Literal["on", "off", "available", "failed", "skipped", "refused", "n
 """
 
 EXTERNAL_KIND = "external plugin (Claude Code layout)"
+EXTERNAL_TAG = " (external plugin)"
 EXTERNAL_SUMMARY = "an external plugin in the Claude Code layout; plugins info shows what it holds"
 _NOT_ON = {"available": "available but not enabled", "needs-extra": "missing its install extra"}
 

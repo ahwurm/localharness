@@ -24,6 +24,7 @@ from localharness.cli.plugins_cmd import (
 from localharness.config.redact import is_secret
 from localharness.core.interrupt import sigint_cancels
 from localharness.plugins.api import SetupField
+from localharness.plugins.plan import EXTERNAL_TAG
 from localharness.registry.paths import unwrap_optional
 
 PLUGINS_QUESTION = "Plugins — Esc or Ctrl-C closes"
@@ -359,7 +360,8 @@ async def _ask_root(flow: Flow) -> Any:
     session = flow.session
     loader, entries = _resolved(session)
     flow.plan = plan = flow.should_reload(session.touched)
-    options = [Option(str(i), entry.name, _row_state(entry, session, plan)) for i, entry in enumerate(entries)]
+    options = [Option(str(i), entry.name, _row_state(entry, session, plan) + (EXTERNAL_TAG if entry.external else ""))
+               for i, entry in enumerate(entries)]
     several = sum(_switchable_on(entry, loader) for entry in entries) >= 2
     if several:
         options.insert(0, Option(SEVERAL, TURN_SEVERAL_ON, TURN_SEVERAL_ON_HINT))
