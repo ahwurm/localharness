@@ -30,6 +30,7 @@ SERVER_REPLY_HEADER = (
 
 ALIASES = (("subagent_type", "agent_id"), ("prompt", "task"))
 FOREGROUND = "ran in the foreground, one at a time."
+AGENT_ARGS = "name the agent in agent_id and the work in task"
 
 
 def claude_call(arguments: dict) -> dict:
@@ -232,7 +233,6 @@ class AgentTool(Tool):
                         ),
                     },
                 },
-                "required": ["agent_id", "task"],
             },
             scope="agent",
             estimated_tokens=500,
@@ -240,12 +240,14 @@ class AgentTool(Tool):
         )
 
     async def _execute(
-        self, agent_id: str, task: str, grant_handles: list[str] | None = None,
+        self, agent_id: str | None = None, task: str | None = None, grant_handles: list[str] | None = None,
         purpose: str | None = None, inputs: list[str] | None = None,
         constraints: str | None = None, expected_output: str | None = None,
         checks: list[str] | None = None, stop_condition: str | None = None,
         shape: str | None = None, tools: list[str] | None = None,
     ) -> ToolResult:
+        if not agent_id or not task:
+            return self.err(AGENT_ARGS, error_type="validation_error")
         # The registry's validator maps JSON types only and ignores `enum`, so the two values are
         # checked here, before anything is dispatched.
         if shape is not None and shape not in SHAPES:

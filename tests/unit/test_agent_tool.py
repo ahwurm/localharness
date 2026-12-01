@@ -29,7 +29,7 @@ def test_agent_tool_info_schema():
     assert schema.name == "agent"
     assert "agent_id" in schema.parameters["properties"]
     assert "task" in schema.parameters["properties"]
-    assert schema.parameters["required"] == ["agent_id", "task"]
+    assert "required" not in schema.parameters
     assert schema.scope == "agent"
 
 
@@ -167,7 +167,7 @@ def test_structured_fields_are_optional_in_schema():
     params = _make_agent_tool().info().parameters
     for key in STRUCTURED:
         assert key in params["properties"]
-    assert params["required"] == ["agent_id", "task"]
+    assert "required" not in params
 
 
 @pytest.mark.asyncio
@@ -206,8 +206,7 @@ def test_shape_is_an_optional_enum_in_the_schema():
         "enum": ["lookup", "review"],
         "description": "lookup (default): a smaller share of your remaining budget; review: a larger one.",
     }
-    assert "shape" not in params["required"]
-    assert params["required"] == ["agent_id", "task"]
+    assert "required" not in params
 
 
 @pytest.mark.asyncio
@@ -373,7 +372,7 @@ def test_tools_is_an_optional_string_array_in_the_schema():
     params = _make_agent_tool().info().parameters
     assert params["properties"]["tools"]["type"] == "array"
     assert params["properties"]["tools"]["items"] == {"type": "string"}
-    assert "tools" not in params["required"]
+    assert "required" not in params
 
 
 @pytest.mark.asyncio

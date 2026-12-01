@@ -142,3 +142,18 @@ async def test_subagent_type_naming_a_server_agent_is_stored_untrusted():
     store = ContentStore()
     _evict_large_tool_results(msgs, store, threshold_chars=8_000, keep_last=0, result_origin=reg.result_origin)
     assert store.origin(_content_handle(body)) == "untrusted"
+
+
+async def test_agent_call_missing_its_agent_or_task_names_both():
+    calls = []
+
+    async def runner(*a, **kw):
+        calls.append(a)
+        return "x"
+
+    tool = AgentTool(agent_runner=runner)
+    assert "required" not in tool.info().parameters
+    for kw in ({"task": "t"}, {"agent_id": "explore"}, {"agent_id": "", "task": "t"}):
+        result = await tool.run(**kw)
+        assert (result.error_type, result.error) == ("validation_error", "name the agent in agent_id and the work in task")
+    assert calls == []
