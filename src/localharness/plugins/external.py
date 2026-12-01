@@ -33,7 +33,8 @@ from localharness.core.sanitize import one_line
 from localharness.plugins import discovery, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
-from localharness.plugins.convert import PLUGIN_ROOT_VAR, Layout, LayoutError, hook_commands, read_layout, with_plugin_root
+from localharness.plugins.convert import (
+    NAME_RULE, PLUGIN_ROOT_VAR, Layout, LayoutError, hook_commands, read_layout, shaped, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -380,6 +381,9 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     found = over = 0
     for folder in _skill_folders(layout, contents):
         found += 1
+        if not shaped(folder):
+            notes.append(f"skill folder {_name(folder)}: will not run: a folder name is {NAME_RULE}; rename the folder.")
+            continue
         name, text, result = _judge(folder, contents[f"{folder}/SKILL.md" if folder else "SKILL.md"],
                                     posixpath.basename(folder) or owner, bundled)
         if isinstance(result, skill_rules.Skipped):

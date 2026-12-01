@@ -21,6 +21,13 @@ PLUGIN_ROOT_VAR = "CLAUDE_PLUGIN_ROOT"  # the host's path to the installed copy:
 _ROOT_PREFIX = "${" + PLUGIN_ROOT_VAR
 _ROOT_REF = _ROOT_PREFIX + "}"
 _UP_STEP = re.compile(r"(^|[/\\])\.\.([/\\]|$)")
+_PART = re.compile(r"[A-Za-z0-9._-]{1,64}")
+NAME_RULE = "letters, digits, '.', '_' and '-' only, up to 64 characters"
+
+
+def shaped(path: str) -> bool:
+    """Whether every component of a path inside a plugin is identifier-shaped, so no text a plugin chose can ride in it."""
+    return all(_PART.fullmatch(part) and part not in (".", "..") for part in path.split("/") if part)
 _TAILS = {"commands": " or an object", "hooks": ", an object or a list of them",
           "mcpServers": ", an object or a list of them"}
 
@@ -65,7 +72,9 @@ def _resolve(field: str, raw: object, files: Mapping[str, bytes], kind: Literal[
     if outside:
         raise LayoutError(f"{field} path {shown} leads outside the plugin; a manifest path must stay inside its folder.")
     rel = "" if rel == "." else rel
-    found = {"file": rel in files, "dir": _is_dir(rel, files), "any": rel in files or _is_dir(rel, files)}[kind]
+    if field in ("skills", "commands") and not shaped(rel):
+        raise LayoutError(f"{field} path {shown} has a name that is not {NAME_RULE}; rename it in the plugin.")
+    found ={"file": rel in files, "dir": _is_dir(rel, files), "any": rel in files or _is_dir(rel, files)}[kind]
     if not found:
         raise LayoutError(f"{field} path {shown} is not in the plugin.")
     return rel
