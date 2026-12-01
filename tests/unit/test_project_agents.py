@@ -154,7 +154,7 @@ def test_a_problem_is_one_flattened_line():
 
 def test_loads_is_true_only_for_a_mismatch():
     assert get_args(ProblemKind) == ("parse", "validation", "invalid-name", "mismatch", "load")
-    assert get_args(Origin) == ("project", "machine")
+    assert get_args(Origin) == ("project", "machine", "plugin")
     for kind in get_args(ProblemKind):
         assert AgentProblem(Path("/x.yaml"), "machine", kind, "r", "f").loads == (kind == "mismatch")
 

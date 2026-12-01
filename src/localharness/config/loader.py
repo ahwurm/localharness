@@ -636,7 +636,7 @@ def leaves_layer(path: Path, layer_dir: Path) -> bool:
         return True
 
 
-Origin = Literal["project", "machine"]
+Origin = Literal["project", "machine", "plugin"]
 ProblemKind = Literal["parse", "validation", "invalid-name", "mismatch", "load"]
 
 
@@ -1062,6 +1062,7 @@ class ConfigLoader:
         # Workspace agent files whose MCP servers start's trust decision withheld (start's one stderr line).
         self.project_mcp_skipped: dict[str, list[str]] = {}
         self._agent_cache: dict[str, AgentConfig] = {}
+        self._plugin_agents: dict[str, tuple[Path, str]] = {}
         # Which rung set each loaded agent's temperature (see temperature_rung), by agent name.
         self._temperature_rungs: dict[str, Optional[str]] = {}
         self._division_cache: dict[str, DivisionConfig] = {}
@@ -1501,10 +1502,10 @@ class ConfigLoader:
         return self._local_dir
 
     def agents_dir(self, layer: Origin) -> Optional[Path]:
-        """The `agents/` folder of one layer; None for the project layer when none is bound."""
+        """The `agents/` folder of one writable layer; None for the project layer when none is bound, and for the plugin layer."""
         if layer == "machine":
             return self._config_dir / "agents"
-        return self._local_dir / "agents" if self._local_dir is not None else None
+        return self._local_dir / "agents" if layer == "project" and self._local_dir is not None else None
 
     def agent_search_paths(self, name: str) -> list[str]:
         """Where `load_agent(name)` looks, first-wins order; formats the name, opens nothing."""
@@ -1657,9 +1658,13 @@ class ConfigLoader:
 
         # 1. Find and load raw YAML
         path = self._find_file("agents", name)
+        plugin = None
+        if path is None and name in self._plugin_agents:
+            path, plugin = self._plugin_agents[name]
         if path is None:
             raise ConfigNotFoundError(name, self.agent_search_paths(name))
         result = self.load_agent_file(path)
+        result._from_plugin = plugin
         self._agent_cache[name] = result
         return result
 
@@ -3030,13 +3035,25 @@ class ConfigLoader:
         """Every agent file in discovery order, each labelled with the layer it sits in."""
         return [AgentFile(p, self._origin(p)) for p in self.agent_yaml_paths()]
 
+    def add_plugin_agents(self, dirs: Mapping[str, Path]) -> None:
+        """The lowest agent layer: each plugin's derived agents, the first plugin by name keeping a name and no server agent's name taken."""
+        layer: dict[str, tuple[Path, str]] = {}
+        for plugin, folder in sorted(dirs.items()):
+            for path in layer_files(folder.parent, folder.name, contained=True):
+                if not path.stem.startswith("mcp-"):
+                    layer.setdefault(path.stem, (path, plugin))
+        self._plugin_agents = layer
+
     def agent_winners(self) -> dict[str, AgentFile]:
-        """The file each stem loads from: the project's replaces the machine's."""
-        return {f.path.stem: f for f in self.discover_agent_files()}
+        """The file each stem loads from: the project's replaces the machine's, which replaces a plugin's."""
+        plugin = {stem: AgentFile(path, "plugin") for stem, (path, _) in self._plugin_agents.items()}
+        return {**plugin, **{f.path.stem: f for f in self.discover_agent_files()}}
 
     def agent_file(self, stem: str) -> Optional[AgentFile]:
         path = self._find_file("agents", stem)
-        return AgentFile(path, self._origin(path)) if path is not None else None
+        if path is not None:
+            return AgentFile(path, self._origin(path))
+        return AgentFile(self._plugin_agents[stem][0], "plugin") if stem in self._plugin_agents else None
 
     @staticmethod
     def read_agent_file(path: Path) -> dict:
