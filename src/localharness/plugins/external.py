@@ -109,6 +109,42 @@ def context_for(config_dir: Path) -> Context:
         environ=dict(os.environ))
 
 
+RECORD_KEYS = ("hash", "compared", "source")
+
+
+def copy_dir(config_dir: Path, name: str) -> Path:
+    return Path(config_dir) / discovery.EXTERNAL_DIR_NAME / name
+
+
+def source_of(config_dir: Path, name: str) -> dict:
+    """What `plugins install` recorded as this plugin's source: {"source": text, "path": text or None}, or {} when unreadable."""
+    try:
+        fd = os.open(copy_dir(config_dir, name).with_name(f"{name}.source.json"), os.O_RDONLY | _NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            data = json.loads(f.read(65536))
+        source, path = data["source"], data.get("path")
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return {"source": source, "path": path} if isinstance(source, str) and (path is None or isinstance(path, str)) else {}
+
+
+def compared(w: Walk) -> dict:
+    """Each hook command and each MCP server's definition, with digests of its env and header values and never the values."""
+    from localharness.config.trust import project_server_entry
+
+    return {"hooks": [list(hook) for hook in w.hooks], "servers": [project_server_entry("", s) for s in w.servers]}
+
+
+def enable_walk(config_dir: Path, name: str) -> Walk:
+    """The installed copy walked with its fit report: what is shown, hashed and recorded at enable."""
+    return walk(copy_dir(config_dir, name), context_for(Path(config_dir)))
+
+
+def record(w: Walk, source: dict) -> dict:
+    """The three keys an enable writes beside `<name>.enabled`, all from the one walk that was shown."""
+    return {"hash": w.hash, "compared": compared(w), "source": source}
+
+
 def _shown(text: str) -> str:
     return one_line(text)[:100]
 

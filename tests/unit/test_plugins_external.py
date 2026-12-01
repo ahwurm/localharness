@@ -2,19 +2,25 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from rich.console import Console
 from typer.testing import CliRunner
 
-from localharness.cli import plugins_cmd
+from localharness.cli import plugins_cmd, workspace
 from localharness.cli.app import app
+from localharness.cli.plugins_cmd import (
+    CHANGED_WHILE_READING, EXTERNAL_NEEDS_PERSON, EXTERNAL_NO_SETTINGS, PassProgress, PluginSession,
+)
+from localharness.cli.plugins_interview import _no_report
 from localharness.config.loader import ConfigLoader
 from localharness.plugins import builtin, discovery, external
-from localharness.plugins.api import PluginPaths
+from localharness.plugins.api import Plugin, PluginManifest, PluginPaths
 from localharness.plugins.discovery import DiscoveredPlugin
 from localharness.plugins.lifecycle import doctor_rows, start_plugins
 from localharness.plugins.external import context_for, walk
@@ -23,9 +29,11 @@ from localharness.plugins.resolve import resolve
 from localharness.core.bus import EventBus
 from localharness.tools.registry import ToolRegistry
 from tests.external_plugin import make_plugin, skill_md
+from tests.plugin_prompts import fake_prompts
 from tests.unit.test_doctor_layer_report import _layout
 from tests.unit.test_plugins_interview import FakeChannel, _rows, _run
 from tests.unit.test_plugins_pass import layers  # noqa: F401 — the fixture
+from tests.unit.test_plugin_resolve import write_folder_plugin
 
 runner = CliRunner()
 _REAL_DISCOVER = discovery.discover
@@ -170,3 +178,163 @@ async def test_the_screen_marks_an_external_plugin_row(layers, tmp_path, monkeyp
 
     row = next(o for o in _rows(channel.asked[0]) if o.label == "demo")
     assert row.hint == "available (external plugin)"
+
+
+QUESTION = ("demo is a plugin you installed. Turning it on lets its commands and MCP servers run with your "
+            "permissions, write outside its folder, and send the variables the report lists to the servers it "
+            "names. Turn it on?")
+
+
+@pytest.fixture
+def terminal(monkeypatch) -> SimpleNamespace:
+    """A person at the terminal who answers every question `answer`; what they were asked, and what was on screen then."""
+    seen = SimpleNamespace(asked=[], screen=[], answer=True, before=None, out=io.StringIO())
+    for module in (workspace, plugins_cmd):
+        monkeypatch.setattr(module, "_stdin_is_a_terminal", lambda: True)
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: True)
+    monkeypatch.delenv("LOCALHARNESS_COMMIT", raising=False)
+    monkeypatch.setattr(plugins_cmd, "console", Console(file=seen.out, width=400))
+
+    def confirm(text, default):
+        seen.asked.append(text)
+        seen.screen.append(seen.out.getvalue())
+        if seen.before is not None:
+            seen.before()
+        return seen.answer
+
+    fake_prompts(monkeypatch, confirm=confirm)
+    return seen
+
+
+def _enable_cmd(g: Path, *args: str):
+    return runner.invoke(app, ["plugins", "enable", "demo", *args, "--config-dir", str(g)])
+
+
+def _overrides(g: Path) -> dict:
+    path = g / "overrides.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def test_enable_shows_the_fit_report_then_the_one_question(g, tmp_path, terminal) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+
+    result = _enable_cmd(g)
+
+    assert result.exit_code == 0, result.output
+    assert terminal.asked == [QUESTION]
+    assert "skills (1): works." in terminal.screen[0]
+    assert _overrides(g)["demo"] == {
+        "enabled": True, "hash": walk(copy, context_for(g)).hash, "compared": {"hooks": [], "servers": []},
+        "source": {"source": str((tmp_path / "src-demo").resolve()), "path": None}}
+
+
+def test_declining_the_question_leaves_the_plugin_off(g, tmp_path, terminal) -> None:
+    _install(g, tmp_path)
+    terminal.answer = False
+
+    result = _enable_cmd(g)
+
+    assert result.exit_code == 0 and "demo stays off." in terminal.out.getvalue()
+    assert terminal.asked == [QUESTION] and _overrides(g) == {}
+
+
+async def test_the_screen_enables_with_the_same_report_question_and_record(g, tmp_path, terminal) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    asked: list[str] = []
+    screen = io.StringIO()
+
+    async def confirm(text, *, default, tail=""):
+        asked.append(text)
+        return True
+
+    result = await plugins_cmd.enable_pass(
+        PluginSession(g, None, frozenset(), {}, {}), "demo", mode="enable", progress=PassProgress(), prompt=None,
+        confirm=confirm, report=_no_report, console=Console(file=screen, width=400))
+
+    assert result.kind == "enabled" and asked == [QUESTION]
+    assert "skills (1): works." in screen.getvalue()
+    assert _overrides(g)["demo"] == {
+        "enabled": True, "hash": walk(copy, context_for(g)).hash, "compared": {"hooks": [], "servers": []},
+        "source": {"source": str((tmp_path / "src-demo").resolve()), "path": None}}
+
+
+def test_enable_needs_a_person_at_a_terminal(g, tmp_path, monkeypatch, terminal) -> None:
+    _install(g, tmp_path)
+    needs = EXTERNAL_NEEDS_PERSON.format(name="demo")
+    assert needs == ("demo: an external plugin is turned on only at a terminal, where its report and question can "
+                     "be read; run localharness plugins enable demo there.")
+
+    result = _enable_cmd(g, "--no-input")
+    assert result.exit_code == 2 and needs in result.stderr
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: False)
+    result = _enable_cmd(g)
+    assert result.exit_code == 2 and needs in result.stderr
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: True)
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", "1")
+    result = _enable_cmd(g)
+    assert result.exit_code == 2 and needs in result.stderr
+    monkeypatch.delenv("LOCALHARNESS_COMMIT")
+    result = _enable_cmd(g, "--set", "k=v")
+    assert result.exit_code == 2 and EXTERNAL_NO_SETTINGS.format(name="demo") in result.stderr
+    assert EXTERNAL_NO_SETTINGS.format(name="demo") == "demo takes no settings; leave out --set."
+    assert terminal.asked == [] and _overrides(g) == {}
+
+
+def test_a_copy_changed_before_the_yes_turns_nothing_on(g, tmp_path, terminal) -> None:
+    copy = _install(g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    changed = copy / "skills" / "works" / "SKILL.md"
+
+    def edit() -> None:
+        changed.chmod(0o600)
+        with open(changed, "ab") as f:
+            f.write(b"x")
+
+    terminal.before = edit
+    result = _enable_cmd(g)
+
+    assert result.exit_code != 0
+    assert CHANGED_WHILE_READING.format(name="demo") in result.stderr
+    assert CHANGED_WHILE_READING.format(name="demo") == (
+        "demo changed while you were reading its report; nothing was turned on. Run localharness plugins enable demo again.")
+    assert _overrides(g) == {}
+
+    terminal.before = None
+    assert _enable_cmd(g).exit_code == 0
+    assert _overrides(g)["demo"]["hash"] == walk(copy, context_for(g)).hash
+
+
+class _Plain(Plugin):
+    """a bundled plugin with nothing to set up"""
+
+    manifest = PluginManifest(name="plain", version="0.1.0", kind="tools", enabled_by_default=False)
+
+
+def test_only_the_external_branch_asks_from_a_shell(g, tmp_path, monkeypatch, terminal) -> None:
+    monkeypatch.setattr(builtin, "BUILTIN_PLUGINS", (_Plain,))
+    monkeypatch.setenv("LH_TEST_SENTINEL_DIR", str(tmp_path))
+    write_folder_plugin(g, "foo")
+    _install(g, tmp_path)
+
+    yes = runner.invoke(app, ["plugins", "enable", "demo", "--yes", "--config-dir", str(g)])
+    assert yes.exit_code == 2 and _overrides(g) == {}
+    for name in ("plain", "foo"):
+        assert runner.invoke(app, ["plugins", "enable", name, "--config-dir", str(g)]).exit_code == 0
+    assert terminal.asked == [] and set(_overrides(g)) == {"plain", "foo"}
+
+    assert _enable_cmd(g).exit_code == 0
+    assert terminal.asked == [QUESTION]
+
+
+def test_compared_set_holds_definitions_not_values(g, tmp_path, terminal) -> None:
+    mcp = {"exa": {"type": "http", "url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": "literal-secret-value"}}}
+    hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "node hooks/x.js"}]}]}}
+    _install(g, tmp_path, files={".mcp.json": json.dumps(mcp), "hooks/hooks.json": json.dumps(hooks)})
+
+    assert _enable_cmd(g).exit_code == 0
+
+    compared = _overrides(g)["demo"]["compared"]
+    (server,) = compared["servers"]
+    assert (server["url"], server["transport"]) == ("https://mcp.exa.ai/mcp", "streamable_http")
+    assert list(server["headers"]) == ["x-api-key"] and re.fullmatch(r"[0-9a-f]{64}", server["headers"]["x-api-key"])
+    assert "literal-secret-value" not in (g / "overrides.yaml").read_text(encoding="utf-8")
+    assert compared["hooks"] == [["SessionStart", "node hooks/x.js"]]

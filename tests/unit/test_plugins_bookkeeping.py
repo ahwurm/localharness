@@ -89,7 +89,7 @@ def test_tail_key_is_the_phases_and_two_selectors() -> None:
 
 def test_report_kind_members() -> None:
     assert set(get_args(ReportKind)) == {"wrote", "note", "checking", "row", "help", "next_steps",
-                                         "stays_off", "refused"}
+                                         "stays_off", "refused", "fit"}
 
 
 def test_literals_are_exact_strings() -> None:

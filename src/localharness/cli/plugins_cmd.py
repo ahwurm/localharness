@@ -63,7 +63,7 @@ from localharness.cli.components_cmd import (
     walk_secret_values, workspace_file_of, write_value,
 )
 from localharness.cli.interview import confirm_line, prompt_line
-from localharness.cli.workspace import _stdin_is_a_terminal
+from localharness.cli.workspace import _stdin_is_a_terminal, local_operator
 from localharness.config.overlay import atomic_write_overlay, load_overlay
 from localharness.config.plugin_sections import unowned_hint
 from localharness.core.private_files import OPEN_TO_OTHERS, ensure_private_dir
@@ -99,6 +99,15 @@ THIRD_PARTY_CONFIRM = ("{name} is a plugin you installed, not one that ships wit
                        "it on lets its code run with your permissions on this machine, in every "
                        "session. Turn it on?")
 INSTALLED = "{name}: installed in {dest}; none of its code ran, and none of it loads."
+# Asked before turning on an external plugin, from a shell or a session, after its fit report.
+EXTERNAL_CONFIRM = ("{name} is a plugin you installed. Turning it on lets its commands and MCP servers run with "
+                    "your permissions, write outside its folder, and send the variables the report lists to the "
+                    "servers it names. Turn it on?")
+EXTERNAL_NEEDS_PERSON = ("{name}: an external plugin is turned on only at a terminal, where its report and question "
+                         "can be read; run localharness plugins enable {name} there.")
+EXTERNAL_NO_SETTINGS = "{name} takes no settings; leave out --set."
+CHANGED_WHILE_READING = ("{name} changed while you were reading its report; nothing was turned on. Run "
+                         "localharness plugins enable {name} again.")
 OVERRIDE_SAVED = "saved on this machine, but "
 OVERRIDE_LINE = ("{saved}this project turns it {state} ({file}) and that still wins — "
                  "localharness plugins {flip} {name} --workspace changes it")
@@ -625,7 +634,7 @@ Kind = Literal[
 Phase = Literal["consent", "install", "question", "question_installed", "download", "check", "edit",
                 "disable"]
 TailKey = Phase | Literal["install_batch", "edit_written"]
-ReportKind = Literal["wrote", "note", "checking", "row", "help", "next_steps", "stays_off", "refused"]
+ReportKind = Literal["wrote", "note", "checking", "row", "help", "next_steps", "stays_off", "refused", "fit"]
 
 ACTION_ENABLE = "Enable"
 ACTION_INSTALL = "Install and set up"
@@ -811,6 +820,9 @@ def shell_report(kind: ReportKind, payload: Any) -> None:
             say(f"  {line}")
     elif kind == "stays_off":
         say(f"{payload} stays off. Your conversation continues.")
+    elif kind == "fit":
+        for line in payload:
+            say(line)
     else:
         err_console.print("[bold red]Error:[/bold red] " + escape(sanitize_for_display(payload)), soft_wrap=True)
 
@@ -855,6 +867,7 @@ class PassState:
     verify: bool = False
     asked: bool = False
     downloaded: bool = False
+    walk: Any = None
 
     @property
     def verb(self) -> str:
@@ -905,6 +918,8 @@ async def _prepare(s: PassState, *, confirm: Any, report: Any) -> PassState:
         raise Refusal("no project workspace applies here — run `localharness init --workspace` in the "
                       "project first, or leave out --workspace to change the machine-level setting", ())
     rerun = s.progress.rerun
+    if s.entry.external and s.on and not rerun:
+        return await _external_question(s, confirm=confirm, report=report)
     if not rerun and s.in_session and s.on and (pair := override_of(s.loader, s.entry, True, s.to_workspace)):
         report("note", override_line(s.name, pair))
         return replace(s, overridden=True)
@@ -913,6 +928,35 @@ async def _prepare(s: PassState, *, confirm: Any, report: Any) -> PassState:
         report("stays_off", s.name)
         return replace(s, declined=True)
     return await _snapshot(s)
+
+
+async def _external_question(s: PassState, *, confirm: Any, report: Any) -> PassState:
+    """Show the copy's fit report, ask the one question, and keep the walk the yes confirmed."""
+    from localharness.plugins import external
+    from localharness.plugins.convert import LayoutError
+
+    def walked() -> Any:
+        try:
+            return external.enable_walk(s.loader.global_config_dir, s.name)
+        except (external.InstallError, LayoutError) as exc:
+            raise Refusal(str(exc), ())
+
+    if s.pairs:
+        raise Refusal(EXTERNAL_NO_SETTINGS.format(name=s.name), ())
+    if not (s.ask and local_operator(False)):
+        raise Refusal(EXTERNAL_NEEDS_PERSON.format(name=s.name), ())
+    shown = walked()
+    if s.console is not None:
+        for line in shown.lines:
+            s.console.print(Text(sanitize_for_display(line)), soft_wrap=True)
+    else:
+        report("fit", shown.lines)
+    if not await _confirmed(confirm, EXTERNAL_CONFIRM.format(name=s.name), False, s.trust_tail):
+        report("stays_off", s.name)
+        return replace(s, declined=True)
+    if walked().hash != shown.hash:
+        raise Refusal(CHANGED_WHILE_READING.format(name=s.name), ())
+    return await _snapshot(replace(s, walk=shown))
 
 
 async def _snapshot(s: PassState) -> PassState:
@@ -953,6 +997,10 @@ async def _write(s: PassState, *, report: Any) -> PassState:
         overlay = load_overlay(s.target)
         if not rerun:
             set_value_in_dict(overlay, f"{s.name}.enabled", s.on)
+            if s.walk is not None:
+                from localharness.plugins import external
+                for key, value in external.record(s.walk, external.source_of(s.loader.global_config_dir, s.name)).items():
+                    set_value_in_dict(overlay, f"{s.name}.{key}", value)
         values = (_checked_all(s.resolution, s.loader, s.entry, list(s.pairs), s.to_workspace, overlay)
                   if s.pairs else {})
         atomic_write_overlay(s.target, overlay)
