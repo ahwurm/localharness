@@ -177,6 +177,11 @@ def test_fit_report_names_window_and_variable_failures(tmp_path):
     assert want in lines and want.endswith("; yours is 24,576. Fix: use a larger window the launch planner's fit rules allow.")
     assert not any("agent small" in line for line in lines)
     assert [line for line in lines if line.startswith("agent ")] == [want]
+    assert [line for line in lines if line.startswith("agents (")] == ["agents (1): works."]
+
+    only = make_plugin(tmp_path / "o", files={"agents/big.md": big})
+    assert [line for line in walk(only, fits, plugin_root=there).lines if line.startswith("agent")] == [
+        "agents (0): none will load; the lines below say why.", want]
 
 
 def test_fit_report_without_a_plugin_root_shows_the_walked_folder(tmp_path):

@@ -614,6 +614,7 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
     said: set[str] = set()
     converted: list[tuple[str, bytes]] = []
     notes: list[str] = []
+    unfit: set[str] = set()
     for path in layout.agents:
         stem = posixpath.basename(path).removesuffix(".md")
         refused = f"agent {_name(stem)}: will not run: "
@@ -653,9 +654,10 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
         kept[name] = (path, agent)
         config._from_plugin = owner
         if context.window is not None and (needed := offline_floor(config)) > context.window:
+            unfit.add(name)
             notes.append(UNFIT_AGENT.format(name=name, needed=window_phrase(needed), window=context.window))
         converted.append((f"agents/{name}.yaml", yaml.safe_dump(agent.config, sort_keys=False, allow_unicode=True).encode()))
-    found = [agent for _, agent in kept.values()]
+    found = [agent for name, (_, agent) in kept.items() if name not in unfit]
     ignored = sorted({key for agent in found for key in agent.ignored})
     dropped = sorted({tool for agent in found for tool in agent.dropped})
     web, cannot = sum(agent.lost_web for agent in found), sum(agent.delegates for agent in found)
