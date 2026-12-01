@@ -289,7 +289,9 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   without it, and `/plugins` shows what happened, never the start. The first 64 KiB of what a command prints, when it
   is text, joins the model's context in a section fenced and labelled with the plugin's name, cut at 10,000 characters
   for each plugin and left out, with a line in `/plugins`, when the text of all plugins does not fit the served
-  window; it does not mark the session as a reader of outside content. The env file is a fresh owner-only file in a
+  window; it does not mark the session as a reader of outside content. A command's output is read until it exits and for at most 0.25 seconds after,
+  inside the 120 seconds, so a background process still holding the pipe neither delays the start nor adds to what is read, and output that starts like JSON
+  but was cut at 64 KiB or is not valid JSON adds nothing and is named in `/plugins`. The env file is a fresh owner-only file in a
   temporary folder of its own, read once, to 64 KiB, when its command exits with status 0, as `export NAME=value`
   lines with a plain or quoted value and never run. It is a refusal list matched on the upper-cased name, not an allow list, so a plugin's own
   names apply: a name that changes what an approved command runs or where it connects (loader and library paths, shell start-up and behaviour,

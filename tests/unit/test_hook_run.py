@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,8 @@ from localharness.plugins.hook_runner import (
     ENV_REFUSED,
     ENV_TOTAL,
     EXITED,
+    JSON_BAD,
+    JSON_CUT,
     NOT_STARTED,
     STOPPED,
     TIMED_OUT,
@@ -118,6 +121,10 @@ async def test_session_start_output_becomes_text(tmp_path):
         "printf '{\"continue\": true}'": Ran("demo"),
         "printf 'a\\033[2Jb'": Ran("demo", "ab"),
         "printf 'x\\000y'": Ran("demo", "", notes=(BINARY.format(name="demo"),)),
+        "printf '{\"hookSpecificOutput\": {\"additionalContext\": \"abc'": Ran(
+            "demo", notes=(JSON_BAD.format(name="demo", reason="Unterminated string starting at"),)),
+        "printf '{not json at all'": Ran(
+            "demo", notes=(JSON_BAD.format(name="demo", reason="Expecting property name enclosed in double quotes"),)),
     }
     for command, expected in cases.items():
         assert await go([plugin("demo", root, hook(command))], tmp_path) == (expected,), command
@@ -126,6 +133,15 @@ async def test_session_start_output_becomes_text(tmp_path):
     (made,) = await go([plugin("demo", root, flood)], tmp_path, bound=10)
     assert made.text == "a" * 10_000 and made.notes == (CUT.format(name="demo"),)
     assert CUT.format(name="demo") == "demo: session-start text cut at 10,000 characters; shorten the hook's output."
+
+    cut = hook("printf '{\"hookSpecificOutput\": {\"additionalContext\": \"'; head -c 100000 /dev/zero | tr '\\0' a")
+    (made,) = await go([plugin("demo", root, cut)], tmp_path, bound=10)
+    assert made == Ran("demo", notes=(JSON_CUT.format(name="demo"),))
+    assert JSON_CUT.format(name="demo") == "demo: session-start command output over 64 KiB was cut; nothing added."
+
+    exact = hook("printf '{\"hookSpecificOutput\": {\"additionalContext\": \"'; head -c 65000 /dev/zero | tr '\\0' a; printf '\"}}'")
+    (made,) = await go([plugin("demo", root, exact)], tmp_path, bound=10)
+    assert made.text == "a" * 10_000 and made.notes == (CUT.format(name="demo"),)
 
     (made,) = await go([plugin("demo", root, hook("sleep 0.3; printf one"), hook("printf two"))], tmp_path)
     assert made.text == "one\n\ntwo"
@@ -179,6 +195,34 @@ async def test_a_background_child_does_not_hold_the_start(tmp_path):
     finally:
         forget(pid_file)
     assert await reaped(int(pid_file.read_text()))
+
+
+def _fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="counts open descriptors through /proc")
+async def test_a_descendant_holding_the_pipes_leaves_no_thread_no_descriptor_and_no_long_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook_runner, "MAX_TOTAL_S", 0.8)
+    await go([plugin("warm", tmp_path, hook("true"))], tmp_path)
+    before, fds = set(threading.enumerate()), _fds()
+    def holds(label: str, then: str) -> Hook:
+        return hook(f'sleep 30 & echo $! > "$CLAUDE_PROJECT_DIR/{label}.pid"; {then}')
+
+    started = time.monotonic()
+    try:
+        (made,) = await go([plugin("demo", tmp_path, holds("ok", "echo hi"))], tmp_path, bound=5)
+        waited = time.monotonic() - started
+        await asyncio.sleep(0.1)
+        assert made == Ran("demo", "hi") and waited < 0.7
+        assert set(threading.enumerate()) <= before and _fds() == fds
+        (failed,) = await go([plugin("demo", tmp_path, holds("failed", "echo boom >&2; exit 3"))], tmp_path, bound=5)
+        await asyncio.sleep(0.1)
+        assert failed.notes[0].endswith("exited with status 3 (boom); check it runs by hand.")
+        assert set(threading.enumerate()) <= before and _fds() == fds
+    finally:
+        forget(tmp_path / "ok.pid")
+        forget(tmp_path / "failed.pid")
 
 
 async def test_env_file_of_a_successful_command_is_applied(tmp_path):

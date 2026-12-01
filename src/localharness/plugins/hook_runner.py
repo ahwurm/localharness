@@ -8,12 +8,11 @@ import os
 import re
 import stat
 import tempfile
-import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, BinaryIO
+from typing import Any
 
 from localharness.core.sanitize import one_line, sanitize_for_display
 from localharness.plugins import convert
@@ -287,6 +286,8 @@ def read_env_file(path: Path) -> tuple[bytes, bool] | None:
 
 TEXT_CAP = 10_000
 OUTPUT_CAP = 64 * 1024
+ERR_CAP = 4096
+DRAIN_S = 0.25
 MAX_TOTAL_S = 120.0
 WAIT_NOTICE_S = 2.0
 WAITING = "waiting for the session-start command of {names}; Ctrl-C skips it"
@@ -296,6 +297,8 @@ STOPPED = "{name}: session-start command stopped (Ctrl-C); it runs again at the 
 EXITED = "{name}: session-start command `{command}` exited with status {status} ({stderr}); check it runs by hand."
 NOT_STARTED = "{name}: session-start command `{command}` could not start ({error}); check it runs by hand."
 BINARY = "{name}: session-start command printed binary output, so none of it was added."
+JSON_CUT = "{name}: session-start command output over 64 KiB was cut; nothing added."
+JSON_BAD = "{name}: session-start command printed text that starts like JSON but is not ({reason}); nothing added."
 CUT = "{name}: session-start text cut at 10,000 characters; shorten the hook's output."
 OUT_OF_TIME = ("{name}: session-start command stopped after {seconds:g} s, when this start's 120 s for session-start "
                "commands ran out; it runs again at the next start.")
@@ -326,43 +329,51 @@ def capped(runs: Sequence[Ran]) -> tuple[Ran, ...]:
     return tuple(out)
 
 
-def _head(cap: int) -> tuple[BinaryIO, Callable[[], bytes]]:
-    """A pipe for a command's stdout: its first `cap` bytes are kept and the rest drained, so a flood never blocks it."""
-    r, w = os.pipe()
-    kept = bytearray()
+class _Pipes(asyncio.SubprocessProtocol):
+    """A command's stdout head and stderr tail, and when it exited and when both its pipes ended."""
 
-    def drain() -> None:
-        with os.fdopen(r, "rb", buffering=0) as pipe:
-            while chunk := pipe.read(65536):
-                kept.extend(chunk[: cap - len(kept)])
+    stdin = stdout = stderr = None
 
-    thread = threading.Thread(target=drain, daemon=True)
-    thread.start()
+    def __init__(self) -> None:
+        self.out, self.err = bytearray(), bytearray()
+        self.exited, self.ended = asyncio.Event(), asyncio.Event()
+        self._open = {1, 2}
 
-    def head() -> bytes:
-        thread.join(1)
-        return bytes(kept)
+    def pipe_data_received(self, fd: int, data: bytes) -> None:
+        if fd == 1:
+            self.out += data
+            del self.out[OUTPUT_CAP:]
+        else:
+            self.err += data
+            del self.err[:-ERR_CAP]
 
-    return os.fdopen(w, "wb"), head
+    def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
+        self._open.discard(fd)
+        if not self._open:
+            self.ended.set()
+
+    def process_exited(self) -> None:
+        self.exited.set()
 
 
-def _context(raw: bytes) -> str:
-    """The text a command's stdout gives: a JSON object's additionalContext, else the output as printed."""
+def _context(raw: bytes, name: str) -> tuple[str, str | None]:
+    """The text a command's stdout gives, a JSON object's additionalContext or the output as printed, and a note when it adds none."""
     text = raw.decode("utf-8", "replace")
     if text.lstrip().startswith("{"):
         try:
             found = json.loads(text)
-        except (ValueError, RecursionError):
-            found = None
+        except (ValueError, RecursionError) as exc:
+            reason = exc.msg if isinstance(exc, json.JSONDecodeError) else "it cannot be read"
+            return "", (JSON_CUT if len(raw) >= OUTPUT_CAP else JSON_BAD).format(name=name, reason=reason)
         if isinstance(found, dict):
             found = found.get("hookSpecificOutput")
             found = found.get("additionalContext") if isinstance(found, dict) else None
             text = found if isinstance(found, str) else ""
-    return sanitize_for_display(text).strip()
+    return sanitize_for_display(text).strip(), None
 
 
 async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, session_id: str, stop: asyncio.Event,
-               wait: float) -> tuple[str | None, tuple[bytes, bool] | None, str | None]:
+               wait: float, deadline: float) -> tuple[str | None, tuple[bytes, bool] | None, str | None]:
     """One command: its text, its env file's contents when it exited 0, and the note when it did not."""
     from localharness.config.redact import LOGGED_KEY_PATTERNS, scrub
     from localharness.tools.builtin.bash_tool import (
@@ -370,35 +381,33 @@ async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, 
         _kill_and_reap,
         _WindowsJob,
     )
-    from localharness.tools.mcp import _stderr_tail, base_env
+    from localharness.tools.mcp import base_env
 
     shown = one_line(hook.shown)[:100]
     if not (bash := _find_bash()):
         return None, None, NOT_STARTED.format(name=name, command=shown, error=NO_BASH)
     os.close(os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600))
-    out, head = _head(OUTPUT_CAP)
-    err, tail = _stderr_tail()
     environ = {**base_env(), "CLAUDE_PLUGIN_ROOT": str(root), "CLAUDE_ENV_FILE": str(env_file), "CLAUDE_PROJECT_DIR": str(cwd)}
     stdin = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(cwd), "session_id": session_id})
+    loop = asyncio.get_running_loop()
     proc = job = None
     waiters: list[asyncio.Future] = []
     try:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                bash, "-c", hook.command, stdin=asyncio.subprocess.PIPE, stdout=out, stderr=err, cwd=cwd, env=environ,
-                **({} if os.name == "nt" else {"start_new_session": True}))
+            transport, pipes = await loop.subprocess_exec(
+                _Pipes, bash, "-c", hook.command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, cwd=cwd, env=environ, **({} if os.name == "nt" else {"start_new_session": True}))
         except OSError as exc:
             return None, None, NOT_STARTED.format(name=name, command=shown, error=one_line(str(exc))[:200])
-        finally:
-            out.close()
-            err.close()
+        proc = asyncio.subprocess.Process(transport, pipes, loop)
         if os.name == "nt":
             job = _WindowsJob()
             job.assign(proc.pid)
         with contextlib.suppress(OSError):
-            proc.stdin.write(stdin.encode())
-            proc.stdin.close()
-        waiters = [asyncio.ensure_future(proc.wait()), asyncio.ensure_future(stop.wait())]
+            feed = transport.get_pipe_transport(0)
+            feed.write(stdin.encode())
+            feed.close()
+        waiters = [asyncio.ensure_future(pipes.exited.wait()), asyncio.ensure_future(stop.wait())]
         await asyncio.wait(waiters, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
         if not waiters[0].done():
             if waiters[1].done():
@@ -407,16 +416,21 @@ async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, 
                 return None, None, OUT_OF_TIME.format(name=name, seconds=round(wait, 1))
             template = TIMED_OUT_AT_CAP if hook.timeout >= MAX_TIMEOUT_S else TIMED_OUT
             return None, None, template.format(name=name, seconds=hook.timeout)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(pipes.ended.wait(), max(0.0, min(DRAIN_S, deadline - loop.time())))
         if proc.returncode:
-            lines = scrub("; ".join(await asyncio.to_thread(tail)), (), patterns=LOGGED_KEY_PATTERNS)
+            last = [line for line in pipes.err.decode("utf-8", "replace").splitlines() if line.strip()][-3:]
+            lines = scrub("; ".join(last), (), patterns=LOGGED_KEY_PATTERNS)
             return None, None, EXITED.format(name=name, command=shown, status=proc.returncode, stderr=one_line(lines)[:200] or "nothing on stderr")
-        raw = await asyncio.to_thread(head)
-        binary = b"\0" in raw
-        return ("" if binary else _context(raw)), read_env_file(env_file), BINARY.format(name=name) if binary else None
+        if b"\0" in pipes.out:
+            return "", read_env_file(env_file), BINARY.format(name=name)
+        text, note = _context(bytes(pipes.out), name)
+        return text, read_env_file(env_file), note
     finally:
         for waiter in waiters:
             waiter.cancel()
         if proc is not None:
+            transport.close()
             await _kill_and_reap(proc, job)
         if job is not None:
             job.close()
@@ -451,7 +465,7 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                     continue
                 try:
                     text, filed, note = await _one(plugin.name, Path(plugin.root), hook, Path(folder) / f"{count}.env", cwd=Path(cwd),
-                                                   session_id=session_id, stop=stop, wait=min(hook.timeout, left))
+                                                   session_id=session_id, stop=stop, wait=min(hook.timeout, left), deadline=deadline)
                 except Exception as exc:  # noqa: BLE001 — a command that cannot start never stops the session starting
                     text, filed, note = None, None, NOT_STARTED.format(
                         name=plugin.name, command=one_line(hook.shown)[:100], error=one_line(f"{type(exc).__name__}: {exc}")[:200])
