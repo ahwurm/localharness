@@ -6,19 +6,24 @@ import os
 import re
 import stat
 import unicodedata
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
 
 from localharness.config.paths import WORKSPACE_DIR_NAME, run_only
 from localharness.core.content import MAX_REFERENCE_BYTES
+from localharness.plugins.api import PLUGIN_NAME_RE
 
 ORIGINS = (
     ("project", ".localharness/skills"),
     ("project", ".agents/skills"),
     ("machine", "skills"),
     ("bundled", "assets/skills"),
+    ("plugin", "external-plugins"),  # one folder per loaded plugin, passed in by name; the rel is never read
 )
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
 
@@ -58,6 +63,8 @@ BAD_REVIEW = (
 CAP_PROJECT = ("<dir> is past the 32 project skills kept", "remove project skills you do not need")
 CAP_TOTAL = ("<dir> is past the 64 skills kept", "remove skills you do not need")
 SHADOWED = ("<dir> is shadowed by <other>", "rename yours to keep both")
+CAP_PLUGIN = ("<dir> is past the 400 skills kept for one plugin", "the plugin's other skills load")
+NO_SOURCE = ("<dir> has no folder in the installed plugin", "reinstall the plugin")
 RULES = (
     OVER_256, NOT_REGULAR, OUTSIDE, CONTROL_PATH, TOO_LARGE, UNREADABLE, NO_FRONTMATTER, UNPARSEABLE,
     ANCHORS, NOT_MAPPING, NO_NAME, BAD_NAME, LONG_NAME, NAME_DIR, BUNDLED_NAME, NO_DESCRIPTION,
@@ -76,6 +83,8 @@ class Skill:
     tools: tuple[str, ...] | None = None
     critics: tuple[str, ...] | None = None
     checks: str = ""
+    plugin: str | None = None
+    source_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -94,11 +103,20 @@ def _skip(pair: tuple[str, str], at: Path, /, **fields: object) -> Skipped:
     return Skipped(re.sub(r"<(\w+)>", lambda m: repr(str(fields[m.group(1)])), reason), fix, at)
 
 
-def _origin_dirs(config_dir, project_root) -> tuple[tuple[str, Path, Path], ...]:
+Plugins = Mapping[str, tuple[Path, Mapping[str, Path]]]
+PluginFolders = dict[Path, tuple[str, Mapping[str, Path]]]
+
+
+def _origin_dirs(config_dir, project_root, folders=()) -> tuple[tuple[str, Path, Path], ...]:
     has_project = project_root is not None and (found := Path(project_root) / WORKSPACE_DIR_NAME).is_dir() and not run_only(found)
     bases = {"project": project_root if has_project else None, "machine": config_dir, "bundled": PACKAGE_DIR}
     found = []
     for label, rel in ORIGINS:
+        if label == "plugin":
+            for folder in folders:
+                with suppress(OSError, RuntimeError, ValueError):
+                    found.append((label, folder, folder.resolve()))
+            continue
         if bases[label] is None:
             continue
         try:
@@ -109,11 +127,13 @@ def _origin_dirs(config_dir, project_root) -> tuple[tuple[str, Path, Path], ...]
     return tuple(found)
 
 
-def _entries(lexical_dir: Path) -> tuple[list[str], Skipped | None]:
+def _entries(lexical_dir: Path, label: str = "") -> tuple[list[str], Skipped | None]:
     try:
         names = sorted(os.listdir(lexical_dir))
     except OSError:
         return [], None
+    if label == "plugin":
+        return names[:MAX_PLUGIN + 1], None
     if len(names) <= MAX_ENTRIES:
         return names, None
     return names[:MAX_ENTRIES], _skip(OVER_256, lexical_dir, origin=lexical_dir)
@@ -266,7 +286,7 @@ def check_text(label: str, entry: str, text: str, skill_md: Path, bundled: froze
     if not valid:
         return _skip(BAD_REVIEW, skill_md.parent, path=skill_md, critics=", ".join(sorted(critic_names())))
     return Skill(
-        name, description, label, skill_md, label == "project",
+        name, description, label, skill_md, label in ("project", "plugin"),
         (purpose or "").strip(), None if tools is None else tuple(dict.fromkeys(tools)),
         None if critics is None else tuple(dict.fromkeys(critics)), (checks or "").strip(),
     )
@@ -277,12 +297,27 @@ def read_skill(directory: Path, label: str) -> Skill | Skipped | None:
     return _check(label, directory.parent, directory.parent.resolve(), directory.name, frozenset())
 
 
-def _scan(origins) -> tuple[tuple[str | None, Skill | Skipped], ...]:
-    listed = [(label, lexical, real, *_entries(lexical)) for label, lexical, real in origins]
+def _own(item: Skill | Skipped | None, lexical: Path, plugins: PluginFolders) -> Skill | Skipped | None:
+    """A skill read from a plugin's folder, named for its plugin and tied to its folder in the installed copy."""
+    if lexical not in plugins or not isinstance(item, Skill):
+        return item
+    name, sources = plugins[lexical]
+    source = sources.get(item.name)
+    try:
+        real_folder = source is not None and stat.S_ISDIR(os.lstat(source).st_mode)
+    except OSError:
+        real_folder = False
+    if not real_folder:
+        return _skip(NO_SOURCE, item.path.parent, dir=item.path.parent)
+    return replace(item, plugin=name, source_dir=source)
+
+
+def _scan(origins, plugins: PluginFolders = {}) -> tuple[tuple[str | None, Skill | Skipped], ...]:
+    listed = [(label, lexical, real, *_entries(lexical, label)) for label, lexical, real in origins]
 
     def outcomes(row, bundled):
         label, lexical, real, names, _ = row
-        return [(e, r) for e in names if (r := _check(label, lexical, real, e, bundled)) is not None]
+        return [(e, r) for e in names if (r := _own(_check(label, lexical, real, e, bundled), lexical, plugins)) is not None]
 
     done = {i: outcomes(row, frozenset()) for i, row in enumerate(listed) if row[0] == "bundled"}
     bundled = frozenset(e for found in done.values() for e, r in found if isinstance(r, Skill))
@@ -292,11 +327,20 @@ def _scan(origins) -> tuple[tuple[str | None, Skill | Skipped], ...]:
         rows += done[i] if i in done else outcomes(row, bundled)
     kept: dict[str, Path] = {}
     project = 0
+    per_plugin: Counter[str] = Counter()
     scanned = []
     for entry, item in rows:
         if isinstance(item, Skill):
             here = item.path.parent
-            if item.origin == "project" and project >= MAX_PROJECT:
+            if item.plugin is not None:
+                if entry in kept:
+                    item = _skip(SHADOWED, here, dir=here, other=kept[entry])
+                elif per_plugin[item.plugin] >= MAX_PLUGIN:
+                    item = _skip(CAP_PLUGIN, here, dir=here)
+                else:
+                    kept[entry] = here
+                    per_plugin[item.plugin] += 1
+            elif item.origin == "project" and project >= MAX_PROJECT:
                 item = _skip(CAP_PROJECT, here, dir=here)
             elif len(kept) >= MAX_SKILLS:
                 item = _skip(CAP_TOTAL, here, dir=here)
@@ -309,11 +353,12 @@ def _scan(origins) -> tuple[tuple[str | None, Skill | Skipped], ...]:
     return tuple(scanned)
 
 
-def _hits(origins, name: str) -> list[Skill | Skipped]:
+def _hits(origins, name: str, plugins: PluginFolders = {}) -> list[Skill | Skipped]:
     """Outcomes for the directories called name, in origin order, validated alone."""
-    named = [o for o in origins if name in _entries(o[1])[0]]
+    named = [o for o in origins if name in _entries(o[1], o[0])[0]]
     reserved = any(o[0] == "bundled" and isinstance(_check(*o, name, frozenset()), Skill) for o in named)
-    return [r for o in named if (r := _check(*o, name, frozenset({name}) if reserved else frozenset())) is not None]
+    checked = ((o, _check(*o, name, frozenset({name}) if reserved else frozenset())) for o in named)
+    return [r for o, item in checked if (r := _own(item, o[1], plugins)) is not None]
 
 
 @dataclass
@@ -322,16 +367,25 @@ class SkillSet:
     skipped: tuple[Skipped, ...]
     origins: tuple[tuple[str, Path, Path], ...]
     loaded: list[Skill] = field(default_factory=list)
+    plugins: PluginFolders = field(default_factory=dict)
 
     @classmethod
-    def discover(cls, config_dir, project_root) -> SkillSet:
-        origins = _origin_dirs(config_dir, project_root)
-        scanned = [item for _, item in _scan(origins)]
+    def discover(cls, config_dir, project_root, plugins: Plugins = {}) -> SkillSet:
+        """Plugin values are (the plugin's derived skills folder, its skill folders in the installed copy)."""
+        folders = {Path(folder): (name, sources) for name, (folder, sources) in plugins.items() if PLUGIN_NAME_RE.fullmatch(name)}
+        origins = _origin_dirs(config_dir, project_root, tuple(folders))
+        scanned = [item for _, item in _scan(origins, folders)]
         return cls(
             tuple(i for i in scanned if isinstance(i, Skill)),
             tuple(i for i in scanned if isinstance(i, Skipped)),
             origins,
+            plugins=folders,
         )
+
+    def add_plugins(self, config_dir, project_root, plugins: Plugins) -> None:
+        """Re-discover with the loaded plugins' folders, keeping what was already loaded."""
+        fresh = SkillSet.discover(config_dir, project_root, plugins)
+        self.skills, self.skipped, self.origins, self.plugins = fresh.skills, fresh.skipped, fresh.origins, fresh.plugins
 
     def read_body(self, record: Skill) -> str | Skipped:
         """Return the whole SKILL.md text after repeating every discovery check."""
@@ -343,8 +397,8 @@ class SkillSet:
 
     def refresh(self) -> None:
         """Find every entry the start-time origins hold now, so a skill written since start joins the set."""
-        for _, lexical, _real in self.origins:
-            for entry in _entries(lexical)[0]:
+        for label, lexical, _real in self.origins:
+            for entry in _entries(lexical, label)[0]:
                 self.find(entry)
 
     def find(self, name) -> Skill | Skipped | None:
@@ -354,14 +408,17 @@ class SkillSet:
         live = next((s for s in self.skills if s.name == name), None)
         if live is not None:
             return live
-        hits = _hits(self.origins, name)
+        hits = _hits(self.origins, name, self.plugins)
         record = next((i for i in hits if isinstance(i, Skill)), None)
         if record is None:
             return hits[0] if hits else None
         here = record.path.parent
-        if record.origin == "project" and sum(s.origin == "project" for s in self.skills) >= MAX_PROJECT:
+        if record.plugin is not None:
+            if sum(s.plugin == record.plugin for s in self.skills) >= MAX_PLUGIN:
+                return _skip(CAP_PLUGIN, here, dir=here)
+        elif record.origin == "project" and sum(s.origin == "project" for s in self.skills) >= MAX_PROJECT:
             return _skip(CAP_PROJECT, here, dir=here)
-        if len(self.skills) >= MAX_SKILLS:
+        elif sum(s.plugin is None for s in self.skills) >= MAX_SKILLS:
             return _skip(CAP_TOTAL, here, dir=here)
         self.skills = self.skills + (record,)
         return record

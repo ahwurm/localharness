@@ -573,13 +573,13 @@ def test_echoed_names_are_cut_to_64_and_echoed_paths_are_whole(cfg):
     assert long_entry in _only(cfg)[-1]
 
 
-def test_unknown_keys_are_ignored_and_a_skill_has_nine_fields(cfg):
+def test_unknown_keys_are_ignored_and_a_skill_has_eleven_fields(cfg):
     extra = "allowed-tools: [bash]\nmetadata:\n  k: v\nlicense: MIT\n"
     _write(cfg, _fm(extra=extra))
     (kept,) = SkillSet.discover(cfg, None).skills
     assert kept.name == "a"
     assert [f.name for f in dataclasses.fields(skills.Skill)] == [
-        "name", "description", "origin", "path", "untrusted", "purpose", "tools", "critics", "checks"]
+        "name", "description", "origin", "path", "untrusted", "purpose", "tools", "critics", "checks", "plugin", "source_dir"]
 
 
 def test_no_project_root_reads_no_project_origin(cfg, proj):
@@ -810,7 +810,7 @@ def test_every_origin_absent_gives_empty_tuples(cfg):
 
 def test_every_skill_carries_an_origin_label_in_precedence_then_name_order(tmp_path, cfg, proj):
     bases = {"project": proj, "machine": cfg, "bundled": tmp_path / "pkg"}
-    dirs = [bases[label] / rel for label, rel in skills.ORIGINS]
+    dirs = [bases[label] / rel for label, rel in skills.ORIGINS if label != "plugin"]
     for directory, names in zip(dirs, (("z1", "z2"), ("y1", "y2"), ("x1", "x2"), ("w1", "w2"))):
         for name in names:
             _skill(directory, name)
