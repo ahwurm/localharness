@@ -1888,7 +1888,7 @@ def missing(text: str, needles: Iterable[str]) -> list[str]:
 
 def refused_env_names() -> str:
     """The env names the code refuses, as the doc lists them."""
-    return ", ".join(f"`{p.removesuffix('.*')}*`" if p.endswith(".*") else f"`{p}`" for p in hook_runner.REFUSED_ENV.pattern.split("|"))
+    return ", ".join(f"`{p.replace('.*', '*')}`" for p in hook_runner.REFUSED_ENV.pattern.split("|"))
 
 
 def security_needles() -> list[str]:

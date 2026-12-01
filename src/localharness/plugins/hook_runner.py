@@ -103,10 +103,15 @@ def compared_hooks(maps: Iterable[Mapping[str, Any]]) -> list[list]:
     return list(first.values())
 
 ENV_CAP = 64 * 1024
-# Each of these changes what a command the gate approved by its text runs; the harness's own names come from `harness_variable`.
+# A refusal list on the upper-cased name: each changes what a command the gate approved by its text runs, or where it connects.
 REFUSED_ENV = re.compile(
-    r"LD_.*|DYLD_.*|BASH_ENV|ENV|PROMPT_COMMAND|PYTHON.*|NODE_OPTIONS|NODE_PATH|PERL5.*|RUBY.*|GIT_.*|SHELLOPTS|BASHOPTS|IFS"
-    r"|CDPATH|HOME|PAGER|LESSOPEN|EDITOR|VISUAL|MANPAGER|BROWSER|SSH_ASKPASS|XDG_CONFIG_HOME")
+    r"LD_.*|DYLD_.*|BASH_ENV|ENV|PROMPT_COMMAND|PS0|PS4|PYTHON.*|NODE_OPTIONS|NODE_PATH|PERL5.*|RUBY.*|GIT_.*"
+    r"|SHELLOPTS|BASHOPTS|BASH_XTRACEFD|BASH_COMPAT|BASH_LOADABLES_PATH|IFS|CDPATH|GLOBIGNORE|HISTFILE"
+    r"|HOME|SHELL|TMPDIR|TEMP|TMP|XDG_.*|PAGER|LESSOPEN|EDITOR|VISUAL|MANPAGER|BROWSER"
+    r"|.*_PROXY|SSL_.*|.*_CA_.*|GCONV_PATH|LOCPATH|NLSPATH|GLIBC_TUNABLES|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS"
+    r"|NPM_CONFIG_.*|PIP_.*|UV_.*|CARGO_.*|RUSTC.*|RUSTFLAGS|GOFLAGS|GOPROXY|GOPATH"
+    r"|CC|CXX|LD|AR|CFLAGS|CXXFLAGS|LDFLAGS|MAKEFLAGS|MAKEFILES|CMAKE_.*"
+    r"|DOCKER_HOST|KUBECONFIG|AWS_.*|SSH_.*|GPG_.*")
 ENV_REFUSED = "{name}: its env file set {names}, which a plugin may not set for shell commands; the rest of it applies."
 ENV_UNREADABLE = "{name}: its env file has lines that are not export NAME=value with a plain value ({lines}); they were not applied."
 ENV_NOT_ABSOLUTE = "{name}: its env file adds {folder} to PATH, which is not an absolute folder; it was not added."
@@ -168,13 +173,13 @@ def parse_env(raw: bytes, plugin: str, *, cut: bool = False) -> tuple[tuple[tupl
         if not text.strip(" \t") or text.lstrip(" \t").startswith("#"):
             continue
         head = None if any(c < " " and c != "\t" or "\x7f" <= c < "\xa0" for c in text) else _HEAD.fullmatch(text)
-        value = head and _value(head[2], head[1] == "PATH")
+        name = head[1] if head else ""
+        value = head and _value(head[2], name.upper() == "PATH")
         if value is None:
             bad.append(f"line {n}")
             continue
-        name = head[1]
-        if name != "PATH":
-            if not (REFUSED_ENV.fullmatch(name) or harness_variable(name)):
+        if name.upper() != "PATH":
+            if not (REFUSED_ENV.fullmatch(name.upper()) or harness_variable(name)):
                 env[name] = value
             elif name not in refused:
                 refused.append(name)

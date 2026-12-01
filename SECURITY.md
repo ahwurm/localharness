@@ -291,10 +291,10 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   for each plugin and left out, with a line in `/plugins`, when the text of all plugins does not fit the served
   window; it does not mark the session as a reader of outside content. The env file is a fresh owner-only file in a
   temporary folder of its own, read once, to 64 KiB, when its command exits with status 0, as `export NAME=value`
-  lines with a plain or quoted value and never run: names that change what an approved command runs (`LD_*`, `DYLD_*`,
-  `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `PERL5*`, `RUBY*`, `GIT_*`,
-  `SHELLOPTS`, `BASHOPTS`, `IFS`, `CDPATH`, `HOME`, `PAGER`, `LESSOPEN`, `EDITOR`, `VISUAL`, `MANPAGER`, `BROWSER`,
-  `SSH_ASKPASS`, `XDG_CONFIG_HOME` and the harness's own) are refused, a PATH line may only add absolute folders,
+  lines with a plain or quoted value and never run. It is a refusal list matched on the upper-cased name, not an allow list, so a plugin's own
+  names apply: a name that changes what an approved command runs or where it connects (loader and library paths, shell start-up and behaviour,
+  interpreter and compiler options, proxies and certificates, home, temp and config folders, build tools, cloud and key agents: `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PS0`, `PS4`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `PERL5*`, `RUBY*`, `GIT_*`, `SHELLOPTS`, `BASHOPTS`, `BASH_XTRACEFD`, `BASH_COMPAT`, `BASH_LOADABLES_PATH`, `IFS`, `CDPATH`, `GLOBIGNORE`, `HISTFILE`, `HOME`, `SHELL`, `TMPDIR`, `TEMP`, `TMP`, `XDG_*`, `PAGER`, `LESSOPEN`, `EDITOR`, `VISUAL`, `MANPAGER`, `BROWSER`, `*_PROXY`, `SSL_*`, `*_CA_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NPM_CONFIG_*`, `PIP_*`, `UV_*`, `CARGO_*`, `RUSTC*`, `RUSTFLAGS`, `GOFLAGS`, `GOPROXY`, `GOPATH`, `CC`, `CXX`, `LD`, `AR`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `MAKEFILES`, `CMAKE_*`, `DOCKER_HOST`, `KUBECONFIG`, `AWS_*`, `SSH_*`, `GPG_*`
+  and the harness's own) are refused, a PATH line may only add absolute folders,
   after your own PATH, and the rest applies to the session's shell commands, those of agents it delegates to included,
   under the variables the shell tool sets itself.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in

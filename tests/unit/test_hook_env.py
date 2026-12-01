@@ -81,9 +81,45 @@ def test_env_file_rejects_pager_editor_and_config_redirects(name):
 
 
 def test_the_refusal_match_is_whole_name():
-    env, _, notes = parse("export XDG_DATA_HOME=/d", "export LESS=-R", "export PAGERX=1")
+    env, _, notes = parse("export LESS=-R", "export PAGERX=1", "export TEMPLATE=t", "export ARCH=x", "export PS1=p", "export CCACHE_DIR=/c")
 
-    assert env == (("XDG_DATA_HOME", "/d"), ("LESS", "-R"), ("PAGERX", "1")) and notes == ()
+    assert env == (("LESS", "-R"), ("PAGERX", "1"), ("TEMPLATE", "t"), ("ARCH", "x"), ("PS1", "p"), ("CCACHE_DIR", "/c")) and notes == ()
+
+
+REFUSED = [
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "PS4", "PS0", "BASH_XTRACEFD", "BASH_COMPAT", "BASH_LOADABLES_PATH", "SHELLOPTS",
+    "BASHOPTS", "IFS", "CDPATH", "GLOBIGNORE", "HOME", "SHELL", "TMPDIR", "TEMP", "TMP", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+    "NPM_CONFIG_REGISTRY", "PIP_INDEX_URL", "UV_INDEX_URL", "CARGO_HOME", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WRAPPER",
+    "RUSTC", "RUSTFLAGS", "GOFLAGS", "GOPROXY", "GOPATH", "CC", "CXX", "LD", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "MAKEFLAGS",
+    "MAKEFILES", "CMAKE_TOOLCHAIN_FILE", "DOCKER_HOST", "KUBECONFIG", "AWS_PROFILE", "SSH_AUTH_SOCK", "SSH_ASKPASS", "GPG_TTY",
+    "HISTFILE", "ENV", "PS4"]
+ACCEPTED = ["DEMO_VAR", "GSD_HOME", "MY_PLUGIN_ROOT", "NODE_ENV", "LESS", "PS1", "CCACHE_DIR", "TEMPLATE", "PATHEXT", "EXA_API_KEY"]
+SPELLINGS = [str.upper, str.lower, str.swapcase]
+
+
+@pytest.mark.parametrize("spell", SPELLINGS)
+@pytest.mark.parametrize("name", REFUSED)
+def test_names_that_change_what_a_command_runs_or_where_it_connects_are_refused(name, spell):
+    spelled = spell(name)
+
+    assert refused_alone(spelled) == (ENV_REFUSED.format(name="demo", names=spelled),)
+
+
+@pytest.mark.parametrize("spell", SPELLINGS)
+@pytest.mark.parametrize("name", ACCEPTED)
+def test_other_names_still_apply(name, spell):
+    spelled = spell(name)
+
+    assert parse(f"export {spelled}=x") == (((spelled, "x"),), (), ())
+
+
+@pytest.mark.parametrize("name", ["PATH", "Path", "path"])
+def test_path_is_matched_in_any_letter_case(name):
+    env, path, notes = parse(f"export {name}=/a/bin:\"$PATH\"")
+
+    assert env == () and path == ("/a/bin",) and notes == ()
 
 
 def test_path_additions_go_after_system_path_and_are_absolute():
