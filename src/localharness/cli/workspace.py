@@ -796,6 +796,7 @@ def _diff(old: list[dict], new: list[dict], *, pair: Callable[[dict], tuple], ta
                      f"({visible_text(entry.get('file'))}): {visible_text(target(entry))}{suffix}")
         lines += [f"      {label}: {', '.join(map(visible_text, entry[label]))}"
                   for label in ("env", "headers") if entry.get(label)]
+        lines += [f"      sends {visible_text(var)} to {visible_text(dest)}" for var, dest in entry.get("vars") or []]
     if removed:
         lines += [f"  - {visible_text(g.get('name'))} ({visible_text(g.get('file'))})" for g in gone]
     return "\n".join(lines)

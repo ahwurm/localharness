@@ -472,3 +472,41 @@ def test_mcp_server_entry_is_the_snapshots_own_shape(tmp_path):
     machine = [e for e in trust.machine_snapshot(gl) if e["kind"] == "mcp_server"]
     assert machine == [trust.mcp_server_entry(ORCH, s)]
     assert trust.executables_snapshot(ws) == [trust.project_server_entry("a.yaml", s)]
+
+
+# --------------------------------------------------------------------------- variables a server sends
+
+GH = {"name": "gh", "transport": "streamable_http", "url": "https://api.github.example/mcp",
+      "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}
+LOCAL = {"name": "loc", "transport": "stdio", "command": "/bin/echo", "env": {"T": "${MY_TOKEN:-x}"}}
+
+
+def test_machine_question_names_the_variables_a_server_sends(g):
+    from types import SimpleNamespace
+
+    from localharness.cli import mcp_cmd
+
+    _orchestrator(g, GH, LOCAL)
+    lines = ws_mod.machine_diff([], trust.machine_snapshot(g)).splitlines()
+    assert lines[lines.index("      headers: Authorization") + 1] == "      sends GITHUB_TOKEN to api.github.example"
+    assert lines[lines.index("      env: T") + 1] == "      sends MY_TOKEN to a local process"
+    assert not [ln for ln in lines if "Bearer" in ln or ":-" in ln or "${" in ln]
+
+    repl = SimpleNamespace(_workspace=None, _config_dir=g)
+    saved = mcp_cmd._save_lines(repl, g / ORCH, GH)
+    assert "      sends GITHUB_TOKEN to api.github.example" in saved and "Bearer" not in saved
+
+
+def test_a_server_without_references_keeps_its_record(g):
+    secret = {**G1, "env": {"T": "secret-v"}}
+    _orchestrator(g, secret, GH)
+    plain = trust.mcp_server_entry(ORCH, secret)
+    assert "vars" not in plain
+    assert trust.fingerprint([plain]) == trust.fingerprint(
+        [{"file": ORCH, "kind": "mcp_server", "name": "g1", "shown": "/bin/echo hi",
+          "env": {"T": hashlib.sha256(b"secret-v").hexdigest()}, "headers": {}}])
+
+    entry = trust.mcp_server_entry(ORCH, GH)
+    assert entry["vars"] == [["GITHUB_TOKEN", "api.github.example"]]
+    earlier = {k: v for k, v in entry.items() if k != "vars"}
+    assert ws_mod.uncovered([plain, earlier], trust.machine_snapshot(g)) == [entry]

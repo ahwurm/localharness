@@ -602,8 +602,9 @@ async def _paste_one(repl: Any, agent: str, server: dict) -> None:
         return
     if shown := _unconfirmed(repl, path, server):
         await _say(repl, _save_lines(repl, path, server))
-    for _, var in refs:
-        await _say(repl, PASTE_SENDS.format(var=var, dest=_destination(config)))
+    if not shown or _in_workspace(repl, path):
+        for _, var in refs:
+            await _say(repl, PASTE_SENDS.format(var=var, dest=_destination(config)))
     if not await _confirm(repl, PASTE_QUESTION.format(name=name)):
         await _say(repl, "Not saved.")
         return

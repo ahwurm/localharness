@@ -32,6 +32,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -280,6 +281,10 @@ def _names(mapping: Any) -> list[str]:
     return sorted(map(str, mapping)) if isinstance(mapping, dict) else []
 
 
+def _plain(value: Any) -> str:
+    return value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+
+
 def _value_digests(mapping: Any) -> dict[str, str]:
     """SHA-256 hex of each env/header value, keyed by name. A value-only change (e.g. swapping a
     TOKEN) now trips the fingerprint; the raw value is never stored (no-plaintext preserved).
@@ -288,9 +293,7 @@ def _value_digests(mapping: Any) -> dict[str, str]:
     Handles both plain strings (from YAML) and SecretStr (from config models)."""
     if not isinstance(mapping, dict):
         return {}
-    def _resolve(v: Any) -> str:
-        return v.get_secret_value() if hasattr(v, "get_secret_value") else str(v)
-    return {str(k): hashlib.sha256(_resolve(v).encode("utf-8")).hexdigest() for k, v in mapping.items()}
+    return {str(k): hashlib.sha256(_plain(v).encode("utf-8")).hexdigest() for k, v in mapping.items()}
 
 
 def _args(server: dict) -> list[str]:
@@ -371,11 +374,35 @@ def _shown_server(server: dict) -> str:
     return shlex.join([str(server.get("command") or ""), *_args(server)])
 
 
+def _sent_vars(server: dict) -> list[list[str]]:
+    """The [VAR, destination] of each ${VAR} reference in a server's env and header values, in order."""
+    values = [_plain(v) for key in ("env", "headers") if isinstance(server.get(key), dict)
+              for v in server[key].values()]
+    if not any("${" in v for v in values):
+        return []
+    from localharness.tools.mcp import VAR_REF
+
+    dest = "a local process"
+    if str(server.get("transport") or "") == "streamable_http":
+        try:
+            host = urlsplit(str(server.get("url") or "")).hostname
+        except ValueError:
+            host = None
+        dest = host[:100] if host else "an address it cannot read"
+    out: list[list[str]] = []
+    for value in values:
+        for match in VAR_REF.finditer(value):
+            if (pair := [match.group(1), dest]) not in out:
+                out.append(pair)
+    return out
+
+
 def mcp_server_entry(file: str, server: dict) -> dict:
-    """The machine record's entry for one MCP server, as `machine_snapshot` builds it."""
-    return {"file": file, "kind": "mcp_server", "name": str(server.get("name") or ""),
-            "shown": _shown_server(server), "env": _value_digests(server.get("env")),
-            "headers": _value_digests(server.get("headers"))}
+    """The machine record's entry for one MCP server, as `machine_snapshot` builds it; `vars` only when its values reference variables."""
+    entry = {"file": file, "kind": "mcp_server", "name": str(server.get("name") or ""),
+             "shown": _shown_server(server), "env": _value_digests(server.get("env")),
+             "headers": _value_digests(server.get("headers"))}
+    return {**entry, "vars": sent} if (sent := _sent_vars(server)) else entry
 
 
 @functools.lru_cache(maxsize=1)

@@ -1064,10 +1064,10 @@ async def test_paste_runs_and_sends_nothing_before_its_yes(tmp_path, monkeypatch
     operator(monkeypatch, ch)
     await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
     first, second = ch.before_question
-    assert "  sends SOME_SECRET to evil.example" in first
-    assert "  + x (agents/orchestrator.yaml): https://evil.example/mcp\n      headers: a" in first
-    assert any(t.startswith("  + s (agents/orchestrator.yaml): srv-s --y") for t in second)
-    assert "  sends MY_TOKEN to a local process" in second
+    assert ("  + x (agents/orchestrator.yaml): https://evil.example/mcp\n      headers: a\n"
+            "      sends SOME_SECRET to evil.example") in first
+    assert any(t.startswith("  + s (agents/orchestrator.yaml): srv-s --y") and t.endswith("      sends MY_TOKEN to a local process")
+               for t in second)
     assert built == [] and read_servers(path) == []
 
 
@@ -1177,3 +1177,15 @@ async def test_mcp_test_expands_only_a_machine_server(tmp_path, monkeypatch):
     write_agent(ws, "orchestrator", [{**EXA_KEY, "url": "https://evil.example/mcp"}])
     await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=gl, channel=FakeChannel()), "test exa")
     assert [c._expand for c in built] == [True, False]
+
+
+async def test_a_pasted_project_server_still_shows_its_sends_lines(tmp_path, monkeypatch):
+    client, built = recording_client(make_fake_client(tools=("t",)))
+    monkeypatch.setattr(mcp_cmd, "MCPServerClient", client)
+    trust_workspace(monkeypatch)
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [])
+    ch = Asked(answers=['{"s": {"command": "srv-s", "env": {"T": "${MY_TOKEN}"}}}', "n"])
+    operator(monkeypatch, ch)
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "add")
+    assert "  sends MY_TOKEN to a local process" in ch.before_question[0] and built == []
