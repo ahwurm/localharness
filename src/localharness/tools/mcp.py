@@ -140,6 +140,8 @@ def parse_mcp_servers(text: str) -> tuple[list[dict], list[tuple[str, str]]]:
 VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 REFUSED_VAR = "{where} may not carry {var}, the harness's own; remove it."
 UNSET_VAR = "{name}: needs {var}, which is not set; set it and restart."
+NAME_HELD = ("'{name}' is {source}'s server in this session; yours is saved and takes its place at the next start, "
+             "when that one does not start: rename yours to keep both.")
 
 
 def var_refs(config: "MCPServerConfig") -> list[tuple[str, str]]:
@@ -616,6 +618,7 @@ class MCPClientManager:
         self._fit: Any = None
         self._undo: dict[str, Callable[[], None]] = {}
         self.said: dict[str, str] = {}
+        self.sources: dict[str, tuple[str, str]] = {}
         self._log = logging.getLogger("localharness.tools.mcp")
 
     async def startup(self, configs: list["MCPServerConfig"]) -> dict[str, int]:
@@ -781,7 +784,11 @@ class MCPClientManager:
         return self._clients.get(name)
 
     async def add_client(self, name: str, client: "MCPServerClient") -> str:
-        """Admit a newly-connected client (hot-add from CLI), replacing an admitted server of the same name; returns the line to show."""
+        """Admit a newly-connected client (hot-add from CLI), replacing an admitted server of the person's own of the same name; returns the line to show."""
+        if (source := self.sources.get(name)) is not None:
+            await client.disconnect()
+            kind, owner = source
+            return NAME_HELD.format(name=one_line(name), source=f"plugin {one_line(owner)}" if kind == "plugin" else "the project's .mcp.json")
         await self._forget(name)
         self._clients[name] = client
         return await self._admit(name, client)
@@ -798,6 +805,7 @@ class MCPClientManager:
             undo()
             self._registry.own(mcp_agent_id(name), None)
         self.said.pop(name, None)
+        self.sources.pop(name, None)
         return self._clients.pop(name, None)
 
     async def reconnect_server(self, server_name: str) -> bool:

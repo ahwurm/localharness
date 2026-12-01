@@ -1192,6 +1192,38 @@ async def test_add_replaces_an_admitted_server():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source,whose", [(("plugin", "demo"), "plugin demo's"), (("mcp.json", ""), "the project's .mcp.json's")])
+async def test_add_client_never_replaces_a_plugin_or_mcp_json_server(source, whose):
+    first = _client("files")
+    reg, manager, cards = await _bound(first)
+    manager.sources["files"] = source
+    other = _client("files", ("a",))
+
+    line = await manager.add_client("files", other)
+
+    assert line == (f"'files' is {whose} server in this session; yours is saved and takes its place at the next start, "
+                    "when that one does not start: rename yours to keep both.")
+    assert other.connected is False and first.connected is True
+    assert set(reg.mcp_tools_for("mcp-files")) == {"files__a", "files__b"}
+    assert manager.connected_servers == ["files"]
+    free = _client("free")
+    assert (await manager.add_client("free", free)).startswith("free: ") and free.connected is True
+
+
+@pytest.mark.asyncio
+async def test_sources_are_dropped_with_their_server():
+    reg, manager, cards = await _bound(_client("files"))
+    manager.sources["files"] = ("plugin", "demo")
+
+    manager.remove_client("files")
+    mine = _client("files", ("a",))
+
+    assert manager.sources == {}
+    assert (await manager.add_client("files", mine)) == "files: 1 tool, held by agent mcp-files; ask as usual."
+    assert mine.connected is True and manager.sources == {}
+
+
+@pytest.mark.asyncio
 async def test_root_named_like_a_server_agent_holds_nothing():
     from localharness.config.models import ToolConfig
 
