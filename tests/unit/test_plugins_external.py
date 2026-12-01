@@ -861,7 +861,7 @@ def test_changed_hook_set_asks_again(g, tmp_path, terminal) -> None:
 
     assert result.exit_code == 0 and terminal.asked == [QUESTION]
     shown = terminal.screen[0]
-    assert "demo: new hook command node hooks/y.js" in shown and shown.index("demo: new hook") < shown.index("hooks (1):")
+    assert "demo: new hook command node hooks/y.js" in shown and shown.index("demo: new hook") < shown.index("hooks: runs at session start")
     assert UNCHANGED.format(name="demo") == "demo: nothing changed; the installed copy stays as it was."
     assert UNCHANGED.format(name="demo") in terminal.out.getvalue()
     assert walk(copy).hash == before and _overrides(g)["demo"] == kept and _staging(g) == []

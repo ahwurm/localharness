@@ -1,10 +1,15 @@
 """Which of a plugin's hook commands run at a session start, and what the fit report says of them."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from localharness.plugins import hook_runner
+import yaml
+
+from localharness.plugins import external, hook_runner
+from localharness.plugins.external import Context, context_for, walk
 from localharness.plugins.hook_runner import EVENTS, Hook, plan, report, timeout_s
+from tests.external_plugin import make_plugin
 
 WHERE = "hooks: runs at session start in the folder you start in, and may write outside the plugin: "
 RELATIVE = "a relative path in it is looked up in the folder you start in"
@@ -105,3 +110,61 @@ def test_ignored_events_are_named_sanitised_and_capped(tmp_path):
 def test_the_module_runs_nothing_and_imports_no_process_api():
     source = Path(hook_runner.__file__).read_text(encoding="utf-8")
     assert not any(word in source for word in ("subprocess", "asyncio", "plugins.external", "HookSystem"))
+
+
+CTX = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={})
+ROOTED_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/s.js"'
+
+
+def hooks_plugin(folder: Path, events: dict) -> Path:
+    return make_plugin(folder, files={"hooks/hooks.json": json.dumps({"hooks": events})})
+
+
+def enable(config: Path, folder: Path) -> Path:
+    external.install(str(folder), path=None, config_dir=config)
+    section = {"enabled": True, **external.record(external.enable_walk(config, "demo"), external.source_of(config, "demo"))}
+    (config / "overrides.yaml").write_text(yaml.safe_dump({"demo": section}), encoding="utf-8")
+    return config / "external-plugins" / "demo"
+
+
+def test_fit_report_shows_the_resolved_command(tmp_path):
+    root = hooks_plugin(tmp_path / "p", start(command(ROOTED_COMMAND, timeout=5)))
+    elsewhere = tmp_path / "installed" / "demo"
+    shown = lambda where: f'{WHERE}node "{where}/hooks/s.js" (5 s).'  # noqa: E731
+
+    w = walk(root, CTX)
+
+    assert shown(root) in w.lines and shown(elsewhere) in walk(root, CTX, plugin_root=elsewhere).lines
+    assert w.hooks == (("SessionStart", ROOTED_COMMAND),)
+
+
+def test_loaded_plugin_carries_the_commands_its_hash_covers(tmp_path):
+    config = tmp_path / "g"
+    config.mkdir()
+    copy = enable(config, hooks_plugin(tmp_path / "p", start(command(ROOTED_COMMAND, timeout=5))))
+
+    loaded = external.load(config, "demo", context_for(config))
+
+    assert loaded.hooks == (Hook(f'node "{copy}/hooks/s.js"', 5.0, True),)
+    with open(copy / "hooks" / "hooks.json", "ab") as f:
+        f.write(b"x")
+    assert external.load(config, "demo", context_for(config)) == external.CHANGED.format(name="demo")
+
+
+def test_every_command_that_runs_is_in_the_compared_set(tmp_path):
+    config = tmp_path / "g"
+    config.mkdir()
+    events = start(command(ROOTED_COMMAND, timeout=5), command("echo", args=["hi there"]), command("echo plain"),
+                   command("node ${CLAUDE_PLUGIN_ROOT}/../x.js"))
+    events["PostToolUse"] = [{"hooks": [command("./fmt.sh")]}]
+    copy = enable(config, hooks_plugin(tmp_path / "p", events))
+
+    loaded = external.load(config, "demo", context_for(config))
+    items = external.compared(external.walk(copy, context_for(config)))["hooks"]
+
+    assert len(loaded.hooks) == 3
+    fills = [[event, command.replace("${CLAUDE_PLUGIN_ROOT}", str(copy)), *rest] for event, command, *rest in items]
+    for hook in loaded.hooks:
+        assert [item[:2] for item in fills].count(["SessionStart", hook.command]) == 1
+    assert [event for event, *_ in items] == ["SessionStart"] * 4 + ["PostToolUse"]
+    assert items[3][1] == "node ${CLAUDE_PLUGIN_ROOT}/../x.js" and items[4][1] == "./fmt.sh"

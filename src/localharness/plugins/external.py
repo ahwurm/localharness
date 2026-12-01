@@ -33,7 +33,7 @@ from localharness.core.caps import capped
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.core.private_files import ensure_private_dir
 from localharness.core.sanitize import one_line
-from localharness.plugins import discovery, plan
+from localharness.plugins import discovery, hook_runner, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
@@ -45,7 +45,6 @@ MAX_FILES = 2_000
 MAX_DIRS = 2_000
 MAX_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 64
-LATER = "will not run; this version does not run a plugin's {kind}."
 HIDDEN_AGENT = "agent {name}: hidden by {holder} of that name."
 GIT_PROTOCOLS = "https:ssh"
 CLONE_SECONDS = 120
@@ -223,6 +222,7 @@ class Loaded:
     servers: tuple[dict, ...]
     notes: tuple[str, ...] = ()
     agents_dir: Path | None = None
+    hooks: tuple[hook_runner.Hook, ...] = ()
 
 
 def unreviewed(name: str, servers: tuple[dict, ...], record: dict) -> tuple[tuple[dict, ...], tuple[str, ...]]:
@@ -329,7 +329,8 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
     except Exception as exc:  # noqa: BLE001
         return DERIVED_FAILED.format(name=name, reason=getattr(exc, "strerror", None) or type(exc).__name__)
     return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
-                  servers, notes, derived / "agents")
+                  servers, notes, derived / "agents",
+                  hooks=hook_runner.plan(walked.layout.hooks, root).runs)
 
 
 def integrity(config_dir: Path, name: str) -> str | None:
@@ -740,9 +741,8 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
     servers, mcp_lines = _servers(layout, context, plugin_root)
     agent_files, agents, agent_lines = _agents(layout, contents, context, plugin_root, owner)
     hooks = hook_commands(layout.hooks)
-    later = [f"hooks ({len(hooks)}): {LATER.format(kind='hooks')} Commands: "
-             + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + "."] if hooks else []
-    return {"converted": (*converted, *agent_files), "lines": (*lines, *mcp_lines, *agent_lines, *later, *layout.unread),
+    hook_lines = hook_runner.report(hook_runner.plan(layout.hooks, plugin_root))
+    return {"converted": (*converted, *agent_files), "lines": (*lines, *mcp_lines, *agent_lines, *hook_lines, *layout.unread),
             "servers": servers, "hooks": hooks, "skills": skills, "skill_sources": sources,
             "commands": commands, "agents": agents}
 

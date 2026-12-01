@@ -95,9 +95,6 @@ def test_check_text_is_the_loaders_own_check(tmp_path, text):
         assert pure == disk
 
 
-SOON = "will not run; this version does not run a plugin's {}."
-
-
 def hooks_file(**events: str) -> str:
     return json.dumps({"hooks": {
         event: [{"hooks": [{"type": "command", "command": command}]}] for event, command in events.items()}})
@@ -112,7 +109,8 @@ def test_fit_report_lines_match_conversion(tmp_path):
     w = walk(root, CTX)
     assert w.lines == ("skills (3): works.", "commands (1): works.", "mcp one: works. runs a local process: npx one-mcp.",
                        "agents (1): works.",
-                       f"hooks (2): {SOON.format('hooks')} Commands: SessionStart: node hooks/x.js; PostToolUse: ./fmt.sh.")
+                       "hooks: runs at session start in the folder you start in, and may write outside the plugin: "
+                       "node hooks/x.js (30 s, a relative path in it is looked up in the folder you start in). PostToolUse ignored.")
     assert w.servers == ({"name": "one", "transport": "stdio", "command": "npx", "args": ["one-mcp"]},)
     assert w.hooks == (("SessionStart", "node hooks/x.js"), ("PostToolUse", "./fmt.sh"))
     derived = derive(w, tmp_path)
@@ -239,13 +237,13 @@ def test_report_text_is_sanitised_and_capped(tmp_path):
     root = make_plugin(tmp_path / "p", files={
         ".mcp.json": json.dumps({"x\x1b[2J" + "y" * 200: {"command": "npx"}}),
         "skills/s/SKILL.md": skill_md("a" * 300),
-        "hooks/hooks.json": hooks_file(PostToolUse="run \x1b]0;title\x07" + "z" * 300)})
+        "hooks/hooks.json": hooks_file(SessionStart="run \x1b]0;title\x07" + "z" * 300)})
     lines = walk(root, CTX).lines
     assert not any("\x1b" in line or "\x07" in line for line in lines)
     assert all(len(line[4:].split(":")[0]) <= 64 for line in lines if line.startswith("mcp "))
     assert all(len(line[6:].split(":")[0]) <= 64 for line in lines if line.startswith("skill "))
-    commands = next(line for line in lines if line.startswith("hooks")).split("Commands: PostToolUse: ")[1]
-    assert 0 < len(commands) <= 101
+    hooks = next(line for line in lines if line.startswith("hooks"))
+    assert hooks.startswith("hooks: will not run: session-start command ") and len(hooks) <= 400
 
 
 def test_hook_commands_reads_files_and_inline():
