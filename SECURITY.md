@@ -202,7 +202,11 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   `plugins enable --workspace` refuses. In a session, `/plugins enable <name>` and Enable in Plugins
   (what bare `/plugins` opens) first ask one yes/no question for a plugin you installed, saying its
   code will run with your permissions in every session; No leaves it off and the conversation goes
-  on. A plugin that ships with LocalHarness can be switched on or
+  on. An external plugin (one `localharness plugins install` copied) is asked about the same way from
+  a shell too, and only by a person at a terminal: its fit report is printed first, one line per
+  component, and the question says its commands and MCP servers run with your permissions, may write
+  outside its folder and may send the variables the report lists to the servers it names. A project
+  can never turn one on. A plugin that ships with LocalHarness can be switched on or
   off per project, like any other setting, so a project's `.localharness/config.yaml` can switch on
   `mobile` or `dispatch`; the bind address, `mobile.public_url`, the Discord token, allow-list and
   channels stay machine-level. A project can also change a plugin's ordinary settings,
