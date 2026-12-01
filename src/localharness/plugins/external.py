@@ -548,8 +548,10 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     reads: list[tuple[str, str, str, str, str]] = []
     over = dict.fromkeys(notes, 0)
     loaded = dict.fromkeys(notes, 0)
+    allowing = 0
 
     def place(label: str, judged: tuple, folder: str, own: str) -> None:
+        nonlocal allowing
         name, text, result, tools = judged
         if isinstance(result, skill_rules.Skipped):
             notes[label].append(f"{label} {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
@@ -567,6 +569,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             over[label] += 1
         else:
             loaded[label] += 1
+            allowing += isinstance(front := skill_rules._parse(text), dict) and "allowed-tools" in front
             if name in context.commands:
                 notes[label].append(f"{label} {name}: /{name} is a harness command, so it loads only as skill('{name}').")
             kept[name], labels[name] = folder, label
@@ -605,6 +608,8 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         lines += notes[label]
     if dropped:
         lines.append(f"skills: {', '.join(capped(list(dropped), 8))} dropped from tool lists (no local tool).")
+    if allowing:
+        lines.append(f"skills: allowed-tools is ignored; it grants nothing here. {allowing} of {len(kept)} loaded skills carry it.")
     holding = [rel for rel, data in contents.items() if b"$ARGUMENTS" in data]
     for label, name, folder, own, body in reads:
         lines += _unsubstituted(label, name, folder, body, [rel for rel in holding if rel != own])

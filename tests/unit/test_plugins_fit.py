@@ -332,6 +332,21 @@ def test_agent_lines_name_what_conversion_drops_and_hides(tmp_path):
     assert none.converted == ()
 
 
+def test_the_report_says_once_how_many_skills_carry_the_ignored_allowed_tools(tmp_path):
+    with_key = skill_md("a").replace("---\n\nSteps", "allowed-tools: Bash\n---\n\nSteps")
+    root = make_plugin(tmp_path / "p", files={
+        "skills/a/SKILL.md": with_key, "skills/b/SKILL.md": skill_md("b"),
+        "commands/c.md": "---\ndescription: Use c.\nallowed-tools: [Read, Bash]\n---\nGo.\n"})
+    w = walk(root, CTX)
+
+    assert [line for line in w.lines if "allowed-tools" in line] == [
+        "skills: allowed-tools is ignored; it grants nothing here. 2 of 3 loaded skills carry it."]
+    assert set(w.skills) == {"a", "b"} and w.commands == ("c",)
+
+    clean = walk(make_plugin(tmp_path / "q", files={"skills/b/SKILL.md": skill_md("b")}), CTX)
+    assert not any("allowed-tools" in line for line in clean.lines)
+
+
 def test_a_plugin_loads_at_most_100_agents_and_says_how_many_did_not(tmp_path):
     root = make_plugin(tmp_path / "p", files={f"agents/a{i:03}.md": agent_md(tools="Read") for i in range(102)})
     w = walk(root, CTX)
