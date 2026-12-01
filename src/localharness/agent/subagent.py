@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from localharness.config.models import (
     AgentConfig, BudgetConfig, ChildBudget, ChildrenBudgetConfig, PermissionConfig, ServerAgentConfig, ToolConfig,
 )
+from localharness.core.caps import capped
 from localharness.core.run_folder import current, is_private
 from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES, INVALID_AGENT_NAME, DelegationArgError
 
@@ -183,7 +184,7 @@ def _sanitize_agent_name(name: str) -> str:
     return name.replace("_", "-")
 
 
-# How many roster names the not-wired line leads with when nothing is close (the lean error stays lean).
+# How many agent names the refusal for an unknown agent lists.
 _NOT_WIRED_FALLBACK_NAMES = 8
 
 
@@ -194,36 +195,21 @@ def _not_wired_text(
     available_agents: Iterable[str] | None = None,
     reason: str | None = None,
 ) -> str:
-    """The two-line refusal (three with a ``reason``) for an agent id nothing can dispatch.
-
-    Line 1 leads with the closest roster names (difflib, else the first few of the roster); line 2
-    says where the loader looked. There is no second loader: the directories come from the not-found
-    error the wired loader already raised, so ``searched_paths`` is empty when nothing was searched.
-    The roster is the built-ins plus ``available_agents`` -- the names the session registered and
-    the loader resolves -- never a glob of the directories, which would also name a file that
-    does not parse or whose name the dispatcher renames. The paragraph on building a specialist
-    lives in the ``agent`` tool description, not here.
-    """
+    """The refusal for an agent id nothing can dispatch: the agents that exist, where the loader looked, and the reason when one is given."""
     dirs: list[str] = []
     for sp in searched_paths:
         d = str(Path(sp).parent)
         if d not in dirs:
             dirs.append(d)
-    roster = ({*BUILTIN_AGENT_NAMES, *(available_agents or ())}) - {"orchestrator", name}
-    ordered = sorted(roster)
-    closest = (
-        difflib.get_close_matches(agent_id, ordered, n=3, cutoff=0.6)
-        or ordered[:_NOT_WIRED_FALLBACK_NAMES]
-    )
+    roster = [n for n in dict.fromkeys([*BUILTIN_AGENT_NAMES, *(available_agents or ())]) if n not in ("orchestrator", name)]
+    closest = difflib.get_close_matches(agent_id, roster, n=3, cutoff=0.6)
+    names = capped([*closest, *(n for n in roster if n not in closest)], _NOT_WIRED_FALLBACK_NAMES)
     clauses = [f"searched: {', '.join(repr(d) for d in dirs) if dirs else 'none'}"]
     if len(searched_paths) == 1:
         clauses.append("no project layer in this session")
     if agent_id != name:
         clauses.append(f"looked for {f'{name}.yaml'!r} (_ becomes -)")
-    text = (
-        f"{', '.join(closest)}: the closest available to {agent_id!r}, which is not wired.\n"
-        + "; ".join(clauses)
-    )
+    text = f"no agent {agent_id[:64]!r}. Agents: {', '.join(names)}.\n" + "; ".join(clauses)
     return f"{text}\n{reason}" if reason else text
 
 

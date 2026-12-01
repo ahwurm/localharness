@@ -157,3 +157,45 @@ async def test_agent_call_missing_its_agent_or_task_names_both():
         result = await tool.run(**kw)
         assert (result.error_type, result.error) == ("validation_error", "name the agent in agent_id and the work in task")
     assert calls == []
+
+
+class _Roster(list):
+    def purpose(self, name):
+        return "Writes code"
+
+
+def _runner(available):
+    from localharness.agent.subagent import make_explore_agent_runner
+    from localharness.config.loader import ConfigNotFoundError
+
+    def load(name):
+        raise ConfigNotFoundError(name, [])
+
+    return make_explore_agent_runner(
+        llm=object(), bus=object(), base_registry=ToolRegistry(), permission_evaluator=object(),
+        get_parent_session_id=lambda: "sid", load_agent=load, available_agents=available)
+
+
+async def _refusal(agent_id, available):
+    with pytest.raises(ValueError) as caught:
+        await _runner(available)(agent_id, "t")
+    return str(caught.value).split("\n")[0]
+
+
+async def test_unknown_agent_is_refused_naming_the_agents():
+    assert await _refusal("general-purpose", ["mcp-context7"]) == (
+        "no agent 'general-purpose'. Agents: explore, web-researcher, cruncher, search-verifier, mcp-context7.")
+    assert (await _refusal("orchestrator", [])).startswith("no agent 'orchestrator'. Agents: explore")
+    result = await AgentTool(agent_runner=_runner(["mcp-context7"])).run(agent_id="general-purpose", task="t")
+    assert result.error_type == "not_found"
+    assert result.error.split("\n")[0].startswith("no agent 'general-purpose'. Agents: explore")
+    assert "Writes code" not in await _refusal("zzzz", _Roster(["agent-writer"]))
+
+    many = [f"agent-{a}{b}" for a in "abcde" for b in "abcdef"]
+    line = await _refusal("zzzz", many)
+    names = line.removeprefix("no agent 'zzzz'. Agents: ").removesuffix(".").split(", ")
+    assert len(names) == 9 and names[-1] == "and 26 more" and names[0] == "explore"
+
+    assert (await _refusal("data-analyts", ["data-analyst", "other"])).startswith(
+        "no agent 'data-analyts'. Agents: data-analyst, ")
+    assert (await _refusal("x" * 200, [])).startswith(f"no agent '{'x' * 64}'. Agents:")

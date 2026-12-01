@@ -168,7 +168,7 @@ async def test_the_cruncher_path_is_unchanged(base, monkeypatch):
 async def test_the_root_is_never_loaded_as_a_child(base, loops):
     loaded = []
     runner = make_runner(base, load_agent=lambda n: loaded.append(n))
-    with pytest.raises(ValueError, match="not wired"):
+    with pytest.raises(ValueError, match="no agent "):
         await runner("orchestrator", "t")
     assert loaded == [] and loops == []
 

@@ -568,7 +568,7 @@ async def test_dispatching_an_invalid_name_prints_the_not_wired_text_and_the_rea
     with pytest.raises(ValueError) as e:
         await runner("../x", "t")
     lines = str(e.value).split("\n")
-    assert "the closest available to '../x', which is not wired." in lines[0]
+    assert lines[0].startswith("no agent '../x'. Agents: ")
     assert lines[-1] == INVALID_AGENT_NAME and "could not be loaded" not in str(e.value)
     with pytest.raises(ValueError) as e:
         await runner("ab\n", "t")

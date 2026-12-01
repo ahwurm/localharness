@@ -181,11 +181,11 @@ async def test_runner_refuses_unknown_agent_with_clear_error(monkeypatch):
         get_parent_session_id=lambda: "sid",
     )
 
-    with pytest.raises(ValueError, match="not wired"):
+    with pytest.raises(ValueError, match="no agent "):
         await runner("researcher", "do a thing")
 
     # Sanitizer maps `_`->`-`; a dashed-but-unknown name still refuses.
-    with pytest.raises(ValueError, match="not wired"):
+    with pytest.raises(ValueError, match="no agent "):
         await runner("writer_agent", "do a thing")
 
 

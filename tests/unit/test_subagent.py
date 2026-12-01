@@ -444,12 +444,12 @@ async def test_runner_dispatches_yaml_defined_agent(monkeypatch):
     assert captured["task"] == "summarize video X"
     assert loads == ["youtube-summarizer"]
 
-    # unknown name still refuses, naming the closest available agents
-    with pytest.raises(ValueError, match="the closest available to"):
+    # unknown name still refuses, naming the agents that exist
+    with pytest.raises(ValueError, match="no agent "):
         await runner("nonexistent-agent", "do thing")
 
     # "orchestrator" (the root) is never loadable as a child (self-delegation guard)
-    with pytest.raises(ValueError, match="not wired"):
+    with pytest.raises(ValueError, match="no agent "):
         await runner("orchestrator", "do thing")
 
 
@@ -461,7 +461,7 @@ async def test_runner_without_loader_keeps_old_refusal():
         llm=object(), bus=object(), base_registry=object(),
         permission_evaluator=object(), get_parent_session_id=lambda: "sid",
     )
-    with pytest.raises(ValueError, match="not wired"):
+    with pytest.raises(ValueError, match="no agent "):
         await runner("youtube-summarizer", "x")
 
 

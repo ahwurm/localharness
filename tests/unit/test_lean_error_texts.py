@@ -60,7 +60,7 @@ def test_not_wired_near_miss_leads_with_the_closest_name():
     from localharness.agent.subagent import _not_wired_text
 
     assert _not_wired_text("explorer", "explorer", []) == (
-        "explore: the closest available to 'explorer', which is not wired.\nsearched: none"
+        "no agent 'explorer'. Agents: explore, web-researcher, cruncher, search-verifier.\nsearched: none"
     )
 
 
@@ -68,8 +68,7 @@ def test_not_wired_without_a_near_miss_lists_the_roster():
     from localharness.agent.subagent import _not_wired_text
 
     assert _not_wired_text("zzzz", "zzzz", []) == (
-        "cruncher, explore, search-verifier, web-researcher: the closest available to 'zzzz', "
-        "which is not wired.\nsearched: none"
+        "no agent 'zzzz'. Agents: explore, web-researcher, cruncher, search-verifier.\nsearched: none"
     )
 
 
@@ -87,7 +86,7 @@ def test_not_wired_names_the_searched_directories_and_their_agents(tmp_path):
         available_agents=["data-analyst", "orchestrator"],
     )
     line1, line2 = text.split("\n")
-    assert line1 == "data-analyst: the closest available to 'data-analyts', which is not wired."
+    assert line1 == "no agent 'data-analyts'. Agents: data-analyst, explore, web-researcher, cruncher, search-verifier."
     assert line2 == f"searched: {str(ws)!r}, {str(gl)!r}"
     assert "orchestrator" not in line1
 
@@ -98,9 +97,8 @@ def test_not_wired_never_offers_the_requested_name_as_its_own_match(tmp_path):
     d = tmp_path / "agents"
     d.mkdir()
     (d / "broken.yaml").write_text("not: [valid\n")
-    line1 = _not_wired_text("broken", "broken", [str(d / "broken.yaml")]).split("\n")[0]
-    assert not line1.startswith("broken")
-    assert "broken," not in line1
+    line1 = _not_wired_text("broken", "broken", [str(d / "broken.yaml")], available_agents=["broken"]).split("\n")[0]
+    assert line1 == "no agent 'broken'. Agents: explore, web-researcher, cruncher, search-verifier."
 
 
 def _runner(load_agent=None):
@@ -123,10 +121,10 @@ async def test_runner_refusal_is_the_two_lines_with_the_loaders_directories(tmp_
     def _load(name):
         raise ConfigNotFoundError(name, [str(ws / f"{name}.yaml"), str(gl / f"{name}.yaml")])
 
-    with pytest.raises(ValueError, match="not wired") as ei:
+    with pytest.raises(ValueError, match="no agent ") as ei:
         await _runner(_load)("explorer", "x")
     assert str(ei.value) == (
-        "explore: the closest available to 'explorer', which is not wired.\n"
+        "no agent 'explorer'. Agents: explore, web-researcher, cruncher, search-verifier.\n"
         f"searched: {str(ws)!r}, {str(gl)!r}"
     )
 
@@ -137,7 +135,7 @@ async def test_runner_refusal_without_a_search_says_none():
 
     for runner, who in ((_runner(_load), "orchestrator"), (_runner(), "explorer"),
                         (_runner(_load), "explorer")):
-        with pytest.raises(ValueError, match="not wired") as ei:
+        with pytest.raises(ValueError, match="no agent ") as ei:
             await runner(who, "x")
         assert str(ei.value).endswith("\nsearched: none")
         assert str(ei.value).count("\n") == 1
@@ -169,7 +167,7 @@ def test_not_wired_suggestion_never_names_an_absent_agent(tmp_path):
     line1 = _not_wired_text(
         "real-oen", "real-oen", [str(d / "real-oen.yaml")], available_agents=["real-one"]
     ).split("\n")[0]
-    named = line1.split(":")[0].split(", ")
+    named = line1.removeprefix("no agent 'real-oen'. Agents: ").removesuffix(".").split(", ")
     present = {"cruncher", "explore", "search-verifier", "web-researcher", "real-one"}
     assert named and set(named) <= present
 
@@ -186,12 +184,12 @@ def test_not_wired_roster_is_the_registry_not_a_glob_of_the_directories(tmp_path
     text = _not_wired_text("real-oen", "real-oen", [str(d / "real-oen.yaml")],
                            available_agents=["real-one"])
     line1 = text.split("\n")[0]
-    assert line1.startswith("real-one: the closest available to 'real-oen'")
+    assert line1.startswith("no agent 'real-oen'. Agents: real-one, ")
     for ghost in ("broken", "linked", "my_agent"):
         assert ghost not in line1
     # No roster handed in: the built-ins alone, whatever files sit in the directory.
     bare = _not_wired_text("zzzz", "zzzz", [str(d / "zzzz.yaml")]).split("\n")[0]
-    assert bare.startswith("cruncher, explore, search-verifier, web-researcher: ")
+    assert bare == "no agent 'zzzz'. Agents: explore, web-researcher, cruncher, search-verifier."
 
 
 def test_not_wired_fallback_roster_is_bounded():
@@ -199,9 +197,8 @@ def test_not_wired_fallback_roster_is_bounded():
 
     many = [f"agent-{chr(97 + i)}{chr(97 + i)}{chr(97 + i)}" for i in range(20)]
     line1 = _not_wired_text("zzzz", "zzzz", [], available_agents=many).split("\n")[0]
-    named = line1.split(": the closest")[0].split(", ")
-    assert len(named) == 8
-    assert named == sorted({"explore", "web-researcher", "search-verifier", "cruncher", *many})[:8]
+    named = line1.removeprefix("no agent 'zzzz'. Agents: ").removesuffix(".").split(", ")
+    assert named == ["explore", "web-researcher", "cruncher", "search-verifier", *many[:4], "and 16 more"]
 
 
 async def test_runner_roster_follows_the_live_available_agents_list():
@@ -212,11 +209,11 @@ async def test_runner_roster_follows_the_live_available_agents_list():
 
     live = ["real-one"]
     runner = _runner_with(_load, live)
-    with pytest.raises(ValueError, match="not wired") as ei:
+    with pytest.raises(ValueError, match="no agent ") as ei:
         await runner("real-oen", "x")
-    assert str(ei.value).startswith("real-one: the closest available to 'real-oen'")
+    assert str(ei.value).startswith("no agent 'real-oen'. Agents: real-one, ")
     live.append("real-owl")  # a deploy later in the session reaches the next refusal
-    with pytest.raises(ValueError, match="not wired") as ei:
+    with pytest.raises(ValueError, match="no agent ") as ei:
         await runner("real-owx", "x")
     assert "real-owl" in str(ei.value).split("\n")[0]
 
