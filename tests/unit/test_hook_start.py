@@ -19,7 +19,8 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 
 
 def counting(name: str, root: Path, counter: Path) -> SimpleNamespace:
-    return SimpleNamespace(name=name, root=root, hooks=(Hook(f"echo {name} >> {counter}; printf {name}", 5.0, False),))
+    command = f"echo {name} >> {counter}; printf {name}"
+    return SimpleNamespace(name=name, root=root, hooks=(Hook(command, 5.0, False, command),))
 
 
 def resume(action, hooks=()) -> Resume:
@@ -59,7 +60,8 @@ async def test_for_session_carries_what_is_loaded_and_runs_the_rest(tmp_path):
 
 
 async def test_carried_and_new_environments_share_the_total_cap(tmp_path):
-    new = SimpleNamespace(name="b", root=tmp_path, hooks=(Hook("printf 'export B=%s\\n' \"$(head -c 30000 /dev/zero | tr '\\0' a)\" >> \"$CLAUDE_ENV_FILE\"", 5.0, False),))
+    command = "printf 'export B=%s\\n' \"$(head -c 30000 /dev/zero | tr '\\0' a)\" >> \"$CLAUDE_ENV_FILE\""
+    new = SimpleNamespace(name="b", root=tmp_path, hooks=(Hook(command, 5.0, False, command),))
     held = (Ran("a", env=(("A", "x" * 40000),)),)
 
     a, b = await start([SimpleNamespace(name="a", root=tmp_path, hooks=()), new], resume(("enable", "b"), held), tmp_path)

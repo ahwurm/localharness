@@ -197,6 +197,11 @@ class HookEntry:
     timeout: Any
 
 
+def _word(text: str) -> str:
+    """One shell word for an exec-form hook's text, a root reference left for the shell to expand."""
+    return ('"' + _ROOT_REF + '"').join(shlex.quote(part) if part else "" for part in text.split(_ROOT_REF)) or "''"
+
+
 def hook_entries(maps: Iterable[Mapping[str, Any]]) -> tuple[HookEntry, ...]:
     """Every command hook in the maps, in order, as the plugin wrote it."""
     found: list[HookEntry] = []
@@ -206,7 +211,7 @@ def hook_entries(maps: Iterable[Mapping[str, Any]]) -> tuple[HookEntry, ...]:
                 command, args = hook.get("command"), hook.get("args")
                 if hook.get("type") == "command" and isinstance(command, str):
                     exec_form = isinstance(args, list) and all(isinstance(a, str) for a in args)
-                    found.append(HookEntry(str(event), shlex.join([command, *args]) if exec_form else command, hook.get("timeout")))
+                    found.append(HookEntry(str(event), " ".join(map(_word, [command, *args])) if exec_form else command, hook.get("timeout")))
     return tuple(found)
 
 

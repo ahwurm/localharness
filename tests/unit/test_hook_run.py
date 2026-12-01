@@ -43,7 +43,7 @@ pytestmark = posix
 
 
 def hook(command: str, seconds: float = 5.0) -> Hook:
-    return Hook(command, seconds, False)
+    return Hook(command, seconds, False, command)
 
 
 def plugin(name: str, root: Path, *hooks: Hook) -> SimpleNamespace:
@@ -150,6 +150,24 @@ async def test_failed_session_start_command_adds_nothing_and_says_why(tmp_path, 
     assert made == Ran("demo", notes=(NOT_STARTED.format(
         name="demo", command="echo hi",
         error="bash not found — install Git for Windows (git-bash) or point LOCALHARNESS_BASH at a bash executable"),))
+
+
+@pytest.mark.parametrize("folder", ["my plugin", "back\\slash", "plain"])
+async def test_a_hook_runs_as_written_with_the_folder_in_its_environment(tmp_path, folder):
+    root = tmp_path / folder
+    root.mkdir()
+    (root / "run.sh").write_text('#!/bin/sh\nprintf "ran:%s:%s" "$1" "$(pwd)"\n')
+    (root / "run.sh").chmod(0o755)
+    cwd = tmp_path / "start"
+    cwd.mkdir()
+    events = {"SessionStart": [{"hooks": [
+        {"type": "command", "command": 'cd "${CLAUDE_PLUGIN_ROOT}" && ./run.sh one'},
+        {"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/run.sh", "args": ["a b"]}]}]}
+    p = hook_runner.plan((events,), root)
+
+    (made,) = await go([plugin("demo", root, *p.runs)], cwd)
+
+    assert p.refused == () and made.text == f"ran:one:{root.resolve()}\n\nran:a b:{cwd.resolve()}"
 
 
 async def test_a_background_child_does_not_hold_the_start(tmp_path):

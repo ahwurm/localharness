@@ -25,8 +25,7 @@ MAX_TIMEOUT_S = 60.0
 MAX_COMMANDS = 10
 MAX_COMMAND = 300
 RUNS = "runs {when} in the folder you start in, and may write outside the plugin: {commands}."
-ROOTED = "{command} ({seconds:g} s)"
-UNROOTED = "{command} ({seconds:g} s, a relative path in it is looked up in the folder you start in)"
+RELATIVE = "a relative path in it is looked up in the folder you start in"
 UNSHOWABLE = ("session-start command {shown} cannot be shown exactly as it would run "
               "(a control or invisible character, repeated spaces, or past 300 characters)")
 
@@ -36,6 +35,7 @@ class Hook:
     command: str
     timeout: float
     rooted: bool
+    shown: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,22 @@ def timeout_s(value: Any) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
         return min(float(value), MAX_TIMEOUT_S)
     return DEFAULT_TIMEOUT_S
+
+
+_ROOT = re.compile(rf"\$(\{{?){convert.PLUGIN_ROOT_VAR}(?![A-Za-z0-9_])(\}}?)")
+_UP = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
+_WORD = re.compile(r"[^\s;&|)]*")
+
+
+def _leaves(command: str) -> bool:
+    """Whether a root reference in the text is not followed by `/`, a word end or the end, or is followed by a `..` step."""
+    for m in _ROOT.finditer(command):
+        tail = command[m.end():]
+        if bool(m[1]) != bool(m[2]) or tail and not (tail[0] in "/'\"" or tail[0].isspace() or tail[0] in ";&|)"):
+            return True
+        if _UP.search(_WORD.match(tail)[0].replace("'", "").replace('"', "")):
+            return True
+    return False
 
 
 def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
@@ -69,15 +85,13 @@ def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
         if len(runs) >= MAX_COMMANDS or len(refused) >= MAX_COMMANDS:
             over += 1
             continue
-        got = convert.with_plugin_root({"name": "hook", "transport": "stdio", "command": entry.command, "args": [], "env": {}}, root)
-        if isinstance(got, str):
-            refused.append(f"hooks: will not run: {got}.")
-            continue
-        command = got["command"].strip()
-        if len(command) > MAX_COMMAND or one_line(command) != command:
+        command = entry.command.strip()
+        if _leaves(command):
+            refused.append(f"hooks: will not run: {one_line(command)[:100]} leads outside the plugin's folder.")
+        elif len(command) > MAX_COMMAND or one_line(command) != command:
             refused.append(f"hooks: will not run: {UNSHOWABLE.format(shown=one_line(command[:1000])[:100])}.")
         else:
-            runs.append(Hook(command, timeout_s(entry.timeout), got["command"] != entry.command))
+            runs.append(Hook(command, timeout_s(entry.timeout), bool(_ROOT.search(command)), _ROOT.sub(lambda _: str(root), command)))
     if over:
         refused.append(f"hooks: will not run: {over} more session-start commands past the first {MAX_COMMANDS}.")
     return Plan(tuple(runs), tuple(ignored), tuple(refused))
@@ -87,7 +101,7 @@ def report(p: Plan) -> tuple[str, ...]:
     """The fit report's hooks lines."""
     parts = []
     if p.runs:
-        shown = "; ".join((ROOTED if h.rooted else UNROOTED).format(command=h.command, seconds=h.timeout) for h in p.runs)
+        shown = "; ".join(f"{h.shown} ({h.timeout:g} s{'' if h.rooted else f', {RELATIVE}'})" for h in p.runs)
         parts.append(RUNS.format(when=EVENTS["SessionStart"], commands=shown))
     if p.ignored:
         named = ", ".join(one_line(event)[:64] for event in p.ignored[:10])
@@ -327,7 +341,7 @@ async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, 
     )
     from localharness.tools.mcp import _stderr_tail, base_env
 
-    shown = one_line(hook.command)[:100]
+    shown = one_line(hook.shown)[:100]
     if not (bash := _find_bash()):
         return None, None, NOT_STARTED.format(name=name, command=shown, error=NO_BASH)
     os.close(os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600))
@@ -402,14 +416,14 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
                     notes.append(STOPPED.format(name=plugin.name))
                     continue
                 if left <= 0:
-                    notes.append(SKIPPED.format(name=plugin.name, command=one_line(hook.command)[:100]))
+                    notes.append(SKIPPED.format(name=plugin.name, command=one_line(hook.shown)[:100]))
                     continue
                 try:
                     text, filed, note = await _one(plugin.name, Path(plugin.root), hook, Path(folder) / f"{count}.env", cwd=Path(cwd),
                                                    session_id=session_id, stop=stop, wait=min(hook.timeout, left))
                 except Exception as exc:  # noqa: BLE001 — a command that cannot start never stops the session starting
                     text, filed, note = None, None, NOT_STARTED.format(
-                        name=plugin.name, command=one_line(hook.command)[:100], error=one_line(f"{type(exc).__name__}: {exc}")[:200])
+                        name=plugin.name, command=one_line(hook.shown)[:100], error=one_line(f"{type(exc).__name__}: {exc}")[:200])
                 if text is None:
                     notes.append(note)
                     continue

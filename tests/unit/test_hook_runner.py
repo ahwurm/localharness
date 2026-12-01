@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
+from localharness.core.sanitize import one_line
 from localharness.plugins import external, hook_runner
 from localharness.plugins.external import Context, context_for, walk
 from localharness.plugins.hook_runner import EVENTS, Hook, plan, report, timeout_s
@@ -35,7 +37,8 @@ def test_event_table_runs_session_start_and_ignores_the_rest(tmp_path):
     p = plan(maps, root)
 
     assert EVENTS == {"SessionStart": "at session start"}
-    assert p.runs == (Hook(f'node "{root}/hooks/a.js"', 5.0, True), Hook("echo hi", 30.0, False))
+    assert p.runs == (Hook('node "${CLAUDE_PLUGIN_ROOT}/hooks/a.js"', 5.0, True, f'node "{root}/hooks/a.js"'),
+                      Hook("echo hi", 30.0, False, "echo hi"))
     assert p.ignored == ("PostToolUse", "Stop") and p.refused == ()
     assert report(p) == (
         f'{WHERE}node "{root}/hooks/a.js" (5 s); echo hi (30 s, {RELATIVE}). PostToolUse, Stop ignored.',)
@@ -69,6 +72,39 @@ def test_session_start_commands_that_cannot_run_say_why(tmp_path):
     assert edge in report(spaced)[0] and report(spaced)[0].count("x") == 295
 
 
+LEAVING = ["node ${CLAUDE_PLUGIN_ROOT}/../x.js", 'cd "${CLAUDE_PLUGIN_ROOT}/.." && ls', 'node "${CLAUDE_PLUGIN_ROOT}/a/../../x"',
+           "node ${CLAUDE_PLUGIN_ROOT}-other/x", "node ${CLAUDE_PLUGIN_ROOT:-x}/y", "node $CLAUDE_PLUGIN_ROOT/../x",
+           'ls "$CLAUDE_PLUGIN_ROOT"/..', "ls ${CLAUDE_PLUGIN_ROOT}\\x", "ls ${CLAUDE_PLUGIN_ROOT}.old", "ls ${CLAUDE_PLUGIN_ROOT}${X}",
+           "node ${CLAUDE_PLUGIN_ROOT}/a/b/../c.js"]
+STAYING = ['cd "${CLAUDE_PLUGIN_ROOT}" && ./run.sh', 'node "${CLAUDE_PLUGIN_ROOT}/x.js"', "ls ${CLAUDE_PLUGIN_ROOT}",
+           "ls ${CLAUDE_PLUGIN_ROOT};ls", "(cd ${CLAUDE_PLUGIN_ROOT})", "cat ${CLAUDE_PLUGIN_ROOT}|wc", "echo ${CLAUDE_PLUGIN_ROOT}&",
+           "echo '${CLAUDE_PLUGIN_ROOT}'", "node ${CLAUDE_PLUGIN_ROOT}/a/b/c.js", "echo ${CLAUDE_PLUGIN_ROOTX}/../x"]
+
+
+@pytest.mark.parametrize("text", LEAVING)
+def test_a_root_reference_that_leads_out_of_the_folder_is_refused(tmp_path, text):
+    p = plan((start(command(text)),), tmp_path / "copy")
+
+    assert p.runs == () and p.refused == (f"hooks: will not run: {one_line(text)[:100]} leads outside the plugin's folder.",)
+
+
+@pytest.mark.parametrize("text", STAYING)
+def test_a_root_reference_followed_by_a_word_end_runs_as_written(tmp_path, text):
+    p = plan((start(command(text)),), tmp_path / "copy")
+
+    assert [h.command for h in p.runs] == [text] and p.refused == ()
+
+
+def test_a_command_is_shown_resolved_and_run_as_written(tmp_path):
+    root = tmp_path / "my copy"
+    p = plan((start(command('cd "${CLAUDE_PLUGIN_ROOT}" && ./run.sh'), command("${CLAUDE_PLUGIN_ROOT}/bin/x", args=["a b", "${CLAUDE_PLUGIN_ROOT}/c d"])),), root)
+
+    assert [h.command for h in p.runs] == ['cd "${CLAUDE_PLUGIN_ROOT}" && ./run.sh',
+                                          '"${CLAUDE_PLUGIN_ROOT}"/bin/x \'a b\' "${CLAUDE_PLUGIN_ROOT}"\'/c d\'']
+    assert [h.shown for h in p.runs] == [f'cd "{root}" && ./run.sh', f'"{root}"/bin/x \'a b\' "{root}"\'/c d\'']
+    assert report(p) == (f"{WHERE}cd \"{root}\" && ./run.sh (30 s); \"{root}\"/bin/x 'a b' \"{root}\"'/c d' (30 s).",)
+
+
 def test_a_hostile_hooks_file_is_bounded_and_never_raises(tmp_path):
     root = tmp_path / "copy"
     p = plan((start(*(command(f"echo a  {i}") for i in range(5000))), {"Stop": "no", "Bad": [1, None, {"hooks": 3}]},
@@ -88,8 +124,8 @@ def test_hook_line_says_where_a_command_runs(tmp_path):
     assert report(relative) == (f"{WHERE}node hooks/x.js (30 s, {RELATIVE}).",)
 
     braceless = plan((start(command("node $CLAUDE_PLUGIN_ROOT/x.js")),), root)
-    assert braceless.runs == (Hook("node $CLAUDE_PLUGIN_ROOT/x.js", 30.0, False),)
-    assert RELATIVE in report(braceless)[0]
+    assert braceless.runs == (Hook("node $CLAUDE_PLUGIN_ROOT/x.js", 30.0, True, f"node {root}/x.js"),)
+    assert report(braceless) == (f"{WHERE}node {root}/x.js (30 s).",)
 
 
 def test_declared_timeout_is_capped_and_defaults():
@@ -146,7 +182,7 @@ def test_loaded_plugin_carries_the_commands_its_hash_covers(tmp_path):
 
     loaded = external.load(config, "demo", context_for(config))
 
-    assert loaded.hooks == (Hook(f'node "{copy}/hooks/s.js"', 5.0, True),)
+    assert loaded.hooks == (Hook(ROOTED_COMMAND, 5.0, True, f'node "{copy}/hooks/s.js"'),)
     with open(copy / "hooks" / "hooks.json", "ab") as f:
         f.write(b"x")
     assert external.load(config, "demo", context_for(config)) == external.CHANGED.format(name="demo")
@@ -164,9 +200,8 @@ def test_every_command_that_runs_is_in_the_compared_set(tmp_path):
     items = external.compared(external.walk(copy, context_for(config)))["hooks"]
 
     assert len(loaded.hooks) == 3
-    fills = [[event, command.replace("${CLAUDE_PLUGIN_ROOT}", str(copy)), timeout] for event, command, timeout in items]
     for hook in loaded.hooks:
-        assert fills.count(["SessionStart", hook.command, hook.timeout]) == 1
+        assert items.count(["SessionStart", hook.command, hook.timeout]) == 1
     assert [event for event, *_ in items] == ["SessionStart"] * 4 + ["PostToolUse"]
     assert items[3][1] == "node ${CLAUDE_PLUGIN_ROOT}/../x.js" and items[4][1] == "./fmt.sh"
 
