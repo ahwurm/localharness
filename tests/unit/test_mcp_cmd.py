@@ -1356,7 +1356,7 @@ async def test_a_typed_harness_variable_is_refused_before_any_question(tmp_path,
     gl, events = tmp_path / "global", []
     write_agent(gl, "orchestrator", [])
     connecting(monkeypatch, events)
-    ch = Ordered(["bad", "2", "https://h.example/mcp", "k=${VLLM_API_KEY}", ""], events)
+    ch = Ordered(["bad", "2", "https://h.example/mcp", "k=${vllm_api_key}", ""], events)
     await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch), "add")
-    assert "bad: header may not carry VLLM_API_KEY, the harness's own; remove it." in ch.all_text()
+    assert "bad: header may not carry vllm_api_key, the harness's own; remove it." in ch.all_text()
     assert "connect" not in events and not [e for e in events if "[y/N]" in e]

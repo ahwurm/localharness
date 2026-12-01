@@ -164,8 +164,9 @@ def var_refs(config: "MCPServerConfig") -> list[tuple[str, str]]:
 
 
 def harness_variable(var: str) -> bool:
-    """True for a name the harness owns: LOCALHARNESS_*, and any runtime's key_env or scrub entry."""
-    owned = [pattern for row in RUNTIMES.values() for pattern in (*row.scrub, *([row.key_env] if row.key_env else []))]
+    """True for a name the harness owns, in any case: LOCALHARNESS_*, and any runtime's key_env or scrub entry."""
+    owned = [pattern.upper() for row in RUNTIMES.values() for pattern in (*row.scrub, *([row.key_env] if row.key_env else []))]
+    var = var.upper()
     return var.startswith("LOCALHARNESS_") or any(fnmatch.fnmatchcase(var, pattern) for pattern in owned)
 
 

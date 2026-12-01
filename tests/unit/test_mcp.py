@@ -1598,3 +1598,18 @@ def test_a_log_of_a_closed_connection_leaks_nothing(monkeypatch, caplog):
 
     asyncio.run(serve())
     assert "sekret-value-123" not in caplog.text and "closed" in caplog.text
+
+
+@pytest.mark.parametrize("var", ["VLLM_API_KEY", "vllm_api_key", "Llama_Api_Key", "Llama_Arg_X", "LLAMA_ARG_CTX_SIZE",
+                                 "localharness_x", "LocalHarness_Y"])
+def test_a_harness_variable_is_refused_in_any_case(var):
+    assert mcp_mod.harness_variable(var)
+    config = MCPServerConfig(name="s", transport="stdio", command="x", env={"A": f"${{{var}:-d}}"})
+    config._expand = True
+    with pytest.raises(mcp_mod.MCPConnectionError, match="the harness's own"):
+        mcp_mod.expanded(config)
+
+
+@pytest.mark.parametrize("var", ["MY_TOKEN", "my_llama", "exa_api_key", "HOME"])
+def test_a_variable_that_is_not_the_harnesss_is_not_refused(var):
+    assert not mcp_mod.harness_variable(var)
