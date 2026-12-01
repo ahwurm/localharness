@@ -891,6 +891,15 @@ def _server_changes(old: dict, new: dict) -> str:
     return ", ".join(parts + [f"{key} changed" for key in ("env", "headers") if old.get(key) != new.get(key)])
 
 
+def _source_text(source: Any) -> str:
+    from localharness.provider.server import strip_url_credentials  # pulls httpx: only when a source changed
+
+    where = source.get("source") if isinstance(source, dict) else None
+    path = source.get("path") if isinstance(source, dict) else None
+    text = strip_url_credentials(re.split(r"[?#]", str(where or ""))[0])
+    return _shown(text) + (f" (path {_shown(str(path))})" if path else "")
+
+
 def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dict) -> str | None:
     """What differs between the compared set and source recorded at enable and the staged ones, as one line, or None."""
     def hooks(c: Any) -> list[tuple[str, ...]]:
@@ -907,5 +916,5 @@ def diff_line(name: str, record: dict, staged_compared: dict, staged_source: dic
     parts += [f"server {_shown(n)} changed: {what}" for n, s in new.items() if n in old and (what := _server_changes(old[n], s))]
     parts += [f"server {_shown(n)} removed" for n in old if n not in new]
     if record.get("source") != staged_source:
-        parts.append("source changed")
+        parts.append(f"source changed to {_source_text(staged_source)}")
     return f"{name}: " + "; ".join(parts) if parts else None

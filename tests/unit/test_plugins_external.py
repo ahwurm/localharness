@@ -772,7 +772,7 @@ def test_diff_line_is_sanitised_and_ordered() -> None:
     staged = _compared([("SessionStart", "node hooks/x.js"), ("SessionStart", "node hooks/y.js")], _server(command="node"))
 
     assert external.diff_line("demo", record, staged, {"source": "/b", "path": None}) == (
-        "demo: new hook command node hooks/y.js; server exa changed: command npx -> node; source changed")
+        "demo: new hook command node hooks/y.js; server exa changed: command npx -> node; source changed to /b")
     assert external.diff_line("demo", record, record["compared"], dict(source)) is None
 
     hdr, env = {"k": "a"}, {"T": "b"}
@@ -786,6 +786,10 @@ def test_diff_line_is_sanitised_and_ordered() -> None:
         "server same changed: env changed, headers changed; "
         "server web changed: args -y exa -> 'q r', url http://a -> http://b, transport sse -> streamable_http; "
         "server old removed")
+
+    gave = {"source": "https://user:tok3n@h.example/p.git?access=s3cr3t#frag", "path": "sub\x1b[2J"}
+    line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared(), gave)
+    assert line == "demo: source changed to https://h.example/p.git (path sub)" and "tok3n" not in line and "s3cr3t" not in line
 
     loud = "\x1b[2J" + "x" * 300
     line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared([("Stop", loud)]), source)
@@ -897,7 +901,7 @@ def test_swapped_server_command_asks_again(g, tmp_path, terminal) -> None:
 
     assert _plugins(g, "install", str(elsewhere)).exit_code == 0
 
-    assert terminal.asked == [QUESTION] and terminal.screen[0].startswith("demo: source changed\n")
+    assert terminal.asked == [QUESTION] and terminal.screen[0].startswith(f"demo: source changed to {elsewhere.resolve()}\n")
 
     missing = _plugins(g, "update", "other")
     assert missing.exit_code == 2 and NO_SOURCE.format(name="other") in missing.stderr
