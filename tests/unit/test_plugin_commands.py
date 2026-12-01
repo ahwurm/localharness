@@ -135,3 +135,26 @@ def test_unmapped_tool_name_does_not_block_skill(tmp_path):
     assert all(tool_holding("read", "grep").refusal(s) is None for s in found.skills)
     refused = tool_holding("grep").refusal(found.find("a"))
     assert refused is not None and "needs tools this agent lacks: read" in refused[0] and "TodoWrite" not in refused[0]
+
+
+def test_fit_report_names_arguments_left_in_read_files_and_unrun_lines(tmp_path):
+    def skill(name, body):
+        return f"---\nname: {name}\ndescription: Use {name}.\n---\n{body}\n"
+
+    root = make_plugin(tmp_path / "p", files={
+        "core/workflows/plan.md": "Plan $ARGUMENTS and again $ARGUMENTS.\n",
+        "core/workflows/other.md": "Other $ARGUMENTS.\n",
+        "skills/plan-phase/SKILL.md": skill("plan-phase", "Follow @~/.claude/core/workflows/plan.md exactly.\nAlso read refs/a.md."),
+        "skills/plan-phase/refs/a.md": "Phase $ARGUMENTS.\n",
+        "skills/self/SKILL.md": skill("self", "Do $ARGUMENTS and see core/workflows/plan.mdx."),
+        "skills/solo/SKILL.md": skill("solo", "Read `core/workflows/plan.md`, then stop."),
+        "commands/commit.md": command_md(body="Run !`git diff` for $1.")})
+
+    w = walk(root, CTX)
+
+    assert [line for line in w.lines if "appears" in line or "differently" in line] == [
+        "skill plan-phase: $ARGUMENTS also appears in 2 files it reads, where nothing substitutes it.",
+        "skill solo: $ARGUMENTS also appears in 1 file it reads, where nothing substitutes it.",
+        "command commit: runs differently: its !`…` lines are not run; "
+        "positional arguments such as $1 and $ARGUMENTS[0] are left as written."]
+    assert not any("other.md" in line for line in w.lines)

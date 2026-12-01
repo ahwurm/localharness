@@ -38,7 +38,7 @@ from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
     NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, LayoutError, PluginAgent, convert_agent, convert_command, fill,
-    hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
+    _frame, hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -452,6 +452,10 @@ def _skill_folders(layout: Layout, contents: Mapping[str, bytes]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _body(text: str) -> str:
+    return "\n".join(_frame(text)[1])
+
+
 def _text(data: bytes) -> str | None:
     try:
         return data.decode("utf-8-sig")
@@ -501,6 +505,27 @@ def _commands(layout: Layout, contents: Mapping[str, bytes]):
             yield f"command {_name(key)}: will not run: its manifest entry has neither content nor source."
 
 
+_SHELL_LINE = re.compile(r"!`[^`\n]+`")
+_POSITIONAL = re.compile(r"\$ARGUMENTS\[\d+\]|(?<![\w$])\$\d")
+_UNSUBSTITUTED = "{label} {name}: $ARGUMENTS also appears in {n} file{s} it reads, where nothing substitutes it."
+_UNRUN = {
+    "its !`…` lines are not run": _SHELL_LINE,
+    "positional arguments such as $1 and $ARGUMENTS[0] are left as written": _POSITIONAL}
+
+
+def _mentions(body: str, path: str) -> bool:
+    return path in body and re.search(rf"(?:^|[ @/`'\"(]){re.escape(path)}(?:$|[ `'\")\,.;:])", body, re.M) is not None
+
+
+def _unsubstituted(label: str, name: str, folder: str, body: str, files: list[str]) -> list[str]:
+    """What a kept skill or command reads that leaves $ARGUMENTS as written, or does not run."""
+    inside = folder + "/" if label == "skill" and folder else None
+    n = sum(_mentions(body, f) or inside is not None and f.startswith(inside) and _mentions(body, f[len(inside):]) for f in files)
+    lines = [_UNSUBSTITUTED.format(label=label, name=name, n=n, s="" if n == 1 else "s")] if n else []
+    parts = [part for part, pattern in _UNRUN.items() if pattern.search(body)]
+    return lines + ([f"{label} {name}: runs differently: {'; '.join(parts)}."] if parts else [])
+
+
 def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, owner: str, base: Path):
     bundled = frozenset(n for n, origin in context.skills.items() if origin == "bundled")
     kept: dict[str, str] = {}
@@ -511,9 +536,10 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     notes: dict[str, list[str]] = {"skill": [], "command": []}
     found = dict.fromkeys(notes, 0)
     dropped: dict[str, None] = {}
+    reads: list[tuple[str, str, str, str, str]] = []
     over = 0
 
-    def place(label: str, judged: tuple, folder: str) -> None:
+    def place(label: str, judged: tuple, folder: str, own: str) -> None:
         nonlocal over
         name, text, result, tools = judged
         if isinstance(result, skill_rules.Skipped):
@@ -534,6 +560,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             if name in context.commands:
                 notes[label].append(f"{label} {name}: /{name} is a harness command, so it loads only as skill('{name}').")
             kept[name], labels[name] = folder, label
+            reads.append((label, name, folder, own, _body(text)))
             converted.append((f"skills/{name}/SKILL.md", text.encode()))
             dropped.update(dict.fromkeys(tools))
 
@@ -547,7 +574,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             continue
         text = _text(contents[f"{folder}/SKILL.md" if folder else "SKILL.md"])
         place("skill", _judge(Path(folder) / "SKILL.md", None if text is None else fill(text, values(folder)),
-                              posixpath.basename(folder) or owner, bundled), folder)
+                              posixpath.basename(folder) or owner, bundled), folder, f"{folder}/SKILL.md" if folder else "SKILL.md")
     for item in _commands(layout, contents):
         found["command"] += 1
         if isinstance(item, str):
@@ -559,7 +586,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         if isinstance(made, str):
             notes["command"].append(f"command {_name(stem)}: will not run: {made}.")
             continue
-        place("command", _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled), folder)
+        place("command", _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled), folder, file)
     lines: list[str] = []
     for label in notes:
         count = sum(kind == label for kind in labels.values())
@@ -568,6 +595,9 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         lines += notes[label]
     if dropped:
         lines.append(f"skills: {', '.join(capped(list(dropped), 8))} dropped from tool lists (no local tool).")
+    holding = [rel for rel, data in contents.items() if b"$ARGUMENTS" in data]
+    for label, name, folder, own, body in reads:
+        lines += _unsubstituted(label, name, folder, body, [rel for rel in holding if rel != own])
     if over:
         lines.append(f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run.")
     commands = tuple(name for name, kind in labels.items() if kind == "command")
