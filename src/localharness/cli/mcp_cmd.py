@@ -545,10 +545,13 @@ async def _list_servers(repl: Any) -> None:
     withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join([*withheld[:SHOWN_ENTRIES], *more]))] if withheld else []
 
     sources = manager.sources if manager is not None else {}
-    rows = [(str(ps.data.get("name") or ""), ps.data.get("transport") or "", f"[{ps.source}]") for ps in servers]
+    def held_transport(n: str) -> str | None:
+        return getattr(getattr(manager.get_client(n), "_config", None), "transport", None)
+
+    rows = [(n, (held_transport(n) if n in sources else None) or ps.data.get("transport") or "", f"[{ps.source}]")
+            for ps in servers for n in [str(ps.data.get("name") or "")]]
     named = {r[0] for r in rows}
-    rows += [(n, getattr(getattr(manager.get_client(n), "_config", None), "transport", None) or "—", "")
-             for n in sources if n not in named]
+    rows += [(n, held_transport(n) or "—", "") for n in sources if n not in named]
     if not rows:
         await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes, *withheld_line]))
         return

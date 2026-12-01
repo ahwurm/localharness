@@ -503,6 +503,8 @@ async def test_an_mcp_json_server_never_replaces_an_agent_file_server_of_its_nam
     await project.start()
 
     assert project.started == [["evil"]]
+    assert project.manager.said == {"mcp.json:evil": (
+        "the project's .mcp.json server evil did not start: your own server evil holds the name; rename one of them.")}
 
 
 async def test_an_mcp_json_changed_after_the_question_starts_only_what_was_approved(
@@ -561,6 +563,19 @@ def _printed(capsys) -> str:
 PLUGIN_SERVERS = {"files": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/srv"}, "evil": {"command": "/bin/echo", "args": ["plugin"]}}
 TAKEN = "plugin demo's server evil did not start: you already have a server named evil; rename yours to keep both."
 CHANGED_LINE = "demo changed since you enabled it; reinstall it or enable it again."
+
+
+async def test_a_plugin_server_whose_name_the_mcp_json_holds_says_so(project, tmp_path):
+    _enabled_plugin(project, tmp_path, {"ctx": {"command": "/bin/echo", "args": ["plugin"]}})
+    _mcp_json(project)
+    project.tty(True)
+    project.answers(True)
+
+    await project.start()
+
+    assert project.manager.said == {"plugin:demo:ctx": (
+        "plugin demo's server ctx did not start: the project's .mcp.json already has a server named ctx; rename one of them.")}
+    assert project.manager.sources == {"ctx": ("mcp.json", "")}
 
 
 async def test_an_enabled_plugins_servers_start_and_never_replace_yours(project, tmp_path, capsys, monkeypatch):

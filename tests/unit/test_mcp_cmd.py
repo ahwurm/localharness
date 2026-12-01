@@ -810,6 +810,20 @@ async def test_list_shows_at_most_five_withheld_names_each_cut(tmp_path):
     assert "\x1b" not in line and line.count("\\x1b") == 5 and len(line) < 600
 
 
+@pytest.mark.parametrize("source, label", [(("plugin", "demo"), "[plugin demo]"), (("mcp.json", ""), "[.mcp.json]")])
+async def test_a_row_for_a_name_held_by_a_plugin_or_mcp_json_shows_that_servers_transport_and_source(tmp_path, source, label):
+    gl = tmp_path / "global"
+    write_agent(gl, "orchestrator", [{"name": "files", "transport": "stdio", "command": "mine"}])
+    client = make_fake_client(tools=("a",))(None)
+    client._config = SimpleNamespace(transport="streamable_http")
+    manager = FakeManager(connected=["files"], clients={"files": client})
+    manager.sources["files"] = source
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(config_dir=gl, channel=ch, manager=manager), "")
+    [row] = [l for l in ch.all_text().splitlines() if l.startswith("files")]
+    assert "streamable_http" in row and "stdio" not in row and label in row and "[global]" not in row
+
+
 def test_tool_names_are_one_line_each_and_counted():
     assert mcp_cmd._format_tool_names(["a", "b\x1b[2Jc", "c", "d", "e", "f", "g"]) == "a, bc, c, d, e and 2 more"
     assert mcp_cmd._format_tool_names(["x" * 60]) == "x" * 47 + "…"

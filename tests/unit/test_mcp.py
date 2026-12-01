@@ -1192,7 +1192,7 @@ async def test_add_replaces_an_admitted_server():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source,whose", [(("plugin", "demo"), "plugin demo's"), (("mcp.json", ""), "the project's .mcp.json's")])
+@pytest.mark.parametrize("source,whose", [(("plugin", "demo"), "plugin demo's server"), (("mcp.json", ""), "a server of the project's .mcp.json")])
 async def test_add_client_never_replaces_a_plugin_or_mcp_json_server(source, whose):
     first = _client("files")
     reg, manager, cards = await _bound(first)
@@ -1201,8 +1201,8 @@ async def test_add_client_never_replaces_a_plugin_or_mcp_json_server(source, who
 
     line = await manager.add_client("files", other)
 
-    assert line == (f"'files' is {whose} server in this session; yours is saved and takes its place at the next start, "
-                    "when that one does not start: rename yours to keep both.")
+    assert line == (f"'files' is {whose} in this session; yours is saved, and at the next start yours runs and that "
+                    "one does not: rename yours to keep both.")
     assert other.connected is False and first.connected is True
     assert set(reg.mcp_tools_for("mcp-files")) == {"files__a", "files__b"}
     assert manager.connected_servers == ["files"]

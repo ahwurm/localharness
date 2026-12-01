@@ -99,11 +99,14 @@ EFFORT_CUT_OFF_LINE = "effort: thinking-off rejected by this server; the reasoni
 # rung's own label names what to unset. A fixed template filled with numbers and the loader's label.
 SAMPLING_LINE = ("sampling: temperature {temp} from {rung} "
                  "(the model's own is {own} — unset {rung} to use it)")
-# A landing's selection (last_served / active_endpoint / pending_preset) that could not be written: the
-# server is up and the session goes on (D-07).
 SERVER_NAME_TAKEN = "plugin {plugin}'s server {name} did not start: you already have a server named {name}; rename yours to keep both."
 SERVER_NAME_TAKEN_BY_PLUGIN = ("plugin {plugin}'s server {name} did not start: plugin {other} already has a server named {name}; "
                                "turn one of them off.")
+SERVER_NAME_TAKEN_BY_MCP_JSON = ("plugin {plugin}'s server {name} did not start: the project's .mcp.json already has a server "
+                                 "named {name}; rename one of them.")
+MCP_JSON_NAME_TAKEN = "the project's .mcp.json server {name} did not start: your own server {name} holds the name; rename one of them."
+# A landing's selection (last_served / active_endpoint / pending_preset) that could not be written: the
+# server is up and the session goes on.
 PERSIST_FAILED_LINE = "Serving, but persisting the selection failed: {exc}"
 PRESET_CONFLICT_LINE = "--preset and --scripts name different presets ({a}, {b})"
 RESUMED_LINE = "Awake again, continuing the conversation that went to sleep (sitting {previous})."
@@ -2957,10 +2960,14 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 recorded = _trust_mod.recorded_executables(project_root)
                 approved = None if trust_flag else (recorded["servers"] if recorded else [])
                 taken = {c.name for c in mcp_configs}
-                from_json = [
-                    MCPServerConfig.model_validate(s) for s in _trust_mod.mcp_json_servers(workspace)
-                    if s["name"] not in taken
-                    and (approved is None or _trust_mod.project_server_entry(_trust_mod.MCP_JSON, s) in approved)]
+                from_json = []
+                for s in _trust_mod.mcp_json_servers(workspace):
+                    if approved is not None and _trust_mod.project_server_entry(_trust_mod.MCP_JSON, s) not in approved:
+                        continue
+                    if s["name"] in taken:
+                        mcp_said[f"mcp.json:{s['name']}"] = MCP_JSON_NAME_TAKEN.format(name=one_line(s["name"]))
+                        continue
+                    from_json.append(MCPServerConfig.model_validate(s))
                 mcp_configs = [*mcp_configs, *from_json]
                 mcp_sources.update((c.name, ("mcp.json", "")) for c in from_json)
             if plugin_result is not None and plugin_result.external:
@@ -2972,11 +2979,11 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                             mcp_configs = [*mcp_configs, config]
                             holder[config.name] = mcp_sources[config.name] = ("plugin", loaded.name)
                             continue
-                        other = holder[config.name]
-                        line, names = ((SERVER_NAME_TAKEN_BY_PLUGIN, {"other": one_line(other[1])})
-                                       if other and other[0] == "plugin" else (SERVER_NAME_TAKEN, {}))
+                        other = holder[config.name] or ("", "")
+                        line = {"plugin": SERVER_NAME_TAKEN_BY_PLUGIN, "mcp.json": SERVER_NAME_TAKEN_BY_MCP_JSON}.get(
+                            other[0], SERVER_NAME_TAKEN)
                         mcp_said[f"plugin:{loaded.name}:{config.name}"] = line.format(
-                            plugin=one_line(loaded.name), name=one_line(config.name), **names)
+                            plugin=one_line(loaded.name), name=one_line(config.name), other=one_line(other[1]))
             if mcp_configs:
                 from localharness.tools.mcp import MCPClientManager
                 mcp_manager = MCPClientManager(tool_registry, save_root=downloads_root)

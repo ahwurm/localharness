@@ -82,8 +82,8 @@ NEEDS_OAUTH = "{name}: needs sign-in (OAuth), which this version does not suppor
 
 REFUSED_VAR = "{where} may not carry {var}, the harness's own; remove it."
 UNSET_VAR = "{name}: needs {var}, which is not set; set it and restart."
-NAME_HELD = ("'{name}' is {source}'s server in this session; yours is saved and takes its place at the next start, "
-             "when that one does not start: rename yours to keep both.")
+NAME_HELD = ("'{name}' is {holder} in this session; yours is saved, and at the next start yours runs and that one "
+             "does not: rename yours to keep both.")
 
 
 def var_refs(config: "MCPServerConfig") -> list[tuple[str, str]]:
@@ -746,7 +746,7 @@ class MCPClientManager:
         if (source := self.sources.get(name)) is not None:
             await client.disconnect()
             kind, owner = source
-            return NAME_HELD.format(name=one_line(name), source=f"plugin {one_line(owner)}" if kind == "plugin" else "the project's .mcp.json")
+            return NAME_HELD.format(name=one_line(name), holder=f"plugin {one_line(owner)}'s server" if kind == "plugin" else "a server of the project's .mcp.json")
         await self._forget(name)
         self._clients[name] = client
         return await self._admit(name, client)
