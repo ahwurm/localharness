@@ -10,7 +10,7 @@ import stat
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, BinaryIO
@@ -239,6 +239,7 @@ OUT_OF_TIME = ("{name}: session-start command stopped after {seconds:g} s, when 
                "commands ran out; it runs again at the next start.")
 SKIPPED = ("{name}: session-start command `{command}` did not run: this start's 120 s for session-start commands "
            "had run out; it runs at the next start.")
+LEFT_OUT = "{name}: session-start text left out: it does not fit the served {window:,}-token window; serve a larger window (context_window)."
 NO_BASH = "bash not found — install Git for Windows (git-bash) or point LOCALHARNESS_BASH at a bash executable"
 
 
@@ -440,3 +441,8 @@ async def for_session(loaded: Sequence[Any], resume: Any, *, cwd: Path, session_
 def context(runs: Sequence[Ran]) -> tuple[tuple[str, str], ...]:
     """The (plugin, text) pairs the root loop is given."""
     return tuple((r.plugin, r.text) for r in runs if r.text)
+
+
+def left_out(runs: Sequence[Ran], window: int) -> tuple[Ran, ...]:
+    """Each result's text dropped, with a note naming the window and the fix."""
+    return tuple(replace(r, text="", notes=(*r.notes, LEFT_OUT.format(name=r.plugin, window=window))) if r.text else r for r in runs)

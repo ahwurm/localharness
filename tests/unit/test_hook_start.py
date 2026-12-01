@@ -8,8 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from localharness.agent.context import WindowProbe
 from localharness.cli.session_resume import RELOAD_ACTION, SLEEP_ACTION, Resume, asleep_path, take_asleep, write_asleep
-from localharness.plugins.hook_runner import Hook, Ran, context, for_session
+from localharness.plugins import external
+from localharness.plugins.hook_runner import Hook, Ran, context, for_session, left_out
+from tests.external_plugin import enable, hooks_json, make_plugin
+from tests.unit.test_start_cmd import _stub_start_boundaries
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 
@@ -64,3 +68,65 @@ def test_resume_carries_hooks_in_memory_only(tmp_path):
     write_asleep(path, resume(SLEEP_ACTION, (Ran("a", "private text"),)), workspace="/w")
     assert "private text" not in path.read_text()
     assert take_asleep(path, workspace="/w").hooks == ()
+
+
+def test_left_out_names_plugin_window_and_fix():
+    note = "a: session-start text left out: it does not fit the served 14,000-token window; serve a larger window (context_window)."
+
+    assert left_out((Ran("a", "t", notes=("x",)), Ran("b", "")), 14_000) == (Ran("a", "", notes=("x", note)), Ran("b", ""))
+
+
+async def _start_serving(tmp_path, monkeypatch, window: int) -> SimpleNamespace:
+    """A real start with plugin `demo` on, whose text raises the root's floor from 12,000 to 16,000, in a served window of `window`."""
+    from localharness.cli import plugins_interview
+    from localharness.cli.start_cmd import _start_async
+
+    seen = SimpleNamespace(context=None, sessions=[], floors=[])
+
+    async def drive(repl):
+        seen.context = repl._agent.plugin_context
+        await repl._on_plugin_switch("manage", "")
+
+    async def screen(channel, session, should_reload):
+        seen.sessions.append(session)
+        return False
+
+    async def launch_floor(agent_config, skills=(), **kw):
+        return 4_000
+
+    async def probe(llm, max_retries=3, delay=2.0):
+        return (True, "native", None, None)
+
+    def record_floor(path, floor, *a, **k):
+        seen.floors.append(floor)
+
+    _stub_start_boundaries(tmp_path, monkeypatch, real_plugins=True, repl_run=drive)
+    (tmp_path / "config.yaml").write_text(
+        "version: '1'\nprovider:\n  provider_type: llamacpp\n  base_url: http://localhost:8080/v1\n"
+        "  default_model: test-model\n  api_key: none\n", encoding="utf-8")
+    external.install(str(make_plugin(tmp_path / "src", "demo", files=hooks_json("printf 'demo context'"))), path=None, config_dir=tmp_path)
+    enable(tmp_path, "demo")
+    monkeypatch.setattr("localharness.cli.start_cmd._probe_llm", probe)
+    monkeypatch.setattr("localharness.agent.context.probe_window", lambda *a, **k: WindowProbe(window, None))
+    monkeypatch.setattr("localharness.cli.start_serving.launch_floor", launch_floor)
+    monkeypatch.setattr("localharness.agent.loop.AgentLoop.floor", lambda self: 16_000 if self.plugin_context else 12_000)
+    monkeypatch.setattr("localharness.provider.lifecycle.record_floor", record_floor)
+    monkeypatch.setattr(plugins_interview, "run", screen)
+
+    await _start_async(None, False, False, str(tmp_path))
+    return seen
+
+
+async def test_text_that_does_not_fit_the_served_window_is_left_out(tmp_path, monkeypatch):
+    seen = await _start_serving(tmp_path, monkeypatch, 14_000)
+
+    assert seen.context == () and seen.floors == [12_000]
+    assert seen.sessions[0].notes["demo"] == (
+        "demo: session-start text left out: it does not fit the served 14,000-token window; serve a larger window (context_window).",)
+
+
+async def test_text_that_fits_the_served_window_is_kept(tmp_path, monkeypatch):
+    seen = await _start_serving(tmp_path, monkeypatch, 20_000)
+
+    assert seen.context == (("demo", "demo context"),) and seen.floors == [16_000]
+    assert "demo" not in seen.sessions[0].notes

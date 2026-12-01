@@ -2660,9 +2660,12 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     from localharness.config.effort import resolve_effort
     _effort_level, _effort_rung = resolve_effort(None, agent_config.effort, harness, provider.base_url)
     _effort_ratios = (harness.effort_budget.low_ratio, harness.effort_budget.high_ratio)
-    async def _exit_under_floor(floor: int | None) -> None:
+    def _fits(floor: int | None) -> bool:
         # a window with no reply reserve (1,024 or less) is under every floor, whatever the figure
-        if not _served or (_served >= (floor or 0) and response_reserve(_served) > 0):
+        return not _served or (_served >= (floor or 0) and response_reserve(_served) > 0)
+
+    async def _exit_under_floor(floor: int | None) -> None:
+        if _fits(floor):
             return
         unit = await asyncio.to_thread(start_serving.served_unit, provider.base_url)
         err_console.print(
@@ -3457,6 +3460,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             reply_panel=flow.reply_panel,
             plugin_context=hook_runner.context(hook_runs),
         )
+        if agent_loop.plugin_context and not _fits(agent_loop.floor()):  # a plugin's text never ends the start
+            hook_runs = hook_runner.left_out(hook_runs, _served)
+            agent_loop.plugin_context = ()
         from localharness.agent.subagent import builtin_role_floors
         from localharness.provider.lifecycle import record_floor
         _full_floor = agent_loop.floor()
