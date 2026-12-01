@@ -507,6 +507,8 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
                 _leave(dst)
                 continue
             name = names.pop()
+            if name == ".git" and copy_to is not None:
+                continue
             rel = prefix + name
             shown = _shown(rel)
             if _control(rel):
@@ -516,8 +518,6 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
                 if stat.S_ISLNK(mode):
                     raise InstallError(LINK.format(shown))
                 if stat.S_ISDIR(mode):
-                    if name == ".git":
-                        continue
                     folders += 1
                     if folders > MAX_DIRS:
                         raise InstallError(f"the plugin holds more than {MAX_DIRS:,} folders; a plugin installs only below that.")

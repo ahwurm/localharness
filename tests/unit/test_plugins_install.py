@@ -181,6 +181,27 @@ def test_install_copies_hashes_and_records_the_source(tmp_path, cfg):
     assert walk(copy).hash != found.hash
 
 
+def test_everything_in_the_installed_copy_is_hashed_and_a_git_folder_is_not_installed(tmp_path, cfg):
+    mcp = {"x": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/.git/x.js"]}}
+    root = make_plugin(tmp_path / "demo", files={".mcp.json": json.dumps(mcp), ".git/x.js": "run()", "sub/.git/y.js": "y"})
+
+    _, found = install(str(root), path=None, config_dir=cfg)
+
+    copy = cfg / "external-plugins" / "demo"
+    assert not (copy / ".git" / "x.js").exists() and not (copy / "sub" / ".git").exists()
+    assert walk(copy).hash == found.hash
+
+    for rel in (".git/x.js", "sub/.git/z.js", "notes.txt"):
+        planted = copy / rel
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text("late", encoding="utf-8")
+        assert walk(copy).hash != found.hash
+        planted.unlink()
+        if planted.parent.name == ".git":
+            planted.parent.rmdir()
+        assert walk(copy).hash == found.hash
+
+
 def test_install_caps_files_folders_and_bytes(tmp_path, cfg):
     many = make_plugin(tmp_path / "many", files={f"f/{n}": "" for n in range(2001)})
     assert _refusal(many, cfg) == "the plugin holds more than 2,000 files; a plugin installs only below that."
