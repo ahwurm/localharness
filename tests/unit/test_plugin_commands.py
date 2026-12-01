@@ -111,3 +111,27 @@ def test_path_variables_are_filled_at_conversion(tmp_path):
     assert "name: tool" in text.splitlines()
     assert (root / "skills/tool/SKILL.md").read_bytes() == before
     assert w.hash == walk(root).hash
+
+
+def test_unmapped_tool_name_does_not_block_skill(tmp_path):
+    def skill(name, tools):
+        return f"---\nname: {name}\ndescription: Use {name}.\ntools: {tools}\n---\nSteps.\n"
+
+    root = make_plugin(tmp_path / "p", files={
+        "skills/a/SKILL.md": skill("a", "Read, TodoWrite, mcp__gh__x, Bash(git add:*)"),
+        "skills/b/SKILL.md": skill("b", "[Read, SlashCommand]"),
+        "commands/c.md": "---\ndescription: Do c.\ntools: [Grep, AskUserQuestion]\n---\nSteps.\n"})
+    w = walk(root, CTX)
+
+    assert "skills (2): works." in w.lines and "commands (1): works." in w.lines
+    assert [line for line in w.lines if "dropped" in line] == [
+        "skills: TodoWrite, mcp__gh__x, Bash(git add:*), SlashCommand, AskUserQuestion dropped from tool lists (no local tool)."]
+    found = loaded(tmp_path, root, w)
+    assert {s.name: s.tools for s in found.skills} == {"a": ("read",), "b": ("read",), "c": ("grep",)}
+
+    def tool_holding(*held):
+        return SkillTool(found, ContentStore(), result_cap=lambda: 12_288, held=lambda: set(held))
+
+    assert all(tool_holding("read", "grep").refusal(s) is None for s in found.skills)
+    refused = tool_holding("grep").refusal(found.find("a"))
+    assert refused is not None and "needs tools this agent lacks: read" in refused[0] and "TodoWrite" not in refused[0]

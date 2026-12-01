@@ -38,7 +38,7 @@ from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
     NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, LayoutError, PluginAgent, convert_agent, convert_command, fill,
-    hook_commands, read_layout, shaped, with_keys, with_plugin_root)
+    hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -459,18 +459,24 @@ def _text(data: bytes) -> str | None:
         return None
 
 
-def _judge(path: Path, text: str | None, basename: str, bundled: frozenset[str]) -> tuple[str, str, skill_rules.Skill | skill_rules.Skipped]:
+def _judge(path: Path, text: str | None, basename: str, bundled: frozenset[str]):
+    """The skill's name, its derived text, the loader's verdict on it and the tool names with no local tool."""
     if text is None:
-        return basename, "", skill_rules._skip(skill_rules.UNREADABLE, path.parent, path=path)
+        return basename, "", skill_rules._skip(skill_rules.UNREADABLE, path.parent, path=path), []
     front = skill_rules._parse(text)
     chosen = front.get("name") if isinstance(front, dict) else None
     named = isinstance(chosen, str) and chosen.strip() != ""
     name = chosen if named else basename
-    if isinstance(front, dict) and not named:
-        text = with_keys(text, {"name": name})
+    keys: dict[str, object] = {}
+    dropped: list[str] = []
+    if isinstance(front, dict):
+        keys = {} if named else {"name": name}
+        if front.get("tools") is not None:
+            keys["tools"], dropped = map_tools(front["tools"])
+        text = with_keys(text, keys) if keys else text
     if len(text.encode()) > MAX_REFERENCE_BYTES:
-        return name, text, skill_rules._skip(skill_rules.TOO_LARGE, path.parent, path=path)
-    return name, text, skill_rules.check_text("plugin", name, text, path, bundled)
+        return name, text, skill_rules._skip(skill_rules.TOO_LARGE, path.parent, path=path), []
+    return name, text, skill_rules.check_text("plugin", name, text, path, bundled), dropped
 
 
 def _commands(layout: Layout, contents: Mapping[str, bytes]):
@@ -504,10 +510,12 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     converted: list[tuple[str, bytes]] = []
     notes: dict[str, list[str]] = {"skill": [], "command": []}
     found = dict.fromkeys(notes, 0)
+    dropped: dict[str, None] = {}
     over = 0
 
-    def place(label: str, name: str, text: str, result: skill_rules.Skill | skill_rules.Skipped, folder: str) -> None:
+    def place(label: str, judged: tuple, folder: str) -> None:
         nonlocal over
+        name, text, result, tools = judged
         if isinstance(result, skill_rules.Skipped):
             notes[label].append(f"{label} {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
         elif name in kept:
@@ -527,6 +535,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
                 notes[label].append(f"{label} {name}: /{name} is a harness command, so it loads only as skill('{name}').")
             kept[name], labels[name] = folder, label
             converted.append((f"skills/{name}/SKILL.md", text.encode()))
+            dropped.update(dict.fromkeys(tools))
 
     def values(folder: str) -> dict[str, str]:
         return {PLUGIN_ROOT_VAR: str(base), SKILL_DIR_VAR: str(base / folder)}
@@ -537,9 +546,8 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             notes["skill"].append(f"skill folder {_name(folder)}: will not run: a folder name is {NAME_RULE}; rename the folder.")
             continue
         text = _text(contents[f"{folder}/SKILL.md" if folder else "SKILL.md"])
-        name, text, result = _judge(Path(folder) / "SKILL.md", None if text is None else fill(text, values(folder)),
-                                    posixpath.basename(folder) or owner, bundled)
-        place("skill", name, text, result, folder)
+        place("skill", _judge(Path(folder) / "SKILL.md", None if text is None else fill(text, values(folder)),
+                              posixpath.basename(folder) or owner, bundled), folder)
     for item in _commands(layout, contents):
         found["command"] += 1
         if isinstance(item, str):
@@ -551,14 +559,15 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         if isinstance(made, str):
             notes["command"].append(f"command {_name(stem)}: will not run: {made}.")
             continue
-        name, text, result = _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled)
-        place("command", name, text, result, folder)
+        place("command", _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled), folder)
     lines: list[str] = []
     for label in notes:
         count = sum(kind == label for kind in labels.values())
         if found[label]:
             lines.append(f"{label}s ({count}): works." if count else f"{label}s (0): none will load; the lines below say why.")
         lines += notes[label]
+    if dropped:
+        lines.append(f"skills: {', '.join(capped(list(dropped), 8))} dropped from tool lists (no local tool).")
     if over:
         lines.append(f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run.")
     commands = tuple(name for name, kind in labels.items() if kind == "command")
