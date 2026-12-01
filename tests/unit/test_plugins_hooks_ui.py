@@ -1,0 +1,114 @@
+"""What a person is told about a plugin's session-start commands when they turn it on, and what /plugins shows of this session's start."""
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+
+from rich.console import Console
+from typer.testing import CliRunner
+
+from localharness.cli import plugins_cmd
+from localharness.cli.app import app
+from localharness.cli.plugins_cmd import EXTERNAL_CONFIRM, HOOK_NEXT_START, PassProgress, PluginSession
+from localharness.cli.plugins_interview import _no_report
+from localharness.config import session_presence
+from localharness.plugins import external
+from tests.external_plugin import make_plugin
+from tests.unit.test_plugins_external import _overrides, g, isolated, terminal  # noqa: F401 -- fixtures
+
+runner = CliRunner()
+LINE = "demo: its session-start command runs at the next start; restart to use it."
+MARK = "session-start command runs"
+EVERY_START = ("demo is a plugin you installed. Turning it on lets its commands and MCP servers run with your "
+               "permissions at the start of every session, in the folder you start in, write outside its folder, "
+               "and send the variables the report lists to the servers it names. Turn it on?")
+
+
+def _hooked(g: Path, tmp_path: Path, name: str, *commands: str) -> None:
+    events = {"SessionStart": [{"hooks": [{"type": "command", "command": c} for c in commands]}]}
+    files = {"hooks/hooks.json": json.dumps({"hooks": events})} if commands else {}
+    external.install(str(make_plugin(tmp_path / f"src-{name}", name, files=files)), path=None, config_dir=g)
+
+
+def _shell_enable(g: Path, name: str = "demo"):
+    return runner.invoke(app, ["plugins", "enable", name, "--config-dir", str(g)])
+
+
+def _live(g: Path, tmp_path: Path) -> None:
+    session_presence.register(g, agent="orchestrator", channel="terminal", session_id="s", workspace=tmp_path,
+                              pid=os.getpid())
+
+
+async def _screen_enable(g: Path, asked: list[str], answer: bool = True):
+    async def confirm(text, *, default, tail=""):
+        asked.append(text)
+        return answer
+
+    screen = io.StringIO()
+    result = await plugins_cmd.enable_pass(
+        PluginSession(g, None, frozenset(), {}, {}), "demo", mode="enable", progress=PassProgress(), prompt=None,
+        confirm=confirm, report=_no_report, console=Console(file=screen, width=400))
+    return result, screen.getvalue()
+
+
+def test_enable_mid_session_names_the_restart(g, tmp_path, terminal):
+    _hooked(g, tmp_path, "demo", "echo hi")
+    _hooked(g, tmp_path, "plain")
+    _hooked(g, tmp_path, "far", "node ${CLAUDE_PLUGIN_ROOT}/../x.js")
+    _live(g, tmp_path)
+
+    shown = _shell_enable(g)
+
+    assert shown.exit_code == 0, shown.output
+    out = terminal.out.getvalue()
+    assert out.count(LINE) == 1 and out.index("hooks: runs at session start") < out.index(LINE)
+    assert LINE == HOOK_NEXT_START.format(name="demo")
+
+    for name in ("plain", "far"):
+        terminal.out.seek(0)
+        terminal.out.truncate()
+        assert _shell_enable(g, name).exit_code == 0
+        assert MARK not in terminal.out.getvalue()
+
+
+def test_no_line_without_a_running_session_and_none_after_a_no(g, tmp_path, terminal):
+    _hooked(g, tmp_path, "demo", "echo hi")
+
+    assert _shell_enable(g).exit_code == 0
+    assert MARK not in terminal.out.getvalue() and _overrides(g)["demo"]["enabled"] is True
+
+    _live(g, tmp_path)
+    (g / "overrides.yaml").unlink()
+    terminal.answer = False
+    assert _shell_enable(g).exit_code == 0
+    assert MARK not in terminal.out.getvalue() and _overrides(g) == {}
+
+
+def test_a_session_step_enable_prints_no_such_line(g, tmp_path, terminal):
+    _hooked(g, tmp_path, "demo", "echo hi")
+    _live(g, tmp_path)
+
+    plugins_cmd.session_step(("enable", "demo"), str(g))
+
+    assert MARK not in terminal.out.getvalue() and _overrides(g)["demo"]["enabled"] is True
+
+
+async def test_the_screen_enable_prints_no_such_line(g, tmp_path, terminal):
+    _hooked(g, tmp_path, "demo", "echo hi")
+    _live(g, tmp_path)
+
+    result, screen = await _screen_enable(g, [])
+
+    assert result.kind == "enabled" and MARK not in screen and MARK not in terminal.out.getvalue()
+
+
+def test_the_enable_question_says_commands_run_at_every_start(g, tmp_path, terminal):
+    assert EXTERNAL_CONFIRM.format(name="demo") == EVERY_START
+    _hooked(g, tmp_path, "demo", "echo hi")
+    _live(g, tmp_path)
+
+    _shell_enable(g)
+
+    assert terminal.asked == [EVERY_START]

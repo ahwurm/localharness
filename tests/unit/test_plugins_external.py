@@ -223,8 +223,8 @@ async def test_the_screen_marks_an_external_plugin_row(layers, tmp_path, monkeyp
 
 
 QUESTION = ("demo is a plugin you installed. Turning it on lets its commands and MCP servers run with your "
-            "permissions, write outside its folder, and send the variables the report lists to the servers it "
-            "names. Turn it on?")
+            "permissions at the start of every session, in the folder you start in, write outside its folder, "
+            "and send the variables the report lists to the servers it names. Turn it on?")
 
 
 @pytest.fixture

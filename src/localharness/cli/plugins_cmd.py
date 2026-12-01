@@ -107,8 +107,10 @@ THIRD_PARTY_CONFIRM = ("{name} is a plugin you installed, not one that ships wit
 INSTALLED = "{name}: installed in {dest}; none of its code ran. Turn it on with localharness plugins enable {name}."
 # Asked before turning on an external plugin, from a shell or a session, after its fit report.
 EXTERNAL_CONFIRM = ("{name} is a plugin you installed. Turning it on lets its commands and MCP servers run with "
-                    "your permissions, write outside its folder, and send the variables the report lists to the "
-                    "servers it names. Turn it on?")
+                    "your permissions at the start of every session, in the folder you start in, write outside its "
+                    "folder, and send the variables the report lists to the servers it names. Turn it on?")
+# Printed for a shell enable while a session runs elsewhere; a session's own rebuild runs the command.
+HOOK_NEXT_START = "{name}: its session-start command runs at the next start; restart to use it."
 EXTERNAL_NEEDS_PERSON = ("{name}: an external plugin is turned on only at a terminal, where its report and question "
                          "can be read; run localharness plugins enable {name} there.")
 EXTERNAL_NO_SETTINGS = "{name} takes no settings; leave out --set."
@@ -1046,6 +1048,12 @@ async def _write(s: PassState, *, report: Any) -> PassState:
         tail = "" if s.in_session else " — takes effect on the next `localharness start`"
         shown_values = tuple((path, redact_text(value)) for path, value in values.items())
         report("wrote", (f"{s.name} {'saved' if rerun else s.verb + 'd'} in {s.target}{tail}", shown_values))
+        if s.walk is not None and not rerun and not s.in_session:
+            from localharness.config.session_presence import live_sessions
+            from localharness.plugins import external, hook_runner
+            if live_sessions(s.loader.global_config_dir) and hook_runner.plan(
+                    s.walk.layout.hooks, external.copy_dir(s.loader.global_config_dir, s.name)).runs:
+                report("note", HOOK_NEXT_START.format(name=s.name))
     fresh_loader = fresh = after = row = None
     if s.m is not None or s.verify:
         # What was just written, read through a NEW loader over the same layers: ConfigLoader caches
