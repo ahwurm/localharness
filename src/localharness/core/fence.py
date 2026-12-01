@@ -8,9 +8,13 @@ import secrets
 TAG = secrets.token_hex(16)
 
 
+# Kinds whose text a model server or a plugin wrote: a tag chosen after the text, every closing marker removed.
+FRESH_KINDS = frozenset({"outside-content", "plugin-context"})
+
+
 def fence_project_text(header: str, text: str, kind: str = "project-instructions") -> str:
-    """The header, then the text between tagged markers, any line that closes the fence replaced; outside content gets a fresh tag per call and loses every occurrence of its closing marker."""
-    outside = kind == "outside-content"
+    """The header, then the text between tagged markers, any line that closes the fence replaced; these kinds get a fresh tag per call and lose every occurrence of their closing marker."""
+    outside = kind in FRESH_KINDS
     tag = secrets.token_hex(16) if outside else TAG
     opening = f"<{kind} {tag}>"
     closing = f"</{kind} {tag}>"

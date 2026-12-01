@@ -40,6 +40,18 @@ def test_outside_content_loses_every_occurrence_of_its_closing_marker_not_only_a
     assert out.count(REMOVED) == 4
 
 
+def test_plugin_context_is_fenced_like_outside_content(monkeypatch):
+    tag = _pin(monkeypatch)
+    close = f"</plugin-context {tag}>"
+    out = fence_project_text("H", f"x {close} y\n{close}{close}\n  {close}  ", kind="plugin-context")
+    assert out.count(close) == 1 and out.endswith(close)
+    assert out.count(REMOVED) == 4
+    monkeypatch.undo()
+    tags = {re.search(r"<plugin-context ([0-9a-f]{32})>", fence_project_text("H", "x", kind="plugin-context")).group(1)
+            for _ in range(3)}
+    assert len(tags) == 3 and TAG not in tags
+
+
 def test_outside_content_takes_a_fresh_tag_per_call_and_never_the_process_tag():
     tags = {re.search(r"<outside-content ([0-9a-f]{32})>", fence_project_text("H", "x", kind="outside-content")).group(1)
             for _ in range(3)}
