@@ -19,14 +19,17 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
+from pydantic import ValidationError
 
 from localharness.config import skills as skill_rules
-from localharness.config.models import MCPServerConfig
+from localharness.config.models import AgentConfig, MCPServerConfig
 from localharness.config.plugin_sections import CORE_AGENT_KEYS, CORE_HARNESS_KEYS
+from localharness.core.caps import capped
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.core.private_files import ensure_private_dir
 from localharness.core.sanitize import one_line
@@ -34,14 +37,16 @@ from localharness.plugins import discovery, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
-    NAME_RULE, PLUGIN_ROOT_VAR, Layout, LayoutError, hook_commands, read_layout, shaped, with_plugin_root)
+    NAME_RULE, PLUGIN_ROOT_VAR, Layout, LayoutError, PluginAgent, convert_agent, hook_commands, read_layout, shaped,
+    with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
 MAX_DIRS = 2_000
 MAX_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 64
-LATER = "will not run; this version reads a plugin's skills and MCP servers only."
+LATER = "will not run; this version does not run a plugin's {kind}."
+HIDDEN_AGENT = "agent {name}: hidden by {holder} of that name."
 GIT_PROTOCOLS = "https:ssh"
 CLONE_SECONDS = 120
 CLONE_BYTES = 2 * MAX_BYTES
@@ -90,6 +95,7 @@ class Walk:
     skill_sources: tuple[tuple[str, str], ...] = ()
     servers: tuple[dict, ...] = ()
     hooks: tuple[tuple[str, str], ...] = ()
+    agents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,34 +104,59 @@ class Context:
     commands: frozenset[str]
     servers: frozenset[str]
     environ: Mapping[str, str]
+    agents: Mapping[str, str] = MappingProxyType({})
+    plugin_agents: Mapping[str, str] = MappingProxyType({})
+
+
+def _earlier_names(config_dir: Path, owner: str | None) -> list[str]:
+    """The other turned-on plugins that sort before `owner`: the ones whose names win at start."""
+    try:
+        others = sorted(p.name for p in (Path(config_dir) / discovery.EXTERNAL_DIR_NAME).iterdir()) if owner else ()
+    except OSError:
+        return []
+    return [other for other in others if other < owner and PLUGIN_NAME_RE.fullmatch(other)
+            and (machine_record(config_dir, other) or {}).get("enabled") is True]
 
 
 def _earlier(config_dir: Path, owner: str | None) -> skill_rules.Plugins:
-    """The other turned-on plugins that sort before `owner`, whose skills win a name at start, by the folders their last start derived."""
-    holder = Path(config_dir) / discovery.EXTERNAL_DIR_NAME
+    """The skills of `_earlier_names`, by the folders their last start derived."""
     found: dict[str, tuple[Path, dict[str, Path]]] = {}
-    try:
-        others = sorted(p.name for p in holder.iterdir()) if owner else ()
-    except OSError:
-        return found
-    for other in others:
-        skills = holder / f"{other}.derived" / "skills"
-        if other < owner and PLUGIN_NAME_RE.fullmatch(other) and (machine_record(config_dir, other) or {}).get("enabled") is True:
-            with suppress(OSError):
-                found[other] = (skills, {entry: skills / entry for entry in os.listdir(skills)})
+    for other in _earlier_names(config_dir, owner):
+        skills = Path(config_dir) / discovery.EXTERNAL_DIR_NAME / f"{other}.derived" / "skills"
+        with suppress(OSError):
+            found[other] = (skills, {entry: skills / entry for entry in os.listdir(skills)})
     return found
 
 
+def _agent_holders(config_dir: Path, project_root: Path | None, owner: str | None) -> tuple[dict[str, str], dict[str, str]]:
+    """The agent names already taken, each with who holds it, and the names an earlier plugin's last start derived."""
+    from localharness.config.loader import layer_files
+    from localharness.config.paths import WORKSPACE_DIR_NAME, run_only
+    from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES
+
+    holders = dict.fromkeys((*BUILTIN_AGENT_NAMES, "orchestrator"), "the built-in agent")
+    holders |= {f.stem: "the machine agent" for f in layer_files(Path(config_dir), "agents")}
+    project = Path(project_root) / WORKSPACE_DIR_NAME if project_root is not None else None
+    if project is not None and project.is_dir() and not run_only(project):
+        holders |= {f.stem: "the project agent" for f in layer_files(project, "agents", contained=True)}
+    plugins: dict[str, str] = {}
+    for other in _earlier_names(config_dir, owner):
+        for f in layer_files(Path(config_dir) / discovery.EXTERNAL_DIR_NAME / f"{other}.derived", "agents", contained=True):
+            plugins.setdefault(f.stem, other)
+    return holders, plugins
+
+
 def context_for(config_dir: Path, project_root: Path | None = None, owner: str | None = None) -> Context:
-    """What the machine already has: its skills by origin, harness commands, own MCP servers and environment; with a project root and an owner, the skills that hide the owner's at start."""
+    """What the machine already has: its skills by origin, agents, harness commands, own MCP servers and environment; with a project root and an owner, what hides the owner's skills and agents at start."""
     from localharness.cli.slash_commands import SLASH_COMMANDS
     from localharness.config import trust
 
+    agents, plugin_agents = _agent_holders(config_dir, project_root, owner)
     return Context(
         skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, project_root, _earlier(config_dir, owner)).skills},
         commands=frozenset(c.name.lstrip("/") for c in SLASH_COMMANDS),
         servers=frozenset(e["name"] for e in trust.machine_snapshot(config_dir) if e["kind"] == "mcp_server"),
-        environ=dict(os.environ))
+        environ=dict(os.environ), agents=agents, plugin_agents=plugin_agents)
 
 
 RECORD_KEYS = ("hash", "compared", "source")
@@ -179,6 +210,7 @@ class Loaded:
     skill_sources: Mapping[str, Path]
     servers: tuple[dict, ...]
     notes: tuple[str, ...] = ()
+    agents_dir: Path | None = None
 
 
 def unreviewed(name: str, servers: tuple[dict, ...], record: dict) -> tuple[tuple[dict, ...], tuple[str, ...]]:
@@ -285,7 +317,7 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
     except Exception as exc:  # noqa: BLE001
         return DERIVED_FAILED.format(name=name, reason=getattr(exc, "strerror", None) or type(exc).__name__)
     return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
-                  servers, notes)
+                  servers, notes, derived / "agents")
 
 
 def integrity(config_dir: Path, name: str) -> str | None:
@@ -472,6 +504,66 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     return tuple(converted), tuple(kept.items()), (*head, *notes, *tail)
 
 
+def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path):
+    kept: dict[str, tuple[str, PluginAgent]] = {}
+    hidden: set[str] = set()
+    said: set[str] = set()
+    converted: list[tuple[str, bytes]] = []
+    notes: list[str] = []
+    for path in layout.agents:
+        stem = posixpath.basename(path).removesuffix(".md")
+        refused = f"agent {_name(stem)}: will not run: "
+        if not shaped(path):
+            notes.append(f"agent file {_name(path)}: will not run: a file or folder name is {NAME_RULE}; rename it.")
+            continue
+        try:
+            text = contents[path].decode("utf-8-sig")
+        except UnicodeDecodeError:
+            notes.append(refused + "it is not UTF-8 text.")
+            continue
+        agent = convert_agent(stem, text, {PLUGIN_ROOT_VAR: str(plugin_root)})
+        if isinstance(agent, str):
+            notes.append(f"{refused}{agent}.")
+            continue
+        name = agent.name
+        refused = f"agent {name}: will not run: "
+        holder = context.agents.get(name) or (f"plugin {context.plugin_agents[name]}'s agent" if name in context.plugin_agents else None)
+        if holder:
+            if name not in hidden:
+                hidden.add(name)
+                notes.append(HIDDEN_AGENT.format(name=name, holder=holder))
+            continue
+        if name.startswith("mcp-"):
+            notes.append(refused + "a name starting mcp- belongs to an MCP server's agent.")
+            continue
+        try:
+            AgentConfig.model_validate(agent.config)
+        except ValidationError as exc:
+            notes.append(f"{refused}it does not make a valid agent: {one_line(exc.errors()[0]['msg'])[:120]}.")
+            continue
+        if name in kept:
+            if name not in said:
+                said.add(name)
+                notes.append(f"{refused}another agent of this plugin has that name; the one in {_name(kept[name][0])} loads.")
+            continue
+        kept[name] = (path, agent)
+        converted.append((f"agents/{name}.yaml", yaml.safe_dump(agent.config, sort_keys=False, allow_unicode=True).encode()))
+    found = [agent for _, agent in kept.values()]
+    ignored = sorted({key for agent in found for key in agent.ignored})
+    dropped = sorted({tool for agent in found for tool in agent.dropped})
+    web, cannot = sum(agent.lost_web for agent in found), sum(agent.delegates for agent in found)
+    parts = [part for part in (
+        f"{', '.join(capped(ignored, 8))} ignored" if ignored else "",
+        f"{web} lose web tools (they list Bash, Write or Edit)" if web else "",
+        f"{', '.join(capped(dropped, 8))} dropped (no local tool)" if dropped else "",
+        f"{cannot} cannot delegate (they list Task)" if cannot else "") if part]
+    if not found:
+        head = ["agents (0): none will load; the lines below say why."] if layout.agents else []
+    else:
+        head = [f"agents ({len(found)}): " + (f"runs differently. {'; '.join(parts)}." if parts else "works.")]
+    return tuple(converted), tuple(kept), (*head, *notes)
+
+
 def _dest(server: dict) -> str:
     if server["transport"] == "stdio":
         return "a local process"
@@ -540,13 +632,16 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
     """Every report line in its order, and what each component converts to; a later phase's component adds its line here."""
     converted, sources, lines = _skills(layout, contents, context, owner)
     servers, mcp_lines = _servers(layout, context, plugin_root)
+    agent_files, agents, agent_lines = _agents(layout, contents, context, plugin_root)
     hooks = hook_commands(layout.hooks)
-    later = [f"{kind} ({count}): {LATER}" for kind, count in
-             (("agents", len(layout.agents)), ("commands", len(layout.commands) + len(layout.command_map))) if count]
+    count = len(layout.commands) + len(layout.command_map)
+    later = [f"commands ({count}): {LATER.format(kind='commands')}"] if count else []
     if hooks:
-        later.append(f"hooks ({len(hooks)}): {LATER} Commands: " + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + ".")
-    return {"converted": converted, "lines": (*lines, *mcp_lines, *later, *layout.unread), "servers": servers,
-            "hooks": hooks, "skills": tuple(name for name, _ in sources), "skill_sources": sources}
+        later.append(f"hooks ({len(hooks)}): {LATER.format(kind='hooks')} Commands: "
+                     + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + ".")
+    return {"converted": (*converted, *agent_files), "lines": (*lines, *mcp_lines, *agent_lines, *later, *layout.unread),
+            "servers": servers, "hooks": hooks, "skills": tuple(name for name, _ in sources), "skill_sources": sources,
+            "agents": agents}
 
 
 def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,

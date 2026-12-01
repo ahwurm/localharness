@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from localharness.config.models import AgentConfig
 from localharness.config.skills import Skill, SkillSet, Skipped, check_text, read_skill
-from localharness.plugins.convert import hook_commands
-from localharness.plugins.external import Context, context_for, walk
+from localharness.plugins import external
+from localharness.plugins.convert import NAME_RULE, hook_commands
+from localharness.plugins.external import Context, Loaded, context_for, walk
 from tests.external_plugin import make_plugin, skill_md
 
 CTX = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={})
@@ -91,7 +93,7 @@ def test_check_text_is_the_loaders_own_check(tmp_path, text):
         assert pure == disk
 
 
-SOON = "will not run; this version reads a plugin's skills and MCP servers only."
+SOON = "will not run; this version does not run a plugin's {}."
 
 
 def hooks_file(**events: str) -> str:
@@ -107,8 +109,8 @@ def test_fit_report_lines_match_conversion(tmp_path):
         "hooks/hooks.json": hooks_file(SessionStart="node hooks/x.js", PostToolUse="./fmt.sh")})
     w = walk(root, CTX)
     assert w.lines == ("skills (3): works.", "mcp one: works. runs a local process: npx one-mcp.",
-                       f"agents (1): {SOON}", f"commands (1): {SOON}",
-                       f"hooks (2): {SOON} Commands: SessionStart: node hooks/x.js; PostToolUse: ./fmt.sh.")
+                       "agents (1): works.", f"commands (1): {SOON.format('commands')}",
+                       f"hooks (2): {SOON.format('hooks')} Commands: SessionStart: node hooks/x.js; PostToolUse: ./fmt.sh.")
     assert w.servers == ({"name": "one", "transport": "stdio", "command": "npx", "args": ["one-mcp"]},)
     assert w.hooks == (("SessionStart", "node hooks/x.js"), ("PostToolUse", "./fmt.sh"))
     derived = derive(w, tmp_path)
@@ -251,3 +253,117 @@ def test_context_for_reads_what_the_machine_has(tmp_path):
     assert ctx.skills["mine"] == "machine" and "bundled" in ctx.skills.values()
     assert "help" in ctx.commands and "/help" not in ctx.commands
     assert ctx.servers == {"own"}
+
+
+def agent_md(role: str = "Does the work.", **front: str) -> str:
+    return "---\n" + "".join(f"{key}: {value}\n" for key, value in front.items()) + f"---\n{role}\n"
+
+
+def files_of(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_agent_lines_name_what_conversion_drops_and_hides(tmp_path):
+    root = make_plugin(tmp_path / "p", files={
+        "agents/planner.md": agent_md(tools="Read, Write, Bash, WebFetch, TodoWrite, Task", color="green", effort="xhigh"),
+        "agents/reader.md": agent_md(model="haiku"),
+        **{f"agents/{name}.md": agent_md() for name in ("explore", "mine", "proj", "shared", "late", "mcp-fake")},
+        "agents/Bad_Name.md": "Plain role.", "agents/empty.md": "---\ndescription: d\n---\n",
+        "agents/has space.md": agent_md(),
+        "agents/dup.md": agent_md("One.", name="dup"), "agents/more/dup.md": agent_md("Two.", name="dup")})
+    before = files_of(root)
+    ctx = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={}, agents={
+        "explore": "the built-in agent", "orchestrator": "the built-in agent", "mine": "the machine agent",
+        "proj": "the project agent"}, plugin_agents={"shared": "alpha"})
+
+    w = walk(root, ctx)
+
+    assert set(w.agents) == {"planner", "reader", "late", "dup"}
+    assert w.lines == (
+        "agents (4): runs differently. color, effort, model ignored; 1 lose web tools (they list Bash, Write or Edit); "
+        "TodoWrite dropped (no local tool); 1 cannot delegate (they list Task).",
+        "agent Bad_Name: will not run: its name must be lower-case letters, digits and hyphens, at most 64 characters.",
+        "agent empty: will not run: it has no text after its frontmatter to be its role.",
+        "agent explore: hidden by the built-in agent of that name.",
+        f"agent file agents/has space.md: will not run: a file or folder name is {NAME_RULE}; rename it.",
+        "agent mcp-fake: will not run: a name starting mcp- belongs to an MCP server's agent.",
+        "agent mine: hidden by the machine agent of that name.",
+        "agent dup: will not run: another agent of this plugin has that name; the one in agents/dup.md loads.",
+        "agent proj: hidden by the project agent of that name.",
+        "agent shared: hidden by plugin alpha's agent of that name.")
+    converted = dict(w.converted)
+    assert sorted(converted) == ["agents/dup.yaml", "agents/late.yaml", "agents/planner.yaml", "agents/reader.yaml"]
+    planner = yaml.safe_load(converted["agents/planner.yaml"])
+    assert planner == {"name": "planner", "role": "Does the work.", "tools": {"add": ["read", "write", "bash_exec", "agent"]}}
+    assert all(AgentConfig.model_validate(yaml.safe_load(data)) for data in converted.values())
+    assert files_of(root) == before
+
+    two = walk(make_plugin(tmp_path / "q", files={"agents/a.md": agent_md(), "agents/b.md": agent_md(tools="Read")}), CTX)
+    assert two.lines == ("agents (2): works.",)
+    none = walk(make_plugin(tmp_path / "r", files={"agents/explore.md": agent_md()}), ctx)
+    assert none.lines == ("agents (0): none will load; the lines below say why.",
+                          "agent explore: hidden by the built-in agent of that name.")
+    assert none.converted == ()
+
+
+def test_agent_report_text_is_sanitised_and_capped(tmp_path):
+    keys = {f"k{i}": "x" for i in range(12)}
+    root = make_plugin(tmp_path / "p", files={"agents/a.md": agent_md(tools='"Read, Odd\\x1b[2J' + "y" * 200 + '"', **keys)})
+    (line,) = walk(root, CTX).lines
+    assert "Odd" in line and "\x1b" not in line and "and 4 more ignored" in line and len(line) < 400
+
+
+def test_context_knows_the_project_and_earlier_plugins_only_when_given(tmp_path):
+    g = tmp_path / "g"
+    (g / "agents").mkdir(parents=True)
+    (g / "agents" / "mine.yaml").write_text(yaml.safe_dump({"name": "mine", "role": "R"}), encoding="utf-8")
+    project = tmp_path / "proj"
+    (project / ".localharness" / "agents").mkdir(parents=True)
+    (project / ".localharness" / "agents" / "proj.yaml").write_text(yaml.safe_dump({"name": "proj", "role": "R"}), encoding="utf-8")
+    for name, stems in {"alpha": ("shared",), "beta": ("ghost",), "zeta": ("shared", "late")}.items():
+        derived = g / "external-plugins" / f"{name}.derived" / "agents"
+        derived.mkdir(parents=True)
+        (g / "external-plugins" / name).mkdir()
+        for stem in stems:
+            (derived / f"{stem}.yaml").write_text("name: x\n", encoding="utf-8")
+    (g / "overrides.yaml").write_text(yaml.safe_dump({"alpha": {"enabled": True}, "zeta": {"enabled": True}}), encoding="utf-8")
+
+    plain = context_for(g)
+    assert plain.agents["mine"] == "the machine agent" and plain.agents["explore"] == "the built-in agent"
+    assert plain.agents["orchestrator"] == "the built-in agent"
+    assert "proj" not in plain.agents and plain.plugin_agents == {}
+
+    shown = context_for(g, project, "demo")
+    assert shown.agents["proj"] == "the project agent" and shown.plugin_agents == {"shared": "alpha"}
+    assert context_for(g, None, "zzz").plugin_agents == {"shared": "alpha", "late": "zeta"}
+    assert context_for(g, None, "alpha").plugin_agents == {}
+
+
+def _enabled(g: Path, files: dict[str, str]) -> Path:
+    root = make_plugin(g / "external-plugins" / "demo", files=files)
+    (g / "overrides.yaml").write_text(yaml.safe_dump({"demo": {"enabled": True, **external.record(
+        external.enable_walk(g, "demo"), {})}}), encoding="utf-8")
+    return root
+
+
+def test_load_names_the_derived_agents_folder(tmp_path):
+    g = tmp_path / "g"
+    g.mkdir()
+    _enabled(g, {"agents/helper.md": agent_md()})
+
+    loaded = external.load(g, "demo", context_for(g))
+
+    assert loaded.agents_dir == g / "external-plugins" / "demo.derived" / "agents"
+    assert [p.name for p in loaded.agents_dir.iterdir()] == ["helper.yaml"]
+    assert Loaded("x", Path("r"), Path("s"), {}, ()).agents_dir is None
+
+
+def test_edited_derived_agent_is_regenerated(tmp_path):
+    g = tmp_path / "g"
+    g.mkdir()
+    _enabled(g, {"agents/helper.md": agent_md()})
+    derived = external.load(g, "demo", context_for(g)).agents_dir / "helper.yaml"
+    kept = derived.read_bytes()
+    derived.write_text("name: helper\nrole: planted\n", encoding="utf-8")
+
+    assert (external.load(g, "demo", context_for(g)).agents_dir / "helper.yaml").read_bytes() == kept
