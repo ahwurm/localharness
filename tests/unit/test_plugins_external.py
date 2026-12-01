@@ -831,6 +831,22 @@ def test_changed_copy_disables_and_reinstall_keeps_answer(g, tmp_path, terminal)
     assert [loaded.name for loaded in asyncio.run(_start(g)).external] == ["demo"]
 
 
+def test_an_enable_record_with_no_copy_is_cleared_so_the_plugin_is_asked_about_again(g, tmp_path, terminal) -> None:
+    src, copy = _enabled(g, tmp_path, terminal)
+    shutil.rmtree(copy)
+
+    result = _plugins(g, "install", str(src))
+
+    assert result.exit_code == 0, result.output
+    assert plugins_cmd.REINSTALLED.format(name="demo", dest=copy) not in terminal.out.getvalue()
+    assert _overrides(g)["demo"] == {"enabled": False} and terminal.asked == []
+    assert asyncio.run(_start(g)).external == []
+
+    assert _enable_cmd(g).exit_code == 0
+
+    assert terminal.asked == [QUESTION] and _overrides(g)["demo"]["enabled"] is True and "hash" in _overrides(g)["demo"]
+
+
 def test_changed_hook_set_asks_again(g, tmp_path, terminal) -> None:
     src, copy = _enabled(g, tmp_path, terminal)
     before, kept = walk(copy).hash, _overrides(g)["demo"]

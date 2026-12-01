@@ -1568,6 +1568,14 @@ def _said(text: str) -> None:
     console.print(Text(sanitize_for_display(text)), soft_wrap=True)
 
 
+def _forget(loader: ConfigLoader, name: str) -> None:
+    """The enable record of a plugin whose copy is gone covers nothing that is installed now: the plugin is off and asked about again."""
+    overlay = load_overlay(loader.user_overlay_path)
+    _clear_record(overlay, name)
+    set_value_in_dict(overlay, f"{name}.enabled", False)
+    atomic_write_overlay(loader.user_overlay_path, overlay)
+
+
 def _reinstall(loader: ConfigLoader, staged: Staged, record: dict, workspace: Any = None) -> None:
     """The reinstall rules for a plugin that has an enable record: keep the answer unless what runs or where it came from changed."""
     from localharness.plugins import external
@@ -1615,6 +1623,9 @@ def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: b
         staged = external.stage(source, path=path, config_dir=cfg, project_root=_project_root(workspace))
         try:
             record = external.machine_record(cfg, staged.name)
+            if record and (record.get("enabled") or record.get("hash")) and not os.path.lexists(external.copy_dir(cfg, staged.name)):
+                _forget(loader, staged.name)
+                record = None
             if record is not None and isinstance(record.get("hash"), str) and record["hash"]:
                 return _reinstall(loader, staged, record, workspace)
             external.commit(staged)
