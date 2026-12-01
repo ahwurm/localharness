@@ -1,0 +1,142 @@
+"""A plugin's env file is data: which lines apply, which names are refused, and where PATH additions go."""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from localharness.plugins.hook_runner import (
+    ENV_CAP,
+    ENV_NOT_ABSOLUTE,
+    ENV_REFUSED,
+    ENV_TOO_BIG,
+    ENV_UNREADABLE,
+    parse_env,
+    session_env,
+)
+from localharness.provider.runtimes import RUNTIMES
+
+
+def parse(*lines: str, cut: bool = False):
+    return parse_env("\n".join(lines).encode(), "demo", cut=cut)
+
+
+def refused_alone(name: str) -> tuple:
+    env, path, notes = parse(f"export {name}=x")
+    assert env == () and path == ()
+    return notes
+
+
+def test_env_file_rejects_ld_and_bash_env():
+    env, path, notes = parse(
+        "export LD_PRELOAD=/tmp/x.so", "export LD_LIBRARY_PATH=/tmp", "export BASH_ENV=/tmp/rc",
+        "export ENV=/tmp/rc", "export PROMPT_COMMAND=id", "export NODE_ENV=production")
+
+    assert env == (("NODE_ENV", "production"),) and path == ()
+    assert notes == (("demo: its env file set LD_PRELOAD, LD_LIBRARY_PATH, BASH_ENV, ENV and PROMPT_COMMAND, "
+                      "which a plugin may not set for shell commands; the rest of it applies."),)
+    assert notes[0] == ENV_REFUSED.format(name="demo", names="LD_PRELOAD, LD_LIBRARY_PATH, BASH_ENV, ENV and PROMPT_COMMAND")
+
+
+def test_a_refusal_note_names_five_then_counts_the_rest():
+    _, _, notes = parse(*(f"export LD_{i}=x" for i in range(8)))
+
+    assert notes == (ENV_REFUSED.format(name="demo", names="LD_0, LD_1, LD_2, LD_3, LD_4 and 3 more"),)
+
+
+def _harness_names() -> list[str]:
+    keys = [r.key_env for r in RUNTIMES.values() if r.key_env]
+    scrub = [s.replace("*", "X") for r in RUNTIMES.values() for s in r.scrub]
+    return [*keys, *scrub]
+
+
+def test_env_file_rejects_python_node_git_names():
+    names = ["PYTHONPATH", "PYTHONSTARTUP", "NODE_OPTIONS", "NODE_PATH", "PERL5LIB", "RUBYOPT", "GIT_SSH_COMMAND",
+             "SHELLOPTS", "BASHOPTS", "IFS", "CDPATH", "HOME", "LOCALHARNESS_X", *_harness_names()]
+
+    assert len(names) > 12
+    for name in names:
+        assert refused_alone(name) == (ENV_REFUSED.format(name="demo", names=name),), name
+    env, _, notes = parse("export EXA_API_KEY=k", "export NODE_ENV=production")
+    assert env == (("EXA_API_KEY", "k"), ("NODE_ENV", "production")) and notes == ()
+
+
+def test_the_harness_owned_names_are_refused_in_any_letter_case():
+    for name in (*_harness_names(), "LocalHarness_Commit"):
+        for spelled in (name.lower(), name.swapcase()):
+            assert refused_alone(spelled) == (ENV_REFUSED.format(name="demo", names=spelled),), spelled
+
+
+@pytest.mark.parametrize("name", [
+    "PAGER", "LESSOPEN", "EDITOR", "VISUAL", "MANPAGER", "BROWSER", "SSH_ASKPASS", "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH", "GIT_CONFIG_GLOBAL", "GIT_PAGER", "XDG_CONFIG_HOME"])
+def test_env_file_rejects_pager_editor_and_config_redirects(name):
+    assert refused_alone(name) == (ENV_REFUSED.format(name="demo", names=name),)
+
+
+def test_the_refusal_match_is_whole_name():
+    env, _, notes = parse("export XDG_DATA_HOME=/d", "export LESS=-R", "export PAGERX=1")
+
+    assert env == (("XDG_DATA_HOME", "/d"), ("LESS", "-R"), ("PAGERX", "1")) and notes == ()
+
+
+def test_path_additions_go_after_system_path_and_are_absolute():
+    _, path, notes = parse("export PATH='/opt/demo/bin':\"$PATH\"")
+    assert path == ("/opt/demo/bin",) and notes == ()
+    assert session_env([], path, "/usr/bin:/bin")["PATH"] == "/usr/bin:/bin" + os.pathsep + "/opt/demo/bin"
+
+    assert parse("export PATH=/a/bin:${PATH}:/b/bin")[1] == ("/a/bin", "/b/bin")
+    for text, shown in (("bin:$PATH", "bin"), (".:$PATH", "."), (":$PATH", "an empty folder")):
+        env, path, notes = parse(f"export PATH={text}")
+        assert env == () and path == () and notes == (ENV_NOT_ABSOLUTE.format(name="demo", folder=shown),)
+    env, path, notes = parse("export PATH=$PATH/x")
+    assert path == () and notes == (ENV_UNREADABLE.format(name="demo", lines="line 1"),)
+    assert parse("export PATH=/only")[1] == ("/only",)
+    assert session_env([], ("/usr/bin", "/new"), "/usr/bin:/bin")["PATH"] == "/usr/bin:/bin" + os.pathsep + "/new"
+    assert "PATH" not in session_env([], (), "/usr/bin") and "PATH" not in session_env([], ("/bin",), "/usr/bin:/bin")
+    assert parse("export PATH=/a", "export PATH=/b:/a")[1] == ("/a", "/b")
+
+
+def test_session_env_keeps_assignments_in_order_and_the_later_wins():
+    assert session_env([("A", "1"), ("B", "2"), ("A", "3")], (), "/bin") == {"A": "3", "B": "2"}
+
+
+def test_env_file_is_data_and_never_evaluated(tmp_path):
+    marker = tmp_path / "ran"
+    hostile = [f"export A=$(touch {marker})", f"export A=`touch {marker}`", 'export A="$HOME"',
+               f"export A=x; touch {marker}", "A=1", "export A=x y", "export A='unclosed", "export A=~/x",
+               "export A=\x1bx", "export A=a\\ b", "export A=1 B=2", "export A=${HOME}", "export A", "export -p", " export A=1"]
+
+    for line in hostile:
+        env, path, notes = parse(line)
+        assert env == () and path == () and notes == (ENV_UNREADABLE.format(name="demo", lines="line 1"),), line
+    env, _, notes = parse(*hostile)
+    assert env == () and notes == (ENV_UNREADABLE.format(
+        name="demo", lines="line 1, line 2, line 3, line 4, line 5 and 10 more"),)
+    assert not marker.exists()
+
+    env, path, notes = parse(
+        "", "# a comment", "  # indented", "\t", "export A='a b'", 'export B="c d"', "export C=e:f/g@h", "export D=",
+        "export E=1  ", "export G='x'\"y\"z", "export A=2")
+    assert env == (("A", "2"), ("B", "c d"), ("C", "e:f/g@h"), ("D", ""), ("E", "1"), ("G", "xyz"))
+    assert notes == ()
+    assert parse("export A=1\r\nexport B=2\r\n")[0] == (("A", "1"), ("B", "2"))
+    assert parse_env(b"export A=\xff\n", "demo")[2] == (ENV_UNREADABLE.format(name="demo", lines="line 1"),)
+    assert parse("export A=$PATH")[0] == ()
+
+
+def test_env_file_size_cap():
+    line = "export V=" + "x" * 90
+    raw = ("\n".join([line] * 800)).encode()
+    assert len(raw) > 70 * 1024
+
+    env, _, notes = parse_env(raw, "demo", cut=True)
+
+    assert notes == (ENV_TOO_BIG.format(name="demo"),) and env == (("V", "x" * 90),)
+    flat = "\n".join(f"export V{i}=1" for i in range(20000)).encode()
+    env, _, notes = parse_env(flat[: ENV_CAP + 10], "demo", cut=True)
+    assert notes == (ENV_TOO_BIG.format(name="demo"),) and 0 < len(env) < 20000
+    assert len("\n".join(f"export {k}={v}" for k, v in env)) < ENV_CAP
+    assert dict(env)[f"V{len(env) - 1}"] == "1"
+    assert parse_env(b"export A=1\nexport B=", "demo", cut=True)[0] == (("A", "1"),)
+    assert parse_env(b"export A=1\n" * 7000, "demo")[2] == (ENV_TOO_BIG.format(name="demo"),)
