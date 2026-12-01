@@ -2983,15 +2983,21 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 mcp_configs = [*mcp_configs, *from_json]
                 mcp_sources.update((c.name, ("mcp.json", "")) for c in from_json)
             if plugin_result is not None and plugin_result.external:
-                from localharness.plugins.external import server_configs
+                from localharness.plugins.external import server_config
                 holder = {c.name: mcp_sources.get(c.name) for c in mcp_configs}
                 for loaded in sorted(plugin_result.external, key=lambda loaded: loaded.name):
-                    try:
-                        configs = server_configs(loaded)
-                    except Exception as exc:  # noqa: BLE001 — one plugin's bad server leaves out only that plugin's
-                        mcp_said[f"plugin:{loaded.name}"] = SERVER_LEFT_OUT.format(
-                            who=f"plugin {one_line(loaded.name)}'s servers", why=_left_out_because(exc))
-                        continue
+                    configs = []
+                    for server in loaded.servers:
+                        try:
+                            built = server_config(server, loaded.root)
+                        except Exception as exc:  # noqa: BLE001 — one bad server leaves out only itself
+                            built = _left_out_because(exc)
+                        if isinstance(built, str):
+                            mcp_said[f"plugin:{loaded.name}:{server['name']}"] = SERVER_LEFT_OUT.format(
+                                who=f"plugin {one_line(loaded.name)}'s server {one_line(server['name'])}",
+                                why=one_line(built)[:200])
+                        else:
+                            configs.append(built)
                     for config in configs:
                         if config.name not in holder:
                             mcp_configs = [*mcp_configs, config]
