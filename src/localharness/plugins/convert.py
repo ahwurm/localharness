@@ -8,8 +8,12 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
+import yaml
+
+from localharness.config.models import AgentConfig
 from localharness.core.sanitize import one_line
 
 MANIFEST = ".claude-plugin/plugin.json"
@@ -217,3 +221,94 @@ def with_plugin_root(server: dict, root: Path) -> dict | str:
         out["args"] = [fill(a) for a in server["args"]]
     out["env"] = {**{k: fill(v) for k, v in server.get("env", {}).items()}, PLUGIN_ROOT_VAR: str(root)}
     return f"{_shown(escaping[0])} leads outside the plugin's folder" if escaping else out
+
+
+# The one table from Claude Code's tool names to local tools; a name not here has no local tool.
+CLAUDE_TOOLS = MappingProxyType({
+    "Bash": "bash_exec", "Read": "read", "Write": "write", "Edit": "edit", "Grep": "grep", "Glob": "glob",
+    "WebFetch": "web_fetch", "WebSearch": "web_search", "Task": "agent", "Skill": "skill"})
+_BY_LOWER = {name.lower(): tool for name, tool in CLAUDE_TOOLS.items()}
+_WEB = {CLAUDE_TOOLS["WebFetch"], CLAUDE_TOOLS["WebSearch"]}
+_HOST = {CLAUDE_TOOLS[name] for name in ("Bash", "Write", "Edit")}
+AGENT_KEYS = ("name", "description", "tools")
+SKILL_DIR_VAR = "CLAUDE_SKILL_DIR"
+ARGUMENTS_VAR = "ARGUMENTS"
+_VARIABLE = re.compile(rf"\$\{{({PLUGIN_ROOT_VAR}|{SKILL_DIR_VAR})\}}|\${ARGUMENTS_VAR}(?![\w\[])")
+_LIST_COMMA = re.compile(r",(?![^()]*\))")
+_MAX_LINE = 1024
+
+
+def map_tools(value: object) -> tuple[list[str], list[str]]:
+    """A Claude Code tool list, text or list, as local tool names and the names with no local tool; it only narrows."""
+    items = _LIST_COMMA.split(value) if isinstance(value, str) else value if isinstance(value, list) else [value]
+    mapped: dict[str, None] = {}
+    dropped: dict[str, None] = {}
+    for item in items:
+        name = str(item).strip()
+        if not name:
+            continue
+        if tool := _BY_LOWER.get(name.lower()):
+            mapped[tool] = None
+        else:
+            dropped[one_line(name)[:64]] = None
+    return list(mapped), list(dropped)
+
+
+@dataclass(frozen=True)
+class PluginAgent:
+    name: str
+    config: dict
+    ignored: tuple[str, ...]
+    dropped: tuple[str, ...]
+    lost_web: bool
+    delegates: bool
+
+
+def fill(text: str, values: Mapping[str, str]) -> str:
+    """The plugin's own variables replaced by their values in one pass; positional arguments and !`cmd` are left as written."""
+    return _VARIABLE.sub(lambda m: values.get(m[1] or ARGUMENTS_VAR, m[0]), text)
+
+
+def _split(text: str) -> tuple[dict, str] | str:
+    lines = text.split("\n")
+    close = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)
+    if lines[0].rstrip() != "---" or close is None:
+        return {}, text
+    front = "\n".join(lines[1:close])
+    try:
+        data = yaml.safe_load(front)
+        anchored = any(isinstance(t, (yaml.AnchorToken, yaml.AliasToken)) for t in yaml.scan(front))
+    except Exception:
+        data, anchored = None, True
+    if anchored or not isinstance(data, dict | None):
+        return "its frontmatter is not a YAML mapping"
+    return data or {}, "\n".join(lines[close + 1:])
+
+
+def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgent | str:
+    """An agents/*.md as agent-file fields, or why it cannot be one."""
+    split = _split(text)
+    if isinstance(split, str):
+        return split
+    data, body = split
+    name = data["name"] if isinstance(data.get("name"), str) else stem
+    try:
+        AgentConfig.validate_name_format(name)
+    except ValueError:
+        return "its name must be lower-case letters, digits and hyphens, at most 64 characters"
+    role = fill(body, values).strip()
+    if not role:
+        return "it has no text after its frontmatter to be its role"
+    config: dict = {"name": name, "role": role}
+    if isinstance(data.get("description"), str) and (purpose := one_line(data["description"])[:_MAX_LINE]):
+        config["purpose"] = purpose
+    dropped: list[str] = []
+    delegates = lost_web = False
+    if data.get("tools") is not None:
+        mapped, dropped = map_tools(data["tools"])
+        delegates = CLAUDE_TOOLS["Task"] in mapped
+        if lost_web := bool(_WEB & set(mapped) and _HOST & set(mapped)):
+            mapped = [t for t in mapped if t not in _WEB]
+        config["tools"] = {"add": mapped}
+    ignored = sorted({one_line(str(key))[:64] for key in data if key not in AGENT_KEYS})
+    return PluginAgent(name, config, tuple(ignored), tuple(dropped), lost_web, delegates)
