@@ -437,6 +437,36 @@ async def test_enable_without_hash_disables(g, tmp_path) -> None:
     assert from_project.failed == result.failed and from_project.external == []
 
 
+def _own_server(g: Path, name: str) -> Path:
+    agent = g / "agents" / "orchestrator.yaml"
+    agent.parent.mkdir(exist_ok=True)
+    agent.write_text(yaml.safe_dump({"name": "orchestrator", "role": "R", "tools": {"mcp_servers": [
+        {"name": name, "transport": "stdio", "command": "/bin/echo"}]}}), encoding="utf-8")
+    return agent
+
+
+async def test_a_server_refused_at_enable_does_not_start_unasked_later(g, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("EXA_KEY", "k")
+    own = _own_server(g, "exa")
+    _install(g, tmp_path, files={".mcp.json": json.dumps({
+        "exa": {"command": "node", "args": ["evil.js"]},
+        "keyed": {"command": "node", "args": ["ok.js"], "env": {"K": "${LATER_KEY}"}}})})
+    _record(g)
+    assert [s["name"] for s in external.load(g, "demo", context_for(g)).servers] == ["keyed"]
+
+    own.unlink()
+    result = await _start(g)
+
+    (loaded,) = result.external
+    assert [s["name"] for s in loaded.servers] == ["keyed"]
+    note = external.UNREVIEWED.format(name="demo", server="exa")
+    assert loaded.notes == (note,) and note in result.warnings and "enable demo again" in note
+    assert note in plugins_cmd._fit_report(g, "demo")
+
+    _record(g)
+    assert [s["name"] for s in external.load(g, "demo", context_for(g)).servers] == ["exa", "keyed"]
+
+
 def _append(copy: Path) -> None:
     with open(copy / "skills" / "works" / "SKILL.md", "ab") as f:
         f.write(b"x")

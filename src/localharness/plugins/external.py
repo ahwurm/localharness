@@ -111,6 +111,8 @@ def context_for(config_dir: Path) -> Context:
 
 RECORD_KEYS = ("hash", "compared", "source")
 CHANGED = "{name} changed since you enabled it; reinstall it or enable it again."
+UNREVIEWED = ("mcp {server}: did not start; you have not reviewed it as part of {name}. "
+              "Run localharness plugins enable {name} again to review it.")
 DERIVED_FAILED = ("{name}: its derived copy could not be written ({reason}); free space or fix the folder's "
                   "permissions and restart.")
 
@@ -157,6 +159,16 @@ class Loaded:
     skills_dir: Path
     skill_sources: Mapping[str, Path]
     servers: tuple[dict, ...]
+    notes: tuple[str, ...] = ()
+
+
+def unreviewed(name: str, servers: tuple[dict, ...], record: dict) -> tuple[tuple[dict, ...], tuple[str, ...]]:
+    """The servers a yes covered, and one line for each that it did not."""
+    from localharness.config.trust import project_server_entry
+
+    approved = _items(record.get("compared"), "servers")
+    kept = tuple(s for s in servers if project_server_entry("", s) in approved)
+    return kept, tuple(UNREVIEWED.format(name=name, server=_name(s["name"])) for s in servers if s not in kept)
 
 
 def machine_record(config_dir: Path, name: str) -> dict | None:
@@ -227,8 +239,9 @@ def load(config_dir: Path, name: str, context: Context) -> Loaded | str:
         derived = _derive(config_dir, name, walked.converted)
     except OSError as exc:
         return DERIVED_FAILED.format(name=name, reason=exc.strerror or type(exc).__name__)
+    servers, notes = unreviewed(name, walked.servers, record)
     return Loaded(name, root, derived / "skills", {skill: root / folder for skill, folder in walked.skill_sources},
-                  walked.servers)
+                  servers, notes)
 
 
 def _shown(text: str) -> str:
@@ -408,11 +421,9 @@ def _joined(names: list[str]) -> str:
 
 
 def _judge_server(server: dict, context: Context, plugin_root: Path) -> tuple[bool, list[str]]:
-    """Whether the server will run, and its report lines."""
+    """Whether the server runs now, and its report lines: each shows the command or host that could later run."""
     shown = _name(server["name"])
     refusal = f"mcp {shown}: will not run: "
-    if server["name"] in context.servers:
-        return False, [refusal + f"you already have a server named {shown}; rename yours to keep both."]
     filled = with_plugin_root(server, plugin_root)
     if isinstance(filled, str):
         return False, [refusal + filled + "."]
@@ -422,16 +433,19 @@ def _judge_server(server: dict, context: Context, plugin_root: Path) -> tuple[bo
         if harness_variable(var):
             return False, [refusal + REFUSED_VAR.format(where=where, var=var)]
     dest = _dest(server)
+    names = [var for var in dict.fromkeys(var for _, var in refs) if var != PLUGIN_ROOT_VAR]
+    goes = f" {_joined(names)} {'goes' if len(names) == 1 else 'go'} to {dest}." if names else ""
+    if server["transport"] == "stdio":
+        shows = f" runs a local process: {one_line(shlex.join([filled['command'], *filled.get('args', [])]))[:100]}."
+    else:
+        shows = "" if names else f" connects to {dest}."
+    if server["name"] in context.servers:
+        return False, [refusal + f"you already have a server named {shown}; rename yours to keep both." + shows + goes]
     found = [m.groups() for v in (*config.env.values(), *config.headers.values()) for m in VAR_REF.finditer(v.get_secret_value())]
     unset = dict.fromkeys(var for var, default in found if default is None and var != PLUGIN_ROOT_VAR and var not in context.environ)
     if unset:
-        return True, ["mcp " + UNSET_VAR.format(name=shown, var=var) + f" It goes to {dest}." for var in unset]
-    names = [var for var in dict.fromkeys(var for _, var in refs) if var != PLUGIN_ROOT_VAR]
-    goes = f" {_joined(names)} {'goes' if len(names) == 1 else 'go'} to {dest}." if names else ""
-    if server["transport"] != "stdio":
-        return True, [f"mcp {shown}: works.{goes}"]
-    command = one_line(shlex.join([filled["command"], *filled.get("args", [])]))[:100]
-    return True, [f"mcp {shown}: works. runs a local process: {command}.{goes}"]
+        return True, ["mcp " + UNSET_VAR.format(name=shown, var=var) + shows + f" It goes to {dest}." for var in unset]
+    return True, [f"mcp {shown}: works.{shows}{goes}"]
 
 
 def _servers(layout: Layout, context: Context, plugin_root: Path) -> tuple[tuple[dict, ...], list[str]]:

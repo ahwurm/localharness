@@ -278,6 +278,7 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
                 result.warnings.append(got)
             else:
                 result.external.append(got)
+                result.warnings.extend(got.notes)
 
     try:
         for stage in (create, configure, contribute, start):

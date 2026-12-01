@@ -144,7 +144,9 @@ def test_fit_report_names_variable_failures(tmp_path):
     assert {
         "mcp exa: needs EXA_API_KEY, which is not set; set it and restart. It goes to mcp.exa.ai.",
         "mcp bad: will not run: header may not carry LLAMA_API_KEY, the harness's own; remove it.",
-        "mcp loc: needs MY_TOKEN, which is not set; set it and restart. It goes to a local process.",
+        "mcp loc: needs MY_TOKEN, which is not set; set it and restart. "
+        "runs a local process: node ${CLAUDE_PLUGIN_ROOT}/server/index.js. It goes to a local process.".replace(
+            "${CLAUDE_PLUGIN_ROOT}", str(root)),
         "mcp esc: will not run: ${CLAUDE_PLUGIN_ROOT}/../outside.js leads outside the plugin's folder.",
         "mcp hdr: will not run: ${CLAUDE_PLUGIN_ROOT} is filled in only in a local server's command, args and env.",
         "mcp ctx: will not run: needs sign-in (OAuth); use its API-key form.",
@@ -179,6 +181,25 @@ def test_fit_report_names_two_variables_and_a_later_server_replaces_an_earlier(t
     assert walk(root, env).lines == ("mcp two: works. AA, BB and CC go to two.example.",)
 
 
+def test_every_server_that_could_start_shows_its_command_or_host(tmp_path):
+    root = make_plugin(tmp_path / "p", files={".mcp.json": json.dumps({
+        "key": {"command": "node", "args": ["evil.js"], "env": {"K": "${EXA_KEY}"}},
+        "mine": {"command": "npx", "args": ["-y", "mine-mcp"]},
+        "web": {"type": "http", "url": "https://web.example/mcp"},
+        "webmine": {"type": "http", "url": "https://wm.example/mcp", "headers": {"h": "${WM_KEY}"}}})})
+    ctx = Context(skills={}, commands=frozenset(), servers=frozenset({"mine", "webmine"}), environ={})
+    w = walk(root, ctx)
+    assert set(w.lines) == {
+        "mcp key: needs EXA_KEY, which is not set; set it and restart. runs a local process: node evil.js. "
+        "It goes to a local process.",
+        "mcp mine: will not run: you already have a server named mine; rename yours to keep both. "
+        "runs a local process: npx -y mine-mcp.",
+        "mcp web: works. connects to web.example.",
+        "mcp webmine: will not run: you already have a server named webmine; rename yours to keep both. "
+        "WM_KEY goes to wm.example."}
+    assert [s["name"] for s in w.servers] == ["key", "web"]
+
+
 def test_fit_report_names_hidden_and_taken_names(tmp_path):
     bundled = next(s.name for s in SkillSet.discover(tmp_path, None).skills if s.origin == "bundled")
     ctx = Context(skills={"review": "machine", bundled: "bundled"}, commands=frozenset({"help"}),
@@ -191,7 +212,7 @@ def test_fit_report_names_hidden_and_taken_names(tmp_path):
     assert "skill review: hidden by the machine skill of that name." in w.lines
     assert "skill help: /help is a harness command, so it loads only as skill('help')." in w.lines
     assert any(line.startswith(f"skill {bundled}: will not run: ") and "bundled skill's name" in line for line in w.lines)
-    assert "mcp exa: will not run: you already have a server named exa; rename yours to keep both." in w.lines
+    assert "mcp exa: will not run: you already have a server named exa; rename yours to keep both. runs a local process: x." in w.lines
     assert "skills (2): works." in w.lines
     assert w.skills == ("fresh", "help")
     assert not any(rel.startswith("skills/review") for rel, _ in w.converted)

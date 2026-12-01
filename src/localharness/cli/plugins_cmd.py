@@ -285,9 +285,11 @@ def _fit_report(config_dir: Path, name: str) -> tuple[str, ...]:
     from localharness.plugins.convert import LayoutError
     from localharness.plugins.discovery import EXTERNAL_DIR_NAME
     try:
-        return external.walk(Path(config_dir) / EXTERNAL_DIR_NAME / name, external.context_for(Path(config_dir))).lines
+        walked = external.walk(Path(config_dir) / EXTERNAL_DIR_NAME / name, external.context_for(Path(config_dir)))
     except (external.InstallError, LayoutError) as exc:
         return (str(exc),)
+    record = external.machine_record(Path(config_dir), name)
+    return (*walked.lines, *(external.unreviewed(name, walked.servers, record)[1] if record and record.get("hash") == walked.hash else ()))
 
 
 def _info_text(text: str) -> Text:
