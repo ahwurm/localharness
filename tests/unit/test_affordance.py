@@ -640,6 +640,14 @@ TABLE = [("a", "near_miss", "a", 0.40), ("a", "unrelated", "b", 0.30), ("a", "ma
 DATE = datetime.date(2026, 10, 25)
 
 
+def test_a_plugin_skills_cue_names_the_plugin_beside_the_skill():
+    skill = Skill("fmt", "Format a file.", "plugin", Path("/d/skills/fmt/SKILL.md"), True, plugin="demo")
+
+    assert affordance._line(skill) == ("A skill may match this request: skill('fmt') (from plugin demo). "
+                                       "Call it if it applies; otherwise ignore this.")
+    assert cued_skills([harness_message(affordance._line(skill), "affordance_cue")], (skill,)) == {"fmt"}
+
+
 def test_a_turn_nearest_one_description_names_that_skill_once_in_one_line():
     skills = (COMMIT, NOTES)
     s = skills[pick(scores([[1.0, 0.0], [0.0, 1.0]], [0.9, 0.1]), 0.5)]

@@ -85,8 +85,8 @@ def _body(text: str) -> str:
 
 
 def review_of(loaded: Iterable[Skill]) -> tuple[tuple[str, ...] | None, list[str]]:
-    """The union of the loaded skills' declared critics (None when none declares), and their checks, a project skill's fenced."""
-    loaded = list(loaded)
+    """The union of the loaded skills' declared critics (None when none declares), and their checks, a project skill's fenced; a plugin skill declares none."""
+    loaded = [s for s in loaded if s.plugin is None]
     declared = [s.critics for s in loaded if s.critics is not None]
     critics = None if not declared else tuple(dict.fromkeys(c for names in declared for c in names))
     asked = [s for s in loaded if s.checks]

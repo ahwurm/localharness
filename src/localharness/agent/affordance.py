@@ -42,7 +42,8 @@ def pick(scores: np.ndarray, threshold: float) -> int | None:
 
 
 def _line(skill: Skill) -> str:
-    return CUE_LINE.format(name=skill.name, origin=" (a project skill)" if skill.origin == "project" else "")
+    origin = " (a project skill)" if skill.origin == "project" else f" (from plugin {skill.plugin})" if skill.plugin else ""
+    return CUE_LINE.format(name=skill.name, origin=origin)
 
 
 def _field(obj, key):
