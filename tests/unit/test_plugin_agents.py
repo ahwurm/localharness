@@ -243,3 +243,45 @@ async def test_edited_derived_agent_is_regenerated(tmp_path, monkeypatch):
     assert (cfg.role, cfg.from_plugin, cfg.tools.add) == ("You help.", "demo", ["read", "grep"])
     with pytest.raises(ConfigNotFoundError):
         cards.load("planted")
+
+
+def test_plugins_info_names_an_agent_the_project_or_another_plugin_hides(tmp_path, monkeypatch):
+    import io
+
+    from rich.console import Console
+
+    from localharness.cli import plugins_cmd
+    from localharness.plugins import builtin, discovery, external
+    from localharness.plugins.resolve import resolve
+    from tests.external_plugin import make_plugin
+
+    real = discovery.discover
+    monkeypatch.setattr(builtin, "BUILTIN_PLUGINS", ())
+    monkeypatch.setattr(discovery, "discover", lambda d: [f for f in real(d) if f.source != "entry_point"])
+    g, project = tmp_path / "g", tmp_path / "proj" / ".localharness"
+    g.mkdir()
+    (g / "config.yaml").write_text(yaml.safe_dump({"version": "1", "provider": {
+        "provider_type": "vllm", "base_url": "http://localhost:8000/v1", "default_model": "m"}}), encoding="utf-8")
+    _put(project / "agents", "helper", {"name": "helper", "role": "project helper"})
+    held = {"alpha": ("shared",), "demo": ("shared", "helper")}
+    for name, stems in held.items():
+        files = {f"agents/{s}.md": _agent_md(s, "Does it.", "You help.") for s in stems}
+        external.install(str(make_plugin(tmp_path / f"src-{name}", name, files=files)), path=None, config_dir=g)
+    sections = {name: {"enabled": True, **external.record(external.enable_walk(g, name), external.source_of(g, name))}
+                for name in held}
+    (g / "overrides.yaml").write_text(yaml.safe_dump(sections), encoding="utf-8")
+    for name in held:
+        assert not isinstance(external.load(g, name, external.context_for(g)), str)
+
+    entries = resolve(ConfigLoader(config_dir=g, local_config_dir=project)).plan
+    session = plugins_cmd.PluginSession(g, project, frozenset(held), {}, {})
+
+    def info(name: str) -> str:
+        out = Console(file=io.StringIO(), width=400)
+        out.print(plugins_cmd.info_renderable(session, entries.entry(name)))
+        return out.file.getvalue()
+
+    demo = info("demo")
+    assert demo.index("Fit report:") < demo.index("agent shared: hidden by plugin alpha's agent of that name.")
+    assert "agent helper: hidden by the project agent of that name." in demo
+    assert "hidden by" not in info("alpha")
