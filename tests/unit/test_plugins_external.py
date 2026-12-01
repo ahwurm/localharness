@@ -107,6 +107,10 @@ def test_no_path_imports_an_external_plugin(g, tmp_path, monkeypatch) -> None:
 
     with pytest.raises(TypeError, match="external plugin"):
         discovery.load_plugin_class(DiscoveredPlugin("demo", "external", str(copy)))
+    loader = ConfigLoader(config_dir=g)
+    resolution = resolve(loader)
+    with pytest.raises(plugins_cmd.Refusal, match="external plugin"):
+        plugins_cmd._checked(resolution, loader, resolution.plan.entry("demo"), ["k=v"], False, {})
     result = runner.invoke(app, ["plugins", "enable", "demo", "--set", "k=v", "--config-dir", str(g)])
 
     assert result.exit_code == 2, result.output
