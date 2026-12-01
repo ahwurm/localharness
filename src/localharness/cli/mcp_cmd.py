@@ -15,8 +15,8 @@ from urllib.parse import urlsplit
 import yaml
 
 from localharness.cli.workspace import (
-    MACHINE_UNASKED, executables_diff, local_operator, machine_diff, mcp_json_notes, uncovered, untrusted_remedy,
-    visible_text,
+    MACHINE_UNASKED, SHOWN_ENTRIES, SHOWN_NAME, executables_diff, local_operator, machine_diff, mcp_json_notes, uncovered,
+    untrusted_remedy, visible_text,
 )
 from localharness.config import trust
 from localharness.config.models import MCPServerConfig
@@ -520,12 +520,12 @@ def _withheld_names(repl: Any, agent: str, servers: list[_ProvenancedServer], co
     config_dir = getattr(repl, "_config_dir", None)
     rec = trust.recorded_machine(Path(config_dir)) if config_dir is not None else None
     listed = {str(ps.data.get("name") or "") for ps in servers}
-    names = [visible_text(ps.data.get("name")) for ps in servers
+    names = [visible_text(ps.data.get("name"))[:SHOWN_NAME] for ps in servers
              if str(ps.data.get("name") or "") not in connected
              and (not project_open if ps.source == "workspace"
                   else rec is not None and trust.mcp_server_entry(f"agents/{agent}.yaml", ps.data) not in rec["entries"])]
     if not project_open:
-        names += [visible_text(s["name"]) for s in trust.mcp_json_servers(Path(repl._workspace))
+        names += [visible_text(s["name"])[:SHOWN_NAME] for s in trust.mcp_json_servers(Path(repl._workspace))
                   if s["name"] not in listed | connected]
     return names
 
@@ -541,7 +541,8 @@ async def _list_servers(repl: Any) -> None:
     notes = [*(manager.said.values() if manager is not None else ()), *_dropped_lines(repl, name),
              *(mcp_json_notes(trust.mcp_json_read(Path(workspace))[1]) if workspace is not None else ())]
     withheld = _withheld_names(repl, name, servers, connected)
-    withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))] if withheld else []
+    more = [f"and {len(withheld) - SHOWN_ENTRIES} more"] if len(withheld) > SHOWN_ENTRIES else []
+    withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join([*withheld[:SHOWN_ENTRIES], *more]))] if withheld else []
 
     sources = manager.sources if manager is not None else {}
     rows = [(str(ps.data.get("name") or ""), ps.data.get("transport") or "", f"[{ps.source}]") for ps in servers]

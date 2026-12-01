@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from localharness.config.mcp_servers import VAR_REF, parse_mcp_servers
 from localharness.config.overlay import atomic_write_overlay
 from localharness.config.paths import global_config_dir
 from localharness.core.run_folder import hold, shadow
@@ -333,8 +334,6 @@ def mcp_json_read(workspace_dir: Path) -> tuple[list[dict], list[tuple[str, str]
             raw = f.read(MAX_MCP_JSON + 1)
         if len(raw) > MAX_MCP_JSON:
             return [], [("", f"larger than {MAX_MCP_JSON // 1024} KiB")]
-        from localharness.tools.mcp import parse_mcp_servers  # pulls the MCP SDK
-
         return parse_mcp_servers(raw.decode("utf-8"))
     except FileNotFoundError:
         return [], []
@@ -419,8 +418,6 @@ def _sent_vars(server: dict) -> list[list[str]]:
               for v in server[key].values()]
     if not any("${" in v for v in values):
         return []
-    from localharness.tools.mcp import VAR_REF
-
     dest = "a local process"
     if str(server.get("transport") or "") == "streamable_http":
         try:

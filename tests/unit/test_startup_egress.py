@@ -176,6 +176,25 @@ async def test_a_stock_start_imports_no_mcp(tmp_path, monkeypatch):
     assert "localharness.tools.mcp" not in sys.modules
 
 
+@pytest.mark.parametrize("mcp_json", [None, '{"mcpServers": {"ctx": {"command": "node"}}}', "{not json"])
+async def test_a_project_start_with_no_approved_server_imports_no_mcp(tmp_path, monkeypatch, fake_home, mcp_json):
+    from localharness.cli import workspace as ws_mod
+    from localharness.cli.start_cmd import _start_async
+    from tests.integration.test_image_plugin_e2e import _machine
+
+    _, cwd = _machine(tmp_path, monkeypatch, fake_home, project=True)
+    (cwd / ".localharness" / "agents").mkdir(parents=True)
+    if mcp_json is not None:
+        (cwd / ".mcp.json").write_text(mcp_json, encoding="utf-8")
+    monkeypatch.setattr(ws_mod, "_stdin_is_a_terminal", lambda: False)
+    _forget_mcp(monkeypatch)
+
+    await _start_async(None, False, False, None)
+
+    assert "mcp" not in sys.modules
+    assert "localharness.tools.mcp" not in sys.modules
+
+
 async def test_a_start_with_an_mcp_server_still_starts_it(tmp_path, monkeypatch):
     import yaml
 

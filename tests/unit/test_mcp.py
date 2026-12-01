@@ -1648,3 +1648,10 @@ def test_a_disabled_entry_is_not_offered_and_says_so():
 def test_a_cwd_is_named_as_unsupported_not_dropped():
     servers, skipped = mcp_mod.parse_mcp_servers(json.dumps({"s": {"command": "x", "cwd": "/srv"}}))
     assert servers == [] and skipped == [("s", "cwd is not supported; start it from a command that changes folder first")]
+
+
+def test_the_parser_reads_at_most_sixty_four_servers_and_says_how_many_it_left():
+    text = json.dumps({f"s{i}": {"command": "x"} for i in range(70)})
+    servers, skipped = mcp_mod.parse_mcp_servers(text)
+    assert len(servers) == 64 and skipped == [("6 more servers", "not read; a file may name at most 64")]
+    assert mcp_mod.parse_mcp_servers(json.dumps({f"s{i}": {"command": "x"} for i in range(64)}))[1] == []

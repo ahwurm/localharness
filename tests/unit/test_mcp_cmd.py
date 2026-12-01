@@ -7,6 +7,7 @@ secret masking.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -795,6 +796,18 @@ async def test_list_names_a_project_mcp_json_it_cannot_read_and_still_lists(tmp_
     text.encode("utf-8")
     lines = [l for l in text.splitlines() if ".mcp.json" in l]
     assert len(lines) == 1 and len(lines[0]) < 300
+
+
+async def test_list_shows_at_most_five_withheld_names_each_cut(tmp_path):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [])
+    servers = {("s%d\x1b[2J" % i) + "n" * 50: {"command": "node"} for i in range(9)}
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "")
+    [line] = [l for l in ch.all_text().splitlines() if "withheld" in l]
+    assert line.startswith("⚠ 9 server(s) withheld until you confirm them (") and "and 4 more)" in line
+    assert "\x1b" not in line and line.count("\\x1b") == 5 and len(line) < 600
 
 
 def test_tool_names_are_one_line_each_and_counted():
