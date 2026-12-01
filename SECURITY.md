@@ -60,12 +60,16 @@ test lands narrower or wider than you might guess. Know which before you rely on
 loads, but it may set only what changes the agent's behaviour inside that project: a setting that
 says where a request or a key goes, or what the harness launches or imports, belongs to your machine
 (see [Machine-level-only settings](#machine-level-only-settings)), and a project's permission
-settings only ever tighten, trusted or not. The programs a project's agent files name — MCP
+settings only ever tighten, trusted or not. The programs a project's agent files and its `.mcp.json` name — MCP
 servers, which run with `PATH`, `HOME`, `USERPROFILE`, `TEMP`, the locale variables, the proxy variables
 as set (a proxy URL's credentials included), the MCP SDK's own defaults (`LOGNAME`, `SHELL`, `TERM` and `USER`
 on Linux and macOS; `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`,
 `SYSTEMDRIVE`, `SYSTEMROOT` and `USERNAME` on Windows) and the `env` set there, or connect with the
-headers set there — start only in a project you trusted, and only the set you approved. The trust question `localharness start` asks in
+headers set there — start only in a project you trusted, and only the set you approved; the `.mcp.json` beside a
+project's `.localharness/` is read only in a trusted project once that approved set covers it. `${VAR}` and
+`${VAR:-default}` expand only in the `env` and `headers` of a server your machine's own files define, when it
+connects and never into the stored text; never in `url`, `command` or `args`, never in a project's file, and never for
+`LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch, which is refused. The trust question `localharness start` asks in
 a project lists them when there are any (so does the question about a workspace outside your
 project), and a Yes records exactly what you were shown: each server's command, arguments,
 environment-variable names, URL and header names. No, or no terminal to ask, starts none of them:
@@ -484,7 +488,7 @@ and only the last one is a prompt (`cli/session_trust.py`):
    in Zed, a message in Discord. A "yes" writes the trust record and is never asked here again —
    one record, both halves: the project's `.localharness/` config loads, and its tool calls run
    under `auto`. When `localharness start` asks it on a terminal, before the session opens, it
-   lists the MCP servers the project's agent files start and the yes approves that list; the same
+   lists the MCP servers the project's agent files and its `.mcp.json` start and the yes approves that list; the same
    question asked during a session (Zed, Discord, the phone) shows no list, so its yes — like a
    recognized workspace's — approves no server, and they are asked about at the next
    `localharness start` on a terminal. One yes during a session does confirm a server: `Save?` at
@@ -1152,8 +1156,8 @@ left as it is, the start goes on, and `localharness doctor` says why. Read the s
 `chmod 700`.
 
 **The trust store records what you had already approved.** At the first start after the upgrade,
-`trusted_workspaces.yaml` records without asking the MCP servers of a project you had already
-trusted (its Yes predates the list) and the state of your own agent files, division files,
+`trusted_workspaces.yaml` records without asking the MCP servers its agent files name, of a project you had already
+trusted (its Yes predates the list; its `.mcp.json` is asked about) and the state of your own agent files, division files,
 `org.yaml`, the `agent:` section of `overrides.yaml` and tool scripts (you wrote them). Later changes are compared against these records,
 and those are what a start asks about. A start also records, without asking, a server or script
 that went away, a tightening, and a kind of entry the record did not know yet. A start with
