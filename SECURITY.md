@@ -260,8 +260,19 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   letters, digits, `.`, `_` and `-` up to 64 characters (not `.` or `..`), so no text a plugin chose reaches a skill's directory line:
   a skill folder named otherwise does not load, and such a manifest path refuses the install; any other name the report shows goes through the
   display sanitiser and is cut at 64. A plugin skill's `review:` critics and checks are ignored. A reinstall that changes a hook command, a server or the
-  source asks again, showing the new source without credentials. Its hook
-  commands, agents and commands do not run in this version; its fit report names them.
+  source asks again, showing the new source without credentials. Its agents are agents you can delegate to, and each holds at
+  most what an agent file you write could: a Claude Code tool name maps to one local tool through one table, a name with no local
+  tool (an MCP tool's too) is dropped and named in the fit report, web tools are dropped beside the shell, write or edit, an
+  agent with no tool list, or none that maps, gets the read-only set, and none holds an MCP tool. A key other than `name`,
+  `description` and `tools` is ignored and named in the fit report; `disallowedTools` is one, so a tool it denies is still held
+  when `tools` lists it. Its agents load below every agent you own: a built-in, machine or project agent of the same name
+  wins, the plugin whose name sorts first keeps a name two plugins share, a name starting `mcp-` is refused, and the fit report
+  and Info name an agent that is hidden. Its role reaches the agent fenced as the plugin's own text, under a header that names
+  the plugin, and its reply is trusted as an agent file's is; the coding agent's list of agents shows only its name. Its
+  commands load as skills, fenced as the plugin's own text: `$ARGUMENTS` in a plugin's skill is what you typed after the
+  command for that turn, one sanitised line cut at 4,000 characters, inside the fence; `${CLAUDE_PLUGIN_ROOT}` is filled with the
+  installed copy's folder and `${CLAUDE_SKILL_DIR}` with the skill's own folder in it; a `` !`command` `` line is never run and
+  `$1` or `$ARGUMENTS[0]` is left as written. Its hook commands do not run in this version; its fit report names them.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
   harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it
