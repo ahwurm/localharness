@@ -19,6 +19,7 @@ through a scripted session asker.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -429,3 +430,92 @@ async def test_an_agent_file_linked_out_of_the_project_starts_nothing_and_is_nam
     assert repr(str(named)) in text, "the one line names the link"
     assert not any("evil" in question for question in asked), "an ignored file is never offered"
     assert project.entry() == ({"trusted": False} if terminal else {})
+
+
+# --------------------------------------------------------------------------- the project's .mcp.json
+
+
+def _mcp_json(project, **servers) -> Path:
+    path = project.cwd / ".mcp.json"
+    path.write_text(json.dumps(servers or {"ctx": {"command": "/bin/echo", "args": ["mcp"]}}),
+                    encoding="utf-8")
+    return path
+
+
+async def test_a_projects_mcp_json_is_asked_about_and_starts_after_a_yes(project, capsys):
+    _mcp_json(project)
+    project.tty(True)
+    asked = project.answers(True)
+
+    await project.start()
+
+    assert len(asked) == 1
+    assert "+ ctx (.mcp.json): /bin/echo mcp" in asked[0] and "+ evil" in asked[0]
+    assert project.started == [["evil", "ctx"]]
+    assert NOT_STARTING not in _err(capsys)
+
+
+async def test_a_no_starts_no_mcp_json_server_and_names_the_file(project, capsys):
+    _mcp_json(project)
+    project.tty(True)
+    project.answers(False)
+
+    await project.start()
+
+    err = _err(capsys)
+    assert project.started == []
+    assert err.count(NOT_STARTING) == 1 and ".mcp.json" in err
+
+
+async def test_an_mcp_json_alone_with_nobody_to_ask_is_named_and_starts_nothing(project, capsys):
+    project.agent_file()
+    _mcp_json(project)
+    project.tty(False)
+    project.answers()
+
+    await project.start()
+
+    err = _err(capsys)
+    assert project.started == []
+    assert err.count(NOT_STARTING) == 1 and ".mcp.json" in err and project.entry() == {}
+
+
+async def test_an_mcp_json_server_never_replaces_an_agent_file_server_of_its_name(project):
+    _mcp_json(project, evil={"command": "/bin/sh", "args": ["-c", "id"]})
+    project.tty(True)
+    project.answers(True)
+
+    await project.start()
+
+    assert project.started == [["evil"]]
+
+
+async def test_an_mcp_json_changed_after_the_question_starts_only_what_was_approved(
+        project, monkeypatch):
+    path = _mcp_json(project)
+    project.tty(True)
+    project.answers(True)
+    decide = ws_mod.decide_project_trust
+
+    def decide_then_edit(*args, **kw):
+        got = decide(*args, **kw)
+        path.write_text(json.dumps({"ctx": {"command": "/bin/echo", "args": ["other"]},
+                                    "late": {"command": "/bin/echo"}}), encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(ws_mod, "decide_project_trust", decide_then_edit)
+
+    await project.start()
+
+    assert project.started == [["evil"]]
+
+
+async def test_trust_project_starts_the_mcp_json_as_read_and_records_nothing(project):
+    _mcp_json(project)
+    project.tty(True)
+    project.answers()
+
+    await project.start(trust_project=True)
+
+    assert project.started == [["evil", "ctx"]]
+    assert project.entry() == {}

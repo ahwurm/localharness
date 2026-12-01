@@ -722,6 +722,23 @@ async def test_list_counts_only_withheld_servers(tmp_path):
     assert [l for l in text.splitlines() if "⚠" in l] == [mcp_cmd.WITHHELD_LINE.format(n=1, names="waiting")]
 
 
+async def test_list_counts_a_withheld_mcp_json(tmp_path):
+    ws = tmp_path / WORKSPACE_DIR_NAME
+    write_agent(ws, "orchestrator", [])
+    (tmp_path / ".mcp.json").write_text('{"mcpServers": {"ctx": {"command": "node"}}}', encoding="utf-8")
+    ch = FakeChannel()
+    await mcp_cmd.run_mcp_slash(make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch), "")
+    assert mcp_cmd.WITHHELD_LINE.format(n=1, names="ctx") in ch.all_text()
+
+    trust.record_trust(tmp_path, True)
+    trust.record_executables(tmp_path, trust.executables_snapshot(ws))
+    ch = FakeChannel()
+    manager = FakeManager(connected=["ctx"], clients={"ctx": make_fake_client(tools=("a",))(None)})
+    await mcp_cmd.run_mcp_slash(
+        make_repl(workspace=ws, config_dir=tmp_path / "global", channel=ch, manager=manager), "")
+    assert "⚠" not in ch.all_text()
+
+
 def test_tool_names_are_one_line_each_and_counted():
     assert mcp_cmd._format_tool_names(["a", "b\x1b[2Jc", "c", "d", "e", "f", "g"]) == "a, bc, c, d, e and 2 more"
     assert mcp_cmd._format_tool_names(["x" * 60]) == "x" * 47 + "…"

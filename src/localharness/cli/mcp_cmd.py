@@ -496,10 +496,15 @@ def _withheld_names(repl: Any, agent: str, servers: list[_ProvenancedServer], co
     project_open = getattr(repl, "_workspace", None) is None or _workspace_trusted(repl)
     config_dir = getattr(repl, "_config_dir", None)
     rec = trust.recorded_machine(Path(config_dir)) if config_dir is not None else None
-    return [visible_text(ps.data.get("name")) for ps in servers
-            if str(ps.data.get("name") or "") not in connected
-            and (not project_open if ps.source == "workspace"
-                 else rec is not None and trust.mcp_server_entry(f"agents/{agent}.yaml", ps.data) not in rec["entries"])]
+    listed = {str(ps.data.get("name") or "") for ps in servers}
+    names = [visible_text(ps.data.get("name")) for ps in servers
+             if str(ps.data.get("name") or "") not in connected
+             and (not project_open if ps.source == "workspace"
+                  else rec is not None and trust.mcp_server_entry(f"agents/{agent}.yaml", ps.data) not in rec["entries"])]
+    if not project_open:
+        names += [visible_text(s["name"]) for s in trust.mcp_json_servers(Path(repl._workspace))
+                  if s["name"] not in listed | connected]
+    return names
 
 
 async def _list_servers(repl: Any) -> None:
@@ -510,12 +515,12 @@ async def _list_servers(repl: Any) -> None:
     connected = set(manager.connected_servers) if manager else set()
 
     notes = [*(manager.said.values() if manager is not None else ()), *_dropped_lines(repl, name)]
+    withheld = _withheld_names(repl, name, servers, connected)
+    withheld_line = [WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))] if withheld else []
 
     if not servers:
-        await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes]))
+        await _say(repl, "\n".join([f"No MCP servers configured for '{name}'. /mcp add to create one.", *notes, *withheld_line]))
         return
-
-    withheld = _withheld_names(repl, name, servers, connected)
 
     lines = [f"MCP Servers — agent: {name}"]
     lines.append(f"{'Name':<16} {'Transport':<16} {'Status':<18} {'Source':<14} {'Tools'}")
@@ -540,8 +545,8 @@ async def _list_servers(repl: Any) -> None:
     if notes:
         lines += ["", *notes]
 
-    if withheld:
-        lines += ["", WITHHELD_LINE.format(n=len(withheld), names=", ".join(withheld))]
+    if withheld_line:
+        lines += ["", *withheld_line]
 
     lines.append("")
     lines.append("  /mcp add        Add a new server")
