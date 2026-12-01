@@ -2909,6 +2909,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                     skill_set.add_plugins(cfg_path, root, {
                         loaded.name: (loaded.skills_dir, loaded.skill_sources)
                         for loaded in sorted(plugin_result.external, key=lambda loaded: loaded.name)})
+                    loader.add_plugin_agents({loaded.name: loaded.agents_dir for loaded in sorted(
+                        plugin_result.external, key=lambda loaded: loaded.name) if loaded.agents_dir is not None})
                 plugin_rows = tuple(plugin_result.slash_rows)
                 plugins_loaded = len(plugin_result.loaded_names)
         except Exception as exc:  # noqa: BLE001 — the substrate itself failing is still not fatal

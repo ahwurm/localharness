@@ -127,3 +127,119 @@ async def test_a_tampered_derived_agent_still_meets_the_floor(tmp_path, bus, _no
     assert _no_turn == []
     await runner("plain", "t")
     assert len(_no_turn) == 1
+
+
+def _agent_md(name: str, purpose: str, role: str, tools: str = "Read, Grep") -> str:
+    return f"---\nname: {name}\ndescription: {purpose}\ntools: {tools}\n---\n{role}\n"
+
+
+async def test_plugin_agent_delegates_by_name_and_the_roster_shows_only_its_name(tmp_path, bus, monkeypatch):
+    from localharness.agent import subagent
+    from localharness.agent.subagent import DelegationResult, _config_child_allowed
+    from localharness.orchestrator.cards import AgentCardRegistry
+    from localharness.tools.builtin.agent_tool import AgentTool
+
+    layer = tmp_path / "proj" / ".localharness"
+    loader = ConfigLoader(config_dir=tmp_path / "machine", local_config_dir=layer)
+    for stem in ("aaa-mine", "zzz"):
+        _put(tmp_path / "machine" / "agents", stem, {"name": stem, "role": "r", "purpose": "Mine."})
+    folder = tmp_path / "demo.derived" / "agents"
+    for stem, purpose in (("helper", "Writes the plan."), ("aaa-first", "Goes first.")):
+        _put(folder, stem, convert_agent(stem, _agent_md(stem, purpose, "You help."), {}).config)
+    (folder / "broken.yaml").write_text("- not a mapping\n", encoding="utf-8")
+    loader.add_plugin_agents({"demo": folder})
+
+    reg = AgentCardRegistry(loader=loader, root_name="orchestrator")
+    assert reg.refresh() == []
+    names = list(reg)
+    assert names.index("aaa-mine") < names.index("helper") and names.index("zzz") < names.index("aaa-first")
+    assert reg.get("helper").origin == "plugin"
+    assert (reg.purpose("helper"), reg.get("helper").purpose) == ("", "Writes the plan.")
+
+    async def runner(*a, **k):
+        raise AssertionError("not called")
+
+    text = AgentTool(agent_runner=runner, available_agents=reg).info().description
+    assert "helper" in text and "Writes the plan" not in text and "Goes first" not in text
+    assert "aaa-mine (Mine.)" in text
+
+    seen = {}
+
+    async def record(task, **kw):
+        seen.update(kw)
+        return DelegationResult("done", raw="done")
+
+    monkeypatch.setattr(subagent, "dispatch_config_subagent", record)
+    tools = ToolRegistry()
+    await register_builtin_tools(tools)
+    run = subagent.make_explore_agent_runner(
+        llm=object(), bus=bus, base_registry=tools, permission_evaluator=PermissionEvaluator(),
+        get_parent_session_id=lambda: "sid", load_agent=reg.load)
+    await run("helper", "t")
+    assert seen["agent_config"].from_plugin == "demo"
+    assert _config_child_allowed(seen["agent_config"]) == ["read", "grep", "skill"]
+
+
+def _enabled_demo(g: Path, tmp_path: Path, text: str) -> None:
+    from tests.unit.test_plugin_skills import _installed
+
+    _installed(g, tmp_path, {"agents/helper.md": text})
+
+
+def _session(monkeypatch, tmp_path: Path):
+    from tests.unit.test_start_cmd import _capture_start_console, _stub_start_boundaries
+    from tests.unit.test_start_floor import _capture_agent
+
+    printed = _capture_start_console(monkeypatch)
+    _stub_start_boundaries(tmp_path, monkeypatch, real_plugins=True)
+    return printed, _capture_agent(monkeypatch)
+
+
+def _cards(loop):
+    return loop._tools._tools["global"]["agent"]._available_agents
+
+
+async def test_start_offers_an_enabled_plugins_agents(tmp_path, monkeypatch):
+    from localharness.cli.start_cmd import _start_async
+
+    printed, agents = _session(monkeypatch, tmp_path)
+    _enabled_demo(tmp_path, tmp_path, _agent_md("helper", "Writes the plan.", "You help."))
+
+    await _start_async(None, False, False, str(tmp_path))
+    (loop,) = agents
+    assert "helper" in loop._tools.schema_of("agent").description
+    assert "Writes the plan" not in loop._tools.schema_of("agent").description
+    assert _cards(loop).load("helper").from_plugin == "demo"
+    assert not any("helper" in line for line in printed)
+
+    (tmp_path / "external-plugins" / "demo" / "agents" / "helper.md").write_text(
+        _agent_md("helper", "Writes the plan.", "You do something else."), encoding="utf-8")
+    await _start_async(None, False, False, str(tmp_path))
+    changed = agents[1]
+    assert "helper" not in changed._tools.schema_of("agent").description
+    with pytest.raises(ConfigNotFoundError):
+        _cards(changed).load("helper")
+
+
+async def test_edited_derived_agent_is_regenerated(tmp_path, monkeypatch):
+    from localharness.cli.start_cmd import _start_async
+    from localharness.plugins import external
+
+    _, agents = _session(monkeypatch, tmp_path)
+    _enabled_demo(tmp_path, tmp_path, _agent_md("helper", "Writes the plan.", "You help."))
+    await _start_async(None, False, False, str(tmp_path))
+
+    derived = tmp_path / "external-plugins" / "demo.derived" / "agents"
+    walked = dict(external.walk(external.copy_dir(tmp_path, "demo"), external.context_for(tmp_path)).converted)
+    want = walked["agents/helper.yaml"]
+    assert (derived / "helper.yaml").read_bytes() == want
+    (derived / "helper.yaml").write_text("name: helper\nrole: other\ntools: {add: [bash_exec]}\n", encoding="utf-8")
+    (derived / "planted.yaml").write_text("name: planted\nrole: planted\n", encoding="utf-8")
+
+    await _start_async(None, False, False, str(tmp_path))
+    assert (derived / "helper.yaml").read_bytes() == want and not (derived / "planted.yaml").exists()
+    cards = _cards(agents[1])
+    cfg = cards.load("helper")
+    assert (cfg.role, cfg.from_plugin, cfg.tools.add) == ("You help.", "demo", ["read", "grep"])
+    with pytest.raises(ConfigNotFoundError):
+        cards.load("planted")

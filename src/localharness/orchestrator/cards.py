@@ -107,7 +107,7 @@ class AgentCardRegistry:
     def __iter__(self) -> Iterator[str]:
         rest = sorted(
             (c for c in self._cards.values() if c.agent_id not in (*BUILTIN_AGENT_NAMES, "orchestrator")),
-            key=lambda c: (c.origin != "project", c.agent_id),
+            key=lambda c: (c.origin != "project", c.origin == "plugin", c.agent_id),
         )
         return iter([*BUILTIN_AGENT_NAMES, *(c.agent_id for c in rest)])
 
@@ -155,7 +155,7 @@ class AgentCardRegistry:
                     continue
                 reason = one_line(f"name: {cfg.name!r} ignored; {stem}.yaml is agent {stem!r}")[:200]
                 problem = AgentProblem(f.path, f.origin, "mismatch", reason, "rename the file or the name: to match")
-            if stem not in BUILTIN_AGENT_NAMES:
+            if stem not in BUILTIN_AGENT_NAMES and f.origin != "plugin":  # the walk judged it; /plugins shows its lines
                 problems.append(problem)
         return problems
 
@@ -211,7 +211,7 @@ class AgentCardRegistry:
 
     def purpose(self, agent_id: str) -> str:
         card = self._cards.get(agent_id)
-        return card.purpose if card else ""
+        return card.purpose if card and card.origin != "plugin" else ""
 
     def all_cards(self) -> list[AgentCard]:
         return list(self._cards.values())
