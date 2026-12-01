@@ -49,6 +49,7 @@ ROW_STATES = MappingProxyType({
     "rebinds": "on — changed, applies {at_close}",
     "load_failed": plugins_cmd.NOT_LOADED_STATE,
     "not_running": "on — not running; {rerun} starts it",
+    "hook_notes": "on — its session-start command had a problem (Info shows why)",
     "needs_extra_argv": "needs {extra} — {install}",
     "needs_extra_manual": "needs {extra} — {show_install}",
     "needs_extra_third_party": "needs {extra} — install it by hand, then {rerun}",
@@ -248,6 +249,8 @@ def _row_state(entry: Any, session: PluginSession, plan: ReloadPlan) -> str:
             return _text("rebinds" if running else "starts", plan)
         if probe is None and name in session.failed:
             return _text("load_failed", plan)
+        if running and session.notes.get(name):
+            return _text("hook_notes", plan)
         return "on" if running else EXTERNAL_NEXT_START if entry.external else _text("not_running", plan)
     if entry.state in ("off", "available") and running and queued:
         return _text("stops", plan)

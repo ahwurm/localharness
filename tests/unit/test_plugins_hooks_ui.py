@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+import yaml
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -14,9 +15,15 @@ from localharness.cli.app import app
 from localharness.cli.plugins_cmd import EXTERNAL_CONFIRM, HOOK_NEXT_START, PassProgress, PluginSession
 from localharness.cli.plugins_interview import _no_report
 from localharness.config import session_presence
+from localharness.config.loader import ConfigLoader
 from localharness.plugins import external
+from localharness.plugins.plan import EXTERNAL_TAG
+from localharness.plugins.resolve import resolve
 from tests.external_plugin import make_plugin
-from tests.unit.test_plugins_external import _overrides, g, isolated, terminal  # noqa: F401 -- fixtures
+from tests.unit.test_plugins_external import (  # noqa: F401 -- fixtures
+    _install, _overrides, _text, externals_only, g, isolated, terminal)
+from tests.unit.test_plugins_interview import FakeChannel, _rows, _run
+from tests.unit.test_plugins_pass import layers  # noqa: F401 -- fixture
 
 runner = CliRunner()
 LINE = "demo: its session-start command runs at the next start; restart to use it."
@@ -112,3 +119,36 @@ def test_the_enable_question_says_commands_run_at_every_start(g, tmp_path, termi
     _shell_enable(g)
 
     assert terminal.asked == [EVERY_START]
+
+
+TIMED_OUT = "demo: session-start command timed out after 30 s; its declared timeout is the fix."
+REFUSED_NAME = "demo: its env file set LD_PRELOAD, which a plugin may not set for shell commands; the rest of it applies."
+PROBLEM = "on — its session-start command had a problem (Info shows why)"
+
+
+async def test_plugins_shows_a_session_start_problem(externals_only, tmp_path):
+    layers = externals_only
+    overlay = {}
+    for name in ("demo", "ok"):
+        _install(layers.g, tmp_path, name)
+        overlay[name] = {"enabled": True, **external.record(external.enable_walk(layers.g, name), external.source_of(layers.g, name))}
+    (layers.g / "overrides.yaml").write_text(yaml.safe_dump(overlay), encoding="utf-8")
+    notes = {"demo": (TIMED_OUT, REFUSED_NAME)}
+    channel = FakeChannel("+close")
+
+    await _run(layers, channel, running=frozenset({"demo", "ok"}), notes=notes)
+
+    hints = {o.label: o.hint for o in _rows(channel.asked[0]) if o.label in ("demo", "ok")}
+    assert hints == {"demo": PROBLEM + EXTERNAL_TAG, "ok": "on" + EXTERNAL_TAG}
+    assert hints["demo"].endswith(" (external plugin)")
+
+    session = PluginSession(layers.g, None, frozenset({"demo", "ok"}), {}, {}, notes=notes)
+    resolution = resolve(ConfigLoader(config_dir=layers.g))
+    shown = _text(plugins_cmd.info_renderable(session, resolution.plan.entry("demo")))
+    assert shown.index("Fit report:") < shown.index("This session's start:") < shown.index(TIMED_OUT) < shown.index(REFUSED_NAME)
+    assert "This session's start:" not in _text(plugins_cmd.info_renderable(session, resolution.plan.entry("ok")))
+
+    hostile = PluginSession(layers.g, None, frozenset({"demo"}), {}, {}, notes={"demo": ("bad \x1b[2J text",)})
+    drawn = _text(plugins_cmd.info_renderable(hostile, resolution.plan.entry("demo")))
+    assert "\x1b" not in drawn and "bad" in drawn
+    assert PluginSession(layers.g, None, frozenset(), {}, {}).notes == {}

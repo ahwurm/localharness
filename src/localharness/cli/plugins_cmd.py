@@ -160,6 +160,7 @@ ENABLE_MANUAL = "{name}: enabled in config; this install must be done by hand."
 TYPED_NEEDS_EXTRA = "{name}: needs {extra}."
 TYPED_ROUTE = "/plugins enable {name} again"
 INFO_FAILED, INFO_UNCONFIGURED, INFO_LAST_CHECK = "did not load", "not set up", "last check"
+INFO_SESSION_START = "This session's start:"
 _TERMINATE_GRACE = 5.0
 _READ_SIZE = 4096
 _KEPT_LINES = 30
@@ -347,6 +348,8 @@ def info_renderable(session, entry) -> RenderableType:
         parts.append(Text(f"  {note}"))
     if entry.external:
         parts += [Text("Fit report:"), *(_info_text(f"  {line}") for line in _fit_report(session.cfg_path, name, session.workspace))]
+        if session.notes.get(name):
+            parts += [Text(INFO_SESSION_START), *(_info_text(f"  {note}") for note in session.notes[name])]
     if m is not None and m.sections:
         *rest, last_section = [f"{s}:" for s in m.sections]
         parts.append(_info_text(f"  {', '.join(rest)} and {last_section} keep their pre-plugin names" if rest
@@ -734,6 +737,7 @@ class PluginSession:
     unconfigured: Mapping[str, str]
     failed: Mapping[str, str]
     touched: dict[str, Touch] = field(default_factory=dict)
+    notes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def prior_touch(session: PluginSession, name: str) -> Touch:
