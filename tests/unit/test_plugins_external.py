@@ -1,9 +1,11 @@
 """An installed external plugin is a plan entry with no Python class: discovered from the machine only, never imported."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +17,8 @@ from typer.testing import CliRunner
 from localharness.cli import plugins_cmd, workspace
 from localharness.cli.app import app
 from localharness.cli.plugins_cmd import (
-    CHANGED_WHILE_READING, EXTERNAL_CONFIRM, EXTERNAL_NEEDS_PERSON, EXTERNAL_NO_SETTINGS, PassProgress, PluginSession,
+    CHANGED_WHILE_READING, EXTERNAL_CONFIRM, EXTERNAL_NEEDS_PERSON, EXTERNAL_NO_SETTINGS, NOT_REFRESHED, NO_SOURCE,
+    UNCHANGED, PassProgress, PluginSession,
 )
 from localharness.cli.plugins_interview import EXTERNAL_NEXT_START, ROW_STATES, _no_report
 from localharness.config.loader import ConfigLoader
@@ -648,3 +651,121 @@ def test_diff_line_is_sanitised_and_ordered() -> None:
     loud = "\x1b[2J" + "x" * 300
     line = external.diff_line("demo", {"compared": _compared(), "source": source}, _compared([("Stop", loud)]), source)
     assert "\x1b" not in line and 100 - 5 <= len(line) - len("demo: new hook command ") <= 100
+
+
+def _plugins(g: Path, *args: str):
+    return runner.invoke(app, ["plugins", *args, "--config-dir", str(g)])
+
+
+def _forget(terminal) -> None:
+    terminal.asked.clear(), terminal.screen.clear()
+    terminal.out.seek(0), terminal.out.truncate()
+
+
+def _enabled(g: Path, tmp_path: Path, terminal) -> tuple[Path, Path]:
+    src = _src(tmp_path)
+    assert _plugins(g, "install", str(src)).exit_code == 0 and _enable_cmd(g).exit_code == 0
+    _forget(terminal)
+    return src, g / "external-plugins" / "demo"
+
+
+def _hooks(src: Path, command: str) -> None:
+    hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}
+    (src / "hooks").mkdir(exist_ok=True)
+    (src / "hooks" / "hooks.json").write_text(json.dumps(hooks), encoding="utf-8")
+
+
+def _staging(g: Path) -> list[Path]:
+    return [p for p in (g / "external-plugins").iterdir() if p.name.startswith(".staging-")]
+
+
+def test_changed_copy_disables_and_reinstall_keeps_answer(g, tmp_path, terminal) -> None:
+    src, copy = _enabled(g, tmp_path, terminal)
+    _append(src), _append(copy)
+    assert asyncio.run(_start(g)).failed == {"demo": CHANGED.format(name="demo")}
+
+    result = _plugins(g, "install", str(src))
+
+    assert result.exit_code == 0, result.output
+    assert terminal.asked == []
+    assert _overrides(g)["demo"]["enabled"] is True and _overrides(g)["demo"]["hash"] == walk(copy).hash
+    assert [loaded.name for loaded in asyncio.run(_start(g)).external] == ["demo"]
+
+
+def test_changed_hook_set_asks_again(g, tmp_path, terminal) -> None:
+    src, copy = _enabled(g, tmp_path, terminal)
+    before, kept = walk(copy).hash, _overrides(g)["demo"]
+    _hooks(src, "node hooks/y.js")
+    terminal.answer = False
+
+    result = _plugins(g, "install", str(src))
+
+    assert result.exit_code == 0 and terminal.asked == [QUESTION]
+    shown = terminal.screen[0]
+    assert "demo: new hook command node hooks/y.js" in shown and shown.index("demo: new hook") < shown.index("hooks (1):")
+    assert UNCHANGED.format(name="demo") == "demo: nothing changed; the installed copy stays as it was."
+    assert UNCHANGED.format(name="demo") in terminal.out.getvalue()
+    assert walk(copy).hash == before and _overrides(g)["demo"] == kept and _staging(g) == []
+
+    terminal.answer = True
+    assert _plugins(g, "install", str(src)).exit_code == 0
+
+    after = _overrides(g)["demo"]
+    assert after["compared"]["hooks"] == [["SessionStart", "node hooks/y.js"]] and after["enabled"] is True
+    assert after["hash"] == walk(copy).hash != before and _staging(g) == []
+
+    _hooks(src, "node hooks/z.js")
+    kept = _overrides(g)["demo"]
+    terminal.before = lambda: (_staging(g)[0] / "extra.txt").write_text("late", encoding="utf-8")
+    result = _plugins(g, "install", str(src))
+
+    assert result.exit_code == 1 and CHANGED_WHILE_READING.format(name="demo") in result.stderr
+    assert _overrides(g)["demo"] == kept and walk(copy).hash == kept["hash"] and _staging(g) == []
+
+
+def test_swapped_server_command_asks_again(g, tmp_path, terminal) -> None:
+    src = make_plugin(tmp_path / "src-demo", "demo", files={".mcp.json": json.dumps({"exa": {"command": "npx", "args": ["-y", "exa"]}})})
+    assert _plugins(g, "install", str(src)).exit_code == 0 and _enable_cmd(g).exit_code == 0
+    _forget(terminal)
+    (src / ".mcp.json").write_text(json.dumps({"exa": {"command": "node", "args": ["-y", "exa"]}}), encoding="utf-8")
+
+    result = _plugins(g, "update", "demo")
+
+    assert result.exit_code == 0, result.output
+    assert terminal.asked == [QUESTION] and "demo: server exa changed: command npx -> node" in terminal.screen[0]
+    assert _overrides(g)["demo"]["compared"]["servers"][0]["command"] == "node"
+
+    elsewhere = shutil.copytree(src, tmp_path / "elsewhere")
+    _forget(terminal)
+
+    assert _plugins(g, "install", str(elsewhere)).exit_code == 0
+
+    assert terminal.asked == [QUESTION] and terminal.screen[0].startswith("demo: source changed\n")
+
+    missing = _plugins(g, "update", "other")
+    assert missing.exit_code == 2 and NO_SOURCE.format(name="other") in missing.stderr
+    assert NO_SOURCE.format(name="other") == "other has no install record; install it again with localharness plugins install."
+    assert _plugins(g, "update", "../demo").exit_code == 2
+
+
+def test_reinstall_without_a_person_keeps_the_copy_off(g, tmp_path, terminal, monkeypatch) -> None:
+    src, copy = _enabled(g, tmp_path, terminal)
+    kept = _overrides(g)["demo"]
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: False)
+    _append(src)
+
+    result = _plugins(g, "install", str(src))
+
+    assert result.exit_code == 0, result.output
+    assert NOT_REFRESHED.format(name="demo") in terminal.out.getvalue()
+    assert NOT_REFRESHED.format(name="demo") == ("demo: reinstalled, but no person confirmed it here, so it stays off; "
+                                                 "run localharness plugins enable demo at a terminal.")
+    assert _overrides(g)["demo"] == kept and walk(copy).hash != kept["hash"]
+    assert asyncio.run(_start(g)).failed == {"demo": CHANGED.format(name="demo")}
+
+    before = walk(copy).hash
+    _hooks(src, "node hooks/y.js")
+    result = _plugins(g, "update", "demo")
+
+    assert result.exit_code == 2 and EXTERNAL_NEEDS_PERSON.format(name="demo") in result.stderr
+    assert terminal.asked == [] and walk(copy).hash == before and _staging(g) == [] and _overrides(g)["demo"] == kept

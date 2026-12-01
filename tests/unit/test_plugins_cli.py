@@ -158,6 +158,8 @@ def test_plugins_help_shows_each_summary_as_one_whole_sentence(monkeypatch) -> N
         ["enable", "Turn a plugin on."],
         ["disable", "Turn a plugin off."],
         ["install", "Copy a plugin written for another host into this machine's config; none of its code runs."],
+        ["update", "Reinstall a plugin from the folder or URL it was installed from; a change to its hooks, servers or "
+                   "source asks again."],
     ]
     for command, fact in (
             ("info", "The settings are the rows `components list` marks `(plugin: NAME)`."),

@@ -20,6 +20,10 @@
   agent's shell tool included) can run it; it writes only `external-plugins/`, turns nothing on and
   starts nothing. With `--enable` it then shows the plugin's report and asks the one question, which only a
   person at a terminal can answer.
+- `update NAME` installs again from the folder or URL NAME was installed from, as does `install` of a plugin that
+  is on. A person at a terminal keeps the answer, and the hash refreshes, while its hook commands, MCP servers and
+  source are as they were enabled; otherwise the one question is asked again. With nobody at a terminal the copy is
+  replaced, the hash is left as it was, and a changed set is not installed.
 
 A plugin you installed is turned on and off only in machine-level settings: turning it on is your
 trust grant, so --workspace is refused for it, as it is for a machine-level setting.
@@ -76,6 +80,7 @@ if TYPE_CHECKING:
     from localharness.cli.update_cmd import InstallRoute, Manual
     from localharness.config.loader import ConfigLoader
     from localharness.plugins.api import PluginManifest, PluginPaths, SetupField
+    from localharness.plugins.external import Staged
     from localharness.plugins.lifecycle import DoctorRow
     from localharness.plugins.plan import PlanEntry
     from localharness.plugins.resolve import Resolution
@@ -109,6 +114,11 @@ EXTERNAL_NEEDS_PERSON = ("{name}: an external plugin is turned on only at a term
 EXTERNAL_NO_SETTINGS = "{name} takes no settings; leave out --set."
 CHANGED_WHILE_READING = ("{name} changed while you were reading its report; nothing was turned on. Run "
                          "localharness plugins enable {name} again.")
+REINSTALLED = "{name}: reinstalled in {dest}; nothing it runs changed, so your answer stands, and none of its code ran."
+NOT_REFRESHED = ("{name}: reinstalled, but no person confirmed it here, so it stays off; run localharness plugins "
+                 "enable {name} at a terminal.")
+UNCHANGED = "{name}: nothing changed; the installed copy stays as it was."
+NO_SOURCE = "{name} has no install record; install it again with localharness plugins install."
 OVERRIDE_SAVED = "saved on this machine, but "
 OVERRIDE_LINE = ("{saved}this project turns it {state} ({file}) and that still wins — "
                  "localharness plugins {flip} {name} --workspace changes it")
@@ -1532,6 +1542,79 @@ def plugins_disable(name: Name, workspace: Workspace = False, config_dir: Config
     _switch(name, False, [], workspace, config_dir)
 
 
+def _keep(loader: ConfigLoader, name: str, values: dict[str, Any]) -> None:
+    overlay = load_overlay(loader.user_overlay_path)
+    for key, value in values.items():
+        set_value_in_dict(overlay, f"{name}.{key}", value)
+    atomic_write_overlay(loader.user_overlay_path, overlay)
+
+
+def _said(text: str) -> None:
+    console.print(Text(sanitize_for_display(text)), soft_wrap=True)
+
+
+def _reinstall(loader: ConfigLoader, staged: Staged, record: dict) -> None:
+    """The reinstall rules for a plugin that has an enable record: keep the answer unless what runs or where it came from changed."""
+    from localharness.plugins import external
+    from localharness.plugins.convert import LayoutError
+
+    name, dest = staged.name, external.copy_dir(loader.global_config_dir, staged.name)
+    line = external.diff_line(name, record, external.compared(staged.walk), staged.source)
+    person = local_operator(False)
+    if line is None:
+        external.commit(staged)
+        if person:
+            _keep(loader, name, {"hash": staged.walk.hash})
+        elif staged.walk.hash != record["hash"]:
+            _said(NOT_REFRESHED.format(name=name))
+            return
+        _said(REINSTALLED.format(name=name, dest=dest))
+        return
+    if not person:
+        shell_report("refused", EXTERNAL_NEEDS_PERSON.format(name=name))
+        raise typer.Exit(code=2)
+    shell_report("fit", (line, *staged.walk.lines))
+    if not asyncio.run(_confirmed(partial(confirm_line, console=console), EXTERNAL_CONFIRM.format(name=name), False)):
+        _said(UNCHANGED.format(name=name))
+        return
+    try:
+        again = external.walk(staged.folder, external.context_for(loader.global_config_dir),
+                              plugin_root=dest, owner=name).hash
+    except (external.InstallError, LayoutError, OSError):
+        again = None
+    if again != staged.walk.hash:
+        shell_report("refused", CHANGED_WHILE_READING.format(name=name))
+        raise typer.Exit(code=1)
+    external.commit(staged)
+    _keep(loader, name, {"enabled": True, **external.record(staged.walk, staged.source)})
+    _said(REINSTALLED.format(name=name, dest=dest))
+
+
+def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: bool, config_dir: Optional[str]) -> None:
+    from localharness.plugins import external
+    from localharness.plugins.convert import LayoutError
+
+    cfg = loader.global_config_dir
+    try:
+        staged = external.stage(source, path=path, config_dir=cfg)
+        try:
+            record = external.machine_record(cfg, staged.name)
+            if record is not None and isinstance(record.get("hash"), str) and record["hash"]:
+                return _reinstall(loader, staged, record)
+            external.commit(staged)
+        finally:
+            external.discard(staged)
+    except (external.InstallError, LayoutError) as exc:
+        shell_report("refused", str(exc))
+        raise typer.Exit(code=2)
+    _said(INSTALLED.format(name=staged.name, dest=external.copy_dir(cfg, staged.name)))
+    ask = _stdin_is_a_terminal()
+    if not (enable and ask and local_operator(False)):
+        shell_report("fit", staged.walk.lines)
+    if enable:
+        _switch(staged.name, True, [], False, config_dir, ask=ask, install="none")
+
+
 @plugins_app.command("install")
 def plugins_install(
     source: Annotated[str, typer.Argument(help="A folder, or an https or ssh git URL, holding a plugin in the Claude Code layout.")],
@@ -1540,24 +1623,18 @@ def plugins_install(
     config_dir: ConfigDir = None,
 ) -> None:
     """Copy a plugin written for another host into this machine's config; none of its code runs."""
-    from localharness.plugins.convert import LayoutError
-    from localharness.plugins.discovery import EXTERNAL_DIR_NAME
-    from localharness.plugins.external import InstallError, enable_walk, install
+    loader, _ = _build_layered_loader(config_dir, json_output=False)
+    _install_flow(loader, source, path, enable, config_dir)
+
+
+@plugins_app.command("update")
+def plugins_update(name: Name, config_dir: ConfigDir = None) -> None:
+    """Reinstall a plugin from the folder or URL it was installed from; a change to its hooks, servers or source asks again."""
+    from localharness.plugins.api import PLUGIN_NAME_RE
+    from localharness.plugins.external import source_of
 
     loader, _ = _build_layered_loader(config_dir, json_output=False)
-    try:
-        name, _ = install(source, path=path, config_dir=loader.global_config_dir)
-    except (InstallError, LayoutError) as exc:
-        shell_report("refused", str(exc))
+    if not PLUGIN_NAME_RE.fullmatch(name) or not (recorded := source_of(loader.global_config_dir, name)):
+        shell_report("refused", NO_SOURCE.format(name=name))
         raise typer.Exit(code=2)
-    dest = loader.global_config_dir / EXTERNAL_DIR_NAME / name
-    console.print(Text(sanitize_for_display(INSTALLED.format(name=name, dest=dest))), soft_wrap=True)
-    ask = _stdin_is_a_terminal()
-    if not (enable and ask and local_operator(False)):
-        try:
-            shell_report("fit", enable_walk(loader.global_config_dir, name).lines)
-        except (InstallError, LayoutError) as exc:
-            shell_report("refused", str(exc))
-            raise typer.Exit(code=2)
-    if enable:
-        _switch(name, True, [], False, config_dir, ask=ask, install="none")
+    _install_flow(loader, recorded["source"], recorded["path"], False, config_dir)
