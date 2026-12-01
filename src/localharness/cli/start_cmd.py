@@ -2892,7 +2892,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 )
                 warnings.extend(plugin_result.warnings)
                 plugin_rows = tuple(plugin_result.slash_rows)
-                plugins_loaded = len(plugin_result.running)
+                plugins_loaded = len(plugin_result.loaded_names)
         except Exception as exc:  # noqa: BLE001 — the substrate itself failing is still not fatal
             plugin_error = f"plugins: {exc}"
             warnings.append(plugin_error)

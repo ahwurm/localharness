@@ -729,6 +729,8 @@ def loads_from_plan(session: PluginSession, name: str, prior: Touch, probe: Doct
     entry = resolution.plan.entry(name)
     if entry is None or entry.state != "on":
         return False
+    if entry.external:  # the failure this session names is of the record this enable just rewrote
+        return True
     if probe is not None:
         return probe.state == "on"
     return ((prior.probe is None or prior.probe[0] == "on")

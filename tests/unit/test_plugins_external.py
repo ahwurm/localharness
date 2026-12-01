@@ -15,24 +15,27 @@ from typer.testing import CliRunner
 from localharness.cli import plugins_cmd, workspace
 from localharness.cli.app import app
 from localharness.cli.plugins_cmd import (
-    CHANGED_WHILE_READING, EXTERNAL_NEEDS_PERSON, EXTERNAL_NO_SETTINGS, PassProgress, PluginSession,
+    CHANGED_WHILE_READING, EXTERNAL_CONFIRM, EXTERNAL_NEEDS_PERSON, EXTERNAL_NO_SETTINGS, PassProgress, PluginSession,
 )
-from localharness.cli.plugins_interview import _no_report
+from localharness.cli.plugins_interview import EXTERNAL_NEXT_START, ROW_STATES, _no_report
 from localharness.config.loader import ConfigLoader
 from localharness.plugins import builtin, discovery, external
 from localharness.plugins.api import Plugin, PluginManifest, PluginPaths
 from localharness.plugins.external import CHANGED
+from localharness.plugins.lifecycle import LifecycleResult
 from localharness.plugins.discovery import DiscoveredPlugin
 from localharness.plugins.lifecycle import doctor_rows, start_plugins
 from localharness.plugins.external import context_for, walk
-from localharness.plugins.plan import EXTERNAL_KIND, EXTERNAL_SUMMARY
+from localharness.plugins.plan import EXTERNAL_KIND, EXTERNAL_SUMMARY, EXTERNAL_TAG
 from localharness.plugins.resolve import resolve
 from localharness.core.bus import EventBus
 from localharness.tools.registry import ToolRegistry
 from tests.external_plugin import make_plugin, skill_md
 from tests.plugin_prompts import fake_prompts
 from tests.unit.test_doctor_layer_report import _layout
-from tests.unit.test_plugins_interview import FakeChannel, _rows, _run
+from tests.unit.interview_support import CANCEL
+from tests.unit.test_plugins_interview import CLOSING, FakeChannel, Label, Said, _enable_script, _rows, _run
+from tests.unit.test_start_cmd import _capture_start_console, _stub_start_boundaries
 from tests.unit.test_plugins_pass import layers  # noqa: F401 — the fixture
 from tests.unit.test_plugin_resolve import write_folder_plugin
 
@@ -482,3 +485,104 @@ async def test_edited_derived_skill_is_regenerated(g, tmp_path) -> None:
     assert (second.skills_dir / "works" / "SKILL.md").read_bytes() == kept
     assert not (second.skills_dir / "planted").exists()
 
+
+
+def test_loaded_names_list_running_python_plugins_then_loaded_external_ones() -> None:
+    loaded = external.Loaded("demo", Path("/c"), Path("/d"), {}, ())
+    result = LifecycleResult(running=[SimpleNamespace(name="py")], external=[loaded])
+
+    assert result.loaded_names == ["py", "demo"]
+
+
+@pytest.fixture
+def externals_only(layers, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(discovery, "discover", lambda d: [f for f in _REAL_DISCOVER(d) if f.source == "external"])
+    return layers
+
+
+async def _view(layers, *script, running=frozenset(), failed=None):
+    channel = FakeChannel(Label("demo"), *(script or (CANCEL,)), "+close")
+    await _run(layers, channel, running=running, failed=failed or {})
+    hint = next(o.hint for o in _rows(channel.asked[0]) if o.label == "demo")
+    return hint, [o.label for o in channel.asked[1].options], channel
+
+
+async def _as_start_builds_it(layers, *script):
+    result = await _start(layers.g)
+    return await _view(layers, *script, running=frozenset(result.loaded_names), failed=dict(result.failed))
+
+
+async def test_plugins_screen_states_for_an_external_plugin(externals_only, tmp_path) -> None:
+    layers = externals_only
+    copy = _install(layers.g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    not_loaded = f"on — did not load (Info shows why){EXTERNAL_TAG}"
+
+    hint, labels, _ = await _as_start_builds_it(layers)
+    assert (hint, labels) == (f"available{EXTERNAL_TAG}", ["Enable", "Info"])
+
+    _record(layers.g)
+    hint, labels, _ = await _as_start_builds_it(layers)
+    assert (hint, labels) == (f"on{EXTERNAL_TAG}", ["Disable", "Info"])
+
+    _append(copy)
+    hint, labels, channel = await _as_start_builds_it(layers)
+    assert (hint, labels) == (not_loaded, ["Enable", "Disable", "Info"])
+    _, _, channel = await _as_start_builds_it(layers, Label("Info"), CANCEL)
+    assert "did not load" in channel.text and CHANGED.format(name="demo") in channel.text
+
+    _enable(layers.g)
+    hint, labels, _ = await _as_start_builds_it(layers)
+    assert (hint, labels) == (not_loaded, ["Enable", "Disable", "Info"])
+
+    _install(layers.g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(layers.g)
+    hint, labels, _ = await _view(layers)
+    assert (hint, labels) == (EXTERNAL_NEXT_START + EXTERNAL_TAG, ["Disable", "Info"])
+
+
+async def test_enabling_a_changed_copy_asks_again_and_the_row_then_starts(externals_only, tmp_path, terminal, monkeypatch) -> None:
+    layers = externals_only
+    copy = _install(layers.g, tmp_path, files={"skills/works/SKILL.md": skill_md("works")})
+    _record(layers.g)
+    _append(copy)
+    failed = (await _start(layers.g)).failed
+    said = Said(monkeypatch, yes=[True])
+    channel = FakeChannel(*_enable_script("demo"))
+
+    await _run(layers, channel, failed=failed)
+
+    assert [text for text, *_ in said.confirmed] == [EXTERNAL_CONFIRM.format(name="demo")]
+    assert "skills (1): works." in channel.text
+    hint = next(o.hint for o in _rows(channel.asked[-1]) if o.label == "demo")
+    assert hint == ROW_STATES["starts"].format(at_close=CLOSING) + EXTERNAL_TAG
+    assert (await _start(layers.g)).external[0].name == "demo"
+
+
+async def test_start_counts_loaded_external_plugins(tmp_path, monkeypatch) -> None:
+    from localharness.cli.start_cmd import _start_async
+
+    printed = _capture_start_console(monkeypatch)
+    _stub_start_boundaries(tmp_path, monkeypatch, real_plugins=True)
+    copy = _install(tmp_path, tmp_path / "work", files={"skills/works/SKILL.md": skill_md("works")})
+    _record(tmp_path)
+
+    await _start_async(None, False, False, str(tmp_path))
+
+    assert any("1 plugin" in line for line in printed) and "  Plugins: demo" in printed
+
+    printed.clear()
+    _append(copy)
+    await _start_async(None, False, False, str(tmp_path))
+
+    assert not any(re.search(r"\d+ plugins?\b", line) for line in printed)
+    assert any(CHANGED.format(name="demo") in line for line in printed)
+
+    printed.clear()
+
+    async def substrate_fails(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("localharness.plugins.lifecycle.start_plugins", substrate_fails)
+    await _start_async(None, False, False, str(tmp_path))
+
+    assert any("plugins: boom" in line for line in printed)

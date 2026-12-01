@@ -53,7 +53,7 @@ def _session(cfg: Path = Path("/nowhere"), **kw) -> PluginSession:
 
 
 def _resolution(state: str | None):
-    entry = None if state is None else SimpleNamespace(state=state)
+    entry = None if state is None else SimpleNamespace(state=state, external=False)
     return SimpleNamespace(plan=SimpleNamespace(entry=lambda n: entry if n == "a" else None))
 
 

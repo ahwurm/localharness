@@ -55,6 +55,8 @@ ROW_STATES = MappingProxyType({
     "off_needs_extra": "off (needs {extra})",
 })
 
+EXTERNAL_NEXT_START = "on — loads at the next start; restart to use it"
+
 CLOSED_ON_ERROR = "Plugins closed on an error: {error}"
 NOT_APPLIED = "{changes} saved, not applied: {why}. {fix}"
 NOT_APPLIED_CASES = MappingProxyType({
@@ -246,7 +248,7 @@ def _row_state(entry: Any, session: PluginSession, plan: ReloadPlan) -> str:
             return _text("rebinds" if running else "starts", plan)
         if probe is None and name in session.failed:
             return _text("load_failed", plan)
-        return "on" if running else _text("not_running", plan)
+        return "on" if running else EXTERNAL_NEXT_START if entry.external else _text("not_running", plan)
     if entry.state in ("off", "available") and running and queued:
         return _text("stops", plan)
     if entry.state == "needs-extra" and entry.manifest is not None:
@@ -533,17 +535,20 @@ def _manual_route(entry: Any, enabled: bool | None, route: Any, session: PluginS
     return entry.state == "needs-extra" and route is not None and route.manual is not None
 
 
+def _enable_offered(entry: Any, enabled: bool | None, route: Any, session: PluginSession, settings: bool) -> bool:
+    return entry.state in ("off", "available") or (entry.external and entry.state == "on" and entry.name in session.failed)
+
+
 def _rerun_offered(entry: Any, enabled: bool | None, route: Any, session: PluginSession, settings: bool) -> bool:
     touch, m = session.touched.get(entry.name), entry.manifest
-    return entry.state == "on" and (
+    return entry.state == "on" and not entry.external and (
         bool(m is not None and (m.setup or m.setup_action)) or entry.name not in session.running
         or (touch is not None and touch.probe is not None and touch.probe[0] != "on"))
 
 
 ACTIONS: tuple[tuple[str, str, Callable[[Any, bool | None, Any, PluginSession, bool], bool],
                      Callable[[Flow, Any, Any], Awaitable[bool | None]]], ...] = (
-    ("enable", ACTION_ENABLE, lambda entry, enabled, route, session, settings: entry.state in ("off", "available"),
-     _pass_handler("enable")),
+    ("enable", ACTION_ENABLE, _enable_offered, _pass_handler("enable")),
     ("install", ACTION_INSTALL, _argv_route, _pass_handler("enable")),
     ("show_install", ACTION_SHOW_INSTALL, _manual_route, _show_install),
     ("configure", ACTION_CONFIGURE, lambda entry, enabled, route, session, settings: settings, _configure),

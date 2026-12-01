@@ -96,7 +96,7 @@ class LifecycleResult:
 
     @property
     def loaded_names(self) -> list[str]:
-        return [r.name for r in self.running]
+        return [r.name for r in self.running] + [loaded.name for loaded in self.external]
 
 
 class _Refused(Exception):
