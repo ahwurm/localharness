@@ -107,16 +107,16 @@ def test_fit_report_lines_match_conversion(tmp_path):
     root = make_plugin(tmp_path / "p", manifest={"skills": ["./extra/c"]}, files={
         "skills/a/SKILL.md": skill_md("a"), "skills/b/SKILL.md": skill_md("b"), "extra/c/SKILL.md": skill_md("c"),
         ".mcp.json": json.dumps({"one": {"command": "npx", "args": ["one-mcp"]}}),
-        "agents/r.md": "r", "commands/x.md": "x",
+        "agents/r.md": "r", "commands/x.md": "---\ndescription: x\n---\nx\n",
         "hooks/hooks.json": hooks_file(SessionStart="node hooks/x.js", PostToolUse="./fmt.sh")})
     w = walk(root, CTX)
-    assert w.lines == ("skills (3): works.", "mcp one: works. runs a local process: npx one-mcp.",
-                       "agents (1): works.", f"commands (1): {SOON.format('commands')}",
+    assert w.lines == ("skills (3): works.", "commands (1): works.", "mcp one: works. runs a local process: npx one-mcp.",
+                       "agents (1): works.",
                        f"hooks (2): {SOON.format('hooks')} Commands: SessionStart: node hooks/x.js; PostToolUse: ./fmt.sh.")
     assert w.servers == ({"name": "one", "transport": "stdio", "command": "npx", "args": ["one-mcp"]},)
     assert w.hooks == (("SessionStart", "node hooks/x.js"), ("PostToolUse", "./fmt.sh"))
     derived = derive(w, tmp_path)
-    assert sum(isinstance(read_skill(d, "plugin"), Skill) for d in (derived / "skills").iterdir()) == 3
+    assert sum(isinstance(read_skill(d, "plugin"), Skill) for d in (derived / "skills").iterdir()) == 4
 
 
 def test_fit_report_counts_only_skills_that_load(tmp_path):

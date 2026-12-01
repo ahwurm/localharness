@@ -37,8 +37,8 @@ from localharness.plugins import discovery, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
-    NAME_RULE, PLUGIN_ROOT_VAR, Layout, LayoutError, PluginAgent, convert_agent, hook_commands, read_layout, shaped,
-    with_plugin_root)
+    NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, LayoutError, PluginAgent, convert_agent, convert_command, fill,
+    hook_commands, read_layout, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -96,6 +96,7 @@ class Walk:
     servers: tuple[dict, ...] = ()
     hooks: tuple[tuple[str, str], ...] = ()
     agents: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -451,68 +452,117 @@ def _skill_folders(layout: Layout, contents: Mapping[str, bytes]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _with_name(text: str, name: str) -> str:
-    lines = text.split("\n")
-    close = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---")
-    plain = skill_rules.NAME.fullmatch(name) and yaml.safe_load(name) == name
-    lines.insert(close, f"name: {name if plain else json.dumps(name)}")
-    return "\n".join(lines)
-
-
-def _judge(folder: str, data: bytes, basename: str, bundled: frozenset[str]) -> tuple[str, str, skill_rules.Skill | skill_rules.Skipped]:
-    path = Path(folder) / "SKILL.md"
+def _text(data: bytes) -> str | None:
     try:
-        text = data.decode("utf-8-sig")
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError:
+        return None
+
+
+def _judge(path: Path, text: str | None, basename: str, bundled: frozenset[str]) -> tuple[str, str, skill_rules.Skill | skill_rules.Skipped]:
+    if text is None:
         return basename, "", skill_rules._skip(skill_rules.UNREADABLE, path.parent, path=path)
     front = skill_rules._parse(text)
     chosen = front.get("name") if isinstance(front, dict) else None
     named = isinstance(chosen, str) and chosen.strip() != ""
     name = chosen if named else basename
     if isinstance(front, dict) and not named:
-        text = _with_name(text, name)
+        text = with_keys(text, {"name": name})
     if len(text.encode()) > MAX_REFERENCE_BYTES:
         return name, text, skill_rules._skip(skill_rules.TOO_LARGE, path.parent, path=path)
     return name, text, skill_rules.check_text("plugin", name, text, path, bundled)
 
 
-def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, owner: str):
+def _commands(layout: Layout, contents: Mapping[str, bytes]):
+    """Each command as (name, its file or "", its text or None when unreadable), or the line saying why it cannot be read."""
+    for path in layout.commands:
+        if shaped(path):
+            yield posixpath.basename(path).removesuffix(".md"), path, _text(contents[path])
+        else:
+            yield f"command file {_name(path)}: will not run: a file or folder name is {NAME_RULE}; rename it."
+    for key, entry in layout.command_map.items():
+        entry = entry if isinstance(entry, dict) else {}
+        content, source = entry.get("content"), entry.get("source")
+        if isinstance(content, str):
+            yield key, "", content
+        elif isinstance(source, str):
+            rel = posixpath.normpath(source)
+            if rel.endswith(".md") and rel in contents and shaped(rel):
+                yield key, rel, _text(contents[rel])
+            else:
+                yield f"command {_name(key)}: will not run: its source is not in the plugin."
+        else:
+            yield f"command {_name(key)}: will not run: its manifest entry has neither content nor source."
+
+
+def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, owner: str, base: Path):
     bundled = frozenset(n for n, origin in context.skills.items() if origin == "bundled")
     kept: dict[str, str] = {}
+    labels: dict[str, str] = {}
     hidden: set[str] = set()
     said: set[str] = set()
     converted: list[tuple[str, bytes]] = []
-    notes: list[str] = []
-    found = over = 0
-    for folder in _skill_folders(layout, contents):
-        found += 1
-        if not shaped(folder):
-            notes.append(f"skill folder {_name(folder)}: will not run: a folder name is {NAME_RULE}; rename the folder.")
-            continue
-        name, text, result = _judge(folder, contents[f"{folder}/SKILL.md" if folder else "SKILL.md"],
-                                    posixpath.basename(folder) or owner, bundled)
+    notes: dict[str, list[str]] = {"skill": [], "command": []}
+    found = dict.fromkeys(notes, 0)
+    over = 0
+
+    def place(label: str, name: str, text: str, result: skill_rules.Skill | skill_rules.Skipped, folder: str) -> None:
+        nonlocal over
         if isinstance(result, skill_rules.Skipped):
-            notes.append(f"skill {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
+            notes[label].append(f"{label} {_name(name)}: will not run: {one_line(result.reason)[:200]}; {result.fix}.")
         elif name in kept:
             if name not in said:
                 said.add(name)
-                notes.append(f"skill {_name(name)}: will not run: another skill of this plugin has that name; "
-                             f"the one in {_name(kept[name] or '.')} loads.")
+                notes[label].append(f"{label} {_name(name)}: will not run: another skill of this plugin has that name; "
+                                    f"the one in {_name(kept[name] or '.')} loads.")
         elif name in hidden:
-            continue
+            return
         elif name in context.skills:
             hidden.add(name)
-            notes.append(f"skill {_name(name)}: hidden by the {context.skills[name]} skill of that name.")
+            notes[label].append(f"{label} {_name(name)}: hidden by the {context.skills[name]} skill of that name.")
         elif len(kept) >= skill_rules.MAX_PLUGIN:
             over += 1
         else:
             if name in context.commands:
-                notes.append(f"skill {name}: /{name} is a harness command, so it loads only as skill('{name}').")
-            kept[name] = folder
+                notes[label].append(f"{label} {name}: /{name} is a harness command, so it loads only as skill('{name}').")
+            kept[name], labels[name] = folder, label
             converted.append((f"skills/{name}/SKILL.md", text.encode()))
-    head = [f"skills ({len(kept)}): works." if kept else "skills (0): none will load; the lines below say why."] if found else []
-    tail = [f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run."] if over else []
-    return tuple(converted), tuple(kept.items()), (*head, *notes, *tail)
+
+    def values(folder: str) -> dict[str, str]:
+        return {PLUGIN_ROOT_VAR: str(base), SKILL_DIR_VAR: str(base / folder)}
+
+    for folder in _skill_folders(layout, contents):
+        found["skill"] += 1
+        if not shaped(folder):
+            notes["skill"].append(f"skill folder {_name(folder)}: will not run: a folder name is {NAME_RULE}; rename the folder.")
+            continue
+        text = _text(contents[f"{folder}/SKILL.md" if folder else "SKILL.md"])
+        name, text, result = _judge(Path(folder) / "SKILL.md", None if text is None else fill(text, values(folder)),
+                                    posixpath.basename(folder) or owner, bundled)
+        place("skill", name, text, result, folder)
+    for item in _commands(layout, contents):
+        found["command"] += 1
+        if isinstance(item, str):
+            notes["command"].append(item)
+            continue
+        stem, file, text = item
+        folder = posixpath.dirname(file)
+        made = None if text is None else convert_command(stem, text, values(folder))
+        if isinstance(made, str):
+            notes["command"].append(f"command {_name(stem)}: will not run: {made}.")
+            continue
+        name, text, result = _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled)
+        place("command", name, text, result, folder)
+    lines: list[str] = []
+    for label in notes:
+        count = sum(kind == label for kind in labels.values())
+        if found[label]:
+            lines.append(f"{label}s ({count}): works." if count else f"{label}s (0): none will load; the lines below say why.")
+        lines += notes[label]
+    if over:
+        lines.append(f"skills: only the first {skill_rules.MAX_PLUGIN} load; {over} more will not run.")
+    commands = tuple(name for name, kind in labels.items() if kind == "command")
+    return tuple(converted), tuple(kept.items()), tuple(name for name in kept if name not in commands), commands, tuple(lines)
 
 
 def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path, owner: str):
@@ -647,18 +697,15 @@ def _servers(layout: Layout, context: Context, plugin_root: Path) -> tuple[tuple
 
 def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path, owner: str) -> dict[str, Any]:
     """Every report line in its order, and what each component converts to; a later phase's component adds its line here."""
-    converted, sources, lines = _skills(layout, contents, context, owner)
+    converted, sources, skills, commands, lines = _skills(layout, contents, context, owner, plugin_root)
     servers, mcp_lines = _servers(layout, context, plugin_root)
     agent_files, agents, agent_lines = _agents(layout, contents, context, plugin_root, owner)
     hooks = hook_commands(layout.hooks)
-    count = len(layout.commands) + len(layout.command_map)
-    later = [f"commands ({count}): {LATER.format(kind='commands')}"] if count else []
-    if hooks:
-        later.append(f"hooks ({len(hooks)}): {LATER.format(kind='hooks')} Commands: "
-                     + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + ".")
+    later = [f"hooks ({len(hooks)}): {LATER.format(kind='hooks')} Commands: "
+             + "; ".join(f"{_name(e)}: {_shown(c)}" for e, c in hooks) + "."] if hooks else []
     return {"converted": (*converted, *agent_files), "lines": (*lines, *mcp_lines, *agent_lines, *later, *layout.unread),
-            "servers": servers, "hooks": hooks, "skills": tuple(name for name, _ in sources), "skill_sources": sources,
-            "agents": agents}
+            "servers": servers, "hooks": hooks, "skills": skills, "skill_sources": sources,
+            "commands": commands, "agents": agents}
 
 
 def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,
