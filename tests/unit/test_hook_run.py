@@ -21,6 +21,7 @@ from localharness.plugins.hook_runner import (
     CUT,
     ENV_NOT_FILE,
     ENV_REFUSED,
+    ENV_TOTAL,
     EXITED,
     NOT_STARTED,
     STOPPED,
@@ -174,6 +175,17 @@ async def test_env_file_of_a_successful_command_is_applied(tmp_path):
     replaced = 'rm "$CLAUDE_ENV_FILE"; ln -s /etc/hostname "$CLAUDE_ENV_FILE"'
     (made,) = await go([plugin("demo", tmp_path, hook(replaced))], tmp_path)
     assert made == Ran("demo", notes=(ENV_NOT_FILE.format(name="demo"),))
+
+
+async def test_commands_and_plugins_share_one_cap_on_the_environment(tmp_path):
+    def exporting(name: str) -> Hook:
+        return hook(f"printf 'export {name}=%s\\n' \"$(head -c 30000 /dev/zero | tr '\\0' a)\" >> \"$CLAUDE_ENV_FILE\"")
+
+    a, b = await go([plugin("a", tmp_path, exporting("A1"), exporting("A2"), exporting("A3")),
+                     plugin("b", tmp_path, exporting("B1"))], tmp_path)
+
+    assert [k for k, _ in a.env] == ["A1", "A2"] and a.notes == (ENV_TOTAL.format(name="a"),)
+    assert b.env == () and b.notes == (ENV_TOTAL.format(name="b"),)
 
 
 async def test_a_command_that_exits_nonzero_adds_no_environment(tmp_path):

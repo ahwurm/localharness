@@ -296,7 +296,8 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   interpreter and compiler options, proxies and certificates, home, temp and config folders, build tools, cloud and key agents: `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PS0`, `PS4`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `PERL5*`, `RUBY*`, `GIT_*`, `SHELLOPTS`, `BASHOPTS`, `BASH_XTRACEFD`, `BASH_COMPAT`, `BASH_LOADABLES_PATH`, `IFS`, `CDPATH`, `GLOBIGNORE`, `HISTFILE`, `HOME`, `SHELL`, `TMPDIR`, `TEMP`, `TMP`, `XDG_*`, `PAGER`, `LESSOPEN`, `EDITOR`, `VISUAL`, `MANPAGER`, `BROWSER`, `*_PROXY`, `SSL_*`, `*_CA_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NPM_CONFIG_*`, `PIP_*`, `UV_*`, `CARGO_*`, `RUSTC*`, `RUSTFLAGS`, `GOFLAGS`, `GOPROXY`, `GOPATH`, `CC`, `CXX`, `LD`, `AR`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `MAKEFILES`, `CMAKE_*`, `DOCKER_HOST`, `KUBECONFIG`, `AWS_*`, `SSH_*`, `GPG_*`
   and the harness's own) are refused, a PATH line may only add absolute folders,
   after your own PATH, and the rest applies to the session's shell commands, those of agents it delegates to included,
-  under the variables the shell tool sets itself.
+  under the variables the shell tool sets itself. Together the names and values of every plugin's env file are cut past 64 KiB in all; the
+  plugin whose assignments do not fit loses them, with a line in `/plugins`, so no shell command fails for the size of its environment.
 - **`plugins/**` stays protected.** It is on the protected list in step 2 of the approval gate, in
   your machine-level config directory and in a project's `.localharness/`, because it is code the
   harness imports. `external-plugins/**`, where `localharness plugins install` keeps each plugin it

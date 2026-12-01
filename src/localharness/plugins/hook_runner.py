@@ -103,6 +103,7 @@ def compared_hooks(maps: Iterable[Mapping[str, Any]]) -> list[list]:
     return list(first.values())
 
 ENV_CAP = 64 * 1024
+ENV_TOTAL_CAP = 64 * 1024
 # A refusal list on the upper-cased name: each changes what a command the gate approved by its text runs, or where it connects.
 REFUSED_ENV = re.compile(
     r"LD_.*|DYLD_.*|BASH_ENV|ENV|PROMPT_COMMAND|PS0|PS4|PYTHON.*|NODE_OPTIONS|NODE_PATH|PERL5.*|RUBY.*|GIT_.*"
@@ -116,6 +117,7 @@ ENV_REFUSED = "{name}: its env file set {names}, which a plugin may not set for 
 ENV_UNREADABLE = "{name}: its env file has lines that are not export NAME=value with a plain value ({lines}); they were not applied."
 ENV_NOT_ABSOLUTE = "{name}: its env file adds {folder} to PATH, which is not an absolute folder; it was not added."
 ENV_TOO_BIG = "{name}: its env file is past 64 KiB; only its first 64 KiB was read."
+ENV_TOTAL = "{name}: its environment would take the plugins' 64 KiB for shell commands past the limit; what did not fit was left out."
 ENV_NOT_FILE = "{name}: its env file was replaced by something other than a plain file, so it was not read."
 _HEAD = re.compile(r"export[ \t]+([A-Za-z_][A-Za-z0-9_]*)=(.*)")
 _PLAIN = re.compile(r"[A-Za-z0-9_./:@%+,=-]+")
@@ -181,8 +183,8 @@ def parse_env(raw: bytes, plugin: str, *, cut: bool = False) -> tuple[tuple[tupl
         if name.upper() != "PATH":
             if not (REFUSED_ENV.fullmatch(name.upper()) or harness_variable(name)):
                 env[name] = value
-            elif name not in refused:
-                refused.append(name)
+            elif name[:64] not in refused:
+                refused.append(name[:64])
             continue
         folders = value.split(":")
         if any(_MARK in f and f != _MARK for f in folders):
@@ -206,6 +208,16 @@ def session_env(env: Iterable[tuple[str, str]], path: Iterable[str], system_path
     if extra := [f for f in dict.fromkeys(path) if f not in system]:
         out["PATH"] = os.pathsep.join(p for p in (system_path, *extra) if p)
     return out
+
+
+def _take(items: Sequence, size: Callable[[Any], int], room: int) -> tuple[tuple, int, bool]:
+    kept: list = []
+    for item in items:
+        if size(item) > room:
+            return tuple(kept), room, True
+        room -= size(item)
+        kept.append(item)
+    return tuple(kept), room, False
 
 
 def read_env_file(path: Path) -> tuple[bytes, bool] | None:
@@ -256,6 +268,17 @@ class Ran:
     env: tuple[tuple[str, str], ...] = ()
     path: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+
+
+def capped(runs: Sequence[Ran]) -> tuple[Ran, ...]:
+    """The plugins' environments in order, each cut where the total of all names and values would pass `ENV_TOTAL_CAP`, with a note."""
+    room, out = ENV_TOTAL_CAP, []
+    for r in runs:
+        env, room, over = _take(r.env, lambda e: len(e[0].encode()) + len(e[1].encode()) + 2, room)
+        path, room, more = _take(r.path, lambda f: len(f.encode()) + 1, room)
+        note = ENV_TOTAL.format(name=r.plugin)
+        out.append(replace(r, env=env, path=path, notes=r.notes if not (over or more) or note in r.notes else (*r.notes, note)))
+    return tuple(out)
 
 
 def _head(cap: int) -> tuple[BinaryIO, Callable[[], bytes]]:
@@ -408,7 +431,7 @@ async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asynci
             made.append(Ran(plugin.name, text, tuple(env), tuple(path), tuple(notes)))
             if pending is not None:
                 pending.remove(plugin.name)
-    return tuple(made)
+    return capped(made)
 
 
 async def at_start(loaded: Sequence[Any], *, cwd: Path, session_id: str,
@@ -440,7 +463,7 @@ async def for_session(loaded: Sequence[Any], resume: Any, *, cwd: Path, session_
     carried = tuple(r for r in resume.hooks if r.plugin in names) if resume is not None and not resume.slept else ()
     held = {r.plugin for r in carried}
     new = await at_start([p for p in loaded if p.name not in held], cwd=cwd, session_id=session_id, show=show)
-    return tuple(sorted((*carried, *new), key=lambda r: r.plugin))
+    return capped(sorted((*carried, *new), key=lambda r: r.plugin))
 
 
 def context(runs: Sequence[Ran]) -> tuple[tuple[str, str], ...]:

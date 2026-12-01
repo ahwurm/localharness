@@ -11,7 +11,7 @@ import pytest
 from localharness.agent.context import WindowProbe
 from localharness.cli.session_resume import RELOAD_ACTION, SLEEP_ACTION, Resume, asleep_path, take_asleep, write_asleep
 from localharness.plugins import external
-from localharness.plugins.hook_runner import Hook, Ran, context, for_session, left_out
+from localharness.plugins.hook_runner import ENV_TOTAL, Hook, Ran, context, for_session, left_out
 from tests.external_plugin import enable, hooks_json, make_plugin
 from tests.unit.test_start_cmd import _stub_start_boundaries
 
@@ -56,6 +56,15 @@ async def test_for_session_carries_what_is_loaded_and_runs_the_rest(tmp_path):
 
     quiet = SimpleNamespace(name="quiet", root=tmp_path, hooks=())
     assert await start([quiet], resume(("enable", "quiet")), tmp_path) == ()
+
+
+async def test_carried_and_new_environments_share_the_total_cap(tmp_path):
+    new = SimpleNamespace(name="b", root=tmp_path, hooks=(Hook("printf 'export B=%s\\n' \"$(head -c 30000 /dev/zero | tr '\\0' a)\" >> \"$CLAUDE_ENV_FILE\"", 5.0, False),))
+    held = (Ran("a", env=(("A", "x" * 40000),)),)
+
+    a, b = await start([SimpleNamespace(name="a", root=tmp_path, hooks=()), new], resume(("enable", "b"), held), tmp_path)
+
+    assert a == held[0] and b.env == () and b.notes == (ENV_TOTAL.format(name="b"),)
 
 
 def test_context_pairs():

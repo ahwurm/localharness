@@ -11,10 +11,14 @@ import pytest
 from localharness.core.run_folder import begin, end
 from localharness.plugins.hook_runner import (
     ENV_CAP,
+    ENV_TOTAL,
+    ENV_TOTAL_CAP,
     ENV_NOT_ABSOLUTE,
     ENV_REFUSED,
     ENV_TOO_BIG,
     ENV_UNREADABLE,
+    Ran,
+    capped,
     parse_env,
     read_env_file,
     session_env,
@@ -113,6 +117,26 @@ def test_other_names_still_apply(name, spell):
     spelled = spell(name)
 
     assert parse(f"export {spelled}=x") == (((spelled, "x"),), (), ())
+
+
+def test_a_refused_name_in_the_note_is_cut():
+    name = "LD_" + "A" * 300
+
+    assert refused_alone(name) == (ENV_REFUSED.format(name="demo", names=name[:64]),)
+
+
+def test_the_plugin_environment_has_one_total_cap():
+    big = lambda key, n: ((key, "x" * n),)  # noqa: E731
+    runs = (Ran("a", env=big("A", 40000)), Ran("b", env=(*big("B", 40000), ("C", "1")), path=("/b/bin",)),
+            Ran("c", env=(("D", "1"),), path=("/c/bin",)))
+
+    a, b, c = capped(runs)
+
+    assert ENV_TOTAL_CAP == 64 * 1024 and a == runs[0] and c == runs[2]
+    assert b == Ran("b", env=(), path=("/b/bin",), notes=(ENV_TOTAL.format(name="b"),))
+    assert capped((a, b, c)) == (a, b, c)
+    assert capped(()) == () and capped((Ran("z"),)) == (Ran("z"),)
+    assert ENV_TOTAL.format(name="b") == "b: its environment would take the plugins' 64 KiB for shell commands past the limit; what did not fit was left out."
 
 
 @pytest.mark.parametrize("name", ["PATH", "Path", "path"])
