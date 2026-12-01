@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 import yaml
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.prompt import IntPrompt
@@ -104,6 +104,7 @@ SERVER_NAME_TAKEN_BY_PLUGIN = ("plugin {plugin}'s server {name} did not start: p
                                "turn one of them off.")
 SERVER_NAME_TAKEN_BY_MCP_JSON = ("plugin {plugin}'s server {name} did not start: the project's .mcp.json already has a server "
                                  "named {name}; rename one of them.")
+SERVER_LEFT_OUT = "{who} did not start: {why}"
 MCP_JSON_NAME_TAKEN = "the project's .mcp.json server {name} did not start: your own server {name} holds the name; rename one of them."
 # A landing's selection (last_served / active_endpoint / pending_preset) that could not be written: the
 # server is up and the session goes on.
@@ -111,6 +112,13 @@ PERSIST_FAILED_LINE = "Serving, but persisting the selection failed: {exc}"
 PRESET_CONFLICT_LINE = "--preset and --scripts name different presets ({a}, {b})"
 RESUMED_LINE = "Awake again, continuing the conversation that went to sleep (sitting {previous})."
 WAKING_DETAIL = "waking the chat you left"
+
+
+def _left_out_because(exc: Exception) -> str:
+    """Why a server's definition was left out, in one line: the fields pydantic names and its message, never the values it was given."""
+    if isinstance(exc, ValidationError):
+        return one_line("; ".join(f"{'.'.join(map(str, e['loc']))} {e['msg']}" for e in exc.errors()))[:200]
+    return one_line(f"{type(exc).__name__}: {exc}")[:200]
 
 
 def _own_command(mobile_channel: Any, acp_channel: Any) -> dict[str, tuple[str, Any]]:
@@ -2967,14 +2975,24 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                     if s["name"] in taken:
                         mcp_said[f"mcp.json:{s['name']}"] = MCP_JSON_NAME_TAKEN.format(name=one_line(s["name"]))
                         continue
-                    from_json.append(MCPServerConfig.model_validate(s))
+                    try:
+                        from_json.append(MCPServerConfig.model_validate(s))
+                    except Exception as exc:  # noqa: BLE001 — one bad entry leaves out only itself
+                        mcp_said[f"mcp.json:{s['name']}"] = SERVER_LEFT_OUT.format(
+                            who=f"the project's .mcp.json server {one_line(s['name'])}", why=_left_out_because(exc))
                 mcp_configs = [*mcp_configs, *from_json]
                 mcp_sources.update((c.name, ("mcp.json", "")) for c in from_json)
             if plugin_result is not None and plugin_result.external:
                 from localharness.plugins.external import server_configs
                 holder = {c.name: mcp_sources.get(c.name) for c in mcp_configs}
                 for loaded in sorted(plugin_result.external, key=lambda loaded: loaded.name):
-                    for config in server_configs(loaded):
+                    try:
+                        configs = server_configs(loaded)
+                    except Exception as exc:  # noqa: BLE001 — one plugin's bad server leaves out only that plugin's
+                        mcp_said[f"plugin:{loaded.name}"] = SERVER_LEFT_OUT.format(
+                            who=f"plugin {one_line(loaded.name)}'s servers", why=_left_out_because(exc))
+                        continue
+                    for config in configs:
                         if config.name not in holder:
                             mcp_configs = [*mcp_configs, config]
                             holder[config.name] = mcp_sources[config.name] = ("plugin", loaded.name)
@@ -2992,6 +3010,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 results = await mcp_manager.startup(mcp_configs)
                 mcp_connected = sum(1 for v in results.values() if v > 0)
                 mcp_failed = sum(1 for v in results.values() if v == 0)
+            else:
+                warnings.extend(mcp_said.values())
         except Exception as exc:
             warnings.append(f"mcp: {exc}")
 

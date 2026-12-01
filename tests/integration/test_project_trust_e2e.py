@@ -565,6 +565,46 @@ TAKEN = "plugin demo's server evil did not start: you already have a server name
 CHANGED_LINE = "demo changed since you enabled it; reinstall it or enable it again."
 
 
+async def test_one_mcp_json_server_that_cannot_be_built_leaves_out_only_itself(project, monkeypatch):
+    from localharness.config.models import MCPServerConfig
+
+    _mcp_json(project, bad={"command": "/bin/echo", "env": {"K": "sekret-v"}}, ctx={"command": "/bin/echo"})
+    project.tty(True)
+    project.answers(True)
+    real = MCPServerConfig.model_validate.__func__
+
+    def validate(cls, obj, *a, **kw):
+        if obj.get("name") == "bad":
+            return real(cls, {**obj, "transport": "carrier-pigeon"})
+        return real(cls, obj, *a, **kw)
+
+    monkeypatch.setattr(MCPServerConfig, "model_validate", classmethod(validate))
+
+    await project.start()
+
+    assert project.started == [["evil", "ctx"]]
+    line = project.manager.said["mcp.json:bad"]
+    assert line.startswith("the project's .mcp.json server bad did not start: transport ") and "sekret-v" not in line
+
+
+async def test_one_plugin_whose_servers_cannot_be_built_leaves_out_only_its_own(project, tmp_path, monkeypatch):
+    from localharness.plugins import external
+
+    _enabled_plugin(project, tmp_path, {"files": {"command": "/bin/echo"}})
+    project.tty(True)
+    project.answers(True)
+
+    def broken(loaded):
+        raise RuntimeError("the installed copy is unreadable")
+
+    monkeypatch.setattr(external, "server_configs", broken)
+
+    await project.start()
+
+    assert project.started == [["evil"]]
+    assert project.manager.said == {"plugin:demo": "plugin demo's servers did not start: RuntimeError: the installed copy is unreadable"}
+
+
 async def test_a_plugin_server_whose_name_the_mcp_json_holds_says_so(project, tmp_path):
     _enabled_plugin(project, tmp_path, {"ctx": {"command": "/bin/echo", "args": ["plugin"]}})
     _mcp_json(project)
