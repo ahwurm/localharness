@@ -1,16 +1,21 @@
 """A plugin's hooks: the one event table, and the session-start commands a root session runs."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import os
 import re
 import stat
-from collections.abc import Iterable, Mapping
+import tempfile
+import threading
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, BinaryIO
 
-from localharness.core.sanitize import one_line
+from localharness.core.sanitize import one_line, sanitize_for_display
 from localharness.plugins import convert
 
 # The events the host acts on; any other is ignored and named in the fit report, and a later event is one row here.
@@ -216,3 +221,180 @@ def read_env_file(path: Path) -> tuple[bytes, bool] | None:
     finally:
         os.close(fd)
     return data[:ENV_CAP], len(data) > ENV_CAP
+
+
+TEXT_CAP = 10_000
+OUTPUT_CAP = 64 * 1024
+MAX_TOTAL_S = 120.0
+WAIT_NOTICE_S = 2.0
+WAITING = "waiting for the session-start command of {names}; Ctrl-C skips it"
+TIMED_OUT = "{name}: session-start command timed out after {seconds:g} s; its declared timeout is the fix."
+TIMED_OUT_AT_CAP = "{name}: session-start command timed out after {seconds:g} s, the longest one may run; it added nothing to this session."
+STOPPED = "{name}: session-start command stopped (Ctrl-C); it runs again at the next start."
+EXITED = "{name}: session-start command `{command}` exited with status {status} ({stderr}); check it runs by hand."
+NOT_STARTED = "{name}: session-start command `{command}` could not start ({error}); check it runs by hand."
+BINARY = "{name}: session-start command printed binary output, so none of it was added."
+CUT = "{name}: session-start text cut at 10,000 characters; shorten the hook's output."
+OUT_OF_TIME = ("{name}: session-start command stopped after {seconds:g} s, when this start's 120 s for session-start "
+               "commands ran out; it runs again at the next start.")
+SKIPPED = ("{name}: session-start command `{command}` did not run: this start's 120 s for session-start commands "
+           "had run out; it runs at the next start.")
+NO_BASH = "bash not found — install Git for Windows (git-bash) or point LOCALHARNESS_BASH at a bash executable"
+
+
+@dataclass(frozen=True)
+class Ran:
+    """What one plugin's session-start commands left for this session."""
+    plugin: str
+    text: str = ""
+    env: tuple[tuple[str, str], ...] = ()
+    path: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def _head(cap: int) -> tuple[BinaryIO, Callable[[], bytes]]:
+    """A pipe for a command's stdout: its first `cap` bytes are kept and the rest drained, so a flood never blocks it."""
+    r, w = os.pipe()
+    kept = bytearray()
+
+    def drain() -> None:
+        with os.fdopen(r, "rb", buffering=0) as pipe:
+            while chunk := pipe.read(65536):
+                kept.extend(chunk[: cap - len(kept)])
+
+    thread = threading.Thread(target=drain, daemon=True)
+    thread.start()
+
+    def head() -> bytes:
+        thread.join(1)
+        return bytes(kept)
+
+    return os.fdopen(w, "wb"), head
+
+
+def _context(raw: bytes) -> str:
+    """The text a command's stdout gives: a JSON object's additionalContext, else the output as printed."""
+    text = raw.decode("utf-8", "replace")
+    if text.lstrip().startswith("{"):
+        try:
+            found = json.loads(text)
+        except (ValueError, RecursionError):
+            found = None
+        if isinstance(found, dict):
+            found = found.get("hookSpecificOutput")
+            found = found.get("additionalContext") if isinstance(found, dict) else None
+            text = found if isinstance(found, str) else ""
+    return sanitize_for_display(text).strip()
+
+
+async def _one(name: str, root: Path, hook: Hook, env_file: Path, *, cwd: Path, session_id: str, stop: asyncio.Event,
+               wait: float) -> tuple[str | None, tuple[bytes, bool] | None, str | None]:
+    """One command: its text, its env file's contents when it exited 0, and the note when it did not."""
+    from localharness.config.redact import LOGGED_KEY_PATTERNS, scrub
+    from localharness.tools.builtin.bash_tool import (
+        _find_bash,
+        _kill_and_reap,
+        _WindowsJob,
+    )
+    from localharness.tools.mcp import _stderr_tail, base_env
+
+    shown = one_line(hook.command)[:100]
+    if not (bash := _find_bash()):
+        return None, None, NOT_STARTED.format(name=name, command=shown, error=NO_BASH)
+    os.close(os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600))
+    out, head = _head(OUTPUT_CAP)
+    err, tail = _stderr_tail()
+    environ = {**base_env(), "CLAUDE_PLUGIN_ROOT": str(root), "CLAUDE_ENV_FILE": str(env_file), "CLAUDE_PROJECT_DIR": str(cwd)}
+    stdin = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(cwd), "session_id": session_id})
+    proc = job = None
+    waiters: list[asyncio.Future] = []
+    try:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                bash, "-c", hook.command, stdin=asyncio.subprocess.PIPE, stdout=out, stderr=err, cwd=cwd, env=environ,
+                **({} if os.name == "nt" else {"start_new_session": True}))
+        except OSError as exc:
+            return None, None, NOT_STARTED.format(name=name, command=shown, error=one_line(str(exc))[:200])
+        finally:
+            out.close()
+            err.close()
+        if os.name == "nt":
+            job = _WindowsJob()
+            job.assign(proc.pid)
+        with contextlib.suppress(OSError):
+            proc.stdin.write(stdin.encode())
+            proc.stdin.close()
+        waiters = [asyncio.ensure_future(proc.wait()), asyncio.ensure_future(stop.wait())]
+        await asyncio.wait(waiters, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+        if not waiters[0].done():
+            if waiters[1].done():
+                return None, None, STOPPED.format(name=name)
+            if wait < hook.timeout:
+                return None, None, OUT_OF_TIME.format(name=name, seconds=round(wait, 1))
+            template = TIMED_OUT_AT_CAP if hook.timeout >= MAX_TIMEOUT_S else TIMED_OUT
+            return None, None, template.format(name=name, seconds=hook.timeout)
+        if proc.returncode:
+            lines = scrub("; ".join(await asyncio.to_thread(tail)), (), patterns=LOGGED_KEY_PATTERNS)
+            return None, None, EXITED.format(name=name, command=shown, status=proc.returncode, stderr=one_line(lines)[:200] or "nothing on stderr")
+        raw = await asyncio.to_thread(head)
+        binary = b"\0" in raw
+        return ("" if binary else _context(raw)), read_env_file(env_file), BINARY.format(name=name) if binary else None
+    finally:
+        for waiter in waiters:
+            waiter.cancel()
+        if proc is not None:
+            await _kill_and_reap(proc, job)
+        if job is not None:
+            job.close()
+
+
+async def run(loaded: Sequence[Any], *, cwd: Path, session_id: str, stop: asyncio.Event) -> tuple[Ran, ...]:
+    """Every session-start command of every loaded plugin, one at a time within the start's bound; what each plugin left."""
+    plugins = sorted((p for p in loaded if p.hooks), key=lambda p: p.name)
+    if not plugins:
+        return ()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + MAX_TOTAL_S
+    made: list[Ran] = []
+    with tempfile.TemporaryDirectory(prefix="localharness-hooks-", ignore_cleanup_errors=True) as folder:
+        count = 0
+        for plugin in plugins:
+            texts: list[str] = []
+            env: list[tuple[str, str]] = []
+            path: list[str] = []
+            notes: list[str] = []
+            for hook in plugin.hooks:
+                count += 1
+                left = deadline - loop.time()
+                if stop.is_set():
+                    notes.append(STOPPED.format(name=plugin.name))
+                    continue
+                if left <= 0:
+                    notes.append(SKIPPED.format(name=plugin.name, command=one_line(hook.command)[:100]))
+                    continue
+                try:
+                    text, filed, note = await _one(plugin.name, Path(plugin.root), hook, Path(folder) / f"{count}.env", cwd=Path(cwd),
+                                                   session_id=session_id, stop=stop, wait=min(hook.timeout, left))
+                except Exception as exc:  # noqa: BLE001 — a command that cannot start never stops the session starting
+                    text, filed, note = None, None, NOT_STARTED.format(
+                        name=plugin.name, command=one_line(hook.command)[:100], error=one_line(f"{type(exc).__name__}: {exc}")[:200])
+                if text is None:
+                    notes.append(note)
+                    continue
+                if note:
+                    notes.append(note)
+                if text:
+                    texts.append(text)
+                if filed is None:
+                    notes.append(ENV_NOT_FILE.format(name=plugin.name))
+                else:
+                    assigned, added, problems = parse_env(filed[0], plugin.name, cut=filed[1])
+                    env += assigned
+                    path += added
+                    notes += problems
+            text = "\n\n".join(texts)
+            if len(text) > TEXT_CAP:
+                text = text[:TEXT_CAP]
+                notes.append(CUT.format(name=plugin.name))
+            made.append(Ran(plugin.name, text, tuple(env), tuple(path), tuple(notes)))
+    return tuple(made)

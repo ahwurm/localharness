@@ -108,9 +108,9 @@ def test_ignored_events_are_named_sanitised_and_capped(tmp_path):
     assert len(named) == 10 and all(len(n) <= 64 for n in named)
 
 
-def test_the_module_runs_nothing_and_imports_no_process_api():
+def test_the_module_starts_no_shell_string_and_imports_no_plugin_loader():
     source = Path(hook_runner.__file__).read_text(encoding="utf-8")
-    assert not any(word in source for word in ("subprocess", "asyncio", "plugins.external", "HookSystem"))
+    assert not any(word in source for word in ("create_subprocess_shell", "shell=True", "os.system", "plugins.external", "HookSystem"))
 
 
 CTX = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={})
