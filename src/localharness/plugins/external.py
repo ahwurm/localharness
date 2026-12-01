@@ -106,6 +106,7 @@ class Context:
     environ: Mapping[str, str]
     agents: Mapping[str, str] = MappingProxyType({})
     plugin_agents: Mapping[str, str] = MappingProxyType({})
+    window: int | None = None
 
 
 def _earlier_names(config_dir: Path, owner: str | None) -> list[str]:
@@ -146,6 +147,16 @@ def _agent_holders(config_dir: Path, project_root: Path | None, owner: str | Non
     return holders, plugins
 
 
+def _window(config_dir: Path) -> int | None:
+    """The window the machine's root agent file sets, or None when that file does not load."""
+    from localharness.config.loader import ConfigLoader
+
+    try:
+        return ConfigLoader(config_dir=Path(config_dir)).load_agent("orchestrator").context.max_context_tokens
+    except Exception:  # noqa: BLE001 - a file that does not load only means no window line
+        return None
+
+
 def context_for(config_dir: Path, project_root: Path | None = None, owner: str | None = None) -> Context:
     """What the machine already has: its skills by origin, agents, harness commands, own MCP servers and environment; with a project root and an owner, what hides the owner's skills and agents at start."""
     from localharness.cli.slash_commands import SLASH_COMMANDS
@@ -156,7 +167,7 @@ def context_for(config_dir: Path, project_root: Path | None = None, owner: str |
         skills={s.name: s.origin for s in skill_rules.SkillSet.discover(config_dir, project_root, _earlier(config_dir, owner)).skills},
         commands=frozenset(c.name.lstrip("/") for c in SLASH_COMMANDS),
         servers=frozenset(e["name"] for e in trust.machine_snapshot(config_dir) if e["kind"] == "mcp_server"),
-        environ=dict(os.environ), agents=agents, plugin_agents=plugin_agents)
+        environ=dict(os.environ), agents=agents, plugin_agents=plugin_agents, window=_window(config_dir))
 
 
 RECORD_KEYS = ("hash", "compared", "source")
@@ -504,7 +515,10 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
     return tuple(converted), tuple(kept.items()), (*head, *notes, *tail)
 
 
-def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path):
+def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plugin_root: Path, owner: str):
+    from localharness.agent.subagent import UNFIT_AGENT, offline_floor
+    from localharness.provider.autosense import window_phrase
+
     kept: dict[str, tuple[str, PluginAgent]] = {}
     hidden: set[str] = set()
     said: set[str] = set()
@@ -537,7 +551,7 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
             notes.append(refused + "a name starting mcp- belongs to an MCP server's agent.")
             continue
         try:
-            AgentConfig.model_validate(agent.config)
+            config = AgentConfig.model_validate(agent.config)
         except ValidationError as exc:
             notes.append(f"{refused}it does not make a valid agent: {one_line(exc.errors()[0]['msg'])[:120]}.")
             continue
@@ -547,6 +561,9 @@ def _agents(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
                 notes.append(f"{refused}another agent of this plugin has that name; the one in {_name(kept[name][0])} loads.")
             continue
         kept[name] = (path, agent)
+        config._from_plugin = owner
+        if context.window is not None and (needed := offline_floor(config)) > context.window:
+            notes.append(UNFIT_AGENT.format(name=name, needed=window_phrase(needed), window=context.window))
         converted.append((f"agents/{name}.yaml", yaml.safe_dump(agent.config, sort_keys=False, allow_unicode=True).encode()))
     found = [agent for _, agent in kept.values()]
     ignored = sorted({key for agent in found for key in agent.ignored})
@@ -632,7 +649,7 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
     """Every report line in its order, and what each component converts to; a later phase's component adds its line here."""
     converted, sources, lines = _skills(layout, contents, context, owner)
     servers, mcp_lines = _servers(layout, context, plugin_root)
-    agent_files, agents, agent_lines = _agents(layout, contents, context, plugin_root)
+    agent_files, agents, agent_lines = _agents(layout, contents, context, plugin_root, owner)
     hooks = hook_commands(layout.hooks)
     count = len(layout.commands) + len(layout.command_map)
     later = [f"commands ({count}): {LATER.format(kind='commands')}"] if count else []

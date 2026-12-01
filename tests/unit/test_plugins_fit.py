@@ -7,11 +7,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+from localharness.agent.subagent import UNFIT_AGENT, offline_floor
 from localharness.config.models import AgentConfig
 from localharness.config.skills import Skill, SkillSet, Skipped, check_text, read_skill
 from localharness.plugins import external
-from localharness.plugins.convert import NAME_RULE, hook_commands
+from localharness.plugins.convert import NAME_RULE, PLUGIN_ROOT_VAR, convert_agent, hook_commands
 from localharness.plugins.external import Context, Loaded, context_for, walk
+from localharness.provider.autosense import window_phrase
 from tests.external_plugin import make_plugin, skill_md
 
 CTX = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={})
@@ -140,9 +142,12 @@ MCP = {
 }
 
 
-def test_fit_report_names_variable_failures(tmp_path):
-    root = make_plugin(tmp_path / "p", files={".mcp.json": json.dumps(MCP)})
+def test_fit_report_names_window_and_variable_failures(tmp_path):
+    big = agent_md("Long role. " * 11_000, tools="Read, Grep")
+    root = make_plugin(tmp_path / "p", files={
+        ".mcp.json": json.dumps(MCP), "agents/big.md": big, "agents/small.md": agent_md(tools="Read, Grep")})
     w = walk(root, CTX)
+    assert not any("-token window" in line for line in w.lines)
     assert {
         "mcp exa: needs EXA_API_KEY, which is not set; set it and restart. It goes to mcp.exa.ai.",
         "mcp bad: will not run: header may not carry LLAMA_API_KEY, the harness's own; remove it.",
@@ -165,6 +170,15 @@ def test_fit_report_names_variable_failures(tmp_path):
             "MY_TOKEN goes to a local process.") in w.lines
     assert "mcp bad: will not run: header may not carry LLAMA_API_KEY, the harness's own; remove it." in w.lines
     assert not any("k-secret" in line or "t-secret" in line for line in w.lines)
+
+    cfg = AgentConfig.model_validate(convert_agent("big", big, {PLUGIN_ROOT_VAR: str(there)}).config)
+    cfg._from_plugin = "demo"
+    fits = Context(skills={}, commands=frozenset(), servers=frozenset(), environ={}, window=24_576)
+    lines = walk(root, fits, plugin_root=there).lines
+    want = UNFIT_AGENT.format(name="big", needed=window_phrase(offline_floor(cfg)), window=24_576)
+    assert want in lines and want.endswith("; yours is 24,576. Fix: use a larger window the launch planner's fit rules allow.")
+    assert not any("agent small" in line for line in lines)
+    assert [line for line in lines if line.startswith("agent ")] == [want]
 
 
 def test_fit_report_without_a_plugin_root_shows_the_walked_folder(tmp_path):
@@ -253,6 +267,15 @@ def test_context_for_reads_what_the_machine_has(tmp_path):
     assert ctx.skills["mine"] == "machine" and "bundled" in ctx.skills.values()
     assert "help" in ctx.commands and "/help" not in ctx.commands
     assert ctx.servers == {"own"}
+
+
+def test_context_window_is_what_the_machines_root_agent_file_sets(tmp_path):
+    assert context_for(tmp_path).window is None
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump(
+        {"name": "orchestrator", "role": "R", "context": {"max_context_tokens": 24_576}}), encoding="utf-8")
+    assert context_for(tmp_path).window == 24_576
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["agents"]
 
 
 def agent_md(role: str = "Does the work.", **front: str) -> str:
