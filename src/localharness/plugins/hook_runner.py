@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import tempfile
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -25,6 +26,7 @@ MAX_COMMANDS = 10
 MAX_COMMAND = 300
 RUNS = "runs {when} in the folder you start in, and may write outside the plugin: {commands}."
 RELATIVE = "a relative path in it is looked up in the folder you start in"
+BAD_TIMEOUT = f"its timeout is too large a number to read; use at most {MAX_TIMEOUT_S:g} seconds"
 UNSHOWABLE = ("session-start command {shown} cannot be shown exactly as it would run "
               "(a control or invisible character, repeated spaces, or past 300 characters)")
 
@@ -49,8 +51,13 @@ class Plan:
 def timeout_s(value: Any) -> float:
     """The seconds a command may run: its declared timeout capped, the default when it declares none."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-        return min(float(value), MAX_TIMEOUT_S)
+        return MAX_TIMEOUT_S if value > MAX_TIMEOUT_S else float(value)
     return DEFAULT_TIMEOUT_S
+
+
+def _hidden(char: str) -> bool:
+    """A character that shows as nothing or as a space but is not the plain space."""
+    return char != " " and (unicodedata.category(char) in ("Cf", "Mn", "Zs", "Zl", "Zp") or char in "\u3164\uffa0\u115f\u1160\u2800")
 
 
 _ROOT = re.compile(rf"\$(\{{?){convert.PLUGIN_ROOT_VAR}(?![A-Za-z0-9_])(\}}?)")
@@ -108,8 +115,11 @@ def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
         command = entry.command.strip()
         if _leaves(command):
             refused.append(f"hooks: will not run: {one_line(command)[:100]} leads outside the plugin's folder.")
-        elif len(command) > MAX_COMMAND or one_line(command) != command:
-            refused.append(f"hooks: will not run: {UNSHOWABLE.format(shown=one_line(command[:1000])[:100])}.")
+        elif len(command) > MAX_COMMAND or one_line(command) != command or any(map(_hidden, command)):
+            seen_text = "".join(c for c in one_line(command[:1000]) if not _hidden(c))
+            refused.append(f"hooks: will not run: {UNSHOWABLE.format(shown=seen_text[:100])}.")
+        elif isinstance(entry.timeout, int) and abs(entry.timeout) >= 2**1024:
+            refused.append(f"hooks: will not run: {command[:100]}: {BAD_TIMEOUT}.")
         else:
             runs.append(Hook(command, timeout_s(entry.timeout), bool(_ROOT.search(command)),
                               _ROOT.sub(lambda _: str(root), command), _shown_matcher(entry.matcher)))

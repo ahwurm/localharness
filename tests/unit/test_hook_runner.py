@@ -157,6 +157,36 @@ def test_a_command_is_shown_resolved_and_run_as_written(tmp_path):
     assert report(p) == (f"{WHERE}cd \"{root}\" && ./run.sh (30 s); \"{root}\"/bin/x 'a b' \"{root}\"'/c d' (30 s).",)
 
 
+HIDDEN = ["\u3164", "\u2800", "\u00ad", "\u034f", "\ufe0f", "\u180b", "\u200b", "\u2063", "\u3000", "\u202f", "\u0301",
+          "\uffa0", "\u115f", "\u2028", "\u2029", "\u1680"]
+
+
+@pytest.mark.parametrize("char", HIDDEN)
+def test_a_command_with_a_character_that_hides_does_not_run_and_the_line_shows_none(tmp_path, char):
+    p = plan((start(command(f"echo a{char}b")),), tmp_path)
+
+    assert p.runs == () and len(p.refused) == 1 and p.refused[0].startswith("hooks: will not run: session-start command ")
+    assert char not in p.refused[0]
+
+
+def test_text_and_plain_spaces_are_not_hidden(tmp_path):
+    p = plan((start(command("echo café ünï 日本 ✓ -- 'a b'")),), tmp_path)
+
+    assert [h.command for h in p.runs] == ["echo café ünï 日本 ✓ -- 'a b'"] and p.refused == ()
+
+
+def test_a_timeout_too_large_for_a_float_is_refused_with_a_line(tmp_path):
+    big = 10**400
+    p = plan((start(command("echo hi", timeout=big), command("echo ok", timeout=120)),), tmp_path)
+
+    assert [h.command for h in p.runs] == ["echo ok"] and p.runs[0].timeout == 60.0
+    assert p.refused == ("hooks: will not run: echo hi: its timeout is too large a number to read; use at most 60 seconds.",)
+    assert timeout_s(big) == 60.0 and timeout_s(-big) == 30.0
+    assert hook_runner.compared_hooks((start(command("echo hi", timeout=big)),)) == [["SessionStart", "echo hi", 60.0]]
+    root = hooks_plugin(tmp_path / "p", start(command("echo hi", timeout=big)))
+    assert "hooks: will not run: echo hi: its timeout is too large a number to read; use at most 60 seconds." in walk(root, CTX).lines
+
+
 def test_a_hostile_hooks_file_is_bounded_and_never_raises(tmp_path):
     root = tmp_path / "copy"
     p = plan((start(*(command(f"echo a  {i}") for i in range(5000))), {"Stop": "no", "Bad": [1, None, {"hooks": 3}]},
