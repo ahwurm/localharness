@@ -10,7 +10,7 @@ import shlex
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -139,6 +139,7 @@ def parse_mcp_servers(text: str) -> tuple[list[dict], list[tuple[str, str]]]:
 
 VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 REFUSED_VAR = "{where} may not carry {var}, the harness's own; remove it."
+UNSET_VAR = "{name}: needs {var}, which is not set; set it and restart."
 
 
 def var_refs(config: "MCPServerConfig") -> list[tuple[str, str]]:
@@ -156,6 +157,27 @@ def harness_variable(var: str) -> bool:
     """True for a name the harness owns: LOCALHARNESS_*, and any runtime's key_env or scrub entry."""
     owned = [pattern for row in RUNTIMES.values() for pattern in (*row.scrub, *([row.key_env] if row.key_env else []))]
     return var.startswith("LOCALHARNESS_") or any(fnmatch.fnmatchcase(var, pattern) for pattern in owned)
+
+
+def expanded(config: "MCPServerConfig", environ: Mapping[str, str] | None = None) -> tuple[dict[str, str], dict[str, str]]:
+    """The config's env and header values with ${VAR} and ${VAR:-default} filled in; the config itself is untouched."""
+    environ = os.environ if environ is None else environ
+    for where, var in var_refs(config):
+        if harness_variable(var):
+            raise MCPConnectionError(f"{config.name}: " + REFUSED_VAR.format(where=where, var=var))
+
+    def fill(match: re.Match) -> str:
+        var, default = match.groups()
+        value = environ.get(var)
+        if value:
+            return value
+        if default is not None:
+            return default
+        if value is None:
+            raise MCPConnectionError(UNSET_VAR.format(name=config.name, var=var))
+        return ""
+
+    return tuple({k: VAR_REF.sub(fill, _reveal(v)) for k, v in values.items()} for values in (config.env, config.headers))
 
 
 # TMPDIR is left out: only the bash tool's environment carries it (SECURITY.md).
@@ -417,6 +439,9 @@ class MCPServerClient:
             if self._connected:
                 return
             errlog = tail = None
+            env, headers = expanded(self._config) if self._config._expand else (
+                {k: _reveal(v) for k, v in self._config.env.items()},
+                {k: _reveal(v) for k, v in self._config.headers.items()})
             if self._config.transport == "stdio":
                 if not self._config.command:
                     raise ValueError(
@@ -425,7 +450,7 @@ class MCPServerClient:
                 params = StdioServerParameters(
                     command=self._config.command,
                     args=self._config.args,
-                    env={**base_env(), **{k: _reveal(v) for k, v in self._config.env.items()}},
+                    env={**base_env(), **env},
                 )
                 errlog, tail = _stderr_tail()
                 transport = stdio_client(params, errlog=errlog)
@@ -436,7 +461,7 @@ class MCPServerClient:
                     )
                 transport = streamablehttp_client(
                     self._config.url,
-                    headers={k: _reveal(v) for k, v in self._config.headers.items()},
+                    headers=headers,
                 )
             else:
                 raise ValueError(f"Unsupported MCP transport: {self._config.transport!r}")

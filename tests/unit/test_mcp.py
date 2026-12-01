@@ -35,6 +35,8 @@ from localharness.tools import mcp as mcp_mod
 from localharness.tools.mcp import MCPToolWrapper, MCPServerClient, MCPClientManager
 from localharness.tools.base import ToolSchema, ToolResult
 from localharness.tools.registry import ToolRegistry
+from pydantic import ValidationError
+
 from localharness.config.models import MCPServerConfig
 
 
@@ -1360,3 +1362,108 @@ def test_var_refs_lists_each_reference_once():
     assert mcp_mod.var_refs(stdio) == [("env", "X"), ("env", "Y")]
     http = MCPServerConfig(name="s", transport="streamable_http", url="https://h.example/mcp", headers={"H": "${Z}"})
     assert mcp_mod.var_refs(http) == [("header", "Z")]
+
+
+class _Stop(Exception):
+    pass
+
+
+class _Refuses:
+    async def __aenter__(self):
+        raise _Stop
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
+
+def _recording_transports(monkeypatch) -> dict:
+    got: dict = {}
+
+    def stdio(params, **_):
+        got["params"] = params
+        return _Refuses()
+
+    def http(url, headers=None, **_):
+        got["url"], got["headers"] = url, headers
+        return _Refuses()
+
+    monkeypatch.setattr(mcp_mod, "stdio_client", stdio)
+    monkeypatch.setattr(mcp_mod, "streamablehttp_client", http)
+    return got
+
+
+def _connect(config) -> None:
+    asyncio.run(MCPServerClient(config).connect())
+
+
+def test_expansion_only_in_env_and_headers(monkeypatch):
+    got = _recording_transports(monkeypatch)
+    for k, v in (("TOKEN_X", "t1"), ("CMD_X", "c"), ("EMPTY_X", "")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("MISSING_X", raising=False)
+    env = {"A": "pre-${TOKEN_X}-post", "B": "${MISSING_X:-fallback}", "C": "$TOKEN_X", "D": "${EMPTY_X:-dflt}"}
+    local = MCPServerConfig(name="s", transport="stdio", command="srv-${CMD_X}", args=["--k=${TOKEN_X}"], env=env)
+    remote = MCPServerConfig(name="r", transport="streamable_http", url="https://h.example/${CMD_X}",
+                             headers={"Authorization": "Bearer ${TOKEN_X}"})
+    local._expand = remote._expand = True
+    for config in (local, remote):
+        with pytest.raises(_Stop):
+            _connect(config)
+    params = got["params"]
+    assert (params.command, params.args) == ("srv-${CMD_X}", ["--k=${TOKEN_X}"])
+    assert [params.env[k] for k in "ABCD"] == ["pre-t1-post", "fallback", "$TOKEN_X", "dflt"]
+    assert got["url"] == "https://h.example/${CMD_X}" and got["headers"] == {"Authorization": "Bearer t1"}
+    assert local.env["A"].get_secret_value() == "pre-${TOKEN_X}-post"
+    assert remote.headers["Authorization"].get_secret_value() == "Bearer ${TOKEN_X}"
+
+    plain = MCPServerConfig(name="s", transport="stdio", command="srv", env=env)
+    with pytest.raises(_Stop):
+        _connect(plain)
+    assert got["params"].env["A"] == "pre-${TOKEN_X}-post"
+
+    forged = {"name": "s", "transport": "stdio", "command": "x", "_expand": True}
+    try:
+        assert MCPServerConfig.model_validate(forged)._expand is False
+    except ValidationError:
+        pass
+
+
+def test_refused_variable_stops_the_server_at_connect(monkeypatch):
+    got = _recording_transports(monkeypatch)
+    for k in ("LLAMA_API_KEY", "VLLM_API_KEY", "LLAMA_ARG_CTX_SIZE"):
+        monkeypatch.setenv(k, "sk-live-value")
+    cases = (
+        (dict(transport="streamable_http", url="http://h.example/mcp", headers={"A": "Bearer ${LLAMA_API_KEY}"}),
+         "bad: header may not carry LLAMA_API_KEY, the harness's own; remove it."),
+        (dict(transport="stdio", command="srv", env={"A": "${VLLM_API_KEY}"}),
+         "bad: env may not carry VLLM_API_KEY, the harness's own; remove it."),
+        (dict(transport="stdio", command="srv", env={"A": "${LLAMA_ARG_CTX_SIZE:-4}"}),
+         "bad: env may not carry LLAMA_ARG_CTX_SIZE, the harness's own; remove it."),
+    )
+    for fields, line in cases:
+        config = MCPServerConfig(name="bad", **fields)
+        config._expand = True
+        with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+            _connect(config)
+        assert str(caught.value) == line
+        manager = MCPClientManager(ToolRegistry())
+        assert asyncio.run(manager.startup([config])) == {"bad": 0}
+        assert manager.said["bad"] == line and "sk-live-value" not in line
+    assert got == {}
+
+
+def test_unset_variable_stops_the_server_with_its_line(monkeypatch, caplog):
+    got = _recording_transports(monkeypatch)
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    config = MCPServerConfig(name="exa", transport="streamable_http", url="https://mcp.exa.ai/mcp",
+                             headers={"x-api-key": "${EXA_API_KEY}"})
+    config._expand = True
+    line = "exa: needs EXA_API_KEY, which is not set; set it and restart."
+    with pytest.raises(mcp_mod.MCPConnectionError) as caught:
+        _connect(config)
+    assert str(caught.value) == line and got == {}
+    manager = MCPClientManager(ToolRegistry())
+    with caplog.at_level(logging.DEBUG, logger="localharness.tools.mcp"):
+        assert asyncio.run(manager.startup([config])) == {"exa": 0}
+    assert manager.said["exa"] == line and got == {}
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

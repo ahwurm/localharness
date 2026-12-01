@@ -207,6 +207,9 @@ class MCPServerConfig(BaseModel):
         description="Timeout for tool calls to this server.",
     )
 
+    # Set only by the harness for a server read from the machine's own files or an enabled plugin; no file can set it.
+    _expand: bool = PrivateAttr(default=False)
+
     @model_validator(mode="after")
     def validate_transport_fields(self) -> "MCPServerConfig":
         if self.transport == "stdio" and not self.command:
