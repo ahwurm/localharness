@@ -50,6 +50,7 @@ from localharness.agent.context import (
     BUDGET_NOTE_PREFIX, ActiveReferenceError, ActiveReferenceOverflow, repeats,
 )
 from localharness.plugins.api import ContextBudget
+from localharness.tools.builtin.agent_tool import FOREGROUND, resolved
 from localharness.tools.capabilities import CoResidenceError, fetches
 
 if TYPE_CHECKING:
@@ -901,7 +902,11 @@ def _extract_xml_tool_calls(content: str) -> list:
 
 
 def _extract_tool_calls(response_message: Any, tool_call_mode: str) -> list:
-    """Extract tool calls from an LLM response regardless of mode."""
+    """Extract tool calls from an LLM response regardless of mode; an agent call is read as agent_id and task."""
+    return resolved(_parsed_tool_calls(response_message, tool_call_mode))
+
+
+def _parsed_tool_calls(response_message: Any, tool_call_mode: str) -> list:
     from localharness.core.types import ToolCall
     if tool_call_mode == "native":
         raw = getattr(response_message, "tool_calls", None) or []
@@ -1713,6 +1718,8 @@ class AgentLoop:
             )
         finally:
             DISPATCHING.reset(token)
+        if getattr(tool_call, "foreground", False) and result.success:
+            result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
         taint, run = getattr(self._gate, "taint", None), self._private_run()
         if taint is not None or run is not None:

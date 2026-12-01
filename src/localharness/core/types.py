@@ -131,3 +131,4 @@ class ToolCall:
     name: str
     arguments: dict[str, Any]
     id: str = ""
+    foreground: bool = False

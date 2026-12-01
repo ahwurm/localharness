@@ -366,8 +366,10 @@ class ToolRegistry:
     def result_origin(self, name: str, arguments: dict | None = None) -> Literal["untrusted", "trusted"]:
         """What the context store marks an evicted body: untrusted for a reply of an agent that holds an MCP server, else the tool's declared origin; an unknown name fails closed."""
         # an id that once held a server stays untrusted after removal: its earlier replies are still stored; "_" maps to "-" as in _sanitize_agent_name
-        if name == "agent" and isinstance(arguments, dict) and str(arguments.get("agent_id", "")).replace("_", "-") in self._once_owned:
-            return "untrusted"
+        if name == "agent" and isinstance(arguments, dict):
+            from localharness.tools.builtin.agent_tool import claude_call
+            if str(claude_call(arguments).get("agent_id", "")).replace("_", "-") in self._once_owned:
+                return "untrusted"
         schema = self.schema_of(name)
         return schema.result_origin if schema is not None else "untrusted"
 
