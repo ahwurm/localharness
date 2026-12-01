@@ -578,7 +578,7 @@ def skills_dirs(origins: Iterable[tuple[str, str]] = ORIGINS) -> list[str]:
     """The directory each origin is named by in the doc, in precedence order."""
     return [("and " if at and label == "project" else "")
             + {"project": f"`{rel}/`", "machine": f"`~/.localharness/{rel}/`", "bundled": "the bundled set"}[label]
-            for at, (label, rel) in enumerate(origins)]
+            for at, (label, rel) in enumerate(o for o in origins if o[0] != "plugin")]
 
 
 def in_order(text: str, needles: Iterable[str]) -> list[str]:

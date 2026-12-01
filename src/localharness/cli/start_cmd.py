@@ -1795,7 +1795,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     from localharness.cli import model_ops, start_serving
     from localharness.cli.agent_cmd import _build_agent_yaml
     from localharness.cli.skill_session import SkillSession, skill_row
-    from localharness.cli.slash_commands import set_plugin_rows
+    from localharness.cli.slash_commands import SLASH_COMMANDS, set_plugin_rows
     from localharness.config.loader import ConfigLoader
     from localharness.config.paths import global_config_dir, resolve_config_dir, resolve_runtime_path
     from localharness.core.bus import EventBus
@@ -2891,12 +2891,19 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                     session=session_info,
                 )
                 warnings.extend(plugin_result.warnings)
+                if plugin_result.external:
+                    skill_set.add_plugins(cfg_path, root, {
+                        loaded.name: (loaded.skills_dir, loaded.skill_sources)
+                        for loaded in sorted(plugin_result.external, key=lambda loaded: loaded.name)})
                 plugin_rows = tuple(plugin_result.slash_rows)
                 plugins_loaded = len(plugin_result.loaded_names)
         except Exception as exc:  # noqa: BLE001 — the substrate itself failing is still not fatal
             plugin_error = f"plugins: {exc}"
             warnings.append(plugin_error)
-        warnings.extend(set_plugin_rows((*plugin_rows, *(skill_row(s) for s in skill_set.skills))))
+        # a plugin skill whose /name is taken still loads through skill(); the fit report named it at enable
+        taken = {row.name for row in (*SLASH_COMMANDS, *plugin_rows)}
+        skill_rows = (skill_row(s) for s in skill_set.skills if s.plugin is None or f"/{s.name}" not in taken)
+        warnings.extend(set_plugin_rows((*plugin_rows, *skill_rows)))
         if channel_refusal is not None:
             # Nothing has started (start_plugins was skipped, MCP is step 6); the finally below
             # still closes the LLM client.

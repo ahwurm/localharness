@@ -29,6 +29,8 @@ def skill_row(record) -> SlashCommand:
     description = (sentence.group() if sentence else record.description)[:ROW_WIDTH]
     if record.origin == "project":
         description += " (project)"
+    elif record.origin == "plugin":
+        description += f" ({record.plugin})"
     return SlashCommand(f"/{record.name}", description, "_slash_skill", takes_args=True, plugin="skill")
 
 
