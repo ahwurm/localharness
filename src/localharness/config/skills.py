@@ -368,6 +368,7 @@ class SkillSet:
     origins: tuple[tuple[str, Path, Path], ...]
     loaded: list[Skill] = field(default_factory=list)
     plugins: PluginFolders = field(default_factory=dict)
+    arguments: dict[str, str] = field(default_factory=dict)  # what the person typed after /name, for the turn that command starts
 
     @classmethod
     def discover(cls, config_dir, project_root, plugins: Plugins = {}) -> SkillSet:

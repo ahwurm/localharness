@@ -8,7 +8,9 @@ from pathlib import Path
 
 from localharness.cli.slash_commands import SlashCommand
 from localharness.config.skills import Skipped
+from localharness.core.caps import Caps
 from localharness.core.events import Action, AffordanceCued, TurnCompleted, TurnFailed
+from localharness.core.sanitize import one_line
 from localharness.tools.builtin.paths import resolve_user_path
 
 LINE = "The person invoked /{name}{args}. Call skill('{name}') and follow it."
@@ -69,6 +71,7 @@ class SkillSession:
             notice = None
         seen.add(digest)
         self._stash = record.name
+        self.skill_set.arguments = {record.name: one_line(args)[:Caps.BLOCK]}
         return LINE.format(name=record.name, args=f" with: {args}" if args else ""), (notice,) if notice else ()
 
     def arm(self, name=None):
@@ -100,11 +103,13 @@ class SkillSession:
                     self._written.add((resolve_user_path(path), _digest(content)))
 
     async def on_turn_completed(self, event):
+        self.skill_set.arguments = {}
         armed, self._armed = self._armed, None
         if armed is not None and armed not in self._called:
             await self._say(NOT_LOADED.format(name=armed))
 
     def on_turn_failed(self, event):
+        self.skill_set.arguments = {}
         self._armed = None
 
     async def on_affordance_cued(self, event):
