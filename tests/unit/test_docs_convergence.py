@@ -826,7 +826,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]` up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -835,7 +835,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1255,6 +1255,36 @@ def test_the_0_28_4_changelog_entry_bites():
         assert check_0_28_4_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.28.4 entry does not say {needle}"], needle
     missing = [f"CHANGELOG has no {RELEASE_0_28_4_HEADER} entry"]
     assert check_0_28_4_entry(_swap(good, RELEASE_0_28_4_HEADER, "## [0.28.4] — 2026-11-29")) == missing
+
+
+RELEASE_0_29_0_HEADER = "## [0.29.0] — 2026-12-01"
+RELEASE_0_29_0_NEEDLES = (
+    "### Added", "### Changed", "### Fixed", "### Security", "### Known limitations", "Claude Code layout",
+    "`localharness plugins install", "`/mcp add` connects the server you just saved", "agent of its own",
+    "`disallowedTools`", "`allowed-tools`", "no command that removes an installed plugin", "OAuth sign-in for MCP servers is not supported",
+    "is not stopped when the command exits", "does not carry the mark an MCP answer set",
+)
+
+
+def check_0_29_0_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.29.0 entry exists, names external plugins and the connect-on-add server, and keeps its limitations."""
+    found = re.search(rf"^{re.escape(RELEASE_0_29_0_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_29_0_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.29.0 entry does not say {n}" for n in RELEASE_0_29_0_NEEDLES if n not in flat]
+
+
+def test_the_0_29_0_changelog_entry_live():
+    assert check_0_29_0_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_29_0_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_29_0_NEEDLES:
+        assert check_0_29_0_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.29.0 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_29_0_HEADER} entry"]
+    assert check_0_29_0_entry(_swap(good, RELEASE_0_29_0_HEADER, "## [0.29.0] — 2026-11-30")) == missing
 
 
 def _good_changelog() -> str:
