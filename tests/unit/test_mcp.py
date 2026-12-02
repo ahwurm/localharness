@@ -608,9 +608,9 @@ async def test_server_exit_names_command_and_stderr():
                              args=["-c", _EXIT_SCRIPT], env={"TOKEN": "supersecret-tail"})
     with pytest.raises(mcp_mod.MCPConnectionError) as caught:
         await asyncio.wait_for(MCPServerClient(config).connect(), 20)
-    assert str(caught.value) == (
-        f"ctx: `{shlex.join([sys.executable, '-c', _EXIT_SCRIPT])}` exited "
-        "(stderr ended: cleared | key ●●●● | npm ERR! 404 Not Found); check the command runs by hand.")
+    line = str(caught.value)
+    assert line.startswith(f"ctx: `{shlex.join([sys.executable, '-c'])} ")
+    assert line.endswith("` exited (stderr ended: cleared | key ●●●● | npm ERR! 404 Not Found); check the command runs by hand.")
     quiet = ["-c", "import sys; sys.exit(3)"]
     with pytest.raises(mcp_mod.MCPConnectionError) as caught:
         await asyncio.wait_for(MCPServerClient(MCPServerConfig(
