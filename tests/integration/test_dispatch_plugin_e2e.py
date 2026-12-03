@@ -30,7 +30,7 @@ import yaml
 from typer.testing import CliRunner
 
 from tests.conftest import FakeLLMResponse
-from tests.dispatch_support import install_fake_discord, isolate_discord_env
+from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
 from tests.integration.test_dispatch_start_e2e import BANNER, REPLY, _wait_for
 from tests.integration.test_guardrails_from_global_dir_e2e import _let_the_stub_tokenizer_run_a_turn
 from tests.integration.test_workspace_cli_surface_e2e import _offline_provider
@@ -108,6 +108,7 @@ async def _drive(monkeypatch, fake, config_dir, *, before=(), hello=(42, 7), qui
     from localharness.cli.start_cmd import _start_async
     from localharness.core.events import UserMessage
 
+    at_a_terminal(monkeypatch)
     real_run = _REAL["run"]
     seen: list = []
     ignored: list = []

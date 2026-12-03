@@ -117,7 +117,7 @@ def test_start_cmd_passes_one_gate_to_loop_runner_and_repl():
         "start_cmd no longer hands the same gate to the AgentLoop, the subagent runner and the "
         "REPL — one of them is running with a different (or no) gate"
     )
-    assert "gate.attach_channel(channel)" in source, (
+    assert "gate.attach_channel(channel, operator=local_operator(no_input))" in source, (
         "start_cmd no longer points the gate at the channel — every ASK would fail closed"
     )
 

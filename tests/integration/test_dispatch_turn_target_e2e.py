@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 
 from tests.conftest import FakeLLMResponse
-from tests.dispatch_support import install_fake_discord, isolate_discord_env
+from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
 from tests.integration.test_guardrails_from_global_dir_e2e import _let_the_stub_tokenizer_run_a_turn
 from tests.integration.test_workspace_cli_surface_e2e import _offline_provider
 from tests.unit.test_start_cmd import _capture_start_console, _stub_start_boundaries
@@ -26,6 +26,7 @@ async def _wait_for(pred, what: str, timeout: float = 15.0) -> None:
 async def test_target_belongs_to_running_turn(tmp_path, monkeypatch):
     isolate_discord_env(monkeypatch, tmp_path)
     fake = install_fake_discord(monkeypatch)
+    at_a_terminal(monkeypatch)
 
     from localharness.cli.repl import OrchestratorREPL
     from localharness.plugins import resolve
@@ -75,6 +76,7 @@ async def test_target_belongs_to_running_turn(tmp_path, monkeypatch):
 async def test_slash_reply_answers_its_message(tmp_path, monkeypatch):
     isolate_discord_env(monkeypatch, tmp_path)
     fake = install_fake_discord(monkeypatch)
+    at_a_terminal(monkeypatch)
 
     from localharness.cli.repl import NOTHING_PENDING, OrchestratorREPL
     from localharness.plugins import resolve

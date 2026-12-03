@@ -428,6 +428,8 @@ class PermissionGate:
         self._local_operator = False
         """Is the attached channel's person at this machine? Read off the channel by
         :meth:`attach_channel` (``ChannelAdapter.local_operator``); False until one is attached."""
+        self._background = False
+        """No person at a terminal started this session: read once by :meth:`attach_channel`."""
         self.trusted_for_run = trusted_for_run
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
         the project counts as trusted for this run only and nothing is recorded. Read by
@@ -469,7 +471,7 @@ class PermissionGate:
         tier, so an approval can never be stockpiled. It keeps the pending number because that
         number is the only handle the human, the model and the log share for this one call."""
 
-    def attach_channel(self, channel: Any) -> None:
+    def attach_channel(self, channel: Any, *, operator: bool = False) -> None:
         """Point the gate at the channel that will render its questions (PRD §3.5).
 
         Separate from ``__init__`` because the session's boundary, grant store and mode are known
@@ -485,6 +487,8 @@ class PermissionGate:
         self.has_review_surface = bool(getattr(channel, "has_review_surface", False))
         self.ask_holds_dialog = bool(getattr(channel, "ask_holds_dialog", False))
         self._local_operator = bool(getattr(channel, "local_operator", False))
+        self._background = (
+            self.channel_name not in ("none", "terminal") and not self._local_operator and not operator)
         self.asker = channel.ask_permission if getattr(channel, "can_ask", False) else None
 
     @property
@@ -493,6 +497,11 @@ class PermissionGate:
         :meth:`attach_channel` read it (False until one is attached, and on a fail-closed gate).
         The loop reads it here, never through the private attribute."""
         return self._local_operator
+
+    @property
+    def background(self) -> bool:
+        """No person at a terminal started this session (False on a gate never attached)."""
+        return self._background
 
     def _remote_locked(self) -> bool:
         """The machine's lock applies: it is set (remote_unattended False), a channel is attached,

@@ -1850,7 +1850,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     # The RAW flag value, not cfg_path: "was this explicit" does not survive resolution.
     from localharness.cli.workspace import (
         MCP_NOT_STARTED_LINE, TRUST_PROJECT_ENV, MachineTrust, ProjectTrust, _stdin_is_a_terminal,
-        decide_machine_trust, decide_project_trust, mcp_json_notes, resolve_workspace_layer, settle_startup_trust)
+        decide_machine_trust, decide_project_trust, local_operator, mcp_json_notes, resolve_workspace_layer,
+        settle_startup_trust)
     interactive = False if no_input else None
     if mobile_channel is not None:
         # The mobile channel is already live and a client is already attached (its SSE connection is
@@ -3533,7 +3534,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # all. A channel that cannot ask leaves the gate with no asker, which is the fail-closed
         # path — every ASK denies with a reason the model can re-plan against, and the gate logs
         # the fix (`permissions.mode: unattended`) once.
-        gate.attach_channel(channel)
+        gate.attach_channel(channel, operator=local_operator(no_input))
+        if hasattr(channel, "background"):
+            channel.background = gate.background
 
         # --- WEBCH-29: is anybody else driving this agent right now? ---
         # One hook for every channel, because this function is the funnel all four come through.

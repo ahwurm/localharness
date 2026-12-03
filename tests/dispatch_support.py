@@ -224,6 +224,11 @@ def install_fake_discord(monkeypatch) -> FakeDiscord:
     return fake
 
 
+def at_a_terminal(monkeypatch) -> None:
+    """Start's reading says a person at a terminal started the session."""
+    monkeypatch.setattr("localharness.cli.workspace.local_operator", lambda no_input: not no_input)
+
+
 def build_dispatch_discord(bus, *, allow, channels, ack, state_dir=None, owner=""):
     """DispatchChannel over the real DiscordAdapter (token "t"), on the same fake `discord`.
     `state_dir` (49-08) is where the outbound artifact path looks; None = no artifacts."""
