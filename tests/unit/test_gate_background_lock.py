@@ -1,22 +1,30 @@
 """A session no person at a terminal started cannot be loosened from its channel."""
+# ruff: noqa: F811  (instructions_home is imported as a fixture and requested by name)
 from __future__ import annotations
 
 import io
+import types
 from pathlib import Path
 
 import pytest
 
+import localharness.agent.gate as gate_mod
 from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import Decision, PermissionRequest
+from localharness.agent.gate_types import Decision, PermissionRequest, ToolMeta
 from localharness.config.grants import GrantStore
 from localharness.core.bus import EventBus
+from tests.unit.instructions_support import instructions_home  # noqa: F401
+
+SHELL = ToolMeta(group="shell")
+CARGO = {"command": "cargo build --release"}
+HOME_DELETE = {"command": "rm -rf ~/old-notes"}
 
 
-def _gate(tmp_path: Path, **kw) -> PermissionGate:
+def _gate(tmp_path: Path, mode: str = "guarded", **kw) -> PermissionGate:
     workspace = tmp_path / "project"
     workspace.mkdir(exist_ok=True)
     return PermissionGate(boundary=workspace, workspace=workspace,
-                          grants=GrantStore(tmp_path / "grants.yaml"), mode="guarded", **kw)
+                          grants=GrantStore(tmp_path / "grants.yaml"), mode=mode, **kw)
 
 
 class _Remote:
@@ -73,3 +81,112 @@ def test_no_reading_means_background(tmp_path):
     assert gate.background is False
     gate.attach_channel(_Remote("discord"))
     assert gate.background is True
+
+
+async def _check(gate: PermissionGate, params=CARGO):
+    return await gate.check("bash_exec", params, SHELL, agent_id="a", session_id="s")
+
+
+def _granted(gate: PermissionGate, asked: PermissionRequest) -> bool:
+    keys = asked.grant_keys or ((asked.klass, asked.key),)
+    return any(gate.grants.lookup(gate.workspace, klass, key) is not None for klass, key in keys)
+
+
+async def test_background_lock_ignores_remote_unattended(tmp_path):
+    gate = _gate(tmp_path, remote_unattended=True)
+    channel = _Remote("discord")
+    gate.attach_channel(channel)
+    assert gate._remote_locked() is True
+
+    assert (await _check(gate)).allowed
+    asked = channel.seen[0]
+    assert asked.grantable is False
+    assert asked.display.endswith("\n" + gate_mod.BACKGROUND_ALWAYS_NOTE)
+    assert gate_mod.REMOTE_ALWAYS_NOTE not in asked.display
+    assert not _granted(gate, asked)
+
+    auto = _gate(tmp_path, mode="auto", remote_unattended=True)
+    auto.attach_channel(_Remote("discord"))
+    staged = await _check(auto, HOME_DELETE)
+    assert staged.pending is not None and not staged.allowed
+    await auto.approve()
+    assert (await _check(auto, HOME_DELETE)).allowed
+    assert not (await _check(auto, HOME_DELETE)).allowed
+
+
+async def test_tty_discord_follows_remote_unattended(tmp_path):
+    open_gate = _gate(tmp_path, remote_unattended=True)
+    channel = _Remote("discord")
+    open_gate.attach_channel(channel, operator=True)
+    assert open_gate.set_mode("unattended", from_channel=True) == "unattended"
+    open_gate.set_mode("guarded")
+    assert (await _check(open_gate)).allowed
+    assert channel.seen[0].grantable is True
+
+    (tmp_path / "locked").mkdir()
+    locked = _gate(tmp_path / "locked", remote_unattended=False)
+    channel = _Remote("discord")
+    locked.attach_channel(channel, operator=True)
+    with pytest.raises(ValueError) as e:
+        locked.set_mode("unattended", from_channel=True)
+    assert str(e.value) == gate_mod.REMOTE_UNATTENDED_REFUSAL
+    await _check(locked)
+    assert channel.seen[0].display.endswith("\n" + gate_mod.REMOTE_ALWAYS_NOTE)
+
+
+@pytest.mark.parametrize("start,to", [("guarded", "trusted"), ("guarded", "auto"),
+                                      ("auto", "unattended"), ("read-only", "guarded")])
+async def test_background_mode_cannot_loosen_from_channel(tmp_path, start, to):
+    from localharness.cli.repl import OrchestratorREPL
+
+    gate = _gate(tmp_path, mode=start)
+    channel = _Remote("discord")
+    gate.attach_channel(channel)
+    with pytest.raises(ValueError) as e:
+        gate.set_mode(to, from_channel=True)
+    assert str(e.value) == gate_mod.BACKGROUND_MODE_REFUSAL and "\n" not in str(e.value)
+    assert gate.mode == start
+
+    repl = OrchestratorREPL(orchestrator=types.SimpleNamespace(active_workflow=None), agent_loop=None,
+                            channel=channel, bus=EventBus(), gate=gate)
+    await repl._handle_mode_cmd(to)
+    assert channel.sent == [(gate_mod.BACKGROUND_MODE_REFUSAL, {"style": "system.error"})]
+    assert gate.mode == start
+
+    assert gate.set_mode(to) == to
+
+
+def test_background_mode_can_tighten_from_channel(tmp_path):
+    gate = _gate(tmp_path, mode="auto")
+    gate.attach_channel(_Remote("discord"))
+    assert gate.set_mode("auto", from_channel=True) == "auto"
+    assert gate.set_mode("guarded", from_channel=True) == "guarded"
+    assert gate.set_mode("read-only", from_channel=True) == "read-only"
+
+
+async def test_background_instructions_on_refused_from_channel(tmp_path, instructions_home):
+    from localharness.cli.repl import INSTRUCTIONS_FROM_CHANNEL_REFUSAL
+    from localharness.config.project_records import open_project_instructions
+    from tests.unit.instructions_support import make_root
+    from localharness.cli.repl import OrchestratorREPL
+
+    handle = open_project_instructions(
+        make_root(tmp_path, {"CLAUDE.md": "a" * 5221 + "\n"}), sitting_id="s1", max_ratio=0.25,
+        basis="layer", no_input=False, window_tokens=65536)
+    assert handle is not None
+
+    async def instructions(operator: bool, arg: str):
+        gate = _gate(tmp_path)
+        channel = _Remote("discord")
+        gate.attach_channel(channel, operator=operator)
+        repl = OrchestratorREPL(orchestrator=types.SimpleNamespace(active_workflow=None), agent_loop=None,
+                                channel=channel, bus=EventBus(), gate=gate, instructions=handle)
+        await repl._slash_instructions(arg, arg)
+        return channel.sent
+
+    assert await instructions(False, "on") == [(INSTRUCTIONS_FROM_CHANNEL_REFUSAL, {"style": "system.error"})]
+    assert handle.state.state != "yes"
+    sent = await instructions(False, "off")
+    assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "off"
+    sent = await instructions(True, "on")
+    assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "yes"

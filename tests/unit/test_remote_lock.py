@@ -74,7 +74,7 @@ def _granted(gate: PermissionGate, asked: PermissionRequest) -> bool:
 @pytest.mark.parametrize("channel_id", ["mobile", "discord"])
 def test_the_lock_refuses_unattended_from_a_remote_channel(tmp_path, channel_id):
     gate = _gate(tmp_path, remote_unattended=False)
-    gate.attach_channel(_Remote(channel_id))
+    gate.attach_channel(_Remote(channel_id), operator=True)
     with pytest.raises(ValueError) as e:
         gate.set_mode("unattended", from_channel=True)
     assert str(e.value) == gate_mod.REMOTE_UNATTENDED_REFUSAL
@@ -86,7 +86,7 @@ def test_the_lock_leaves_every_other_switch_alone(tmp_path):
     """Only `unattended` from the channel is locked: the other modes still switch from the phone,
     and the config/trust paths (no `from_channel`) are the machine's own decisions."""
     gate = _gate(tmp_path, remote_unattended=False)
-    gate.attach_channel(_Remote("mobile"))
+    gate.attach_channel(_Remote("mobile"), operator=True)
     assert gate.set_mode("trusted", from_channel=True) == "trusted"
     assert gate.set_mode("guarded", from_channel=True) == "guarded"
     assert gate.set_mode("unattended") == "unattended"
@@ -127,9 +127,9 @@ def test_a_local_operator_is_never_locked(tmp_path, build, monkeypatch):
 async def test_an_agent_launched_acp_session_with_unattended_picked_early_still_comes_up(
         tmp_path, monkeypatch):
     """WR-81: `unattended` picked in Zed's picker before the first prompt, in a session the agent
-    launched (no local operator), under the lock. `serve` used to let the gate's ValueError escape
+    launched (a background session). `serve` used to let the gate's ValueError escape
     and the whole bring-up failed; the session now comes up in the configured mode and says why."""
-    from localharness.agent.gate import REMOTE_UNATTENDED_REFUSAL
+    from localharness.agent.gate import BACKGROUND_MODE_REFUSAL
 
     monkeypatch.setenv("LOCALHARNESS_COMMIT", "abc123")
     channel = _acp(tmp_path)
@@ -150,7 +150,7 @@ async def test_an_agent_launched_acp_session_with_unattended_picked_early_still_
 
     assert gate.mode == "guarded"
     assert channel._pending_mode is None
-    assert sent == [REMOTE_UNATTENDED_REFUSAL]
+    assert sent == [BACKGROUND_MODE_REFUSAL]
     assert channel._ready.is_set()
 
 
@@ -167,7 +167,7 @@ async def test_the_default_keeps_remote_unattended_and_always(tmp_path):
     """Friction pin: with nothing set, the phone and Discord do exactly what they did in 0.16."""
     gate = _gate(tmp_path)
     channel = _Remote("discord")
-    gate.attach_channel(channel)
+    gate.attach_channel(channel, operator=True)
 
     assert (await _check(gate)).allowed
     assert channel.seen[0].grantable is True
@@ -182,7 +182,7 @@ async def test_the_default_keeps_remote_unattended_and_always(tmp_path):
 async def test_a_locked_remote_question_offers_no_always_and_counts_it_once(tmp_path):
     gate = _gate(tmp_path, remote_unattended=False)
     channel = _Remote("discord", answer="allow_always")
-    gate.attach_channel(channel)
+    gate.attach_channel(channel, operator=True)
 
     first = await _check(gate)
     assert first.allowed, "the answer still lets the call run, once"
@@ -219,7 +219,7 @@ async def test_the_repl_mode_command_shows_the_refusal_as_one_error_line(tmp_pat
     gate = _gate(tmp_path, remote_unattended=False)
     channel = _Remote("discord")
     channel.bare_mode_command = True
-    gate.attach_channel(channel)
+    gate.attach_channel(channel, operator=True)
     repl = _repl(channel, gate)
 
     await repl._handle_mode_cmd("unattended")
@@ -236,7 +236,7 @@ async def test_the_web_mode_route_answers_400_with_the_refusal(tmp_path):
 
     gate = _gate(tmp_path, remote_unattended=False)
     _, channel, _, client = await _stack(tmp_path, runtime={"gate": gate})
-    gate.attach_channel(channel)
+    gate.attach_channel(channel, operator=True)
 
     refused = await client.post("/api/sessions/s1/mode", json={"mode": "unattended"}, headers=JSON)
     assert refused.status_code == 400
@@ -251,7 +251,7 @@ async def test_the_web_mode_route_still_switches_with_the_default(tmp_path):
 
     gate = _gate(tmp_path)
     _, channel, _, client = await _stack(tmp_path, runtime={"gate": gate})
-    gate.attach_channel(channel)
+    gate.attach_channel(channel, operator=True)
     got = await client.post("/api/sessions/s1/mode", json={"mode": "unattended"}, headers=JSON)
     assert got.json() == {"status": "set", "mode": "unattended"}
 
@@ -316,7 +316,7 @@ async def test_a_locked_discord_question_carries_no_infinity(tmp_path, monkeypat
         await fake.deliver(fake.message(42, 7, "build it"))
         await read_turn(ch)
         gate = _gate(tmp_path, remote_unattended=False)
-        gate.attach_channel(ch)
+        gate.attach_channel(ch, operator=True)
 
         check = asyncio.ensure_future(_check(gate))
         for _ in range(6):

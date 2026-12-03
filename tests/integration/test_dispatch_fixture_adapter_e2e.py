@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 
 from tests.conftest import FakeLLMResponse, FakeToolCall
-from tests.dispatch_support import isolate_discord_env
+from tests.dispatch_support import at_a_terminal, isolate_discord_env
 from tests.fixtures import dispatch_fixture_adapter as fixture
 from tests.integration.test_guardrails_from_global_dir_e2e import _let_the_stub_tokenizer_run_a_turn
 from tests.integration.test_workspace_cli_surface_e2e import _offline_provider
@@ -81,6 +81,7 @@ def _model():
 
 async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatch):
     isolate_discord_env(monkeypatch, tmp_path)
+    at_a_terminal(monkeypatch)
     fixture.INSTANCES.clear()
     REGISTRATION.clear()
     _register(monkeypatch)

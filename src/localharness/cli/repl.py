@@ -75,6 +75,7 @@ my active localharness session to unattended without exiting" (2026-09-11) — a
 person typing at their own prompt is the person the gate protects. Derived from the strictness
 table rather than typed out, so a mode added there can never go missing here."""
 
+INSTRUCTIONS_FROM_CHANNEL_REFUSAL = "an instruction file is approved at a terminal, not from here."
 MODE_STATUS_TEMPLATE = "Permission mode: {mode}. Switch with /mode <name> — {settable}."
 MODE_CHANGED_TEMPLATE = "Permission mode: {mode} — {effect}."
 
@@ -1987,6 +1988,9 @@ class OrchestratorREPL:
         from localharness.config.project_records import run_instructions_command
 
         arg = args_lower.strip()
+        if arg == "on" and getattr(self._session_gate(), "background", False) is True:
+            await self._channel.send_message(INSTRUCTIONS_FROM_CHANNEL_REFUSAL, metadata={"style": "system.error"})
+            return
         text = run_instructions_command(self._instructions, arg)
         await self._channel.send_message(text, metadata={"style": "system.info"})
         if arg == "on":

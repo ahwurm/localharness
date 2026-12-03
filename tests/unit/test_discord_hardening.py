@@ -154,7 +154,7 @@ async def test_through_the_gate_the_second_tap_writes_the_grant(ch, fake, tmp_pa
     workspace.mkdir()
     gate = PermissionGate(boundary=workspace, workspace=workspace, mode="guarded",
                           grants=GrantStore(tmp_path / "grants.yaml"))
-    gate.attach_channel(ch)
+    gate.attach_channel(ch, operator=True)
 
     def check():
         return asyncio.ensure_future(gate.check("bash_exec", {"command": "cargo build --release"},

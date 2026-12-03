@@ -161,6 +161,14 @@ Shown verbatim by every channel's `/mode` path (the REPL's handler, which also s
 bare `mode <name>` and the web `command` route; the web `/mode` route as its 400 text). It names
 the setting, because the person reading it may be the owner who set it and forgot."""
 
+BACKGROUND_MODE_REFUSAL = (
+    "from here the mode can only be made stricter. To loosen it, run at the machine: "
+    "localharness components set org.permissions.mode <mode>, then send /quit.")
+
+BACKGROUND_ALWAYS_NOTE = (
+    '("always" is off in a background session: nothing is remembered from here — '
+    'this answer counts once)')
+
 REMOTE_ALWAYS_NOTE = ('("always" is off for remote channels on this machine: '
                       'channels.remote_unattended: false — this answer counts once)')
 """Appended to a locked remote question's ``display``, so the person sees why it offers no
@@ -423,8 +431,8 @@ class PermissionGate:
         :data:`REMOTE_UNATTENDED_REFUSAL`) and is never offered "always" (:meth:`_ask` hands it the
         question ungrantable, so an always that comes back anyway counts once); a local operator
         (an interactive terminal: a tty, without `--no-input`, not launched by the agent; or Zed) is
-        never limited, and a headless terminal is locked like a remote channel. True (the default)
-        is 0.16's behaviour."""
+        never limited, and a headless terminal is locked like a remote channel. A background session is
+        locked whatever this says."""
         self._local_operator = False
         """Is the attached channel's person at this machine? Read off the channel by
         :meth:`attach_channel` (``ChannelAdapter.local_operator``); False until one is attached."""
@@ -504,9 +512,10 @@ class PermissionGate:
         return self._background
 
     def _remote_locked(self) -> bool:
-        """The machine's lock applies: it is set (remote_unattended False), a channel is attached,
+        """The lock applies: this is a background session, or the machine set remote_unattended False
         and the person answering is not at this machine."""
-        return not self.remote_unattended and self.channel_name != "none" and not self._local_operator
+        return self._background or (
+            not self.remote_unattended and self.channel_name != "none" and not self._local_operator)
 
     # ---------------------------------------------------------------- modes
 
@@ -542,6 +551,8 @@ class PermissionGate:
         if name not in MODE_STRICTNESS:
             known = ", ".join(sorted(MODE_STRICTNESS, key=lambda m: MODE_STRICTNESS[m]))
             raise ValueError(f"unknown mode {name!r}; choose one of: {known}")
+        if from_channel and self._background and MODE_STRICTNESS[name] < MODE_STRICTNESS[self.mode]:
+            raise ValueError(BACKGROUND_MODE_REFUSAL)
         if from_channel and name == "unattended" and name != self.mode and self._remote_locked():
             raise ValueError(REMOTE_UNATTENDED_REFUSAL)
         if from_channel and name != self.mode:
@@ -875,7 +886,8 @@ class PermissionGate:
             # ungrantable question (no always offered) and `_remember` writes nothing durable
             # even if an always comes back anyway.
             request = replace(request, grantable=False,
-                              display=f"{request.display}\n{REMOTE_ALWAYS_NOTE}")
+                              display=f"{request.display}\n"
+                              f"{BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE}")
         await self._publish(
             PermissionAsked(
                 agent_id=agent_id,
