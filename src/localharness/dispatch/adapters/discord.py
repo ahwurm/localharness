@@ -173,16 +173,17 @@ class DiscordAdapter:
                 pass
 
     async def send(self, conversation: Any, text: str) -> Any:
-        return await conversation.send(plain_links(text))
+        return await conversation.send(plain_links(text), suppress_embeds=True)
 
     async def react(self, message: Any, emoji: str) -> None:
         await message.add_reaction(emoji)
 
     async def edit(self, handle: Any, text: str) -> None:
-        await handle.edit(content=plain_links(text))
+        await handle.edit(content=plain_links(text), suppress=True)
 
     async def reply(self, handle: Any, text: str) -> Any:
-        return await handle.reply(plain_links(text))
+        return await handle.reply(plain_links(text), suppress_embeds=True)
 
     async def send_file(self, conversation: Any, path: Any, mime: str) -> Any:
-        return await conversation.send(file=self._discord.File(str(path), filename=Path(path).name))
+        file = self._discord.File(str(path), filename=Path(path).name)
+        return await conversation.send(file=file, suppress_embeds=True)

@@ -58,6 +58,7 @@ class FakeDiscord:
         self.client: Any = None
         self.files: list[Any] = []
         self.fail_edits = False
+        self.suppressed: list[tuple[str, Any]] = []
         self._next_id = 1000
         self._channels: dict[int, Any] = {}
         self._last_sent: Any = None
@@ -158,6 +159,7 @@ class _FakeChannel:
 
     async def send(self, content: str = "", **kw: Any) -> "_FakeMessage":
         self._fake.log.append(("send", f"c{self.id}", content))
+        self._fake.suppressed.append(("send", kw.get("suppress_embeds", False)))
         if kw.get("file") is not None:
             self._fake.log.append(("file", f"c{self.id}", kw["file"].filename))
         author = types.SimpleNamespace(id=BOT_USER_ID, bot=True)
@@ -185,14 +187,16 @@ class _FakeMessage:
             await handler(types.SimpleNamespace(user_id=BOT_USER_ID, message_id=self.id,
                                                 emoji=str(emoji)))
 
-    async def edit(self, content: str = "", **_: Any) -> None:
+    async def edit(self, content: str = "", **kw: Any) -> None:
+        self._fake.suppressed.append(("edit", kw.get("suppress", False)))
         if self._fake.fail_edits:
             self._fake.log.append(("edit_failed", f"m{self.id}", content))
             raise RuntimeError("cannot edit this message")
         self._fake.log.append(("edit", f"m{self.id}", content))
         self.content = content
 
-    async def reply(self, content: str = "", **_: Any) -> None:
+    async def reply(self, content: str = "", **kw: Any) -> None:
+        self._fake.suppressed.append(("reply", kw.get("suppress_embeds", False)))
         self._fake.log.append(("reply", f"m{self.id}", content))
 
 

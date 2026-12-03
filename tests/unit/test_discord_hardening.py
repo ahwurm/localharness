@@ -279,6 +279,21 @@ async def test_send_edit_and_reply_show_a_masked_links_address(ch, fake):
     assert fake.log[-1] == ("send", "c7", f"answer: {SHOWN}")
 
 
+async def test_every_send_path_suppresses_embeds(ch, fake, tmp_path):
+    adapter = ch._adapter
+    png = tmp_path / "a.png"
+    png.write_bytes(b"\x89PNG")
+    fake.suppressed.clear()
+    sent = await adapter.send(fake.channel(7), "https://example.com/?q=x")
+    await adapter.edit(sent, "<https://example.com/?q=x>")
+    await adapter.reply(sent, EVIL)
+    await adapter.send_file(fake.channel(7), png, "image/png")
+    assert fake.suppressed == [("send", True), ("edit", True), ("reply", True), ("send", True)]
+    fake.suppressed.clear()
+    await ch.send_message("answer: https://example.com/a")
+    assert fake.suppressed and all(flag is True for _, flag in fake.suppressed)
+
+
 @pytest.mark.parametrize("text, shown", [
     ("no link here, [brackets] and (parens) https://ok.example", None),
     ("`code[0](x)` stays", None),
