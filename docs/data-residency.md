@@ -4,11 +4,10 @@ Where LocalHarness keeps your data, and what can leave your machine.
 
 ## On your disk
 
-Almost everything LocalHarness needs lives in a folder named `.localharness`: `~/.localharness`, and the
-`.localharness/` of a project you trust. That covers your chats, memory, config, logs and event stream, and each
-session's scratch space for temporary scripts and artifacts. Three things sit outside it: memory's embedding
-model, in the Hugging Face cache; the tokenizer's vocabulary cache; and the autostart service file, if you turn
-autostart on.
+Almost everything LocalHarness needs lives in a folder named `.localharness`. That covers your chats, memory,
+config, logs and event stream, and each session's scratch space for temporary scripts and artifacts. Three
+things sit outside it: memory's embedding model, in the Hugging Face cache; the tokenizer's vocabulary cache;
+and the autostart service file, if you turn autostart on.
 
 It writes anywhere else only where you tell it to. A `--private` session keeps nothing of itself when it ends;
 files you had the agent write into your project stay.
