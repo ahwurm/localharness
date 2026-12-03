@@ -34,6 +34,7 @@ DISCORD_ENV = (
     "LOCALHARNESS_DISCORD_ACK",
 )
 BOT_USER_ID = 999
+DM_CHANNEL_OFFSET = 10000
 
 Record = tuple[str, "str | None", str]
 
@@ -59,6 +60,7 @@ class FakeDiscord:
         self.files: list[Any] = []
         self.fail_edits = False
         self.suppressed: list[tuple[str, Any]] = []
+        self.owner_lookups: list[int] = []
         self._next_id = 1000
         self._channels: dict[int, Any] = {}
         self._last_sent: Any = None
@@ -74,6 +76,9 @@ class FakeDiscord:
         if channel_id not in self._channels:
             self._channels[channel_id] = _FakeChannel(self, channel_id)
         return self._channels[channel_id]
+
+    def dm_channel(self, user_id: int) -> "_FakeChannel":
+        return self.channel(DM_CHANNEL_OFFSET + int(user_id))
 
     def message(self, author_id: int, channel_id: int, content: str, *, bot: bool = False,
                 attachments: list | None = None) -> "_FakeMessage":
@@ -116,6 +121,9 @@ class FakeDiscord:
             def none(cls) -> "AllowedMentions":
                 return cls(everyone=False, users=False, roles=False, replied_user=False)
 
+        async def _dm(user_id: int) -> "_FakeChannel":
+            return fake.dm_channel(user_id)
+
         class Client:
             def __init__(self, *, intents: Any = None, allowed_mentions: Any = None, **_: Any) -> None:
                 self.intents = intents
@@ -134,6 +142,10 @@ class FakeDiscord:
                                  f"message_content={getattr(self.intents, 'message_content', None)}"))
                 await self.events["on_ready"]()
                 await self._closed.wait()
+
+            async def fetch_user(self, user_id: int) -> Any:
+                fake.owner_lookups.append(user_id)
+                return types.SimpleNamespace(id=user_id, create_dm=lambda: _dm(user_id))
 
             async def close(self) -> None:
                 fake.log.append(("close", "client", ""))
@@ -206,14 +218,15 @@ def install_fake_discord(monkeypatch) -> FakeDiscord:
     return fake
 
 
-def build_dispatch_discord(bus, *, allow, channels, ack, state_dir=None):
+def build_dispatch_discord(bus, *, allow, channels, ack, state_dir=None, owner=""):
     """DispatchChannel over the real DiscordAdapter (token "t"), on the same fake `discord`.
     `state_dir` (49-08) is where the outbound artifact path looks; None = no artifacts."""
     from localharness.dispatch.adapters.discord import DiscordAdapter
     from localharness.dispatch.channel import DispatchChannel
 
     return DispatchChannel(bus, {"adapter": DiscordAdapter(token="t"), "allow": set(allow),
-                                 "channels": set(channels), "ack": ack, "state_dir": state_dir})
+                                 "channels": set(channels), "ack": ack, "owner": owner,
+                                 "state_dir": state_dir})
 
 
 def discord_events(ch) -> dict[str, Any]:
