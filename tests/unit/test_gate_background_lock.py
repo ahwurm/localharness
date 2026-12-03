@@ -10,7 +10,7 @@ import pytest
 
 import localharness.agent.gate as gate_mod
 from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import Decision, PermissionRequest, ToolMeta
+from localharness.agent.gate_types import Decision, GateSettings, PermissionRequest, ToolMeta
 from localharness.agent.verdict import BACKGROUND_PROTECTED_OTHER_REASON, BACKGROUND_PROTECTED_REASON, GateContext
 from localharness.config.grants import GrantStore
 from localharness.core.bus import EventBus
@@ -272,3 +272,30 @@ async def test_background_other_protected_path_gets_the_plain_line(tmp_path):
 
 def test_a_hand_built_context_is_not_background(tmp_path):
     assert GateContext(boundary=None, workspace=tmp_path, grants=lambda *a: None).background is False
+
+
+def _agent_files(tmp_path: Path) -> list[Path]:
+    cfg, project = tmp_path / "cfg", tmp_path / "project"
+    return [(cfg / "agents" / "orchestrator.yaml").resolve(), (cfg / "divisions" / "eng.yaml").resolve(),
+            (cfg / "org.yaml").resolve(), (project / ".localharness" / "agents" / "helper.yaml").resolve()]
+
+
+async def test_background_session_cannot_write_agent_file(tmp_path):
+    background, _ = _config_gate(tmp_path)
+    person, _ = _config_gate(tmp_path, operator=True)
+    for path in _agent_files(tmp_path):
+        out = await _write(background, path)
+        assert out.allowed is False and out.pending is None
+        assert out.reason == BACKGROUND_PROTECTED_REASON.format(path=path)
+        assert (await _write(person, path)).allowed is True
+
+
+def test_background_settings_add_the_three_entries_once(tmp_path):
+    settings = GateSettings(protected_config_dir_entries=("skills", "agents"))
+    gate = _gate(tmp_path, settings=settings)
+    gate.attach_channel(_Remote("discord"))
+    gate.attach_channel(_Remote("discord"))
+    assert gate.settings.protected_config_dir_entries == ("skills", "agents", "divisions", "org.yaml")
+    person = _gate(tmp_path, settings=settings)
+    person.attach_channel(_Remote("discord"), operator=True)
+    assert person.settings is settings

@@ -1026,6 +1026,9 @@ Matched on the FIRST path component under the config directory, so ``config.yaml
 ``config.yaml`` (a backup is not read by anything) and a file called ``config.yaml`` sitting
 inside ``agents/`` is not either."""
 
+BACKGROUND_PROTECTED_ENTRIES: tuple[str, ...] = ("agents", "divisions", "org.yaml")
+"""Protected as well, in a session no person at a terminal started."""
+
 OWN_CLI_READ_ONLY_FORMS: tuple[tuple[str, ...], ...] = (
     ("--version",),
     ("--help",),

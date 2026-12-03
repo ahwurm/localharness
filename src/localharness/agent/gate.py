@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from localharness.agent.gate_types import (
+    BACKGROUND_PROTECTED_ENTRIES,
     DEFAULT_MODE,
     HARNESS_CONFIG_FILE_REASON,
     HARNESS_CONFIG_FILES,
@@ -497,6 +498,9 @@ class PermissionGate:
         self._local_operator = bool(getattr(channel, "local_operator", False))
         self._background = (
             self.channel_name not in ("none", "terminal") and not self._local_operator and not operator)
+        if self._background:
+            self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
+                (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))
         self.asker = channel.ask_permission if getattr(channel, "can_ask", False) else None
 
     @property
