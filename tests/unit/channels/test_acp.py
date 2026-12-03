@@ -43,6 +43,7 @@ from localharness.agent.loop import AgentLoop
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.channels.acp import NOTHING_PENDING, PENDING_UNKNOWN, AcpChannel
 from localharness.core.events import Action, TaskComplete, TurnFailed
+from localharness.core.run_folder import COMMIT_MARKER
 from localharness.config.grants import GrantStore
 from localharness.config.models import AgentConfig
 from localharness.core.bus import EventBus
@@ -1323,7 +1324,7 @@ async def test_subprocess_agent_answers_initialize_and_new_session(tmp_path, kee
     project.mkdir()
     home = tmp_path / "home"
     home.mkdir()
-    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    env = {k: v for k, v in os.environ.items() if k != COMMIT_MARKER} | {"HOME": str(home), "USERPROFILE": str(home)}
 
     client = FakeClient()
     async with spawn_agent_process(
@@ -1372,7 +1373,7 @@ async def test_sigterm_tears_the_session_down_and_exits_clean(tmp_path, keep_cwd
     project.mkdir()
     home = tmp_path / "home"
     home.mkdir()
-    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    env = {k: v for k, v in os.environ.items() if k != COMMIT_MARKER} | {"HOME": str(home), "USERPROFILE": str(home)}
 
     async with spawn_agent_process(
         FakeClient(),
