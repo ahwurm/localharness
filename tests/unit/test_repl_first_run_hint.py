@@ -27,6 +27,11 @@ def _render_banner(is_returning: bool, show_hint: bool) -> str:
     return out.getvalue()
 
 
+def test_banner_wordmark_reads_local_without_an_underscore():
+    local = _render_banner(is_returning=True, show_hint=False).splitlines()
+    assert local[4].rstrip().endswith("██║  ██║███████╗") and "╚══════╝╚══════╝" not in local[5]
+
+
 def test_banner_shows_hint_when_show_hint_true_first_run():
     # Piped path (show_hint defaults True): behavior unchanged — the hint is in the banner.
     assert "Describe a task" in _render_banner(is_returning=False, show_hint=True)

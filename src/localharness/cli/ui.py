@@ -1,4 +1,4 @@
-"""CLI presentation — startup banner: the local_harness wordmark."""
+"""CLI presentation — startup banner: the LOCAL / HARNESS wordmark."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,14 +10,14 @@ from localharness import resolved_version
 from localharness.cli.theme import SITE_ACCENT
 
 # Accent = the site's --color-accent token, now sourced from cli/theme.py rather than
-# re-pasted here. Wordmark is figlet "ANSI Shadow" for "local_" / "harness", hardcoded so
+# re-pasted here. Wordmark is figlet "ANSI Shadow" for "local" / "harness", hardcoded so
 # the banner needs no figlet dep at runtime.
 _GREEN = SITE_ACCENT
-_WORDMARK = '██╗      ██████╗  ██████╗ █████╗ ██╗             \n██║     ██╔═══██╗██╔════╝██╔══██╗██║             \n██║     ██║   ██║██║     ███████║██║             \n██║     ██║   ██║██║     ██╔══██║██║             \n███████╗╚██████╔╝╚██████╗██║  ██║███████╗███████╗\n╚══════╝ ╚═════╝  ╚═════╝╚═╝  ╚═╝╚══════╝╚══════╝\n                                                 \n██╗  ██╗ █████╗ ██████╗ ███╗   ██╗███████╗███████╗███████╗\n██║  ██║██╔══██╗██╔══██╗████╗  ██║██╔════╝██╔════╝██╔════╝\n███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗\n██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║\n██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║\n╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝\n                                                          '
+_WORDMARK = '██╗      ██████╗  ██████╗ █████╗ ██╗     \n██║     ██╔═══██╗██╔════╝██╔══██╗██║     \n██║     ██║   ██║██║     ███████║██║     \n██║     ██║   ██║██║     ██╔══██║██║     \n███████╗╚██████╔╝╚██████╗██║  ██║███████╗\n╚══════╝ ╚═════╝  ╚═════╝╚═╝  ╚═╝╚══════╝\n                                         \n██╗  ██╗ █████╗ ██████╗ ███╗   ██╗███████╗███████╗███████╗\n██║  ██║██╔══██╗██╔══██╗████╗  ██║██╔════╝██╔════╝██╔════╝\n███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗\n██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║\n██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║\n╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝\n                                                          '
 
 
 def startup_banner(model: str, is_returning: bool, show_hint: bool = True, chip: str = "") -> RenderableType:
-    """The local_harness wordmark in green, with model and cwd.
+    """The LOCAL / HARNESS wordmark in green, with model and cwd.
 
     show_hint gates the first-run '/help' guidance line. Interactive TTY sessions pass
     show_hint=False and render the hint inside the input bubble instead (#49) — a banner
