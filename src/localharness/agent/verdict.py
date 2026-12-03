@@ -1266,6 +1266,7 @@ def own_cli_read_only(tail: tuple[str, ...]) -> bool:
 
 
 _PYTHON_HEAD = re.compile(r"python[\d.]*")
+_PRIVILEGE_VALUE_FLAGS = frozenset("-u -g -C -D -h -p -R -T -U -r -t --user --group --chdir --host --prompt --role --type".split())
 _OWN_CLI_DIR_VARS = re.compile(r"\bLOCALHARNESS_(?:DIR|HOME)\b")
 
 
@@ -1282,8 +1283,18 @@ def _first_module(args: list[str]) -> Optional[tuple[str, list[str]]]:
     return None
 
 
+def _after_privilege_options(args: list[str]) -> list[str]:
+    """What ``sudo`` / ``doas`` run: the words after its options and ``NAME=value`` assignments."""
+    index = 0
+    while index < len(args) and (args[index][:1] == "-" or re.fullmatch(r"[A-Za-z_]\w*=.*", args[index])):
+        index += 2 if args[index] in _PRIVILEGE_VALUE_FLAGS else 1
+    return args[index:]
+
+
 def _launches_own_cli(argv: Iterable[str], settings: GateSettings) -> bool:
     argv, _, _ = _peel(list(argv), settings)
+    if _basename(argv[0]) in ("sudo", "doas"):
+        return bool(rest := _after_privilege_options(argv[1:])) and _launches_own_cli(rest, settings)
     if _basename(argv[0]) == "localharness":
         return True
     if (composed := _composing_runner(argv, settings)) is not None:
