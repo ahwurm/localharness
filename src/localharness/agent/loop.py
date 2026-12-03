@@ -2933,10 +2933,8 @@ class AgentLoop:
                 perm_result = await self._gate_check(session, tool_call)
                 if not perm_result.allowed:
                     denied_text = self._masked(f"{DENIED_OBSERVATION_PREFIX}{perm_result.reason}")
-                    session.push(_tool_message(
-                        tool_call, denied_text, ok=False, denied=True,
-                        staged=getattr(perm_result, "pending", None) is not None,
-                    ))
+                    staged = getattr(perm_result, "pending", None) is not None
+                    session.push(_tool_message(tool_call, denied_text, ok=False, denied=True, staged=staged))
                     await self._bus.publish(Observation(
                         agent_id=session.agent_id,
                         session_id=session.session_id,
@@ -2945,6 +2943,7 @@ class AgentLoop:
                         tool_name=tool_call.name,
                         output="[DENIED]",
                         error=denied_text,
+                        staged=staged,
                     ))
                     continue
 

@@ -155,6 +155,8 @@ async def test_a_gate_denial_is_stamped_denied(bus):
         FakeLLMResponse(content=None, tool_calls=[FakeToolCall(id="tc-1", name="probe", arguments={"path": "a"})]),
         FakeLLMResponse(content="Done."),
     ])
+    seen: list[Observation] = []
+    bus.subscribe(Observation, lambda e: seen.append(e))
     loop = _loop(llm, bus, await _registry(_FlakyProbe()), gate=_Deny())
     await loop.run_turn("task")
 
@@ -163,6 +165,7 @@ async def test_a_gate_denial_is_stamped_denied(bus):
     assert msg["_lh"]["outcome"]["ok"] is False
     assert msg["_lh"]["outcome"]["denied"] is True
     assert msg["_lh"]["outcome"]["staged"] is False
+    assert [e.staged for e in seen] == [False]
 
 
 @pytest.mark.asyncio
@@ -178,12 +181,15 @@ async def test_a_staged_refusal_is_stamped_denied_and_staged(bus):
         FakeLLMResponse(content=None, tool_calls=[FakeToolCall(id="tc-1", name="probe", arguments={})]),
         FakeLLMResponse(content="Done."),
     ])
+    seen: list[Observation] = []
+    bus.subscribe(Observation, lambda e: seen.append(e))
     loop = _loop(llm, bus, await _registry(_FlakyProbe()), gate=_Stage())
     await loop.run_turn("task")
 
     (msg,) = _tool_messages(loop)
     assert msg["_lh"]["outcome"]["denied"] is True
     assert msg["_lh"]["outcome"]["staged"] is True
+    assert [e.staged for e in seen] == [True]
 
 
 def test_the_helper_stamps_staged_and_leaves_an_unstampable_call_unstamped():

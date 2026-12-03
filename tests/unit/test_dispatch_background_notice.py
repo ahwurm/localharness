@@ -8,7 +8,9 @@ import pytest
 from localharness.agent.gate_types import PendingCall, PermissionRequest
 from localharness.channels.base import ChannelAdapter
 from localharness.channels.terminal import TerminalChannel
+from localharness.agent.gate import DENIED_OBSERVATION_PREFIX
 from localharness.core.bus import EventBus
+from localharness.core.events import Observation
 from localharness.dispatch.adapters.discord import plain_links
 from localharness.dispatch.channel import (
     OWNER_MESSAGES,
@@ -146,5 +148,37 @@ async def test_notice_fits_is_false_when_the_notice_has_no_destination(fake):
         assert not ch.notice_fits(1, 1, "x")
         await _turn(fake, ch)
         assert ch.notice_fits(1, 1, "x")
+    finally:
+        await ch.stop()
+
+
+def _refusal(*, staged):
+    return Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash_exec",
+                       output="[DENIED]", error=f"{DENIED_OBSERVATION_PREFIX}needs a human (pending #1)",
+                       staged=staged)
+
+
+async def test_staged_call_sends_no_denial_line_in_a_background_session(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await _turn(fake, ch)
+        before = len(fake.log)
+        await ch.on_observation(_refusal(staged=True))
+        assert fake.log[before:] == []
+        await ch.on_observation(_refusal(staged=False))
+        (line,) = [r for r in fake.log[before:] if r[0] == "send" and r[1] == "c7" and "permission denied" in r[2]]
+        assert line[2].startswith("❌ permission denied — bash_exec:")
+    finally:
+        await ch.stop()
+
+
+async def test_staged_call_keeps_its_denial_line_in_an_ordinary_session(fake):
+    ch = await _channel(fake)
+    try:
+        await _turn(fake, ch)
+        await ch.on_observation(_refusal(staged=True))
+        assert any(r[0] == "send" and r[1] == "c7" and r[2].startswith("❌ permission denied — bash_exec:")
+                   for r in fake.log)
     finally:
         await ch.stop()

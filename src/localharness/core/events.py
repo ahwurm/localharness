@@ -297,6 +297,7 @@ class Observation(BaseEvent):
     # and every replayed JSONL line stays valid.
     original_length: Optional[int] = None
     error: Optional[str] = None
+    staged: bool = False  # the refusal parked the call for a human
     exit_code: Optional[int] = None
     # v4 (channels/mobile/protocol.py): a file a plugin tool produced, validated by the loop from
     # ToolResult.metadata["artifact"]. The page builds /api/artifacts/<plugin>/<id> from it and

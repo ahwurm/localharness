@@ -839,6 +839,8 @@ class DispatchChannel(ChannelAdapter):
         conversation being answered, or to the owner when none is. The file is resolved only as
         `<id><suffix>` under core's `artifact_root(state_dir, ref.plugin)` and must be one regular,
         non-symlink file with an allowlisted mime; anything else is logged and nothing is sent."""
+        if self.background and event.staged:
+            return
         target = self._target()
         await super().on_observation(event)
         ref = event.artifact
