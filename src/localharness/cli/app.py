@@ -1,4 +1,5 @@
 """LocalHarness CLI entry point."""
+import os
 import sys
 
 import typer
@@ -21,6 +22,7 @@ from localharness.cli.skills_cmd import skills
 from localharness.cli.start_cmd import start_app
 from localharness.cli.update_cmd import update
 from localharness.cli.validate_cmd import validate
+from localharness.core.run_folder import COMMIT_MARKER
 
 app = typer.Typer(
     name="localharness",
@@ -86,4 +88,10 @@ def main() -> None:
                 s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+    # Before app(): Click runs the eager --version and resolves a plugin's verb ahead of any callback.
+    if COMMIT_MARKER in os.environ:
+        from localharness.agent.verdict import OWN_CLI_DENY_REASON, own_cli_read_only
+
+        if not own_cli_read_only(tuple(sys.argv[1:])):
+            sys.exit(OWN_CLI_DENY_REASON)
     app()

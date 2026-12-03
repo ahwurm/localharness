@@ -1,6 +1,7 @@
 """The gate denies the harness's own CLI in every mode but for a few read-only forms."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.verdict import OWN_CLI_DENY_REASON, GateContext, evaluate
+from localharness.cli.app import main
 
 SETTINGS = GateSettings()
 SHELL_META = ToolMeta(destructive=True, group="shell")
@@ -154,3 +156,43 @@ def test_a_deny_pattern_still_wins(ws):
     reason = "matches a deny pattern (localharness*)"
     ctx = make_ctx(ws, deny=lambda tool, params: PermissionResult(True, reason))
     assert shell(ctx, "localharness plugins enable x").reason == reason
+
+
+OFF_THE_LIST = (
+    ["plugins", "enable", "dispatch", "--set", "discord.allow=1"],
+    ["components", "set", "dispatch.discord.allow", "1"],
+    ["start"],
+    ["skills", "--config-dir", "/tmp/x"],
+    ["--config-dir", "/tmp/x", "skills"],
+    ["-h"],
+    ["plugins", "list", "--json"],
+    ["--config-dir", "/tmp/x", "plugins", "list"],
+    ["some-plugin-verb"],
+    [],
+)
+
+
+@pytest.fixture
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("LOCALHARNESS_DIR", raising=False)
+    monkeypatch.delenv("LOCALHARNESS_HOME", raising=False)
+
+
+@pytest.mark.parametrize("argv", OFF_THE_LIST)
+@pytest.mark.parametrize("marker", ("1", "private"))
+def test_the_cli_refuses_a_form_off_the_list_when_the_agent_started_it(isolated, monkeypatch, marker, argv):
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", marker)
+    monkeypatch.setattr(sys, "argv", ["localharness", *argv])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == OWN_CLI_DENY_REASON
+
+
+def test_without_the_marker_the_cli_runs_as_before(isolated, monkeypatch, capsys):
+    monkeypatch.delenv("LOCALHARNESS_COMMIT", raising=False)
+    monkeypatch.setattr(sys, "argv", ["localharness", "-h"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code in (0, None)
+    assert "Usage" in capsys.readouterr().out
