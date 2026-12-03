@@ -718,12 +718,13 @@ class DispatchChannel(ChannelAdapter):
 
     async def on_observation(self, event: Observation) -> None:
         """Today's tool-result handling, then a typed artifact (G3) posted as a file reply to the
-        conversation being answered. The file is resolved only as `<id><suffix>` under core's
-        `artifact_root(state_dir, ref.plugin)` and must be one regular, non-symlink file with an
-        allowlisted mime; anything else is logged and nothing is sent."""
+        conversation being answered, or to the owner when none is. The file is resolved only as
+        `<id><suffix>` under core's `artifact_root(state_dir, ref.plugin)` and must be one regular,
+        non-symlink file with an allowlisted mime; anything else is logged and nothing is sent."""
+        msg = self._current_msg
         await super().on_observation(event)
-        ref, msg = event.artifact, self._current_msg
-        if ref is None or msg is None:
+        ref = event.artifact
+        if ref is None:
             return
         suffix = ARTIFACT_MIMES.get(ref.mime)
         path = (artifact_root(self._state_dir, ref.plugin) / f"{ref.id}{suffix}"
@@ -736,7 +737,10 @@ class DispatchChannel(ChannelAdapter):
             log.warning(f"{self.channel_id}_artifact_skipped", artifact=ref.id, mime=ref.mime,
                         state_dir=self._state_dir is not None)
             return
+        conversation = msg.conversation if msg is not None else await self._owner_conversation()
+        if conversation is None:
+            return
         try:
-            await self._adapter.send_file(msg.conversation, path, ref.mime)
+            await self._adapter.send_file(conversation, path, ref.mime)
         except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
             log.error(f"{self.channel_id}_send_file_failed", error=str(e))

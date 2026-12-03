@@ -471,6 +471,12 @@ class ChannelAdapter(ABC):
         `context.max_image_tokens` and hands them to `run_turn(images=...)`."""
         return []
 
+    async def turn_started(self, origin: str, due: Any = None) -> None:
+        """A turn of this origin (message, parked, schedule) starts; replies now belong to it."""
+
+    def turn_ended(self) -> None:
+        """The running turn ended."""
+
     @abstractmethod
     async def read_input(self, prompt: str = "> ") -> str:
         """

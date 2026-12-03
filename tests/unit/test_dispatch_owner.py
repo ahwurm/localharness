@@ -1,18 +1,27 @@
 """Who the Discord bot may message first, and how a send with no message to answer reaches them."""
 from __future__ import annotations
 
+import asyncio
+import inspect
+import types
+from datetime import datetime, timezone
+
 import pytest
 import yaml
 from pydantic import ValidationError
+from structlog.testing import capture_logs
 
 from localharness.config.loader import ConfigLoader
+from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
+from localharness.core.events import Observation
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
 from localharness.plugins.resolve import resolve
 from localharness.tools.registry import ToolRegistry
 from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
+from tests.unit.test_instructions_channels import FakeChatAdapter
 
 _MINIMAL = {
     "version": "1",
@@ -125,3 +134,193 @@ def test_the_installed_library_opens_a_direct_message_the_way_the_adapter_does()
     assert iscoroutinefunction(discord.Client.fetch_user)
     assert iscoroutinefunction(discord.User.create_dm)
     assert issubclass(discord.Forbidden, discord.HTTPException)
+
+
+def test_base_channel_brackets_do_nothing():
+    from localharness.channels.acp import AcpChannel
+    from localharness.channels.base import ChannelAdapter
+    from localharness.channels.mobile.channel import MobileChannel
+    from localharness.channels.terminal import TerminalChannel
+    from localharness.dispatch.channel import DispatchChannel
+
+    assert inspect.iscoroutinefunction(ChannelAdapter.turn_started)
+    assert not inspect.iscoroutinefunction(ChannelAdapter.turn_ended)
+    assert asyncio.run(ChannelAdapter.turn_started(None, "message")) is None
+    assert ChannelAdapter.turn_ended(None) is None
+    for cls in (TerminalChannel, MobileChannel, AcpChannel, DispatchChannel):
+        assert callable(cls.turn_started) and callable(cls.turn_ended)
+
+
+async def _channel(fake, *, owner="42", allow=("42",), **state):
+    ch = build_dispatch_discord(EventBus(), allow=allow, channels=["7"], ack="", owner=owner, **state)
+    await ch.start()
+    return ch
+
+
+async def _answered_turn(fake, ch, text="hello"):
+    await fake.deliver(fake.message(42, 7, text))
+    await ch.read_input()
+    await ch.turn_started("message")
+
+
+def _posts(fake, target):
+    return [r for r in fake.log if r[0] == "send" and r[1] == target]
+
+
+async def test_send_without_target_goes_to_owner(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        await ch.send_message("in the turn")
+        ch.turn_ended()
+        await ch.send_message("[docs](https://example.com/a)\n" + "\n".join(["z" * 1480] * 3))
+        sent = _posts(fake, "c10042")
+        assert len(sent) == 3 and all(len(r[2]) <= 2000 for r in sent), sent
+        assert "(<https://example.com/a>)" in sent[0][2]
+        assert _posts(fake, "c7") == [("send", "c7", "in the turn")]
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.parametrize("owner, plain", [("", False), ("42", True)])
+async def test_send_without_owner_drops_as_before(fake, owner, plain):
+    if plain:
+        adapter = FakeChatAdapter()
+        from localharness.dispatch.channel import DispatchChannel
+
+        ch = DispatchChannel(EventBus(), {"adapter": adapter, "allow": ["42"], "owner": owner})
+        await ch.start()
+        posted = lambda: adapter.sent  # noqa: E731
+        event = "fakechat_send_no_target"
+    else:
+        ch = await _channel(fake, owner=owner)
+        posted = lambda: fake.log  # noqa: E731
+        event = "discord_send_no_target"
+    try:
+        await ch.turn_started("message")
+        ch.turn_ended()
+        before = list(posted())
+        with capture_logs() as logs:
+            await ch.send_message("late")
+        assert posted() == before
+        assert [e["event"] for e in logs] == [event]
+        assert not fake.owner_lookups
+    finally:
+        await ch.stop()
+
+
+async def test_send_before_any_turn_is_dropped_in_an_ordinary_session(fake):
+    ch = await _channel(fake)
+    try:
+        with capture_logs() as logs:
+            await ch.send_message("at start")
+        assert _posts(fake, "c10042") == [] and fake.owner_lookups == []
+        assert [e["event"] for e in logs] == ["discord_send_no_target"]
+    finally:
+        await ch.stop()
+
+
+async def test_background_session_sends_to_owner_before_any_turn(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await ch.send_message("at start")
+        assert _posts(fake, "c10042") == [("send", "c10042", "at start")]
+    finally:
+        await ch.stop()
+
+
+async def test_scheduled_turn_sends_to_owner(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.send_message("from the schedule")
+        await fake.deliver(fake.message(42, 7, "a message read meanwhile"))
+        await ch.read_input()
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.send_message("again")
+        assert _posts(fake, "c10042") == [("send", "c10042", "from the schedule"), ("send", "c10042", "again")]
+        assert _posts(fake, "c7") == []
+    finally:
+        await ch.stop()
+
+
+async def test_artifact_after_turn_goes_to_owner(fake, tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    state = tmp_path / "state"
+    ref = write_artifact(artifact_root(state, "image"), "image", png, "image/png")
+    event = Observation(agent_id="a", session_id="s", observation_type="tool_result",
+                        tool_name="generate_image", output="ok", artifact=ref)
+    ch = await _channel(fake, state_dir=state)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.on_observation(event)
+        assert [r for r in fake.log if r[0] == "file"] == [("file", "c10042", f"{ref.id}.png")]
+    finally:
+        await ch.stop()
+    fake.log.clear()
+    ch = await _channel(fake, owner="", state_dir=state)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.on_observation(event)
+        assert [r for r in fake.log if r[0] in ("send", "file")] == []
+    finally:
+        await ch.stop()
+
+
+async def test_target_dropped_when_turn_fails_or_is_cancelled(fake):
+    from localharness.cli.repl import OrchestratorREPL
+
+    ch = await _channel(fake)
+    repl = OrchestratorREPL(orchestrator=types.SimpleNamespace(active_workflow=None), agent_loop=None,
+                            channel=ch, bus=ch.bus)
+    repl._agent = types.SimpleNamespace(stop_turn=lambda task: task.cancel())
+    running = asyncio.Event()
+    lines, reads = iter(["one", "two"]), []
+    real_read = ch.read_input
+
+    async def noop(*_a, **_k):
+        return None
+
+    async def read_input(prompt=""):
+        if reads:
+            await ch.send_notice(f"late {len(reads)}")
+        reads.append(1)
+        try:
+            text = next(lines)
+        except StopIteration:
+            raise EOFError from None
+        await fake.deliver(fake.message(42, 7, text))
+        return await real_read(prompt)
+
+    async def fails():
+        await ch.send_error("boom")
+
+    async def hangs():
+        await ch.send_message("working")
+        running.set()
+        await asyncio.sleep(60)
+
+    async def cancel():
+        await running.wait()
+        await repl._cancel_from_channel()
+
+    async def dispatch(text):
+        if text == "two":
+            asyncio.ensure_future(cancel())
+        return asyncio.ensure_future(fails() if text == "one" else hangs())
+
+    ch.read_input = read_input
+    repl._establish_workspace_trust = noop
+    repl._dispatch_input = dispatch
+    stop, ch.stop = ch.stop, noop
+    try:
+        await asyncio.wait_for(repl._run_classic(), 10)
+        assert [r[2] for r in _posts(fake, "c7")] == ["❌ boom", "working", "Turn cancelled."]
+        assert [r[2] for r in _posts(fake, "c10042")] == ["late 1", "late 2"]
+    finally:
+        await stop()
