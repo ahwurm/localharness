@@ -4,6 +4,42 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+**Strata support, re-grounded on the real Strata v0.2.24 install and run against it.** The opt-in Strata runtime now matches the installer's actual layout and Strata's own flag names, and was validated on an RTX 5090 workstation on 2026-12-03: [docs/runtimes/strata.md](docs/runtimes/strata.md).
+
+### Added
+- **`localharness doctor` prints the install command, pinned** — once a Swift Flash-Next shard is on disk and no install is found, the `Strata:` row reads `Strata: not installed — no git clone at ~/Strata or ~/src/Strata (autosense.strata_dir names another place). Validated at v0.2.24: git clone https://github.com/Niko1221/Strata ~/src/Strata; cd ~/src/Strata && git checkout --detach <full commit hash> && ./setup.sh --yes --no-start --family swift --model <quant> --gguf-dir <folder> --context 65536 --vision no`. The harness never runs it. A found install shows its configs; one it refuses shows the first defect and how many more follow (`Strata: ~/src/Strata/terminal is not usable — … (+2 more)`).
+- **the install layout and ownership rules the real clone needs** — the install is the clone's `terminal/` folder with `Strata-data` beside the clone; folders and files must be real, owned by you and not writable by another account. A group-write bit is accepted when the group is yours alone (no other member, no other account with it as primary group, no ACL entry), so a stock Ubuntu or Fedora clone (umask 002) passes; a group that cannot be looked up or an ACL read that fails refuses, and accounts only a network directory service lists may not be seen. A refusal for a writable path names the `chmod go-w` or `setfacl -b` that fixes it.
+- **a per-key copy of the Strata config** — Strata is started from a copy in `~/.localharness/strata/` built key by key from the confirmed bytes (`CONFIG_KEYS` and `ALLOWED_FLAGS` in `provider/strata.py`); a key or flag outside the table, a URL, a path outside the install, its data folder and the model's folder, or a `--native` that is not the record's Swift Flash-Next shard refuses the launch with `… the harness runs Strata only as localharness doctor's command sets it up.`
+- **Strata's own cache names, priced** — `--kv` takes `fp16`, `int8`, `q4_0` or `k8v4`, and `--kv-resident N` prices only `N` tokens of cache against VRAM; `--max-context`, `--kv-resident` and `--pool-workers` take positive whole numbers.
+- **sampling in Strata's names, validated** — the config's `sampling` and the values read from the model file's header are checked key by key; a config value out of range refuses the launch, a header value out of range is left out.
+- **one launch environment on all three launch paths** — the session's launch, the detached launch and `localharness model --script` pass `--offline` and `STRATA_NO_PRESET=1`, drop every `STRATA_*` variable and `HF_ENDPOINT`, and give the key only as `STRATA_API_KEY`.
+- **the listing names a set-up twin** — a Flash-Next file's row reads `· Strata available: /model <name>-strata` until it is set up, then each of the two rows names the other (`· Strata: /model <name>`, `· llama.cpp: /model <name>`).
+- **measured on 2026-12-03, RTX 5090 (32 GB), 64 GB RAM, Strata v0.2.24 (engine 0.1.72), IQ3_XXS** — decode 244.3 tokens/s mean over 9 runs at a 65,536 window (205.1 to 288.9); cold prefill 3,211 to 7,972 tokens/s; load 20 to 36 s with the files in the page cache; engine RSS 44 to 48 GiB; the 131,072 and 262,144 windows also load. Through the harness: `Set it up and switch?` is the one question; a swap from a serving llama.cpp model stops it and prints the ready line (`65,536 window · Strata · experts pinned in RAM (40.0 GiB) · one request at a time`) about 40 s after Enter; `start --preset` serves about 30 s after the engine starts; tool calls, a delegated turn and a 600-word generation completed at 238.5 to 296.4 tokens/s; swapping back returned the memory; the speed ledger showed 258.4 tokens/s against 28.1 for llama.cpp's entry of the same model.
+
+### Changed
+- **a swap counts the RAM the outgoing server frees** — for every runtime, the anonymous and shared resident memory of the server the harness launched and its descendants counts toward the incoming launch, capped at the memory in use; a refusal says how much it counted (`… That counts the N GiB stopping <model> frees; <model> keeps serving.`).
+- **a remembered halved window no longer applies to a Strata record** — a Strata record keeps the window its config sets; the retry after a load death still halves it once and no longer saves that.
+- **the Swift-shard rule** — Strata is offered and launched only for the Swift Qwen3.8 Flash-Next shards (`Swift-Qwen3.8-Flash-Next-GSQ-RCO-<quant>-0000[12]-of-00002.gguf`, header architecture `qwen4exp`), because Strata's server substitutes a downloaded engine for some other file names.
+
+### Fixed
+- **`doctor` no longer says `mtp off` for a running Strata record** — it read a llama.cpp argument that a Strata server does not have, and now reads a live drafter only from a llama.cpp launch.
+- **a Strata record no longer carries `mmproj`** — a Strata set-up no longer copies the llama.cpp record's projector, and `doctor` no longer shows it.
+- **`${STRATA_*}` in an MCP server's `env` or `headers` is refused** — as the other runtimes' key and launch variables are.
+- **the shared run-folder check also counts a group that is another account's primary group, and an ACL entry** — a project folder one of those can write keeps the run folder under the config directory.
+
+### Known limitations
+- **only the git-clone install is recognised** — the release installer's folder (`~/.local/share/strata`) and a custom `--data-dir` are not.
+- **only the Swift Flash-Next shards** — other quants' or families' files are not offered; vision is not set up.
+- **64 GB of RAM is tight** — the IQ3_XXS launch needs about 49.3 GiB available (40.0 GiB of experts and a 10 GB headroom), and each load moved 0.8 to 1.6 GiB into swap on the test machine, which did not come back.
+- **not exercised live** — a load with a cold page cache, the autostart unit's path, vision, a `bench/` run and a kill in the first seconds of a load through the harness.
+- **Strata restarts its own engine without the harness re-checking the hashes** — if the engine dies after the load, Strata's server starts it again on the next request, from the same files, and the turn waits 17 to 21 s.
+- **a killed engine is not listed until the next turn** — after the engine dies, `/model` does not show the Strata entry as serving until a turn has made Strata's server start it again.
+- **an engine that dies alone just after its server listens is waited on, not retried** — the launch keeps waiting (over 3.5 minutes observed, bound 960 s) while the server answers `loaded: false`; interrupt it and start again. A load that ends the server process is retried once at half the window.
+- **the hashes cover three files** — `serve/server.py`, `engine/strata` and the config; the rest of Strata's Python, `engine/*.so*`, the venv and the data folder's files are not hashed.
+- **token counting is estimated** — Strata serves no tokenize endpoint.
+
 ## [0.29.1] — 2026-12-03
 
 **The agent can no longer run the harness's own commands, and Discord replies show no link previews.** A shell call that runs a `localharness` command that is not read-only is refused, and a bot reply is not unfurled.

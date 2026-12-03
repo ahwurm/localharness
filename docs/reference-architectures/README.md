@@ -1,6 +1,6 @@
 # Reference Architectures
 
-LocalHarness is developed and tested against three concrete hardware targets. Every harness
+LocalHarness is developed and tested against four concrete hardware targets. Every harness
 default should work out of the box on all of them; per-hardware setup and tuning notes are in
 [gaps.md](gaps.md).
 
@@ -32,18 +32,18 @@ clears the bar by a documented setting instead of outright.
 | **TESTED** | Numbers measured on the maintainer's hardware; treat as ground truth. |
 | **PROPOSED** | Config meets the bar on paper; numbers are estimates until the doc's validation checklist passes. |
 
-## The three architectures
+## The four architectures
 
-| | A: [DGX Spark](dgx-spark.md) | B: [Base Mac mini](mac-mini.md) | C: [8 GB consumer GPU](rtx-4060.md) |
-|---|---|---|---|
-| Status | **TESTED** | **PROPOSED** | **PROPOSED** |
-| Hardware | NVIDIA DGX Spark — GB10 Grace Blackwell, 128 GB LPDDR5x (119 GiB usable), 273 GB/s | Apple Mac mini (base) — M4, 16 GB unified, 120 GB/s | Discrete 8 GB GPU + 16 GB RAM — reference part RTX 4060, 272 GB/s |
-| Default model | Qwen3.8-27B (dense, multimodal) — **3 other tested configs**, see below | `Qwen/Qwen3.5-9B` (dense 9B, hybrid attention) | `empero-ai/Qwen3.8-9B-Distill` (Qwen3.5-9B base, distilled) |
-| Quantization | GGUF `UD-Q4_K_XL` (17.9 GB) + MTP head (4.5 GB) | MLX 4-bit / GGUF `Q4_K_M` (5.68 GB) | GGUF `Q4_K_M` (5.38 GiB) |
-| Runtime | llama.cpp with MTP speculative decode, OpenAI API on `:8080` | vLLM ([vllm-metal](https://github.com/vllm-project/vllm-metal)), OpenAI API on `:8000` | llama.cpp, OpenAI API on `:8080` |
-| Context served | 64k (`-c 65536`) | 64k (`--max-model-len 65536`), KV ≈ 2.1 GB | 32k FP16 KV, or 64k with `q8_0` KV |
-| Decode, single stream | **17 tok/s prose, 19.5–21.3 tok/s code (measured)** | est. 10–15 tok/s @ 64k depth (validate ≥9.5) | **~39 tok/s (measured on a bandwidth-equivalent proxy)** |
-| Tool calling | llama.cpp `--jinja` (model's own template) | vllm-metal parser / llama.cpp hermes (unvalidated) | llama.cpp `--jinja`, **native — validated end to end** |
+| | A: [DGX Spark](dgx-spark.md) | B: [Base Mac mini](mac-mini.md) | C: [8 GB consumer GPU](rtx-4060.md) | D: [RTX 5090 workstation](rtx-5090.md) |
+|---|---|---|---|---|
+| Status | **TESTED** | **PROPOSED** | **PROPOSED** | **TESTED** |
+| Hardware | NVIDIA DGX Spark — GB10 Grace Blackwell, 128 GB LPDDR5x (119 GiB usable), 273 GB/s | Apple Mac mini (base) — M4, 16 GB unified, 120 GB/s | Discrete 8 GB GPU + 16 GB RAM — reference part RTX 4060, 272 GB/s | RTX 5090 (32 GB VRAM) + 64 GB RAM (61 GiB usable), Core Ultra 9 285K |
+| Default model | Qwen3.8-27B (dense, multimodal) — **3 other tested configs**, see below | `Qwen/Qwen3.5-9B` (dense 9B, hybrid attention) | `empero-ai/Qwen3.8-9B-Distill` (Qwen3.5-9B base, distilled) | Swift Qwen3.8 Flash-Next (MoE, 512 experts, 10 used per token) |
+| Quantization | GGUF `UD-Q4_K_XL` (17.9 GB) + MTP head (4.5 GB) | MLX 4-bit / GGUF `Q4_K_M` (5.68 GB) | GGUF `Q4_K_M` (5.38 GiB) | GGUF `IQ3_XXS` (76 GB, two shards) |
+| Runtime | llama.cpp with MTP speculative decode, OpenAI API on `:8080` | vLLM ([vllm-metal](https://github.com/vllm-project/vllm-metal)), OpenAI API on `:8000` | llama.cpp, OpenAI API on `:8080` | Strata (v0.2.24, engine 0.1.72), OpenAI-compatible server |
+| Context served | 64k (`-c 65536`) | 64k (`--max-model-len 65536`), KV ≈ 2.1 GB | 32k FP16 KV, or 64k with `q8_0` KV | 64k (65,536); 131,072 and 262,144 also loaded |
+| Decode, single stream | **17 tok/s prose, 19.5–21.3 tok/s code (measured)** | est. 10–15 tok/s @ 64k depth (validate ≥9.5) | **~39 tok/s (measured on a bandwidth-equivalent proxy)** | **244 tok/s mean (205–289), controlled run; 238–296 tok/s in a harness session** |
+| Tool calling | llama.cpp `--jinja` (model's own template) | vllm-metal parser / llama.cpp hermes (unvalidated) | llama.cpp `--jinja`, **native — validated end to end** | Server-side native tool calls, standard OpenAI shape; tool turns completed through a harness session |
 
 Architecture C is the first target aimed at hardware the reader already owns. Its numbers
 were measured on the maintainer's Spark standing in for the 8 GB card — the two are within
@@ -79,9 +79,20 @@ download.
 
 Full recipes, flags and caveats: [dgx-spark.md](dgx-spark.md).
 
+### Tested configurations on architecture D
+
+| # | Model | Runtime | Context | Decode (measured) | Measured |
+|---|-------|---------|---------|-------------------|----------|
+| **D1** | Swift Qwen3.8 Flash-Next MoE, `IQ3_XXS` | Strata, MTP drafting | 64k (131,072 and 262,144 also loaded) | 205–289 tok/s, mean 244 (9 controlled runs) | 2026-12-03 |
+| **D2** | The same model | llama.cpp, experts in RAM | 32k | 22.0–27.6 tok/s, mean 23.8 (agent tasks, not a controlled run) | Oct 2026 — **not** re-measured in the December pass |
+
+D1's controlled figures are engine-level: Strata's own server, standalone. A LocalHarness
+session on the same machine (set-up, tool and delegated turns, swaps, engine death) was
+also run on 2026-12-03; [rtx-5090.md](rtx-5090.md) lists what it did and did not cover.
+
 ## Zero-config detection
 
-`localharness init` already auto-detects all three architectures with no configuration:
+`localharness init` already auto-detects architectures A–C with no configuration:
 `provider/detector.py` probes ports `[8081, 8000, 11434, 1234, 8080]` in priority order
 (harness-managed vLLM, stock vLLM, Ollama, LM Studio, llama.cpp). **Agent YAML is
 portable across every configuration on this page** — all of them speak the OpenAI API, and
@@ -118,6 +129,7 @@ vLLM, llama.cpp and Ollama must all work out of the box harness-wide:
 - [dgx-spark.md](dgx-spark.md) — architecture A, tested config
 - [mac-mini.md](mac-mini.md) — architecture B, proposed config + validation checklist
 - [rtx-4060.md](rtx-4060.md) — architecture C, 8 GB consumer GPU, proposed config + validation checklist
+- [rtx-5090.md](rtx-5090.md) — architecture D, RTX 5090 + 64 GB RAM, tested config + validation checklist
 - [gaps.md](gaps.md) — development items blocking out-of-box support for all three
 - [image-generation.md](image-generation.md) — the image plugin: ComfyUI setup, settings, and the Qwen-Image-2.1 reference model
 

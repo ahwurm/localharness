@@ -50,7 +50,7 @@ Agents are YAML. A project's agents live in its `.localharness/agents/` and your
 
 ## Supported runtimes
 
-Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission gate and plugins are the same on all four. Every runtime is reached through one OpenAI-compatible client, and `init` can attach to an endpoint that is already running. Live-validated means run on the [DGX Spark](docs/reference-architectures/dgx-spark.md) reference machine; recorded bench runs exist for vLLM only.
+Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission gate and plugins are the same on all four. Every runtime is reached through one OpenAI-compatible client, and `init` can attach to an endpoint that is already running. Live-validated means run on the [DGX Spark](docs/reference-architectures/dgx-spark.md) reference machine; recorded bench runs exist for vLLM only. Strata is a fifth, narrower case: a third-party server for one model family (Swift Qwen3.8 Flash-Next) that the harness offers only for that model's files, launching an install you confirmed; it is validated with the `IQ3_XXS` GGUF build.
 
 | Runtime | Harness starts the server | Tool calling | Token counting | Live-validated |
 |---|---|---|---|---|
@@ -58,8 +58,9 @@ Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission 
 | **llama.cpp** | spawns `llama-server` | XML / Hermes fallback | exact | reference machine |
 | **Ollama** | spawns `ollama serve` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
 | **LM Studio** | drives headless `lms` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
+| **Strata** | launches the install you confirmed | native | estimated | RTX 5090 workstation, `IQ3_XXS` GGUF ([reference](docs/reference-architectures/rtx-5090.md)) |
 
-A session with no temperature set sends none, so the server's sampling defaults apply; pin one on the server (llama-server's `--temp`, vLLM's `--generation-config`). Setup: [llama.cpp](docs/runtimes/llamacpp.md), [Ollama](docs/runtimes/ollama.md), [LM Studio](docs/runtimes/lmstudio.md), vLLM ([reference architectures](docs/reference-architectures/README.md)); the code is [the provider layer](src/localharness/provider/).
+A session with no temperature set sends none, so the server's sampling defaults apply; pin one on the server (llama-server's `--temp`, vLLM's `--generation-config`). Setup: [llama.cpp](docs/runtimes/llamacpp.md), [Ollama](docs/runtimes/ollama.md), [LM Studio](docs/runtimes/lmstudio.md), [Strata](docs/runtimes/strata.md), vLLM ([reference architectures](docs/reference-architectures/README.md)); the code is [the provider layer](src/localharness/provider/).
 
 ## Plugins
 

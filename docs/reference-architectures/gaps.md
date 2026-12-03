@@ -54,7 +54,7 @@ budget smaller than the server offers, never larger.
 ## §3 Runtime coverage — vLLM + Ollama must work out of box
 
 Project requirement: vLLM and Ollama are first-class on both machines. As of 0.11 all four
-runtimes have a harness-managed lifecycle and a live round-trip on architecture A — the full
+general-purpose runtimes have a harness-managed lifecycle and a live round-trip on architecture A — the full
 per-dimension state is the [provider support matrix](../../README.md#supported-runtimes). This
 row tracks HARDWARE fit on each target:
 
@@ -64,6 +64,10 @@ row tracks HARDWARE fit on each target:
 | Ollama | ✅ lifecycle validated (CPU round-trip, zero orphans) | ✅ model fits resident — parity unvalidated |
 | llama.cpp | ✅ tier 1 — the runtime for arch A's default config (A1) and for DeepSeek V4 Flash (A3); spawn + live cross-framework swap validated | ✅ third option (`:8080`) |
 | LM Studio | ✅ lifecycle validated (CPU round-trip) | untested here |
+| [Strata](../runtimes/strata.md) | untested here | not applicable (needs an NVIDIA GPU) |
+
+Strata serves one model family (Swift Qwen3.8 Flash-Next) and was validated on neither machine; it was validated on the
+[RTX 5090 workstation](rtx-5090.md) on 2026-12-03.
 
 - **Validate:** vllm-metal tool-call parsing and sampling parity with CUDA vLLM (same
   agent YAML must behave identically on both architectures).

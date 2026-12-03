@@ -18,7 +18,7 @@ labels: bug
 **Environment**
 - LocalHarness version / commit:
 - Python version:
-- Inference server (vLLM / Ollama / LM Studio / llama.cpp) + model:
+- Inference server (vLLM / Ollama / LM Studio / llama.cpp / Strata) + model:
 
 **Logs / output** (real output, not paraphrased):
 

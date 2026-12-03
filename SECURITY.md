@@ -74,7 +74,7 @@ the servers you were shown. `${VAR}` and
 `${CLAUDE_PLUGIN_ROOT}`, and only that name, is filled in with its installed folder in a local server's
 command, arguments and environment, never in a URL or header, and only as a whole path component: the reference must be followed by `/` or end the text, and the result must stay inside the installed copy), when it
 connects and never into the stored text; never in `url`, `command` or `args` (that one name apart), never in a project's file, and never for
-`LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch, which is refused in any letter case. A value filled in
+`LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch (every `STRATA_` name among them), which is refused in any letter case. A value filled in
 (four characters or more) is masked, as a stored value is, in the server's errors, logs and notice lines; a successful tool result is not masked,
 because the server holds the value and may return it. `/mcp add` asks before it fills in or connects an entry that carries `${VAR}` and that your machine's
 record does not already cover: the question names each variable and where it goes (`sends EXA_API_KEY to mcp.exa.ai`), and an entry for a project's file is never filled in. The trust question `localharness start` asks in
@@ -417,8 +417,8 @@ global config, a project's whole `proposer:` section is ignored. These are all o
 - `server` (the whole section: what the harness launches, with which arguments and on which
   address)
 - `autosense` (the whole section: the memory margins a launched server's window and prompt cache
-  are sized by, the folders searched for model files, and `strata_dir`, the install of Strata the
-  harness may launch, which selects a program the harness runs)
+  are sized by, the folders searched for model files, and `strata_dir`, the Strata clone whose
+  `terminal/` folder the harness may launch from, which selects a program the harness runs)
 - `effort_budget` (the whole section: the share of a reply's output headroom each reasoning level
   may spend)
 - `terminal.keys` (the whole section: which keys send a line into a running turn and which break the line)
@@ -855,7 +855,7 @@ harness also derives flags at launch from the model file and the machine's `auto
 `--max-model-len` and `--fit-ctx` are numbers computed from the model file's header and tensor table,
 the checkpoint's `config.json` and the machine's memory, bounded by the trained window and the harness
 floor; a Strata retry's halved `--max-context` is the config's own window halved, bounded by that
-window and the floor. Those settings and the derived flags are not part of the record, and a record field set to a
+window and the floor, and is not remembered for later launches. Those settings and the derived flags are not part of the record, and a record field set to a
 value pins it. A model you switch yourself with `/model` on a terminal
 (or in Zed), or with `localharness model` typed at a terminal, is re-recorded as you set it and
 asks nothing; one switched from a remote channel is not, and asks at the next start; a
@@ -1424,7 +1424,7 @@ section lists what it does not.
 `memory.log`, `context.log`, task documents, the input history, pictures, pages saved with `save_to`, and the
 search verifier's ledger) is written under the run folder's `state/`, in the project's `.localharness/run/<id>/`
 (`<config dir>/run/<id>/` for a session with no project, or when another account can write the project folder or its
-`.localharness/`: others may, or a group with another member may), and deleted with the run folder. A normal
+`.localharness/`: others may, or a group another account belongs to or has as its primary group may, or the path carries an ACL entry), and deleted with the run folder. A normal
 session keeps its run in such a project, since its state is written there anyway. Saved pages sit in
 `state/.localharness/downloads/` there, so the saved-pages rules above apply to them unchanged. A private
 session reads no learned memory, neither the project's nor the machine's, and it reads config, agent files,
@@ -1990,7 +1990,14 @@ against `/proc/meminfo`: the experts must fit in `MemAvailable` beside the syste
 (`autosense.unified_reserve_ratio` of `MemTotal`, and at least 10 GB for Strata, its own headroom
 rule). A `/proc/meminfo`
 that cannot be read refuses both launches rather than assuming room, and free VRAM that cannot be
-read leaves the window not computed, as before.
+read leaves the window not computed, as before. A swap also counts the RAM the outgoing server will
+release: the anonymous and shared resident memory (read from `/proc/<pid>/status`) of the server the
+harness verified as its own launch and of its same-user descendants, to a depth of four and 64 processes,
+and zero when any read fails, a bound is passed or the launch is a container or unverified; what is counted
+is capped at the memory in use (`MemTotal` less `MemAvailable`), and is zero when `/proc/meminfo` cannot be read. A refusal
+still stops nothing and says how much it counted. If less is freed than counted, the launch is planned
+again on fresh numbers after the stop and refuses, and the previous server is started again; if that no
+longer fits, nothing is serving and you are told.
 
 **A Hugging Face snapshot is a launch input.** A vLLM binary launch of a repo id the Hugging Face
 cache holds runs the files in that cache, so the harness walks every entry of the snapshot with
@@ -2005,50 +2012,90 @@ before; a cache that cannot be read, or a cached repo that is no loadable vLLM c
 refusal, never an unverified launch by repo id.
 
 **Strata.** The harness runs `<engine_dir>/.venv/bin/python serve/server.py`, which starts
-`engine/strata`. Strata (`runtime: strata`, `provider_type: strata`) is a third-party engine, a Python
-server over a C++/CUDA engine, set up by its own installer, which the harness never runs: the
-installer can use privilege escalation and fetches its engine from the project's `latest` release,
-and `localharness doctor` prints its command (a `git clone`, then `./setup.sh --yes …`) for you to
-read and run yourself. Strata's API has had no outside audit, so the harness launches it only from a
-record you confirmed, on 127.0.0.1 only; `bind_all`, `extra_args` and `env` are refused for it.
+`engine/strata`; `engine_dir` is the `terminal/` folder of a Strata clone (`autosense.strata_dir`, else
+`~/Strata`, else `~/src/Strata`). Strata (`runtime: strata`, `provider_type: strata`) is a third-party
+engine, a Python server over a C++/CUDA engine, set up by its own installer, which the harness never runs:
+the installer can use privilege escalation and downloads the engine binary, and `localharness doctor`
+prints its command for you to read and run yourself: a `git clone`, a `git checkout --detach` of the full
+hash of the commit the harness was validated with (v0.2.24), then `./setup.sh --yes …`. The pin fixes the
+checkout's source and setup code. It does not fix the engine binary, which setup takes either as a flat
+archive from the checkout's own release, else from the project's `latest` release, checked only against a
+digest published by the same origin, or, when the release has no such archive (v0.2.24's has none), from
+Strata's update feed; which of the two runs depends on the release's assets, not on the pin. Nor does it
+fix the pip and uv downloads or the model-side data. Your confirmation of the hashes below is what binds
+what runs. Strata's API has had no outside audit, so the harness launches it only from a record you
+confirmed, on 127.0.0.1 only; `bind_all`, `extra_args` and `env` are refused for it.
 
-What is checked: at every listing and every launch `engine_dir` is checked again, and nothing in it
-runs to decide that. The directory, its `serve`, `engine`, `.venv` and `.venv/bin` folders and its
-config files are owned by you and not group- or world-writable; `serve/server.py` and `engine/strata`
-are regular files, owned and closed the same way; and `.venv/bin/python` is either a regular file or
-a symlink whose target is a regular executable owned by the user or root and not group- or
-world-writable (a venv's interpreter is a link to the system's).
+What is checked: at every listing and every launch the install is checked again, and nothing in it runs to
+decide that. The clone must be a real directory, not a link (its owner and mode are not checked).
+`terminal/`, its `serve`, `engine`, `.venv` and `.venv/bin` folders, `serve/server.py`, `engine/strata` and
+the `strata-*.json` configs must be real folders and regular files, never links, owned by you and closed to
+other accounts, and `Strata-data`, Strata's data folder beside the clone, must exist and pass the same test.
+`.venv/bin/python` is a regular file passing it, or a link whose target is a regular executable that
+passes it or is owned by root with no group- or world-write bit at all (a venv's interpreter is a link to
+the system's). Closed to other accounts means: no world-write bit; and a group-write bit only when the
+group is yours alone (no other account is listed as a member of it or has it as its primary group) and the
+path carries no ACL entry. A group that cannot be looked up refuses, and so does an ACL read that fails
+for any reason but "unsupported"; a filesystem that reports extended attributes unsupported is taken to
+carry no ACL. Two blind spots: accounts that only a network directory service (sssd, LDAP) would enumerate
+may not be seen, so a group they share can pass; and a filesystem without extended attributes cannot show
+an ACL, so there the group's members alone decide.
 
-What is hashed: `serve/server.py`, `engine/strata` and the config file must still hash to the
-recorded values (see "What the record holds of a launch"), at the launch and again before the one
-retry after a load death.
+What is hashed: `serve/server.py`, `engine/strata` and the config file must still hash to the recorded
+values (see "What the record holds of a launch"), at every launch, the one retry after a load death
+included.
 
-What the copy allows: Strata is not pointed at the config in its install but at a copy in the
-protected `strata/` folder of the config directory, built from the recorded bytes through an
-allowlist of keys, flags and paths (under the install, Strata's data folder beside it, or the
-model's folder, which may not be `/`, your home or open to every user). Any other key or flag, a repeated `--max-context`, `--native` or `--kv`, a URL, or a
-path outside those refuses the launch and names it. The copy's `sampling` is filled from the model
-file's header when the config sets none.
+What the copy allows: Strata is not pointed at the config in its install but at a copy in the protected
+`strata/` folder of the config directory (0600, in a 0700 folder), built from the recorded bytes key by
+key. `CONFIG_KEYS` and `ALLOWED_FLAGS` in `src/localharness/provider/strata.py` are the allowlist, and
+the table is the one place to read it: a key is carried after a check of its value, set by the harness,
+accepted and dropped, or refused with every key not in the table, and a flag not on the list refuses the
+launch and is named. `exe` must resolve to the hashed `engine/strata` and is written by the harness, as
+is `model_name`; `tokenizer` must sit inside the install or the data folder; each `lib_dirs` entry must
+resolve inside the install's `.venv`; any other path must resolve inside the install, the data folder or
+the model's folder (which may not be `/`, your home or open to every user), and a URL, or an argument with `$`,
+a backtick or `%`, is refused. `--native` must be the record's model file and a Swift Flash-Next shard,
+because Strata's server substitutes a different, downloaded engine for some other model file names. The
+data folder, and each folder and file on the way to a path inside it, must be owned by you, not a link and
+closed to other accounts. `--max-context`, `--kv-resident` and `--pool-workers` take positive whole
+numbers (the last at most 1024), `--kv` one of the cache types the harness prices (`STRATA_KV_CELL`), and
+`--max-context`, `--native`, `--kv`, `--kv-resident` and `--pool-workers` may each appear once. The copy's
+`sampling` is checked key by key against `SAMPLING`, and so are the values filled in from the model file's
+header when the config sets none: a config value out of range refuses the launch, a header value out of
+range is left out.
 
-What the environment loses: the server gets the key only as `STRATA_API_KEY`, never on its command
-line; `STRATA_SKIP_SHA256`, `STRATA_PREBUILT_URL`, `STRATA_SOURCE`, `STRATA_EXECV` and `HF_ENDPOINT` are
-dropped from the environment it inherits; and nothing of Strata is put on the harness's `PATH`.
+What the environment loses: the server gets the key only as `STRATA_API_KEY`, set last and never on its
+command line; every other `STRATA_*` variable and `HF_ENDPOINT` is dropped from the environment it
+inherits, and nothing of Strata is put on the harness's `PATH`. The harness sets `STRATA_NO_PRESET=1`,
+which closes Strata's saved-tuning store: left open, a preset saved under your config folder could
+rewrite the server's arguments, environment and sampling at start. It passes `--offline`, which makes the
+server refuse remote image URLs, start no MCP or tool subprocesses and set the offline switches of the
+libraries and proxies for its engine child. It is not a sandbox and does not block DNS or any socket. The
+detached launch, the autostart unit's `serve` and the script `localharness model --script` prints use
+the same arguments, the same scrub and the same `STRATA_NO_PRESET`; the printed script says that your
+shell's own variables are not removed when you run it by hand.
 
-**What this does NOT cover for Strata.** Its tree outside the two hashed files runs unfingerprinted:
-its `serve.*` modules, its venv's site-packages, `~/.config/strata/settings.json` and, when
-`.venv/bin/python` is a link, the target it points to, which sits outside the install and is checked
-for owner and mode only. A writer into a user-owned install who leaves the hashed files alone is
-not asked about, and one who keeps a hashed file's size, inode, modification and change time is not re-hashed.
-The model's bytes and the other files the config names (`--pack`, `--ple-gguf`, `--expert-profile`)
-are fingerprinted by path, not content, as for llama.cpp, and the header values that fill `sampling`
-are not validated. Swift's shards are not hash-checked by Strata, and its installer takes the engine
-release from `latest` and checks it only against a size and SHA-256 published by the same origin:
-integrity against transport, not origin. The harness checks the copy and its paths, and makes the
-copy's `log` path owner-only, as it writes them; a same-user process, such as code the agent ran,
-that rewrites the copy, swaps a link in the model folder or swaps the `log` path before Strata
-opens it is not stopped, and neither is one that swaps a hashed file between the hash check and the
-exec. If the install lives where other users can write, or you edit its files, keep it in a folder
-only you can write to, and treat the hashed files as the check and the rest as trusted.
+If Strata's engine child dies after the load, Strata's own server starts it again on the next request, from the same files; that restart is Strata's, and the harness does not re-check the hashes for it.
+
+**What this does NOT cover for Strata.** Only `serve/server.py`, `engine/strata` and the config bytes are
+hashed. Not covered: the rest of the server's Python (`serve/`, `strata_control/`), `engine/*.so*`, the
+venv (`pyvenv.cfg`, `.pth` files, site-packages), the interpreter's standard library and the folders
+on the way to a link's target (the target is checked for owner and mode only), the other folders
+under `terminal/` that a carried path names, and the files in the data folder, which the engine parses and
+may read beyond what the config names. A writer into a user-owned install who leaves the hashed files
+alone is not asked about, and one who keeps a hashed file's size, inode, modification and change time is
+not re-hashed. The model's bytes and the other files the config names (`--pack`, `--ple-gguf`,
+`--expert-profile`) are fingerprinted by path, not content, as for llama.cpp. Swift's shards are not
+hash-checked by Strata. A starting Strata server may end an orphaned engine of the same binary; the
+variable that would turn that off is among those dropped. A `LD_LIBRARY_PATH`, `LD_PRELOAD`,
+`PYTHONPATH`, `PYTHONHOME` or `PYTHONSTARTUP` in your own shell still reaches a server the harness
+launches detached (the autostart unit passes only its captured `PATH`, `HF_HOME` and `LD_LIBRARY_PATH`).
+The harness checks the copy and its paths, and makes the copy's `log` path owner-only, as it writes them;
+a same-user process, such as code the agent ran, that rewrites the copy, swaps a link in the model folder
+or swaps the `log` path before Strata opens it is not stopped, and neither is one that swaps a hashed file
+between the hash check and the exec. If the install lives where other users can write, or you edit its
+files, keep it in a folder only you can write to, and treat the hashed files as the check and the rest as
+trusted.
 
 **What this does NOT cover.** As vLLM's source reads, its key guards the `/v1/` routes only, so
 its `/tokenize` answers without a key, and the harness's token counter and doctor's tokenizer
@@ -2128,8 +2175,7 @@ session leader of its own, and for a launch through the autostart unit the unit'
 `MainPID`. A pid that fails is named and never signalled:
 `pidfile names pid 4242 (<exe>), which is not a harness launch — not signalled; stop it, or
 remove <pidfile>`. Every stop passes the identity it expects; a stop without one signals nothing.
-A stop is SIGTERM to the process group (to Strata's parent alone, since its server restarts a dead
-engine child), a wait for it to exit, and after the grace SIGKILL to the group, each signal preceded
+A stop is SIGTERM to the process group (for Strata, to the server's process alone), a wait for it to exit, and after the grace SIGKILL to the group, each signal preceded
 by that proof read again from `/proc` (executable and arguments against the launch, start time
 against the pidfile). The pidfile and the config copy under `strata/` are claims the agent can
 write, never proof. The sentence `/model` prints about a systemd unit that holds the port and is not
@@ -2158,7 +2204,7 @@ the other model keys, so a changed parser or speculation setting asks at the nex
 and `--fit-ctx` are numbers computed from the model file's header and tensor table, the checkpoint's
 `config.json` and the machine's memory, bounded by the trained window and the harness floor, and a
 record field set to a value pins each; a Strata retry's halved `--max-context` is the config's own
-window halved, bounded by that window and the floor. The floor is built
+window halved, bounded by that window and the floor, and not remembered for later launches. The floor is built
 on the reply reserve, so it never lowers it, and its cache, `server-floor.json`, only raises the live
 figure: a planted or stale value can refuse a launch you see, never let a smaller window through.
 A hostile tensor table can mis-price within those bounds. The reader caps counts, names and dimensions
