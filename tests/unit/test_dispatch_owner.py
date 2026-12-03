@@ -140,6 +140,7 @@ def test_the_installed_library_opens_a_direct_message_the_way_the_adapter_does()
     assert iscoroutinefunction(discord.Client.fetch_user)
     assert iscoroutinefunction(discord.User.create_dm)
     assert issubclass(discord.Forbidden, discord.HTTPException)
+    assert issubclass(discord.HTTPException, discord.DiscordException) and issubclass(discord.DiscordException, Exception)
 
 
 def test_base_channel_brackets_do_nothing():
@@ -649,5 +650,91 @@ async def test_message_turn_replies_are_not_capped(fake):
         await ch.turn_started("parked")
         await ch.send_message("z" * 9000)
         assert len(_posts(fake, "c10042")) == 5 and not [r for r in fake.log if "cut at" in r[2]]
+    finally:
+        await ch.stop()
+
+
+_UNREACHABLE = ("discord: cannot message the owner. Share a server with the bot and allow direct messages "
+                "from its members.")
+
+
+def _warnings(logs):
+    return [e for e in logs if e["log_level"] == "warning" and e["event"] == _UNREACHABLE]
+
+
+async def test_refused_direct_message_warns_once(fake):
+    ch = await _channel(fake)
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x")
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        fake.refuse_dms = True
+        await ch.turn_started("schedule")
+        with capture_logs() as logs:
+            await ch.send_message("one")
+            await ch.send_message("z" * 5000)
+            await ch.send_pending_notice(notice, 1)
+            assert _posts(fake, "c10042") == [] and ch._pending_notices == {}
+            assert len(_warnings(logs)) == 1
+            fake.refuse_dms = False
+            await ch.send_message("three")
+        assert _posts(fake, "c10042") == [("send", "c10042", "three")] and len(_warnings(logs)) == 1
+        for _ in range(3):
+            await ch.send_message("x")
+        await ch.send_message("y")
+        assert _unprompted(fake)[4:] == [_cut(len("three") + 3)]
+    finally:
+        await ch.stop()
+
+
+async def test_owner_lookup_failure_warns_once_and_retries(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        fake.fail_owner_lookup = True
+        with capture_logs() as logs:
+            await ch.send_message("one")
+            await ch.send_message("two")
+        assert _posts(fake, "c10042") == [] and len(_warnings(logs)) == 1 and fake.owner_lookups == []
+        fake.fail_owner_lookup = False
+        await ch.send_message("three")
+        assert _posts(fake, "c10042") == [("send", "c10042", "three")] and fake.owner_lookups == [42]
+    finally:
+        await ch.stop()
+
+
+async def test_owner_lookup_is_bounded(fake, monkeypatch):
+    import localharness.dispatch.channel as channel
+
+    monkeypatch.setattr(channel, "OWNER_LOOKUP_TIMEOUT_S", 0.05)
+    ch = await _channel(fake)
+
+    async def never(owner_id):
+        await asyncio.Event().wait()
+
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        ch._adapter.owner_conversation = never
+        with capture_logs() as logs:
+            await asyncio.wait_for(ch.send_message("late"), 1.0)
+        assert _posts(fake, "c10042") == [] and len(_warnings(logs)) == 1
+    finally:
+        await ch.stop()
+
+
+async def test_denial_line_is_sanitized(fake):
+    from localharness.agent.gate import DENIED_OBSERVATION_PREFIX
+
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        event = Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash\x1b[2J",
+                            error=DENIED_OBSERVATION_PREFIX + "rm -rf /tmp/x\x1b[2J‮")
+        await ch.on_observation(event)
+        (line,) = _posts(fake, "c7")
+        assert "rm -rf /tmp/x" in line[2] and "bash" in line[2]
+        assert "\x1b" not in line[2] and "‮" not in line[2]
     finally:
         await ch.stop()

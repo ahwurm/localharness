@@ -51,6 +51,10 @@ log = structlog.get_logger(__name__)
 OWNER_MESSAGES = 4
 """Messages one turn may send the owner with no message to answer, a file counting as one."""
 OWNER_CUT_LINE = "cut at {n} characters; ask for the rest."
+OWNER_UNREACHABLE_LINE = ("{channel_id}: cannot message the owner. Share a server with the bot and "
+                          "allow direct messages from its members.")
+OWNER_LOOKUP_TIMEOUT_S = 10.0
+"""The bus cancels a handler after 30 s; looking the owner up must end well inside that."""
 _UNDELIVERED = object()
 
 
@@ -326,6 +330,7 @@ class DispatchChannel(ChannelAdapter):
         self._turned = False
         self._owner_sent = self._owner_chars = 0
         self._owner_cut = False
+        self._owner_warned = False
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
         self._handles: list[Any] = []
@@ -454,11 +459,16 @@ class DispatchChannel(ChannelAdapter):
         """Whether a send spends the owner budget: it has no conversation to answer."""
         return target is None
 
+    def _owner_unreachable(self, error: BaseException) -> None:
+        (log.debug if self._owner_warned else log.warning)(
+            OWNER_UNREACHABLE_LINE.format(channel_id=self.channel_id), error=repr(error))
+        self._owner_warned = True
+
     async def _attempt(self, call: Callable[[], Awaitable[Any]]) -> Any:
         try:
             return await call()
         except Exception as e:  # noqa: BLE001
-            log.error(f"{self.channel_id}_send_failed", error=str(e))
+            self._owner_unreachable(e)
             return _UNDELIVERED
 
     async def _deliver(self, counted: bool, conversation: Any, call: Callable[[], Awaitable[Any]],
@@ -485,9 +495,9 @@ class DispatchChannel(ChannelAdapter):
         if not (self._owner and lookup and (self.background or self._turned)):
             return None
         try:
-            return await lookup(self._owner)
+            return await asyncio.wait_for(lookup(self._owner), OWNER_LOOKUP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
-            log.warning(f"{self.channel_id}_owner_unreachable", error=str(e))
+            self._owner_unreachable(e)
             return None
 
     async def ask_permission(self, request: Any) -> Any:
@@ -765,6 +775,9 @@ class DispatchChannel(ChannelAdapter):
         # Intentionally silent: intermediate tool results (incl. recoverable failures the agent
         # works around) read as crashes mid-turn. The user sees the ack and the final reply.
         return
+
+    async def send_permission_denied(self, tool_name: str, reason: str, agent_id: str | None = None) -> None:
+        await super().send_permission_denied(sanitize_for_display(tool_name), sanitize_for_display(reason), agent_id)
 
     async def send_error(
         self,

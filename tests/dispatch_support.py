@@ -61,6 +61,8 @@ class FakeDiscord:
         self.fail_edits = False
         self.suppressed: list[tuple[str, Any]] = []
         self.owner_lookups: list[int] = []
+        self.refuse_dms = False
+        self.fail_owner_lookup = False
         self._next_id = 1000
         self._channels: dict[int, Any] = {}
         self._last_sent: Any = None
@@ -144,6 +146,8 @@ class FakeDiscord:
                 await self._closed.wait()
 
             async def fetch_user(self, user_id: int) -> Any:
+                if fake.fail_owner_lookup:
+                    raise RuntimeError("unknown user")
                 fake.owner_lookups.append(user_id)
                 return types.SimpleNamespace(id=user_id, create_dm=lambda: _dm(user_id))
 
@@ -170,6 +174,8 @@ class _FakeChannel:
         self.id = channel_id
 
     async def send(self, content: str = "", **kw: Any) -> "_FakeMessage":
+        if self._fake.refuse_dms and self.id >= DM_CHANNEL_OFFSET:
+            raise RuntimeError("cannot send messages to this user")
         self._fake.log.append(("send", f"c{self.id}", content))
         self._fake.suppressed.append(("send", kw.get("suppress_embeds", False)))
         if kw.get("file") is not None:
