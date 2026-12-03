@@ -19,9 +19,10 @@ On a terminal, `plugins enable dispatch` with no `--set`, or `/plugins enable di
 - The bot reacts with the ack emoji when it takes a message, replies in 2000-character pieces, and asks permission questions as a message you answer with a reaction; only users on the allow list can answer. ✅ allows once and ❌ refuses; ♾️ ("always") takes a second tap, as on the phone: the bot posts a confirm message, and only ✅ on that message records the grant. The bot ignores its own reactions, so it never answers its own question. A plain `mode <name>` message switches the permission mode.
 - What the bot sends pings nobody but the person it replies to (no `@everyone`, role or user mention from the model's text), and a masked link (`[text](url)`) is sent as its text followed by the plain address, so you see where it goes. Links in replies show no preview; click to open.
 - An allowlisted account can do what you can do at the terminal, including `mode unattended` and "always", except launch a model: a `/model` pick that starts a model server or restarts the managed one gets one line instead, whatever the setting, because Discord cannot put the launch question; a switch to a model already served works. The machine-level setting `channels.remote_unattended: false` keeps `mode unattended` and "always" to the terminal and Zed: `mode unattended` then gets one line naming the setting, and questions offer no ♾️. The default, `true`, locks neither.
+- A line sent once its turn is over (a `/task` completion, a late notice) goes to the owner's direct messages, not to the last conversation; with no owner it is dropped.
 - Pictures a tool makes (the `image` plugin) are posted as files.
 - Pictures you attach (PNG, JPEG, GIF, WebP; up to 4 per message, 20 MiB each) go to the model with your message; a picture alone is a message too. One that cannot be read (too big, past the fourth, a download failure, or not really an image) is named in the message text as `[attachment <name> not read: <reason>]`, never dropped silently. Pictures are downloaded only from people on the allow list. Seeing them needs a vision model; large ones are fitted to `context.max_image_tokens` like any other image.
-- A `doctor` check: whether Discord is configured and how many users are allowed. It never prints the token and never logs in.
+- A `doctor` check: whether Discord is configured and how many users are allowed, and a warning when several accounts are allowed and none is the owner. It never prints the token and never logs in.
 
 ## Settings
 
@@ -30,9 +31,10 @@ On a terminal, `plugins enable dispatch` with no `--set`, or `/plugins enable di
 | `dispatch.discord.token` | **Machine-level only.** The bot token. Never printed (shown as `**********`). |
 | `dispatch.discord.allow` | **Machine-level only.** The Discord user ids that may talk to the bot and answer its questions. Required. |
 | `dispatch.discord.channels` | **Machine-level only.** Channel ids to listen in; empty means any channel the bot can see. |
+| `dispatch.discord.owner` | **Machine-level only.** The one account the bot may message first. Must be one of `allow`; unset, it is the single entry of `allow`, and nobody when several are allowed. |
 | `dispatch.discord.ack` | The reaction added to a message the agent takes; default ✅, `""` for none. A project may set it. |
 
-A repository you clone cannot point the bot somewhere else or widen who may drive it: a project's value for the three machine-level settings is dropped with a warning.
+A repository you clone cannot point the bot somewhere else or widen who may drive it: a project's value for the four machine-level settings is dropped with a warning.
 
 The token comes only from `dispatch.discord.token`. The deprecated environment variables of 0.16.x are no longer read (deleted in 0.17.1); set each value with `localharness components set dispatch.discord.<key> …`. Claude Code's Discord token file is not read either: with no token, `start --channel discord` refuses with one line naming `localharness plugins enable dispatch`, which says so.
 
