@@ -4,7 +4,9 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.29.1] — 2026-12-03
+
+**The agent can no longer run the harness's own commands, and Discord replies show no link previews.** A shell call that runs a `localharness` command that is not read-only is refused, and a bot reply is not unfurled.
 
 ### Fixed
 - **A reaction that approves a parked call in an idle Discord session closes its notice** — in 0.29.0 the follow-up turn ran, then the reaction's handler failed with an error and the notice was never marked as approved.
