@@ -60,12 +60,12 @@ class _SentMessage:
     async def add_reaction(self, emoji: str) -> None:
         self.reactions.append(emoji)
 
-    async def edit(self, content: str) -> None:
+    async def edit(self, content: str, **_: object) -> None:
         if not self.can_edit:
             raise RuntimeError("cannot edit this message")
         self.content = content
 
-    async def reply(self, content: str) -> None:
+    async def reply(self, content: str, **_: object) -> None:
         self.replies.append(content)
 
 
@@ -75,7 +75,7 @@ class _Channel:
         self.messages: list[_SentMessage] = []
         self._can_edit = can_edit
 
-    async def send(self, content: str) -> _SentMessage:
+    async def send(self, content: str, **_: object) -> _SentMessage:
         self.sent.append(content)
         msg = _SentMessage(1000 + len(self.messages), content, can_edit=self._can_edit)
         self.messages.append(msg)
