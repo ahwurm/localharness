@@ -650,12 +650,15 @@ read and argue with. Each step below says what it does in `auto`.
      being *used* and is not protected, except each agent's `tasks/` and `sessions/` folders and any `run/` folder
      (this session's own scratch excepted), which the deny class below refuses; naming what is protected rather than what is exempt also
      means a new kind of runtime state added there is allowed by default rather than becoming a
-     prompt nobody wanted. Two of those entries, `config.yaml` and `overrides.yaml`, never reach
-     this step from the agent's write and edit tools or from a shell write the gate can read: those
-     are refused outright, in every mode (see the paragraph on what the agent may change about its
-     own setup, below). An entry kept elsewhere through a symlink, as a dotfiles setup does, is
-     judged by where it points and is not protected there — except those two, whose refusal also
-     matches the entry by its name. When the agent runs the harness's own CLI in any form that is
+     prompt nobody wanted. In a session no person at a terminal started, `agents/`, `divisions/`
+     and `org.yaml` are protected too, an agent's memory and history under `agents/` included, and
+     a call that touches any protected path is refused there instead of held for an answer. Two of
+     those entries, `config.yaml` and `overrides.yaml`, never reach this step from the agent's
+     write and edit tools or from a shell write the gate can read: those are refused outright, in
+     every mode (see the paragraph on what the agent may change about its own setup, below). An
+     entry kept elsewhere through a symlink, as a dotfiles setup does, is judged by where it points
+     and is not protected there — except those two, whose refusal also matches the entry by its
+     name. When the agent runs the harness's own CLI in any form that is
      not read-only, the call is refused in every mode, by the gate and by the CLI itself when it can
      see the agent started it. The read-only forms are exactly `localharness --version`, `--help`,
      `skills`, `plugins list` and `plugins info <name>`. The gate refuses only a command whose argv it can
