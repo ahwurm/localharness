@@ -22,6 +22,8 @@ from localharness.plugins.resolve import resolve
 from localharness.tools.registry import ToolRegistry
 from tests.dispatch_support import (
     build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
+from tests.unit.test_dispatch_attachments import _upload
+from tests.unit.test_image_content import png_bytes
 from tests.unit.test_instructions_channels import FakeChatAdapter
 
 _MINIMAL = {
@@ -343,5 +345,64 @@ async def test_message_arriving_mid_turn_does_not_redirect(fake):
         assert ("react", f"m{m2.id}", "✅") in fake.log
         await ch.send_message("the second")
         assert _posts(fake, "c8") == [("send", "c8", "the second")]
+    finally:
+        await ch.stop()
+
+
+async def test_images_stay_with_their_message(fake):
+    ch = await _channel(fake, allow=("42",))
+    try:
+        await fake.deliver(fake.message(42, 7, "one", attachments=[_upload("a.png", png_bytes(40, 40))]))
+        await read_turn(ch)
+        assert [p["_lh"]["name"] for p in ch.take_images()] == ["a.png"]
+        ch.turn_ended()
+        await fake.deliver(fake.message(42, 7, "two", attachments=[_upload("b.png", png_bytes(41, 41))]))
+        await ch.read_input()
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        assert ch.take_images() == []
+        ch.turn_ended()
+        await ch.turn_started("message")
+        assert [p["_lh"]["name"] for p in ch.take_images()] == ["b.png"]
+    finally:
+        await ch.stop()
+
+
+async def test_two_messages_during_a_scheduled_turn_are_answered_in_order(fake):
+    ch = build_dispatch_discord(EventBus(), allow=["42"], channels=["7", "8"], ack="", owner="42")
+    await ch.start()
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await fake.deliver(fake.message(42, 7, "first"))
+        await fake.deliver(fake.message(42, 8, "second"))
+        assert await ch.read_input() == "first"
+        await ch.send_message("scheduled")
+        ch.turn_ended()
+        await ch.turn_started("message")
+        await ch.send_message("answer one")
+        ch.turn_ended()
+        assert await read_turn(ch) == "second"
+        await ch.send_message("answer two")
+        sends = [r for r in fake.log if r[0] == "send"]
+        assert sends == [("send", "c10042", "scheduled"), ("send", "c7", "answer one"),
+                         ("send", "c8", "answer two")]
+    finally:
+        await ch.stop()
+
+
+async def test_first_contact_waits_for_a_message_turn_and_never_goes_to_the_owner(fake):
+    ch = await _channel(fake)
+    calls = []
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.notice_on_first_contact("T", lambda: calls.append(1))
+        await fake.deliver(fake.message(42, 7, "hello"))
+        await ch.read_input()
+        assert [r for r in fake.log if r[0] == "send"] == [] and calls == []
+        ch.turn_ended()
+        await ch.turn_started("message")
+        assert [r for r in fake.log if r[0] == "send"] == [("send", "c7", "T")] and calls == [1]
+        assert fake.owner_lookups == []
     finally:
         await ch.stop()
