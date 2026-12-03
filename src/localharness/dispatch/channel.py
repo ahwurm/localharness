@@ -483,10 +483,12 @@ class DispatchChannel(ChannelAdapter):
                     lambda: self._adapter.send(conversation, OWNER_CUT_LINE.format(n=self._owner_chars)))
             log.warning(f"{self.channel_id}_owner_cap_dropped")
             return _UNDELIVERED
+        self._owner_sent += 1
+        self._owner_chars += chars
         sent = await self._attempt(call)
-        if sent is not _UNDELIVERED:
-            self._owner_sent += 1
-            self._owner_chars += chars
+        if sent is _UNDELIVERED:
+            self._owner_sent -= 1
+            self._owner_chars -= chars
         return sent
 
     async def _owner_conversation(self) -> Any:

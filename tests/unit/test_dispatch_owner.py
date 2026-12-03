@@ -673,6 +673,23 @@ async def test_unprompted_output_is_capped(fake, tmp_path):
         await ch.stop()
 
 
+async def test_concurrent_unprompted_sends_stay_under_the_cap(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    send = ch._adapter.send
+
+    async def slow(conversation, text):
+        await asyncio.sleep(0.01)
+        return await send(conversation, text)
+
+    ch._adapter.send = slow
+    try:
+        await asyncio.gather(*(ch.send_message("x") for _ in range(8)))
+        assert _unprompted(fake) == [("send", "c10042", "x")] * 4 + [_cut(4)]
+    finally:
+        await ch.stop()
+
+
 async def test_message_turn_replies_are_not_capped(fake):
     ch = await _channel(fake)
     try:
