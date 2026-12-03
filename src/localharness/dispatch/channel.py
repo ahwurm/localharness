@@ -48,6 +48,11 @@ from localharness.core.events import (
 
 log = structlog.get_logger(__name__)
 
+OWNER_MESSAGES = 4
+"""Messages one turn may send the owner with no message to answer, a file counting as one."""
+OWNER_CUT_LINE = "cut at {n} characters; ask for the rest."
+_UNDELIVERED = object()
+
 
 @dataclass(frozen=True)
 class InboundMessage:
@@ -319,6 +324,8 @@ class DispatchChannel(ChannelAdapter):
         self._images: list[dict] = []  # the running turn's pictures, until taken
         self._current_msg: InboundMessage | None = None  # the message being answered (reply target)
         self._turned = False
+        self._owner_sent = self._owner_chars = 0
+        self._owner_cut = False
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
         self._handles: list[Any] = []
@@ -418,6 +425,8 @@ class DispatchChannel(ChannelAdapter):
 
     async def turn_started(self, origin: str, due: Any = None) -> None:
         self._turned = True
+        self._owner_sent = self._owner_chars = 0
+        self._owner_cut = False
         self._parked = self._kept if origin == "parked" else None
         msg = None
         if origin == "message":
@@ -439,6 +448,36 @@ class DispatchChannel(ChannelAdapter):
     def _target(self) -> Any:
         """The conversation the running turn answers, and the only one a question may be posted in."""
         return self._current_msg.conversation if self._current_msg is not None else self._parked
+
+    @staticmethod
+    def _counted(target: Any) -> bool:
+        """Whether a send spends the owner budget: it has no conversation to answer."""
+        return target is None
+
+    async def _attempt(self, call: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            return await call()
+        except Exception as e:  # noqa: BLE001
+            log.error(f"{self.channel_id}_send_failed", error=str(e))
+            return _UNDELIVERED
+
+    async def _deliver(self, counted: bool, conversation: Any, call: Callable[[], Awaitable[Any]],
+                       chars: int) -> Any:
+        """One adapter send; a counted one spends the budget or is dropped after one cut line, and never raises."""
+        if not counted:
+            return await call()
+        if self._owner_sent >= OWNER_MESSAGES:
+            if not self._owner_cut:
+                self._owner_cut = True
+                await self._attempt(
+                    lambda: self._adapter.send(conversation, OWNER_CUT_LINE.format(n=self._owner_chars)))
+            log.warning(f"{self.channel_id}_owner_cap_dropped")
+            return _UNDELIVERED
+        sent = await self._attempt(call)
+        if sent is not _UNDELIVERED:
+            self._owner_sent += 1
+            self._owner_chars += chars
+        return sent
 
     async def _owner_conversation(self) -> Any:
         """The owner's direct messages, or None when nobody may be written to first."""
@@ -542,14 +581,16 @@ class DispatchChannel(ChannelAdapter):
         WITHOUT waiting for the human (``auto`` parks a call so the loop can carry on): the wait
         lives in a detached task. The reactions are added before returning — a notice telling
         someone to tap ✅ before ✅ is there is one they will try to answer by hand."""
-        conversation = self._target()
-        if conversation is None:
-            conversation = await self._owner_conversation()
+        target = self._target()
+        conversation = target if target is not None else await self._owner_conversation()
         if conversation is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_pending_no_target", pending_id=getattr(pending, "id", None))
             return
         body = pending_notice_body(pending, total, self._adapter.message_limit)
-        sent = await self._adapter.send(conversation, body)
+        sent = await self._deliver(self._counted(target), conversation,
+                                   lambda: self._adapter.send(conversation, body), len(body))
+        if sent is _UNDELIVERED:
+            return
         waiter: asyncio.Queue = asyncio.Queue()
         self._reaction_waiters[int(sent.id)] = waiter
         for emoji in PENDING_REACTIONS:
@@ -635,17 +676,21 @@ class DispatchChannel(ChannelAdapter):
             await self._adapter.reply(sent, line)
 
     async def _send(self, content: str) -> None:
-        conversation = self._target()
-        if conversation is None:
-            conversation = await self._owner_conversation()
+        target = self._target()
+        conversation = target if target is not None else await self._owner_conversation()
         if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
             return
+        counted = self._counted(target)
         for chunk in _chunk(content, self._adapter.message_limit):
             try:
-                await self._adapter.send(conversation, chunk)
+                sent = await self._deliver(
+                    counted, conversation, lambda c=chunk: self._adapter.send(conversation, c), len(chunk))
             except Exception as e:  # noqa: BLE001
                 log.error(f"{self.channel_id}_send_failed", error=str(e))
+            else:
+                if counted and sent is _UNDELIVERED:
+                    return
 
     async def _send_or_raise(self, content: str) -> None:
         """Like :meth:`_send`, but a failed adapter send propagates (and with no current message
@@ -761,6 +806,7 @@ class DispatchChannel(ChannelAdapter):
         if conversation is None:
             return
         try:
-            await self._adapter.send_file(conversation, path, ref.mime)
+            await self._deliver(self._counted(target), conversation,
+                                lambda: self._adapter.send_file(conversation, path, ref.mime), 0)
         except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
             log.error(f"{self.channel_id}_send_file_failed", error=str(e))

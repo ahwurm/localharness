@@ -568,3 +568,86 @@ async def test_parked_turn_asks_in_its_question_conversation(fake, tmp_path):
         assert len(_posts(fake, "c7")) == 1 and _posts(fake, "c10042") == []
         await fake.react(fake.last_sent.id, 42, "✅")
         assert (await asyncio.wait_for(asking, 2.0)).kind == PERMISSION_REACTIONS["✅"]
+
+
+def _unprompted(fake):
+    return [r for r in fake.log if r[1] == "c10042" and not (r[0] == "send" and r[2] == "")]
+
+
+def _cut(n):
+    return ("send", "c10042", f"cut at {n} characters; ask for the rest.")
+
+
+def _artifact_event(tmp_path):
+    ref = write_artifact(artifact_root(tmp_path / "state", "image"), "image",
+                         b"\x89PNG\r\n\x1a\n" + b"\x00" * 32, "image/png")
+    return Observation(agent_id="a", session_id="s", observation_type="tool_result",
+                       tool_name="generate_image", output="ok", artifact=ref), tmp_path / "state"
+
+
+async def test_unprompted_output_is_capped(fake, tmp_path):
+    event, state = _artifact_event(tmp_path)
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x")
+    ch = await _channel(fake, state_dir=state)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule")
+        with capture_logs() as logs:
+            await ch.send_message("z" * 9000)
+            assert _unprompted(fake) == [("send", "c10042", "z" * 2000)] * 4 + [_cut(8000)]
+            await ch.send_message("more")
+            await ch.send_pending_notice(notice, 1)
+            await ch.on_observation(event)
+            assert _unprompted(fake) == [("send", "c10042", "z" * 2000)] * 4 + [_cut(8000)]
+            assert ch._pending_notices == {}
+            ch.turn_ended()
+            await ch.send_message("after the turn")
+        assert [e["event"] for e in logs].count("discord_owner_cap_dropped") == 5
+        assert len(_unprompted(fake)) == 5
+        await ch.turn_started("schedule")
+        await ch.send_message("fresh")
+        assert _unprompted(fake)[-1] == ("send", "c10042", "fresh")
+    finally:
+        await ch.stop()
+
+    fake.log.clear()
+    ch = await _channel(fake, state_dir=state)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule")
+        await ch.on_observation(event)
+        await ch.send_pending_notice(notice, 1)
+        await ch.send_message("a" * 2500)
+        body = ch._pending_notices[1].body
+        assert len(_unprompted(fake)) == 4 and not [r for r in _unprompted(fake) if "cut at" in r[2]]
+        await ch.send_message("x")
+        assert _unprompted(fake)[4:] == [_cut(len(body) + 2500)]
+    finally:
+        await ch.stop()
+
+    fake.log.clear()
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        for _ in range(5):
+            await ch.send_message("x")
+        assert _unprompted(fake) == [("send", "c10042", "x")] * 4 + [_cut(4)]
+    finally:
+        await ch.stop()
+
+
+async def test_message_turn_replies_are_not_capped(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        await ch.send_message("z" * 9000)
+        assert len(_posts(fake, "c7")) == 5 and not [r for r in fake.log if "cut at" in r[2]]
+        ch.turn_ended()
+        ch._kept = fake.dm_channel(42)
+        await ch.turn_started("parked")
+        await ch.send_message("z" * 9000)
+        assert len(_posts(fake, "c10042")) == 5 and not [r for r in fake.log if "cut at" in r[2]]
+    finally:
+        await ch.stop()
