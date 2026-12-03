@@ -2525,8 +2525,9 @@ Added with the mobile plugin:
   records the grant (✅ on the question counts once). The bot ignores its own reactions, so it can
   never answer its own question; what it sends pings nobody but the person it replies to (no
   `@everyone`, role or user mention from model text); and a masked link (`[text](url)`) is sent as
-  its text followed by the plain address, so the address you would open is in view. Files that
-  users upload are kept as metadata only and are not passed
+  its text followed by the plain address, so the address you would open is in view. A message the
+  bot sends carries no link preview. Whether Discord still fetches the URL by itself is checked
+  live. Files that users upload are kept as metadata only and are not passed
   to the model; outbound files are read only from core's artifact folder. Limits: one settings
   section, `dispatch.discord.*`, feeds every dispatch adapter today (a second platform would share
   Discord's token and allow-list until it gets its own section), and this plugin build has not yet
