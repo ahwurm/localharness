@@ -620,6 +620,7 @@ class PermissionGate:
             config_dir=self.config_dir,
             state_dirs=self.state_dirs,
             leaves_no_trace=self.run is not None and self.run.private,
+            background=self.background,
             **marks,
         )
 

@@ -11,6 +11,7 @@ import pytest
 import localharness.agent.gate as gate_mod
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import Decision, PermissionRequest, ToolMeta
+from localharness.agent.verdict import BACKGROUND_PROTECTED_OTHER_REASON, BACKGROUND_PROTECTED_REASON, GateContext
 from localharness.config.grants import GrantStore
 from localharness.core.bus import EventBus
 from tests.unit.instructions_support import instructions_home  # noqa: F401
@@ -190,3 +191,84 @@ async def test_background_instructions_on_refused_from_channel(tmp_path, instruc
     assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "off"
     sent = await instructions(True, "on")
     assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "yes"
+
+
+WRITE = ToolMeta(destructive=True, group="fs.write")
+HARNESS_TAIL = "is the harness's own file and cannot be approved from here: change it at the machine; it applies when the session restarts."
+
+
+def _config_gate(tmp_path: Path, mode: str = "auto", *, operator: bool = False, **kw):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(exist_ok=True)
+    gate = _gate(tmp_path, mode, config_dir=cfg, **kw)
+    channel = _Remote("discord", answer="allow_once")
+    gate.attach_channel(channel, operator=operator)
+    return gate, channel
+
+
+async def _write(gate: PermissionGate, path: Path):
+    return await gate.check("write", {"path": str(path), "content": "x"}, WRITE, agent_id="a", session_id="s")
+
+
+def _skill(tmp_path: Path) -> Path:
+    return (tmp_path / "project" / ".localharness" / "skills" / "x" / "SKILL.md").resolve()
+
+
+async def test_background_protected_path_is_rejected_not_parked(tmp_path):
+    gate, channel = _config_gate(tmp_path)
+    out = await _write(gate, _skill(tmp_path))
+    assert out.allowed is False and out.pending is None
+    assert out.reason == BACKGROUND_PROTECTED_REASON.format(path=_skill(tmp_path))
+    assert gate.pending == {} and channel.seen == []
+
+
+async def test_tty_session_still_parks_protected_path(tmp_path):
+    gate, _ = _config_gate(tmp_path, operator=True)
+    out = await _write(gate, _skill(tmp_path))
+    assert out.allowed is False and out.pending is not None
+    assert len(gate.pending) == 1
+
+
+async def test_protected_path_with_a_more_severe_ask_is_still_rejected(tmp_path):
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / ".localharness" / "skills").mkdir(parents=True)
+    params = {"command": "rm -rf .localharness/skills"}
+    tty, _ = _config_gate(tmp_path, operator=True)
+    parked = await tty.check("bash_exec", params, SHELL, agent_id="a", session_id="s")
+    assert parked.pending is not None and parked.pending.request.klass == "shell-destructive"
+    gate, channel = _config_gate(tmp_path)
+    out = await gate.check("bash_exec", params, SHELL, agent_id="a", session_id="s")
+    assert out.allowed is False and out.pending is None and out.reason.endswith(HARNESS_TAIL)
+    assert gate.pending == {} and channel.seen == []
+
+
+async def test_background_protected_path_is_rejected_in_guarded(tmp_path):
+    gate, channel = _config_gate(tmp_path, "guarded")
+    out = await _write(gate, _skill(tmp_path))
+    assert out.allowed is False and out.pending is None
+    assert out.reason == BACKGROUND_PROTECTED_REASON.format(path=_skill(tmp_path))
+    assert channel.seen == []
+
+
+async def test_background_harness_entry_gets_the_harness_line(tmp_path):
+    gate, _ = _config_gate(tmp_path)
+    written = await _write(gate, _skill(tmp_path))
+    removed = await gate.check(
+        "bash_exec", {"command": "rm .localharness/skills/x/SKILL.md"}, SHELL, agent_id="a", session_id="s")
+    for out in (written, removed):
+        assert out.allowed is False and out.pending is None and out.reason.endswith(HARNESS_TAIL)
+
+
+async def test_background_other_protected_path_gets_the_plain_line(tmp_path):
+    target = (tmp_path / "project" / ".git" / "config").resolve()
+    gate, _ = _config_gate(tmp_path)
+    out = await _write(gate, target)
+    assert out.allowed is False and out.pending is None
+    assert out.reason == BACKGROUND_PROTECTED_OTHER_REASON.format(path=target)
+    assert "the harness's own file" not in out.reason
+    tty, _ = _config_gate(tmp_path, operator=True)
+    assert (await _write(tty, target)).pending is not None
+
+
+def test_a_hand_built_context_is_not_background(tmp_path):
+    assert GateContext(boundary=None, workspace=tmp_path, grants=lambda *a: None).background is False

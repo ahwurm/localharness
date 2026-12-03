@@ -90,6 +90,9 @@ REFUSAL_DENY_REASON = "refused by a human in this workspace (never here)"
 """PRD §3.3: what the model and the person watching are told when a stored "never" decides the
 call. A refusal denies without prompting — that is the "asks no more" half of the answer."""
 
+BACKGROUND_PROTECTED_REASON = "{path} is the harness's own file and cannot be approved from here: change it at the machine; it applies when the session restarts."
+BACKGROUND_PROTECTED_OTHER_REASON = "{path} is protected and cannot be approved from here: change it at the machine."
+
 PATH_KEYED_CLASSES: frozenset[str] = frozenset(
     {"edit-outside", "edit-unreviewed", "protected-path", "no-boundary"}
 )
@@ -431,6 +434,8 @@ class GateContext:
     """This session's scratch; None when it has none."""
     leaves_no_trace: bool = False
     """A private session: the agent may not write what a later session would load."""
+    background: bool = False
+    """No person at a terminal started this session: a protected path is refused, never parked."""
 
 
 # ------------------------------------------------------------------- internals
@@ -842,7 +847,7 @@ def _removal_asks(
         if hit is not None:
             asks.append(_ask_record(
                 "protected-path", raw,
-                f"deletes or moves a protected config entry {hit}",
+                f"deletes or moves a protected config entry {hit}", harness_entry=True,
             ))
 
     for segment in segments:
@@ -921,12 +926,14 @@ class _Ask:
     auto_entry: Optional[str] = None
     """WHICH blacklist entry fired, when one did — reported by ``ask-rate --mode auto`` so the
     list can be curated from evidence (:func:`_auto_blacklisted`)."""
+    harness_entry: bool = False
+    """The target is an entry of a harness config folder."""
 
 
 def _ask_record(
     klass: str, key: Optional[str], reason: str, *, grantable: Optional[bool] = None,
     detail: Optional[str] = None, allowed_in_auto: Optional[bool] = None,
-    auto_entry: Optional[str] = None,
+    auto_entry: Optional[str] = None, harness_entry: bool = False,
 ) -> _Ask:
     """One ask, with ``grantable`` defaulting to the class's tier (``UNGRANTABLE_CLASSES``).
 
@@ -958,6 +965,7 @@ def _ask_record(
             if allowed_in_auto is None else allowed_in_auto
         ),
         auto_entry=auto_entry,
+        harness_entry=harness_entry,
     )
 
 
@@ -1042,6 +1050,9 @@ def _decide(
         refusal = _refused(ctx, ask.klass, ask.key)
         if refusal is not None:
             return VerdictResult(Verdict.DENY, f"{REFUSAL_DENY_REASON}: {refusal.key}")
+    if ctx.background and (hit := next((a for a in ordered if a.klass == "protected-path"), None)) is not None:
+        return VerdictResult(Verdict.DENY, (BACKGROUND_PROTECTED_REASON if hit.harness_entry else BACKGROUND_PROTECTED_OTHER_REASON).format(
+            path=(hit.key or "").replace("\r", "\\r").replace("\n", "\\n")))
     ordered = [replace(a, allowed_in_auto=False) if _severe(ctx, a.klass, a.detail) else a for a in ordered]
     severe = [a for a in ordered if _severe(ctx, a.klass, a.detail)]
     if ctx.mode == "unattended":
@@ -1158,6 +1169,7 @@ def _target_asks(
         if resolved is not None and _protected(resolved, ctx, settings):
             asks.append(_ask_record(
                 "protected-path", str(resolved), f"writes a protected path ({resolved})",
+                harness_entry=_protected_config_entry(resolved, ctx, settings),
             ))
             continue
         if ctx.boundary is None:
