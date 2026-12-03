@@ -290,3 +290,9 @@ def test_an_agent_started_cli_cannot_add_an_account_to_the_discord_allow_list(ma
     assert done.returncode == 1
     assert OWN_CLI_DENY_REASON in done.stderr
     assert machine.snapshot() == before
+
+
+@pytest.mark.parametrize("doc", ("SECURITY.md", "CHANGELOG.md"))
+def test_the_docs_name_what_the_gate_cannot_read(doc):
+    text = " ".join((Path(__file__).parents[2] / doc).read_text(encoding="utf-8").split())
+    assert "a script piped or written to a shell, an alias or a copy of the binary" in text

@@ -656,8 +656,10 @@ read and argue with. Each step below says what it does in `auto`.
      matches the entry by its name. When the agent runs the harness's own CLI in any form that is
      not read-only, the call is refused in every mode, by the gate and by the CLI itself when it can
      see the agent started it. The read-only forms are exactly `localharness --version`, `--help`,
-     `skills`, `plugins list` and `plugins info <name>`. A command the classifier does not read, such
-     as an interpreter one-liner in a turn that has read no outside content, is not covered.
+     `skills`, `plugins list` and `plugins info <name>`. The gate refuses only a command whose argv it can
+     read. A computed name (variable indirection, command substitution), a script piped or written to a shell,
+     an alias or a copy of the binary, and an interpreter one-liner that starts it are not covered; the CLI's
+     own refusal catches them only while `LOCALHARNESS_COMMIT` survives.
 
      A second class sits beside the protected entries and is refused outright, never asked, in every mode:
      a write, delete, move or link the gate can read whose target, or a link's or move's source, lands under
