@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import types
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -15,6 +16,7 @@ from localharness.config.loader import ConfigLoader
 from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
+from localharness.dispatch.channel import PENDING_RESOLVED_LINES
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
@@ -22,6 +24,7 @@ from localharness.plugins.resolve import resolve
 from localharness.tools.registry import ToolRegistry
 from tests.dispatch_support import (
     build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
+from tests.unit.test_channel_permission_asks import _gate, _repl, _stage_one
 from tests.unit.test_dispatch_attachments import _upload
 from tests.unit.test_image_content import png_bytes
 from tests.unit.test_instructions_channels import FakeChatAdapter
@@ -406,3 +409,62 @@ async def test_first_contact_waits_for_a_message_turn_and_never_goes_to_the_owne
         assert fake.owner_lookups == []
     finally:
         await ch.stop()
+
+
+@asynccontextmanager
+async def _parked_session(fake, tmp_path, *, owner="42"):
+    """A real loop over a real channel on the fake gateway, whose follow-up turn waits for `release`."""
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=("7", "8"), ack="", owner=owner)
+    gate = _gate(tmp_path)
+    gate.bus = ch.bus
+    repl = _repl(ch, gate, bus=ch.bus)
+    turn = types.SimpleNamespace(texts=[], nudges=[], begun=asyncio.Event(), release=asyncio.Event())
+
+    async def run_turn(task, on_token=None, **kw):
+        turn.texts.append(task)
+        turn.begun.set()
+        await turn.release.wait()
+        await ch.send_message("followed up")
+        return "done"
+
+    repl._agent = types.SimpleNamespace(
+        _config=types.SimpleNamespace(name="a"), current_session_id="s", run_turn=run_turn,
+        push_user_nudge=turn.nudges.append)
+    repl._subscribe_pending()
+    await ch.start()
+    try:
+        yield ch, repl, gate, turn
+    finally:
+        turn.release.set()
+        repl._unsubscribe_pending()
+        await ch.stop()
+
+
+async def _tap(fake, notice, emoji):
+    await fake.react(notice.message.id, 42, emoji)
+    await asyncio.wait({notice.task}, timeout=2.0)
+
+
+async def test_parked_turn_answers_its_question(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await read_turn(ch)
+        await _stage_one(gate)
+        notice = ch._pending_notices[1]
+        assert _posts(fake, "c7")[-1][2] == notice.body
+        ch.turn_ended()
+        await fake.react(notice.message.id, 42, "✅")
+        await asyncio.wait_for(turn.begun.wait(), 2.0)
+        assert _posts(fake, "c7")[-1][2].startswith("Pending #1 approved")
+        await fake.deliver(fake.message(42, 8, "and another thing"))
+        assert await ch.read_input() == "and another thing"
+        turn.release.set()
+        await asyncio.wait_for(repl._turn_task, 2.0)
+        await asyncio.sleep(0)
+        assert ("send", "c7", "followed up") in fake.log
+        assert _posts(fake, "c8") == [] and _posts(fake, "c10042") == []
+        await asyncio.wait({notice.task}, timeout=2.0)
+        assert notice.task.done() and notice.task.exception() is None
+        assert any(op == "edit" and target == f"m{notice.message.id}" and payload.endswith(PENDING_RESOLVED_LINES["approve"].format(id=1))
+                   for op, target, payload in fake.log)
+        assert repl._bracket is None and ch._parked is None

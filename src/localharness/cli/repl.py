@@ -1040,13 +1040,18 @@ class OrchestratorREPL:
         `_dispatch_input` (which normally starts the one `/approve` leaves behind) is not on this
         path.
         """
-        await self._handle_pending_answer(arg, approve=approve)
-        follow, self._slash_followup = self._slash_followup, None
-        if follow is None:
-            return
-        task = await self._start_user_turn(*follow)
-        if task is not None:
-            self._start_turn_task(task, follow[0])
+        bracket = None if self._turn_running() else await self._open_bracket("parked")
+        task = None
+        try:
+            await self._handle_pending_answer(arg, approve=approve)
+            follow, self._slash_followup = self._slash_followup, None
+            task = await self._start_user_turn(*follow) if follow is not None else None
+            if task is not None:
+                task.add_done_callback(lambda _t: self._close_bracket(bracket))
+                self._start_turn_task(task, follow[0])
+        finally:
+            if task is None:
+                self._close_bracket(bracket)
 
     async def _route_during_turn(self, clean: str, forced: bool) -> None:
         """Decide nudge vs queue for a message typed while a turn runs, deliver it, and reflect

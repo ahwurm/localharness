@@ -267,6 +267,7 @@ class _PendingNotice:
     body: str
     waiter: asyncio.Queue
     task: asyncio.Task | None = None
+    conversation: Any = None
 
 
 
@@ -318,6 +319,8 @@ class DispatchChannel(ChannelAdapter):
         self._images: list[dict] = []  # the running turn's pictures, until taken
         self._current_msg: InboundMessage | None = None  # the message being answered (reply target)
         self._turned = False
+        self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
+        self._parked: Any = None  # the conversation a parked turn answers
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
         # send failed. Delivered at the next message turn. Not `_pending_notices`, which is the
@@ -415,6 +418,7 @@ class DispatchChannel(ChannelAdapter):
 
     async def turn_started(self, origin: str, due: Any = None) -> None:
         self._turned = True
+        self._parked = self._kept if origin == "parked" else None
         msg = None
         if origin == "message":
             msg, self._slot = self._slot, None
@@ -430,7 +434,11 @@ class DispatchChannel(ChannelAdapter):
         await self._deliver_first_contact()
 
     def turn_ended(self) -> None:
-        self._current_msg = None
+        self._current_msg = self._parked = None
+
+    def _target(self) -> Any:
+        """The conversation the running turn answers, and the only one a question may be posted in."""
+        return self._current_msg.conversation if self._current_msg is not None else self._parked
 
     async def _owner_conversation(self) -> Any:
         """The owner's direct messages, or None when nobody may be written to first."""
@@ -455,7 +463,7 @@ class DispatchChannel(ChannelAdapter):
         """
         from localharness.agent.gate_types import Decision
 
-        target = self._current_msg
+        target = self._target()
         if target is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_permission_no_target", tool=getattr(request, "tool_name", ""))
             return Decision(kind=PERMISSION_DEFAULT_DECISION)
@@ -467,7 +475,7 @@ class DispatchChannel(ChannelAdapter):
         body = PERMISSION_MESSAGE.format(
             display=sanitize_for_display(request.display), legend=legend
         )
-        sent = await self._adapter.send(target.conversation, body)
+        sent = await self._adapter.send(target, body)
         waiter: asyncio.Queue = asyncio.Queue()
         self._reaction_waiters[int(sent.id)] = waiter
         confirm: Any = None  # the always-confirm message, once ♾️ was tapped
@@ -506,12 +514,12 @@ class DispatchChannel(ChannelAdapter):
             if confirm is not None:
                 self._reaction_waiters.pop(int(confirm.id), None)
 
-    async def _send_always_confirm(self, target: InboundMessage) -> Any:
+    async def _send_always_confirm(self, conversation: Any) -> Any:
         """Post :data:`PERMISSION_ALWAYS_CONFIRM` beside the question; None when the post fails,
         which leaves the question open as it was (once and no still work; the next ♾️ tries
         again). The caller registers the waiter: the moment the message exists, it owns it."""
         try:
-            return await self._adapter.send(target.conversation, PERMISSION_ALWAYS_CONFIRM)
+            return await self._adapter.send(conversation, PERMISSION_ALWAYS_CONFIRM)
         except Exception:  # noqa: BLE001 — a failed post must not drop the question
             log.warning(f"{self.channel_id}_permission_confirm_failed")
             return None
@@ -534,12 +542,14 @@ class DispatchChannel(ChannelAdapter):
         WITHOUT waiting for the human (``auto`` parks a call so the loop can carry on): the wait
         lives in a detached task. The reactions are added before returning — a notice telling
         someone to tap ✅ before ✅ is there is one they will try to answer by hand."""
-        target = self._current_msg
-        if target is None or not self._ready.is_set():
+        conversation = self._target()
+        if conversation is None:
+            conversation = await self._owner_conversation()
+        if conversation is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_pending_no_target", pending_id=getattr(pending, "id", None))
             return
         body = pending_notice_body(pending, total, self._adapter.message_limit)
-        sent = await self._adapter.send(target.conversation, body)
+        sent = await self._adapter.send(conversation, body)
         waiter: asyncio.Queue = asyncio.Queue()
         self._reaction_waiters[int(sent.id)] = waiter
         for emoji in PENDING_REACTIONS:
@@ -547,7 +557,8 @@ class DispatchChannel(ChannelAdapter):
                 await self._adapter.react(sent, emoji)
             except Exception:  # noqa: BLE001 — a failed reaction must not drop the notice
                 log.warning(f"{self.channel_id}_pending_reaction_failed", emoji=emoji)
-        notice = _PendingNotice(pending=pending, message=sent, body=body, waiter=waiter)
+        notice = _PendingNotice(pending=pending, message=sent, body=body, waiter=waiter,
+                                conversation=conversation)
         self._pending_notices[int(pending.id)] = notice
         notice.task = asyncio.create_task(self._await_pending_reaction(notice))
 
@@ -573,7 +584,11 @@ class DispatchChannel(ChannelAdapter):
             )
             return
         self._pending_notices.pop(int(notice.pending.id), None)
-        await resolver(action, int(notice.pending.id))
+        self._kept = notice.conversation
+        try:
+            await resolver(action, int(notice.pending.id))
+        finally:
+            self._kept = None
         await self._close_pending(notice, action)
 
     async def on_permission_resolved(self, event: PermissionResolved) -> None:
@@ -620,8 +635,9 @@ class DispatchChannel(ChannelAdapter):
             await self._adapter.reply(sent, line)
 
     async def _send(self, content: str) -> None:
-        msg = self._current_msg
-        conversation = msg.conversation if msg is not None else await self._owner_conversation()
+        conversation = self._target()
+        if conversation is None:
+            conversation = await self._owner_conversation()
         if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
             return
@@ -725,7 +741,7 @@ class DispatchChannel(ChannelAdapter):
         conversation being answered, or to the owner when none is. The file is resolved only as
         `<id><suffix>` under core's `artifact_root(state_dir, ref.plugin)` and must be one regular,
         non-symlink file with an allowlisted mime; anything else is logged and nothing is sent."""
-        msg = self._current_msg
+        target = self._target()
         await super().on_observation(event)
         ref = event.artifact
         if ref is None:
@@ -741,7 +757,7 @@ class DispatchChannel(ChannelAdapter):
             log.warning(f"{self.channel_id}_artifact_skipped", artifact=ref.id, mime=ref.mime,
                         state_dir=self._state_dir is not None)
             return
-        conversation = msg.conversation if msg is not None else await self._owner_conversation()
+        conversation = target if target is not None else await self._owner_conversation()
         if conversation is None:
             return
         try:
