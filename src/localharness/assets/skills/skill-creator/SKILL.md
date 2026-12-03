@@ -24,7 +24,7 @@ Otherwise ask exactly one question: "What should this skill do, and when should 
 
 ## 2. Check for an existing skill
 
-Run `localharness skills`, with `--config-dir X` after `skills` when this session was started with `--config-dir X`. It is read-only to the shell gate and never asks.
+Run `localharness skills`. It is read-only to the shell gate and never asks. When this session was started with `--config-dir X`, ask the person to run `localharness skills --config-dir X` instead and to show you what it prints; the shell gate refuses that one to you.
 If a listed skill covers the workflow, extend it instead of writing a new one.
 
 ## 3. Write the description
@@ -57,7 +57,7 @@ Then write each file's shown text byte for byte with `write` in the same turn, s
 ## 6. Write and validate
 
 Make one `write` per file. Each is a protected-path ask the person answers once and cannot save as "always".
-Then run `localharness skills`, or `localharness skills --config-dir X` when this session was started with `--config-dir X`. The flag goes after `skills`: a flag before the word changes what the shell gate reads.
+Then run `localharness skills`, or, when this session was started with `--config-dir X`, ask the person to run `localharness skills --config-dir X` and to show you what it prints.
 Fix any `Skipped:` line or "description dropped from the listing" mark, and run it again.
 If a write is denied because the session is in read-only mode, stop and tell the person, verbatim: writes are denied in read-only mode; /mode guarded allows them for this session, /mode read-only returns.
 Do not switch the mode yourself.
