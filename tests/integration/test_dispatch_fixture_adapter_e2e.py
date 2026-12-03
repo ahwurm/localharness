@@ -112,14 +112,14 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
         await say("42", "publish it", lambda: sends(lambda t: "cargo publish" in t), "the ask")
         ask = sends(lambda t: "cargo publish" in t)[-1]
         await _wait_for(lambda: ("react", ask[3], "❌") in a.log, "the ask's reactions")
-        await a.react_as("43", ask[3], "✅")                             # stranger: ignored
-        await a.react_as("42", ask[3], "❌")
-        await _wait_for(lambda: sends(lambda t: t == "ok, not publishing"), "the post-ask reply")
         ref = write_artifact(artifact_root(repl._channel._state_dir, "image"), "image", PNG, "image/png")
         got["png"] = artifact_root(repl._channel._state_dir, "image") / f"{ref.id}.png"
         await repl._bus.publish(Observation(agent_id="a", session_id="s", observation_type="tool_result",
                                             tool_name="generate_image", output="ok", artifact=ref))
         await _wait_for(lambda: any(r[0] == "file" for r in a.log), "the file reply")
+        await a.react_as("43", ask[3], "✅")                             # stranger: ignored
+        await a.react_as("42", ask[3], "❌")
+        await _wait_for(lambda: sends(lambda t: t == "ok, not publishing"), "the post-ask reply")
         await say("42", "mode unattended", lambda: sends(lambda t: "unattended" in t), "unattended")
         got["mode"] = repl._session_gate().mode
         await a.push("42", CONV, "/quit")

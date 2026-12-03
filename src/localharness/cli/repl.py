@@ -343,6 +343,7 @@ class OrchestratorREPL:
     _switch: ModelSwitch | None = None
     _flow: Any = None
     _stop_row = False
+    _bracket: object | None = None
 
     def __init__(
         self,
@@ -690,12 +691,14 @@ class OrchestratorREPL:
                 if not user_input:
                     continue
 
+                bracket = None
                 try:
                     if self._turn_running():
                         # A turn started outside this loop (a Discord reaction approving a
                         # parked call, `_answer_pending`) must finish before the next line is
                         # dispatched: one AgentLoop, one turn at a time (critic, 2026-09-12).
                         await self._await_turn_with_sigint(self._turn_task)
+                    bracket = await self._open_bracket("message")
                     task = await self._dispatch_input(user_input)
                     # Run as a task so a mid-turn Ctrl+C cancels the turn, not the session.
                     if task is not None:
@@ -711,8 +714,29 @@ class OrchestratorREPL:
                     # Sending here would produce duplicate output.
                 except EOFError:
                     break
+                finally:
+                    self._close_bracket(bracket)
         finally:
             await self._channel.stop()
+
+    async def _open_bracket(self, origin: str, due: Any = None) -> object:
+        """Tell the channel a turn of this origin starts; the token returned is the only thing that may end it."""
+        token = self._bracket = object()
+        started = getattr(self._channel, "turn_started", None)
+        if started is not None:
+            result = started(origin, due)
+            if inspect.isawaitable(result):
+                await result
+        return token
+
+    def _close_bracket(self, token: object | None) -> None:
+        if token is None or token is not self._bracket:
+            return
+        self._bracket = None
+        ended = getattr(self._channel, "turn_ended", None)
+        if ended is not None:
+            result = ended()
+            getattr(result, "close", lambda: None)()
 
     def _at_terminal(self) -> bool:
         """Input came from the terminal channel, the only one a terminal-only command may be typed on."""

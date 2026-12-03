@@ -298,6 +298,10 @@ class DispatchChannel(ChannelAdapter):
     bare_mode_command = True
     """PRD §3.4: no slash convention in chat, so a bare `mode <name>` is the mode command."""
 
+    background = False
+    """True for a session nobody is at: a send with no message to answer goes to the owner from the
+    start; otherwise only once a turn has run."""
+
     def __init__(self, bus: EventBus, config: dict[str, Any]) -> None:
         super().__init__(bus, config)
         self._adapter: ChatAdapter = config["adapter"]
@@ -312,6 +316,7 @@ class DispatchChannel(ChannelAdapter):
         self._ready: asyncio.Event = asyncio.Event()
         self._images: list[dict] = []  # parts of the message read_input last returned, until taken
         self._current_msg: InboundMessage | None = None  # the message being answered (reply target)
+        self._turned = False
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
         # send failed. Delivered at the next `read_input`. Not `_pending_notices`, which is the
@@ -414,6 +419,25 @@ class DispatchChannel(ChannelAdapter):
     def take_images(self) -> list[dict]:
         images, self._images = self._images, []
         return images
+
+    async def turn_started(self, origin: str, due: Any = None) -> None:
+        self._turned = True
+        if origin != "message":
+            self._current_msg = None
+
+    def turn_ended(self) -> None:
+        self._current_msg = None
+
+    async def _owner_conversation(self) -> Any:
+        """The owner's direct messages, or None when nobody may be written to first."""
+        lookup = getattr(self._adapter, "owner_conversation", None)
+        if not (self._owner and lookup and (self.background or self._turned)):
+            return None
+        try:
+            return await lookup(self._owner)
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"{self.channel_id}_owner_unreachable", error=str(e))
+            return None
 
     async def ask_permission(self, request: Any) -> Any:
         """Post the question and wait for an allowlisted reaction (PRD §3.5).
@@ -593,12 +617,13 @@ class DispatchChannel(ChannelAdapter):
 
     async def _send(self, content: str) -> None:
         msg = self._current_msg
-        if msg is None:
+        conversation = msg.conversation if msg is not None else await self._owner_conversation()
+        if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
             return
         for chunk in _chunk(content, self._adapter.message_limit):
             try:
-                await self._adapter.send(msg.conversation, chunk)
+                await self._adapter.send(conversation, chunk)
             except Exception as e:  # noqa: BLE001
                 log.error(f"{self.channel_id}_send_failed", error=str(e))
 
