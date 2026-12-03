@@ -16,7 +16,7 @@ from localharness.config.loader import ConfigLoader
 from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
-from localharness.dispatch.channel import PENDING_RESOLVED_LINES
+from localharness.dispatch.channel import PENDING_RESOLVED_LINES, PERMISSION_REACTIONS
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
@@ -24,7 +24,7 @@ from localharness.plugins.resolve import resolve
 from localharness.tools.registry import ToolRegistry
 from tests.dispatch_support import (
     build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
-from tests.unit.test_channel_permission_asks import _gate, _repl, _stage_one
+from tests.unit.test_channel_permission_asks import _gate, _repl, _request, _stage_one
 from tests.unit.test_dispatch_attachments import _upload
 from tests.unit.test_image_content import png_bytes
 from tests.unit.test_instructions_channels import FakeChatAdapter
@@ -468,3 +468,103 @@ async def test_parked_turn_answers_its_question(fake, tmp_path):
         assert any(op == "edit" and target == f"m{notice.message.id}" and payload.endswith(PENDING_RESOLVED_LINES["approve"].format(id=1))
                    for op, target, payload in fake.log)
         assert repl._bracket is None and ch._parked is None
+
+
+async def test_late_parked_end_does_not_close_the_next_bracket(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        parked = await repl._open_bracket("parked")
+        await fake.deliver(fake.message(42, 7, "m1"))
+        await ch.read_input()
+        message = await repl._open_bracket("message")
+        repl._close_bracket(parked)
+        assert repl._bracket is message and ch._current_msg.text == "m1"
+        await ch.send_message("still answering")
+        assert _posts(fake, "c7") == [("send", "c7", "still answering")]
+        repl._close_bracket(message)
+        assert repl._bracket is None and ch._current_msg is None
+
+
+async def test_parked_deny_on_idle_closes_at_once(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await read_turn(ch)
+        await _stage_one(gate)
+        notice = ch._pending_notices[1]
+        ch.turn_ended()
+        await _tap(fake, notice, "❌")
+        assert _posts(fake, "c7")[-1][2].startswith("Pending #1 denied")
+        assert repl._turn_task is None and turn.texts == []
+        assert any(op == "edit" and target == f"m{notice.message.id}"
+                   and payload.endswith(PENDING_RESOLVED_LINES["deny"].format(id=1))
+                   for op, target, payload in fake.log)
+        assert repl._bracket is None and ch._parked is None
+
+
+async def test_answer_while_a_turn_runs_opens_no_bracket(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await ch.read_input()
+        message = await repl._open_bracket("message")
+        repl._turn_task = asyncio.ensure_future(asyncio.sleep(5))
+        try:
+            await _stage_one(gate)
+            await _tap(fake, ch._pending_notices[1], "✅")
+            assert len(turn.nudges) == 1 and "approved pending #1" in turn.nudges[0]
+            assert repl._bracket is message and ch._current_msg.text == "tidy the old notes"
+            assert _posts(fake, "c7")[-1][2].startswith("Pending #1 approved")
+        finally:
+            repl._turn_task.cancel()
+
+
+async def test_parked_notice_without_target_goes_to_owner(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await read_turn(ch)
+        ch.turn_ended()
+        await _stage_one(gate)
+        notice = ch._pending_notices[1]
+        assert notice.conversation is fake.dm_channel(42)
+        assert [r[1] for r in _posts(fake, "c10042")] == ["c10042"] and _posts(fake, "c7") == []
+        assert [r[2] for r in fake.log if r[0] == "react" and r[1] == f"m{notice.message.id}"] == ["✅", "❌"]
+        await fake.react(notice.message.id, 42, "✅")
+        await asyncio.wait_for(turn.begun.wait(), 2.0)
+        assert _posts(fake, "c10042")[-1][2].startswith("Pending #1 approved")
+        turn.release.set()
+        await asyncio.wait_for(repl._turn_task, 2.0)
+        assert _posts(fake, "c10042")[-1] == ("send", "c10042", "followed up")
+        assert _posts(fake, "c7") == []
+
+
+async def test_question_without_target_is_rejected(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "hello"))
+        await read_turn(ch)
+        ch.turn_ended()
+        before = list(fake.log)
+        with capture_logs() as logs:
+            decision = await ch.ask_permission(_request())
+        assert decision.kind == "reject_once" and fake.log == before
+        assert [e["event"] for e in logs] == ["discord_permission_no_target"]
+        assert fake.owner_lookups == []
+
+
+async def test_scheduled_question_is_not_posted(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        decision = await ch.ask_permission(_request())
+        assert decision.kind == "reject_once"
+        assert [r for r in fake.log if r[0] == "send"] == [] and fake.owner_lookups == []
+
+
+async def test_parked_turn_asks_in_its_question_conversation(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        ch._kept = fake.channel(7)
+        await ch.turn_started("parked")
+        asking = asyncio.ensure_future(ch.ask_permission(_request()))
+        for _ in range(200):
+            if [r for r in fake.log if r[0] == "react"]:
+                break
+            await asyncio.sleep(0)
+        assert len(_posts(fake, "c7")) == 1 and _posts(fake, "c10042") == []
+        await fake.react(fake.last_sent.id, 42, "✅")
+        assert (await asyncio.wait_for(asking, 2.0)).kind == PERMISSION_REACTIONS["✅"]
