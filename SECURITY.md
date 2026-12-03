@@ -220,8 +220,8 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   says so at start and in the plugin's Info, with the command that turns the plugin on again to review it. A project
   can never turn one on. A plugin that ships with LocalHarness can be switched on or
   off per project, like any other setting, so a project's `.localharness/config.yaml` can switch on
-  `mobile` or `dispatch`; the bind address, `mobile.public_url`, the Discord token, allow-list and
-  channels stay machine-level. A project can also change a plugin's ordinary settings,
+  `mobile` or `dispatch`; the bind address, `mobile.public_url`, the Discord token, allow-list,
+  channels and owner stay machine-level. A project can also change a plugin's ordinary settings,
   but not one the plugin marks machine-level only (endpoints, credentials, access lists), so that
   protection is only as good as the plugin's marking.
 - **Installing the package a plugin needs trusts your package index.** A plugin that ships with
@@ -2594,7 +2594,8 @@ Added with the mobile plugin:
   included, and can inject user messages.
 - **Discord is the bundled `dispatch` plugin, and who may drive it is a machine-level decision.**
   `dispatch.discord.token`, `dispatch.discord.allow` (the user ids that may send turns and answer
-  permission prompts) and `dispatch.discord.channels` are read from the global config layers only;
+  permission prompts), `dispatch.discord.channels` and `dispatch.discord.owner` (the one account
+  the bot may message first) are read from the global config layers only;
   a project's value is dropped with a warning, so a cloned repository cannot point the bot at a
   different token or widen who may drive the agent. An empty allow-list refuses to start rather
   than listen to everyone. The token is stored as plain text in the global `overrides.yaml`
