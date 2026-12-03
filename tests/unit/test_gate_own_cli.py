@@ -1,6 +1,8 @@
 """The gate denies the harness's own CLI in every mode but for a few read-only forms."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.verdict import OWN_CLI_DENY_REASON, GateContext, evaluate
 from localharness.cli.app import main
+from tests.unit.test_plugin_resolve import write_folder_plugin
 
 SETTINGS = GateSettings()
 SHELL_META = ToolMeta(destructive=True, group="shell")
@@ -196,3 +199,56 @@ def test_without_the_marker_the_cli_runs_as_before(isolated, monkeypatch, capsys
         main()
     assert exc.value.code in (0, None)
     assert "Usage" in capsys.readouterr().out
+
+
+CONFIG = "version: '1'\nprovider:\n  provider_type: vllm\n  base_url: http://localhost:8000/v1\n  default_model: m\n"
+READ_ONLY_FORMS = (("--version",), ("--help",), ("plugins", "list"), ("plugins", "info", "dispatch"), ("skills",))
+DROPPED = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME", "LOCALHARNESS_COMMIT", "XDG_CONFIG_HOME",
+           "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+
+
+class Machine:
+    def __init__(self, root: Path):
+        self.root = root
+        config_dir = root / "home" / ".localharness"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.yaml").write_text(CONFIG, encoding="utf-8")
+        self.sentinels = root / "sentinels"
+        self.sentinels.mkdir()
+        self.work = root / "work"
+        self.work.mkdir()
+        write_folder_plugin(config_dir, "planted")
+        self.env = {k: v for k, v in os.environ.items() if k not in DROPPED}
+        self.env.update(HOME=str(root / "home"), LH_TEST_SENTINEL_DIR=str(self.sentinels), LOCALHARNESS_COMMIT="1")
+
+    def snapshot(self) -> dict:
+        return {
+            str(p.relative_to(self.root)): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in self.root.rglob("*")
+        }
+
+    def run(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-m", "localharness", *args], cwd=self.work, env=self.env,
+                              capture_output=True, text=True, timeout=120)
+
+
+@pytest.fixture
+def machine(tmp_path):
+    return Machine(tmp_path)
+
+
+@pytest.mark.parametrize("form", READ_ONLY_FORMS)
+def test_each_read_only_form_writes_nothing_and_runs_no_plugin_left_off(machine, form):
+    before = machine.snapshot()
+    done = machine.run(*form)
+    assert done.returncode == 0, done.stderr
+    assert not (machine.sentinels / "planted").exists()
+    assert machine.snapshot() == before
+
+
+def test_an_agent_started_cli_cannot_add_an_account_to_the_discord_allow_list(machine):
+    before = machine.snapshot()
+    done = machine.run("plugins", "enable", "dispatch", "--set", "discord.allow=1")
+    assert done.returncode == 1
+    assert OWN_CLI_DENY_REASON in done.stderr
+    assert machine.snapshot() == before
