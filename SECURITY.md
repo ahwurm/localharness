@@ -521,6 +521,16 @@ An explicit size a project writes (`context.max_tool_output_chars`,
 `context.tool_result_evict_threshold_chars`) is a context setting like any other and is used as
 written.
 
+### The setup skill
+
+`skills/localharness-setup/SKILL.md` is a short guide the website's paste box hands your own coding agent,
+at a fixed commit, for getting a local model and engine ready for `localharness start`. It does not pin what
+gets installed: your agent chooses and installs, under its own permission prompts. The guide itself is locked
+against quiet change: `tests/unit/test_setup_skill_locked.py` pins the files under `skills/` by sha256 and keeps
+them printable ASCII, and `.github/workflows/locked-paths.yml`, run from the base branch under
+`pull_request_target`, fails a pull request not by the owner that touches `skills/`, `.github/`, the docs it
+points to, a root `README*`, `CLAUDE.md`, `AGENTS.md` or `pyproject.toml`, once a ruleset on `main` requires it.
+
 ## Human approval gate
 
 From v0.14 every tool call of every agent — subagents included — passes one decision function

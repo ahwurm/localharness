@@ -453,14 +453,14 @@ def render(root: Path, *, public_only: bool, removed: list[str]) -> str:
         rows.append([f"`{rel}`", h1(root / rel), status])
     w(table(["Doc", "Title", ""], rows))
 
-    w("\n### `bench/`, `examples/`, `scripts/`, `subagents/`, `assets/`, `.github/`\n")
+    w("\n### `bench/`, `examples/`, `scripts/`, `skills/`, `subagents/`, `assets/`, `.github/`\n")
     train = sum(1 for t in tracked if t.startswith("bench/scenarios/train/") and t.endswith(".yaml"))
     hold = sum(1 for t in tracked if t.startswith("bench/scenarios/holdout/") and t.endswith(".yaml"))
     rows = [
         ["`bench/`", f"`bench.yaml`, `categories.yaml`, `fixtures/`, `scenarios/train/` ({train} scenarios), "
                      f"`scenarios/holdout/` ({hold} scenarios, sealed: never run while proposing)"],
     ]
-    for d in ("examples", "scripts", "subagents", "assets", ".github"):
+    for d in ("examples", "scripts", "skills", "subagents", "assets", ".github"):
         files = [t for t in tracked if t.startswith(d + "/")]
         if d == "subagents":
             excluded = [p for p in local if p.startswith("subagents/")]

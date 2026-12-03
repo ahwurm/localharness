@@ -1,0 +1,26 @@
+name: locked-paths
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  pull-requests: read
+jobs:
+  locked-paths:
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          OWNER: ${{ github.repository_owner }}
+          PR: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          [ "$AUTHOR" = "$OWNER" ] && exit 0
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" | jq -rs --argjson n "$COUNT" '
+            (add // []) as $f
+            | if ($f | length) != $n then "Could not list all \($n) changed files; split the pull request.\n" | halt_error(1) else . end
+            | [$f[] | .filename, (.previous_filename // empty)]
+            | map(select(test("^(skills/|\\.github/|docs/reference-architectures/|docs/runtimes/|readme[^/]*$|claude\\.md$|agents\\.md$|pyproject\\.toml$|tests/unit/test_setup_skill_locked\\.py$)"; "i")))
+            | unique
+            | if length > 0 then "Locked paths changed: \(join(", ")). Only the owner changes these paths; please open an issue instead.\n" | halt_error(1) else empty end'
