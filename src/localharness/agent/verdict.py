@@ -1275,11 +1275,21 @@ def _own_module(name: str) -> bool:
 
 
 def _first_module(args: list[str]) -> Optional[tuple[str, list[str]]]:
-    """The module a ``-m`` names in a python command line, a short-option cluster ending in ``m`` (``-Im``) included, and the words after it."""
+    """The module a ``-m`` names in a python command line and the words after it; ``-W``, ``-X`` and ``-Q`` take the rest of their cluster (or the next word) as a value, ``-c`` names none."""
+    skip = False
     for index, token in enumerate(args):
-        if token[:1] == "-" and token[1:2] != "-" and (at := token.find("m")) > 0:
-            words = [token[at + 1:], *args[index + 1:]] if token[at + 1:] else args[index + 1:]
-            return (words[0], words[1:]) if words else None
+        if skip or token[:1] != "-" or token[1:2] in ("", "-"):
+            skip = False
+            continue
+        for at, char in enumerate(token[1:], 1):
+            if char in "WXQ":
+                skip = not token[at + 1:]
+                break
+            if char == "c":
+                return None
+            if char == "m":
+                words = [token[at + 1:], *args[index + 1:]] if token[at + 1:] else args[index + 1:]
+                return (words[0], words[1:]) if words else None
     return None
 
 
