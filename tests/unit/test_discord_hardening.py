@@ -294,6 +294,15 @@ async def test_every_send_path_suppresses_embeds(ch, fake, tmp_path):
     assert fake.suppressed and all(flag is True for _, flag in fake.suppressed)
 
 
+def test_the_installed_library_takes_the_keywords_the_adapter_passes():
+    discord = pytest.importorskip("discord")
+    from inspect import Parameter, signature
+
+    assert "suppress_embeds" in signature(discord.abc.Messageable.send).parameters
+    assert "suppress" in signature(discord.Message.edit).parameters
+    assert any(p.kind is Parameter.VAR_KEYWORD for p in signature(discord.Message.reply).parameters.values())
+
+
 @pytest.mark.parametrize("text, shown", [
     ("no link here, [brackets] and (parens) https://ok.example", None),
     ("`code[0](x)` stays", None),
