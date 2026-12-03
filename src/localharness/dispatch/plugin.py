@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 NOT_CONFIGURED_HINT = ("localharness plugins enable dispatch --set discord.token=… "
                        "--set discord.allow=<your user id>")
+OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner, so nothing is sent first: "
+                   "localharness plugins enable dispatch --set discord.owner=<id>")
 
 
 def _effective(ctx: PluginContext) -> DiscordSettings:
@@ -91,7 +93,8 @@ class DispatchPlugin(Plugin):
         s = self._settings
         adapter: Any = load_adapter(name)(token=s.token.get_secret_value())
         return DispatchChannel(bus, {"adapter": adapter, "allow": set(s.allow), "channels": set(s.channels),
-                                     "ack": s.ack, "state_dir": self._state_dir})
+                                     "ack": s.ack, "owner": s.resolved_owner(),
+                                     "state_dir": self._state_dir})
 
     def doctor(self, ctx: PluginContext) -> list[Check]:
         """Configured or not, from the settings (doctor runs without start()). Never the token, and
@@ -102,6 +105,8 @@ class DispatchPlugin(Plugin):
             where = f"{len(s.channels)} channel(s)" if s.channels else "any channel the bot can see"
             rows = [Check(name="dispatch", status="pass",
                           detail=f"Discord configured — {len(s.allow)} allowed user(s); listens in {where}")]
+            if not s.resolved_owner():
+                rows.append(Check(name="dispatch", status="warn", detail=OWNER_LESS_LINE))
         else:
             missing = [k for k, ok in (("token", token), ("allow", allow)) if not ok]
             detail = "Discord not configured" + ("" if len(missing) == 2 else

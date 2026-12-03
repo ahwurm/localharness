@@ -125,7 +125,7 @@ def test_doctor_half_configured_names_the_missing_key(tmp_path):
 
 
 def test_doctor_configured(tmp_path):
-    rows = DispatchPlugin().doctor(_ctx(tmp_path, token=TOKEN, allow=["42", "43"], channels=["7"]))
+    rows = DispatchPlugin().doctor(_ctx(tmp_path, token=TOKEN, allow=["42", "43"], owner="42", channels=["7"]))
     assert [(r.status, r.detail) for r in rows] == [
         ("pass", "Discord configured — 2 allowed user(s); listens in 1 channel(s)")]
     rows = DispatchPlugin().doctor(_ctx(tmp_path, token=TOKEN, allow=["42"]))

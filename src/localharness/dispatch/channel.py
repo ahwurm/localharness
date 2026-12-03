@@ -13,6 +13,7 @@ pinned by tests/integration/test_dispatch_discord_golden.py against both impleme
 
 Config dict: `adapter` (ChatAdapter), `allow` (user ids, required to start), `channels`
 (conversation ids; empty = any), `ack` (emoji reacted at dequeue, default ✅; "" disables),
+`owner` (the user id a send with no message to answer goes to; "" = nobody),
 `state_dir` (Path | None; read by the outbound attachment path).
 """
 from __future__ import annotations
@@ -305,6 +306,7 @@ class DispatchChannel(ChannelAdapter):
         self._allow: set[str] = {str(u) for u in config.get("allow", ()) if str(u).strip()}
         self._channels: set[str] = {str(c) for c in config.get("channels", ()) if str(c).strip()}
         self._ack: str = config.get("ack", "✅")
+        self._owner: str = str(config.get("owner") or "")
         self._state_dir = config.get("state_dir")
         self._queue: asyncio.Queue = asyncio.Queue()
         self._ready: asyncio.Event = asyncio.Event()

@@ -6,8 +6,13 @@ import yaml
 from pydantic import ValidationError
 
 from localharness.config.loader import ConfigLoader
+from localharness.core.bus import EventBus
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
+from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
+from localharness.plugins.api import PluginContext, PluginPaths
 from localharness.plugins.resolve import resolve
+from localharness.tools.registry import ToolRegistry
+from tests.dispatch_support import install_fake_discord, isolate_discord_env
 
 _MINIMAL = {
     "version": "1",
@@ -64,3 +69,36 @@ def test_workspace_layer_cannot_set_the_owner(tmp_path):
     assert any("ignoring dispatch.discord.owner in " in w for w in r.warnings)
     assert r.settings["dispatch"].config.discord.resolved_owner() == "42"
     assert isinstance(r.settings["dispatch"].config, DispatchConfig)
+
+
+@pytest.fixture(autouse=True)
+def fake(monkeypatch, tmp_path):
+    isolate_discord_env(monkeypatch, tmp_path)
+    return install_fake_discord(monkeypatch)
+
+
+def _ctx(tmp_path, **discord) -> PluginContext:
+    paths = PluginPaths(global_config_dir=tmp_path / "global", workspace=None, state_dir=tmp_path / "state")
+    return PluginContext(bus=EventBus(), tools=ToolRegistry(), hooks=None,
+                         config=DispatchConfig(discord=discord), agent_config=None, paths=paths, llm=None)
+
+
+def test_no_owner_with_several_allowed(tmp_path):
+    assert OWNER_LESS_LINE == ("discord: several accounts are allowed and none is the owner, so nothing is "
+                               "sent first: localharness plugins enable dispatch --set discord.owner=<id>")
+    rows = DispatchPlugin().doctor(_ctx(tmp_path, token="t", allow=["42", "43"]))
+    assert [(r.status, r.detail) for r in rows][1:] == [("warn", OWNER_LESS_LINE)] and rows[0].status == "pass"
+    for discord in ({"allow": ["42", "43"], "owner": "43"}, {"allow": ["42"]}):
+        assert [r.status for r in DispatchPlugin().doctor(_ctx(tmp_path, token="t", **discord))] == ["pass"]
+    assert [r.status for r in DispatchPlugin().doctor(_ctx(tmp_path))] == ["skip"]
+
+
+@pytest.mark.parametrize("discord, owner", [
+    ({"allow": ["42"]}, "42"),
+    ({"allow": ["42", "43"], "owner": "43"}, "43"),
+    ({"allow": ["42", "43"]}, ""),
+])
+async def test_make_channel_carries_the_owner(tmp_path, discord, owner):
+    p = DispatchPlugin()
+    await p.start(_ctx(tmp_path, token="t", **discord))
+    assert p.make_channel("discord", EventBus())._owner == owner
