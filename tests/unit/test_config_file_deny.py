@@ -378,8 +378,8 @@ def test_the_verdict_itself_still_asks_about_these_files(g, proj):
         "a-link-made-by-the-same-command"])
 def test_what_security_md_says_the_rule_reads_and_does_not(g, proj, tmp_path, command, caught):
     """SECURITY.md, "What the agent may change about its own setup": a shell payload is read; a
-    command the gate does not read as writing or deleting that file is not caught, and the
-    harness's own CLI changes settings by design. A change here is a change to that paragraph."""
+    command the gate does not read as writing or deleting that file is not caught.
+    A change here is a change to that paragraph."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
     hit = verdict.harness_config_file_target("bash_exec", {"command": command.format(g=g)}, ctx,
                                              SETTINGS)

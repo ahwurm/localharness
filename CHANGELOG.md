@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Security
+- **The agent can no longer run a `localharness` command that is not read-only** — a shell call that runs the harness's own CLI, by name or path or through `env`, `uv run` or `python -m`, is refused in every mode unless it is exactly `localharness --version`, `--help`, `skills`, `plugins list` or `plugins info <name>`, and `localharness` itself refuses any other command when the agent started it; run such a command yourself, with a slash command or in a terminal (in a session started with `--config-dir X`, `skill-creator` asks you to run `localharness skills --config-dir X`).
+
 ## [0.29.0] — 2026-12-01
 
 **External plugins in the Claude Code layout, and MCP servers that connect when you add them.** A plugin installs as a copy that runs nothing until you turn it on, and a server you add connects in the running session, in an agent of its own.

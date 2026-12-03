@@ -563,7 +563,7 @@ SKILLS_NEEDLES = (
     "one approval per file", "`guarded`", "`trusted`", "`auto`", "`read-only`", "`unattended`",
     f"{MAX_REFERENCE_BYTES // 1024} KiB", f"{MAX_ENTRIES} entries", "named gaps", "shows only the path",
     "`permissions.workspace_root`", "`mv staged .agents`", "`[budget: …]`", "off switch",
-    "`localharness --config-dir X skills`", "whole line", "about a second", "minutes", "once per subcommand",
+    "whole line", "about a second", "minutes", "covers no subcommand",
     "except the bundled one is a protected path", "the bundled set is not protected", "`bash_exec`",
 )
 ELSEWHERE_NEEDLES = (

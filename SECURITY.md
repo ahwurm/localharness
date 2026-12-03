@@ -364,8 +364,7 @@ directory except the bundled one is a protected path: the protected list under t
 bundled `skill-creator` writes one file per `write`, with one approval per file, and never switches
 the mode. The `localharness skills` verb only reads, never prompts, and names a `.agents/skills/`
 directory it does not read for want of a `.localharness/`; an "always" given to a bare
-`localharness` before this release covers no subcommand, so each subcommand the agent runs is asked
-about again, once per subcommand. What this does not stop, as it behaves today: in `auto`, `trusted`
+`localharness` before this release covers no subcommand. What this does not stop, as it behaves today: in `auto`, `trusted`
 and `unattended` a script a skill names runs without an ask ([saved-page exception](#saved-pages-under-unattended)), and a granted interpreter-plus-file
 signature covers a file the agent just wrote, the same gap as a granted `python3 <script>` under the
 approval gate's named gaps; a cloned repository's skill descriptions enter the root
@@ -385,9 +384,7 @@ ask that can be saved, and `WriteTool` refuses such a target, so the route left 
 `.agents` absent makes a staged tree live, as a created `.localharness` is left alone; the untrusted
 mark does not survive the `[budget: …]` note; the 200 KiB size check is the only bound on a
 `SKILL.md`'s frontmatter, so a hostile file costs about a second to parse and two origins full at
-256 entries cost minutes at start, measured costs and not bounds; an "always" given to `localharness
---config-dir X skills`, the flag before the word, covers every `localharness --config-dir X` line,
-which is why the creator puts the flag after `skills`; the fence's closing marker is neutralised
+256 entries cost minutes at start, measured costs and not bounds; the fence's closing marker is neutralised
 only when the whole line, whitespace stripped, equals it, so a line that only looks like it (a
 zero-width character, a homoglyph) is kept; and there is no per-project off switch, so if you
 distrust a repository, do not run the harness inside it.
@@ -656,7 +653,11 @@ read and argue with. Each step below says what it does in `auto`.
      are refused outright, in every mode (see the paragraph on what the agent may change about its
      own setup, below). An entry kept elsewhere through a symlink, as a dotfiles setup does, is
      judged by where it points and is not protected there — except those two, whose refusal also
-     matches the entry by its name.
+     matches the entry by its name. When the agent runs the harness's own CLI in any form that is
+     not read-only, the call is refused in every mode, by the gate and by the CLI itself when it can
+     see the agent started it. The read-only forms are exactly `localharness --version`, `--help`,
+     `skills`, `plugins list` and `plugins info <name>`. A command the classifier does not read, such
+     as an interpreter one-liner in a turn that has read no outside content, is not covered.
 
      A second class sits beside the protected entries and is refused outright, never asked, in every mode:
      a write, delete, move or link the gate can read whose target, or a link's or move's source, lands under
@@ -908,8 +909,7 @@ can; code run inline through a non-shell interpreter (`python3 -c …`, `node -e
 the files it touches (a shell payload — `sh -c …`, `bash -c …`, `eval` — is); the rule reads the
 shell shapes it knows, so a command that reaches the file by a route it does not read — another
 name or a link for it, a path through a variable, `sudo`, a copy or an unpack that lands there from
-above — is not caught; the harness's own CLI (`localharness components set …`, run through
-`bash_exec`) changes settings by design; outside `guarded` an unconfirmed script runs without
+above — is not caught; outside `guarded` an unconfirmed script runs without
 asking (it is still listed at the next start); a script named through a variable or a glob,
 relative to an earlier `cd`, or written by the same command that runs it, is not recognised as one,
 and one reached through a symlinked folder in the tools folder is judged as the file it points to;
@@ -2600,15 +2600,14 @@ operator's, ungated like the terminal's.
 
 **The `LOCALHARNESS_COMMIT` marker is cooperative.** (In a private session its value is `private`; it is
 present, and nothing below changes.) It is an environment variable, and a
-command the model runs can drop it: `env -u LOCALHARNESS_COMMIT localharness start …` starts a
-session without it. A Zed (ACP) session started that way needs no tty and reads as a person at the
+command the classifier does not read, such as an interpreter one-liner or a `python_exec`
+subprocess, can drop it and start a session without it. A Zed (ACP) session started that way needs no tty and reads as a person at the
 machine. A terminal session needs a tty as well, which `bash_exec` never gives (its stdin is
 `/dev/null`), but a command can make one (`script`, a pty from Python). A session that reads as a
 person at the machine runs without `channels.unattended_max_actions` (with no `max_actions` of its
 own it has no action limit) and is not locked by `channels.remote_unattended: false`. What still
 holds: the `bash_exec` or `python_exec` call that starts it passes the gate of the session that
-runs it like any other command, so a mode that asks before a shell command shows you the
-`env -u`; every tool call of the new session passes that session's own gate and deny patterns;
+runs it like any other command; every tool call of the new session passes that session's own gate and deny patterns;
 its stuck rule runs whatever the channel, though it stops only an exact repeat after its pointer and does
 not bound a loop whose output keeps changing or cycles; the kill file (`~/.localharness/KILL` by default, set only
 in your machine config) stops it at its next iteration; and the `bash_exec` timeout (300 seconds at most) kills
