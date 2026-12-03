@@ -1269,14 +1269,28 @@ _PYTHON_HEAD = re.compile(r"python[\d.]*")
 _OWN_CLI_DIR_VARS = re.compile(r"\bLOCALHARNESS_(?:DIR|HOME)\b")
 
 
-def _launches_own_cli(argv: Iterable[str],settings: GateSettings) -> bool:
+def _own_module(name: str) -> bool:
+    return name == "localharness" or name.startswith("localharness.")
+
+
+def _first_module(args: list[str]) -> Optional[tuple[str, list[str]]]:
+    """The module a ``-m`` names in a python command line, a short-option cluster ending in ``m`` (``-Im``) included, and the words after it."""
+    for index, token in enumerate(args):
+        if token[:1] == "-" and token[1:2] != "-" and (at := token.find("m")) > 0:
+            words = [token[at + 1:], *args[index + 1:]] if token[at + 1:] else args[index + 1:]
+            return (words[0], words[1:]) if words else None
+    return None
+
+
+def _launches_own_cli(argv: Iterable[str], settings: GateSettings) -> bool:
     argv, _, _ = _peel(list(argv), settings)
     if _basename(argv[0]) == "localharness":
         return True
     if (composed := _composing_runner(argv, settings)) is not None:
         return _launches_own_cli(composed[1], settings)
-    return bool(_PYTHON_HEAD.fullmatch(argv[0])) and (
-        "-mlocalharness" in argv or ("-m", "localharness") in zip(argv, argv[1:]))
+    if _PYTHON_HEAD.fullmatch(argv[0]) and (found := _first_module(argv[1:])):
+        return _own_module(found[0])
+    return False
 
 
 def _own_cli_denies(segments: Iterable[ShellSegment], command: str, settings: GateSettings) -> Optional[VerdictResult]:
