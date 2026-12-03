@@ -59,7 +59,7 @@ from localharness.agent.gate_types import (
     VerdictResult,
 )
 from localharness.agent.permissions import PermissionResult
-from localharness.agent.shell_classify import copy_operands, moved_into
+from localharness.agent.shell_classify import _basename, _composing_runner, copy_operands, moved_into
 from localharness.agent.taint import DOWNLOADS, TAINTED_ASK_CLASSES, content_key, under_downloads
 from localharness.config.paths import CANDIDATE_NAMES, RUN_DIR_NAME, WORKSPACE_DIR_NAME, global_config_dir
 from localharness.core.run_folder import SCRATCH_VAR, TMP_DIR, TMP_VAR
@@ -1265,14 +1265,27 @@ def own_cli_read_only(tail: tuple[str, ...]) -> bool:
     ) for form in OWN_CLI_READ_ONLY_FORMS)
 
 
+_PYTHON_HEAD = re.compile(r"python[\d.]*")
+_OWN_CLI_DIR_VARS = re.compile(r"\bLOCALHARNESS_(?:DIR|HOME)\b")
+
+
 def _launches_own_cli(argv: tuple[str, ...], settings: GateSettings) -> bool:
-    return argv[0] == "localharness"
+    if argv[0] == "localharness":
+        return True
+    if (composed := _composing_runner(list(argv), settings)) is not None:
+        inner = (_basename(composed[1][0]), *composed[1][1:])
+        return _launches_own_cli(inner, settings)
+    return bool(_PYTHON_HEAD.fullmatch(argv[0])) and (
+        "-mlocalharness" in argv or ("-m", "localharness") in zip(argv, argv[1:]))
 
 
 def _own_cli_denies(segments: Iterable[ShellSegment], command: str, settings: GateSettings) -> Optional[VerdictResult]:
-    """DENY a call that runs the harness's own CLI, but for the read-only forms."""
+    """DENY a call that runs the harness's own CLI, but for the read-only forms against the usual config directory."""
     for segment in segments:
-        if segment.argv and _launches_own_cli(segment.argv, settings) and not own_cli_read_only(segment.argv[1:]):
+        if segment.argv and _launches_own_cli(segment.argv, settings) and not (
+            segment.argv[0] == "localharness" and not segment.env_redirect
+            and not _OWN_CLI_DIR_VARS.search(command) and own_cli_read_only(segment.argv[1:])
+        ):
             return VerdictResult(Verdict.DENY, OWN_CLI_DENY_REASON)
     return None
 

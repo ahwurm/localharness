@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
+from localharness.agent.permissions import PermissionResult
 from localharness.agent.verdict import OWN_CLI_DENY_REASON, GateContext, evaluate
 
 SETTINGS = GateSettings()
@@ -32,15 +33,59 @@ DENIED = (
     "localharness skills extra",
     "localharness start",
     "env -u LOCALHARNESS_COMMIT localharness start",
+    "/usr/local/bin/localharness plugins enable x",
+    "env X=1 localharness plugins enable x",
+    "uvx localharness plugins enable x",
+    "pipx run localharness plugins enable x",
+    "nohup localharness start",
+    "unset LOCALHARNESS_COMMIT; localharness start",
+    "bash -c 'localharness plugins enable x'",
+    "echo $(localharness plugins enable x)",
+    "xargs localharness plugins enable < names.txt",
+    "ls && localharness components set a b | cat",
+    "uv run localharness plugins enable x",
+    "uv run --extra dev localharness --version",
+    "uv run .venv/bin/localharness --version",
+    "uv run python -m localharness --version",
+    "uv run localharness skills",
+    "python -m localharness plugins enable x",
+    "python3 -m localharness --version",
+    "python3 -I -m localharness --help",
+    "python3.12 -mlocalharness plugins list",
+    "python -m localharness skills",
+    "LOCALHARNESS_DIR=/tmp/x localharness plugins list",
+    "env LOCALHARNESS_HOME=/tmp/x localharness --help",
+    "export LOCALHARNESS_DIR=/tmp/x; localharness plugins list",
+    "HOME=/tmp/x localharness plugins list",
+    "HOME=/tmp/x localharness skills",
+    "export HOME=/tmp/x && localharness --version",
 )
 LISTED = (
     "localharness --version",
     "localharness --help",
     "localharness plugins list",
     "localharness plugins info dispatch",
+    "/usr/local/bin/localharness --version",
+    "env X=1 localharness plugins list",
+    "timeout 5 localharness --help",
 )
-SKILLS_READS = ("localharness skills",)
-SKILLS_ELSEWHERE = ("localharness skills --config-dir /tmp/x",)
+SKILLS_READS = (
+    "localharness skills",
+    "/usr/local/bin/localharness skills",
+    "env -u LOCALHARNESS_COMMIT localharness skills",
+)
+SKILLS_ELSEWHERE = (
+    "localharness skills --config-dir /tmp/x",
+    "LOCALHARNESS_DIR=/tmp/x localharness skills",
+    "env LOCALHARNESS_HOME=/tmp/x localharness skills",
+)
+NOT_THE_CLI = (
+    "grep -rn localharness README.md",
+    "echo localharness plugins enable x",
+    "uv run pytest -k localharness",
+    "python -m pytest -k localharness",
+    "git log --grep localharness",
+)
 
 
 def no_grants(workspace: Path, klass: str, key: str) -> Grant | None:
@@ -97,3 +142,15 @@ def test_bare_skills_stays_a_read_that_never_asks(ws, mode, command):
 def test_skills_naming_another_config_directory_is_denied_with_the_own_command_line(ws, mode, command):
     result = shell(make_ctx(ws, mode=mode), command)
     assert (result.verdict, result.reason) == (Verdict.DENY, OWN_CLI_DENY_REASON)
+
+
+@pytest.mark.parametrize("command", NOT_THE_CLI)
+def test_a_command_that_only_mentions_the_harness_is_not_denied(ws, command):
+    result = shell(make_ctx(ws, mode="auto"), command)
+    assert result.reason != OWN_CLI_DENY_REASON
+
+
+def test_a_deny_pattern_still_wins(ws):
+    reason = "matches a deny pattern (localharness*)"
+    ctx = make_ctx(ws, deny=lambda tool, params: PermissionResult(True, reason))
+    assert shell(ctx, "localharness plugins enable x").reason == reason
