@@ -1265,7 +1265,7 @@ def own_cli_read_only(tail: tuple[str, ...]) -> bool:
     ) for form in OWN_CLI_READ_ONLY_FORMS)
 
 
-_PYTHON_HEAD = re.compile(r"python[\d.]*")
+_PYTHON_HEAD = re.compile(r"(python|pypy)[\w.-]*")
 _PRIVILEGE_VALUE_FLAGS = frozenset("-u -g -C -D -h -p -R -T -U -r -t --user --group --chdir --host --prompt --role --type".split())
 _OWN_CLI_REDIRECT_VARS = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME", "PYTHON*")
 
