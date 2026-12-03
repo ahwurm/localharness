@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from localharness.agent.gate_types import Verdict
 from localharness.agent.shell_classify import classify_shell
-from localharness.agent.verdict import evaluate
+from localharness.agent.verdict import OWN_CLI_DENY_REASON, evaluate
 from localharness.cli.app import app
 from localharness.config import skills as skills_config
 from tests.unit.agent.test_verdict import SETTINGS, SHELL_META, granting, make_ctx
@@ -50,14 +50,13 @@ def test_a_compound_behind_localharness_skills_is_not_read_only(ws):
     assert result.verdict is Verdict.ASK
 
 
-def test_a_config_dir_before_the_subcommand_asks(ws):
+def test_a_config_dir_before_the_subcommand_is_denied(ws):
     command = "localharness --config-dir X skills"
     shell = classify_shell(command, SETTINGS)
     assert shell.signatures == ("localharness --config-dir X",)
     assert not shell.segments[0].read_only
     result = evaluate("bash_exec", {"command": command}, SHELL_META, make_ctx(ws), SETTINGS)
-    assert result.verdict is Verdict.ASK
-    assert (result.request.klass, result.request.key) == ("shell-unfamiliar", "localharness --config-dir X")
+    assert (result.verdict, result.reason) == (Verdict.DENY, OWN_CLI_DENY_REASON)
 
 
 @pytest.mark.parametrize("flags", ["--install-completion", "--show-completion", "-h", "--config-dir=X"])
@@ -87,44 +86,39 @@ def test_a_flag_led_line_has_its_own_key(command, key):
 )
 def test_a_bare_localharness_grant_covers_no_flag_led_line(ws, command):
     ctx = make_ctx(ws, grants=granting(("shell-unfamiliar", "localharness")))
-    assert evaluate("bash_exec", {"command": command}, SHELL_META, ctx, SETTINGS).verdict is Verdict.ASK
+    assert evaluate("bash_exec", {"command": command}, SHELL_META, ctx, SETTINGS).verdict is Verdict.DENY
 
 
 @pytest.mark.parametrize("command", ["localharness --show-completion", "localharness --config-dir X update"])
 def test_a_flag_led_grant_covers_no_other_flag_led_line(ws, command):
     ctx = make_ctx(ws, grants=granting(("shell-unfamiliar", "localharness --help")))
-    assert evaluate("bash_exec", {"command": command}, SHELL_META, ctx, SETTINGS).verdict is Verdict.ASK
+    assert evaluate("bash_exec", {"command": command}, SHELL_META, ctx, SETTINGS).verdict is Verdict.DENY
     same = evaluate("bash_exec", {"command": "localharness --help"}, SHELL_META, ctx, SETTINGS)
     assert same.verdict is Verdict.ALLOW
 
 
-def test_install_completion_before_skills_asks(ws):
+def test_install_completion_before_skills_is_denied(ws):
     command = "localharness --install-completion skills"
-    result = evaluate("bash_exec", {"command": command}, SHELL_META, make_ctx(ws), SETTINGS)
-    assert result.verdict is Verdict.ASK
-    assert result.request.key == "localharness --install-completion skills"
+    assert evaluate("bash_exec", {"command": command}, SHELL_META, make_ctx(ws), SETTINGS).verdict is Verdict.DENY
 
 
 def test_a_flag_after_skills_stays_read_only():
     assert classify_shell("localharness skills --config-dir X", SETTINGS).segments[0].read_only
 
 
-def test_a_bare_localharness_grant_no_longer_covers_a_subcommand(ws):
+def test_a_bare_localharness_grant_covers_no_subcommand_and_not_the_bare_word(ws):
     ctx = make_ctx(ws, grants=granting(("shell-unfamiliar", "localharness")))
     doctor = evaluate("bash_exec", {"command": "localharness doctor"}, SHELL_META, ctx, SETTINGS)
-    assert doctor.verdict is Verdict.ASK
-    assert doctor.request.key == "localharness doctor"
+    assert doctor.verdict is Verdict.DENY
     bare = classify_shell("localharness", SETTINGS)
     assert bare.signatures == ("localharness",)
     assert not bare.segments[0].read_only
-    assert evaluate("bash_exec", {"command": "localharness"}, SHELL_META, ctx, SETTINGS).verdict is Verdict.ALLOW
+    assert evaluate("bash_exec", {"command": "localharness"}, SHELL_META, ctx, SETTINGS).verdict is Verdict.DENY
 
 
 def test_a_subcommand_grant_covers_no_other_subcommand(ws):
     ctx = make_ctx(ws, grants=granting(("shell-unfamiliar", "localharness doctor")))
-    start = evaluate("bash_exec", {"command": "localharness start"}, SHELL_META, ctx, SETTINGS)
-    assert start.verdict is Verdict.ASK
-    assert start.request.key == "localharness start"
+    assert evaluate("bash_exec", {"command": "localharness start"}, SHELL_META, ctx, SETTINGS).verdict is Verdict.DENY
 
 
 @pytest.mark.parametrize("sub", ["start", "model", "init", "plugins", "components", "doctor", "update", "serve", "memory"])
