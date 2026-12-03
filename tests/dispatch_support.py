@@ -229,6 +229,13 @@ def build_dispatch_discord(bus, *, allow, channels, ack, state_dir=None, owner="
                                  "state_dir": state_dir})
 
 
+async def read_turn(ch) -> str:
+    """Read the next message and open the message turn the session loop opens for it."""
+    text = await ch.read_input()
+    await ch.turn_started("message")
+    return text
+
+
 def discord_events(ch) -> dict[str, Any]:
     """The handlers the Discord adapter registered on its (fake) client, by event name."""
     return ch._adapter._client.events

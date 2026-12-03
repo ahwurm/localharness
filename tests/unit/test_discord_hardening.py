@@ -23,7 +23,7 @@ import pytest
 from localharness.agent.gate_types import PermissionRequest
 from localharness.core.bus import EventBus
 from tests.dispatch_support import (
-    BOT_USER_ID, build_dispatch_discord, discord_events, install_fake_discord, isolate_discord_env,
+    BOT_USER_ID, build_dispatch_discord, discord_events, install_fake_discord, isolate_discord_env, read_turn,
 )
 
 ALLOW = ("42", str(BOT_USER_ID))  # the bot's own id allowlisted: only the self filter can drop it
@@ -45,7 +45,7 @@ async def ch(fake):
     channel = build_dispatch_discord(EventBus(), allow=ALLOW, channels=(), ack="")
     await channel.start()
     await fake.deliver(fake.message(42, 7, "go"))
-    await channel.read_input()
+    await read_turn(channel)
     yield channel
     await channel.stop()
 

@@ -39,7 +39,7 @@ import pytest
 from localharness.agent.gate_types import PendingCall, PermissionRequest
 from localharness.core.bus import EventBus
 from tests.dispatch_support import (
-    BOT_USER_ID, build_dispatch_discord, install_fake_discord, isolate_discord_env,
+    BOT_USER_ID, build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn,
 )
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "dispatch_plugin" / "discord_script.json"
@@ -131,7 +131,7 @@ async def _script(ch, fake) -> list:
     await fake.deliver(fake.message(42, 7, "", attachments=["a.png"]))          # attachment only
     first = fake.message(42, 7, "  hello there  \n")
     await fake.deliver(first)
-    log.append(("read", None, await ch.read_input()))
+    log.append(("read", None, await read_turn(ch)))
     try:
         await asyncio.wait_for(ch.read_input(), 0.05)
         log.append(("read", None, "<unexpected>"))
@@ -173,7 +173,7 @@ async def _script(ch, fake) -> list:
 
     second = fake.message(42, 8, "second message")
     await fake.deliver(second)
-    log.append(("read", None, await ch.read_input()))
+    log.append(("read", None, await read_turn(ch)))
     fake.fail_edits = True
     await ch.send_pending_notice(_pending(4), 1)
     await fake.react(fake.last_sent.id, 42, "❌")

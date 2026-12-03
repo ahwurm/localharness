@@ -25,6 +25,7 @@ from tests.dispatch_support import (
     discord_events,
     install_fake_discord,
     isolate_discord_env,
+    read_turn,
 )
 from localharness.agent.gate_types import ToolMeta
 from localharness.cli.repl import (
@@ -707,7 +708,7 @@ async def test_a_reaction_that_approves_a_parked_call_in_an_idle_discord_session
     await ch.start()
     try:
         await fake.deliver(fake.message(42, 7, "tidy the old notes"))
-        await ch.read_input()
+        await read_turn(ch)
         await _stage_one(gate)
         notice = ch._pending_notices[1]
         await fake.react(notice.message.id, 42, "✅")

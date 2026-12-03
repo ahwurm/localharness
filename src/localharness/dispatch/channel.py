@@ -314,12 +314,13 @@ class DispatchChannel(ChannelAdapter):
         self._state_dir = config.get("state_dir")
         self._queue: asyncio.Queue = asyncio.Queue()
         self._ready: asyncio.Event = asyncio.Event()
-        self._images: list[dict] = []  # parts of the message read_input last returned, until taken
+        self._slot: InboundMessage | None = None  # read, waiting for its own turn
+        self._images: list[dict] = []  # the running turn's pictures, until taken
         self._current_msg: InboundMessage | None = None  # the message being answered (reply target)
         self._turned = False
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
-        # send failed. Delivered at the next `read_input`. Not `_pending_notices`, which is the
+        # send failed. Delivered at the next message turn. Not `_pending_notices`, which is the
         # parked-call map below.
         self._first_contact_pending: list[tuple[str, Callable[[], None] | None]] = []
         # message id -> queue of emoji, for ask_permission and pending notices: push (a reaction
@@ -402,18 +403,10 @@ class DispatchChannel(ChannelAdapter):
         await self._adapter.close()
 
     async def read_input(self, prompt: str = "") -> str:
-        """Block until the next allowlisted message arrives; ack it; return its text."""
+        """Block until the next allowlisted message arrives; hold it for its turn; return its text."""
         if not self._ready.is_set():
             raise ChannelStartError("DispatchChannel.start() must be called before read_input()")
-        msg = await self._queue.get()
-        self._current_msg = msg
-        self._images = list(msg.images)
-        if self._ack:
-            try:
-                await self._adapter.react(msg.handle, self._ack)
-            except Exception:  # noqa: BLE001 — a failed reaction must never drop the turn
-                pass
-        await self._deliver_first_contact()
+        msg = self._slot = await self._queue.get()
         return (msg.text or "").strip() or " ".join(image_label(p) for p in msg.images)
 
     def take_images(self) -> list[dict]:
@@ -422,8 +415,19 @@ class DispatchChannel(ChannelAdapter):
 
     async def turn_started(self, origin: str, due: Any = None) -> None:
         self._turned = True
-        if origin != "message":
-            self._current_msg = None
+        msg = None
+        if origin == "message":
+            msg, self._slot = self._slot, None
+        self._current_msg = msg
+        self._images = list(msg.images) if msg else []
+        if msg is None:
+            return
+        if self._ack:
+            try:
+                await self._adapter.react(msg.handle, self._ack)
+            except Exception:  # noqa: BLE001 — a failed reaction must never drop the turn
+                pass
+        await self._deliver_first_contact()
 
     def turn_ended(self) -> None:
         self._current_msg = None
@@ -642,9 +646,9 @@ class DispatchChannel(ChannelAdapter):
     ) -> None:
         """Send the line to the conversation of the message being answered, then run the receipt.
 
-        `_current_msg` is only ever set by `read_input` from the allowlist-gated queue, so a send
-        to it reaches a person who is allowed to drive this session. With no current message, or
-        when the send raises, the text is kept for the next `read_input` and nothing is called."""
+        `_current_msg` is only ever set from the allowlist-gated queue, so a send to it reaches a
+        person who is allowed to drive this session. With no current message, or when the send
+        raises, the text is kept for the next message turn and nothing is called."""
         if self._current_msg is not None:
             try:
                 await self._send_or_raise(text)

@@ -20,7 +20,8 @@ from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
 from localharness.plugins.resolve import resolve
 from localharness.tools.registry import ToolRegistry
-from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
+from tests.dispatch_support import (
+    build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
 from tests.unit.test_instructions_channels import FakeChatAdapter
 
 _MINIMAL = {
@@ -159,8 +160,7 @@ async def _channel(fake, *, owner="42", allow=("42",), **state):
 
 async def _answered_turn(fake, ch, text="hello"):
     await fake.deliver(fake.message(42, 7, text))
-    await ch.read_input()
-    await ch.turn_started("message")
+    await read_turn(ch)
 
 
 def _posts(fake, target):
@@ -324,3 +324,24 @@ async def test_target_dropped_when_turn_fails_or_is_cancelled(fake):
         assert [r[2] for r in _posts(fake, "c10042")] == ["late 1", "late 2"]
     finally:
         await stop()
+
+
+async def test_message_arriving_mid_turn_does_not_redirect(fake):
+    ch = build_dispatch_discord(EventBus(), allow=["42"], channels=["7", "8"], ack="✅", owner="42")
+    await ch.start()
+    try:
+        m1, m2 = fake.message(42, 7, "first"), fake.message(42, 8, "second")
+        await fake.deliver(m1)
+        assert await read_turn(ch) == "first"
+        await fake.deliver(m2)
+        assert await ch.read_input() == "second"
+        await ch.send_message("still the first")
+        assert _posts(fake, "c7") == [("send", "c7", "still the first")] and _posts(fake, "c8") == []
+        assert ("react", f"m{m2.id}", "✅") not in fake.log
+        ch.turn_ended()
+        await ch.turn_started("message")
+        assert ("react", f"m{m2.id}", "✅") in fake.log
+        await ch.send_message("the second")
+        assert _posts(fake, "c8") == [("send", "c8", "the second")]
+    finally:
+        await ch.stop()

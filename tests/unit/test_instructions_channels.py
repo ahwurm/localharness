@@ -17,6 +17,7 @@ from localharness.channels.acp import AcpChannel
 from localharness.channels.base import ChannelAdapter, _call_receipt
 from localharness.core.bus import EventBus
 from localharness.core.events import InstructionsChanged, NarrowingNotice
+from tests.dispatch_support import read_turn
 from tests.unit.instructions_support import instructions_home  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -607,7 +608,7 @@ async def test_discord_a_line_for_an_answered_message_is_sent_then_called_back()
     channel, adapter = await _dispatch()
     receipts = Receipts()
     await adapter.on_message(_inbound())
-    assert await channel.read_input() == "hello"
+    assert await read_turn(channel) == "hello"
 
     await channel.notice_on_first_contact("T", receipts)
 
@@ -623,7 +624,7 @@ async def test_discord_with_no_current_message_the_line_waits_for_the_next_read_
 
     assert adapter.sent == [] and receipts.calls == 0
     await adapter.on_message(_inbound())
-    await channel.read_input()
+    await read_turn(channel)
     assert adapter.sent == [("room-1", "T")]
     assert receipts.calls == 1
     await channel._deliver_first_contact()  # nothing left to deliver
@@ -634,7 +635,7 @@ async def test_discord_a_send_that_raises_keeps_the_text_and_calls_nothing():
     channel, adapter = await _dispatch()
     receipts = Receipts()
     await adapter.on_message(_inbound())
-    await channel.read_input()
+    await read_turn(channel)
     adapter.fail = True
 
     await channel.notice_on_first_contact("T", receipts)  # no exception escapes
@@ -643,14 +644,14 @@ async def test_discord_a_send_that_raises_keeps_the_text_and_calls_nothing():
     assert channel._first_contact_pending == [("T", receipts)]
     adapter.fail = False
     await adapter.on_message(_inbound(text="again"))
-    await channel.read_input()
+    await read_turn(channel)
     assert adapter.sent == [("room-1", "T")] and receipts.calls == 1
 
 
 async def test_discord_a_raising_receipt_never_escapes():
     channel, adapter = await _dispatch()
     await adapter.on_message(_inbound())
-    await channel.read_input()
+    await read_turn(channel)
 
     def boom() -> None:
         raise RuntimeError("store down")
@@ -678,7 +679,7 @@ async def test_discord_a_start_event_reaches_the_conversation_and_the_receipt():
     receipts = Receipts()
     channel.instructions_on_delivered = receipts
     await adapter.on_message(_inbound())
-    await channel.read_input()
+    await read_turn(channel)
 
     await bus.publish(_changed("start", text="T"))
 
@@ -689,7 +690,7 @@ async def test_discord_a_change_line_reaches_the_conversation_and_stop_unsubscri
     bus = EventBus()
     channel, adapter = await _dispatch(bus)
     await adapter.on_message(_inbound())
-    await channel.read_input()
+    await read_turn(channel)
 
     await bus.publish(_changed("adopted", text="changed"))
     await bus.publish(_narrowing("narrowed"))

@@ -305,7 +305,8 @@ async def test_a_malformed_answer_over_the_wire_is_a_4xx_never_a_500(tmp_path):
 async def test_a_locked_discord_question_carries_no_infinity(tmp_path, monkeypatch):
     """The real DispatchChannel on the fake gateway: the posted question has no ♾️ reaction, says
     why, and an allowlisted ✅ lets the call run once."""
-    from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
+    from tests.dispatch_support import (
+        build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
 
     isolate_discord_env(monkeypatch, tmp_path)
     fake = install_fake_discord(monkeypatch)
@@ -313,7 +314,7 @@ async def test_a_locked_discord_question_carries_no_infinity(tmp_path, monkeypat
     await ch.start()
     try:
         await fake.deliver(fake.message(42, 7, "build it"))
-        await ch.read_input()
+        await read_turn(ch)
         gate = _gate(tmp_path, remote_unattended=False)
         gate.attach_channel(ch)
 

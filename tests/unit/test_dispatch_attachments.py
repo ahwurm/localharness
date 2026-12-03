@@ -23,7 +23,8 @@ from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.content import MAX_IMAGE_BYTES
 from localharness.core.events import ArtifactRef, Observation
-from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
+from tests.dispatch_support import (
+    build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
 from tests.unit.test_image_content import png_bytes
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -41,7 +42,7 @@ async def _answering(fake, tmp_path, *, state_dir="default"):
     ch = build_dispatch_discord(EventBus(), allow={"42"}, channels=set(), ack="", state_dir=sd)
     await ch.start()
     await fake.deliver(fake.message(42, 7, "draw me a cat"))
-    assert await ch.read_input() == "draw me a cat"
+    assert await read_turn(ch) == "draw me a cat"
     return ch, sd
 
 
@@ -174,7 +175,7 @@ async def test_an_image_with_text_reaches_the_turn_as_a_part(fake, tmp_path):
     ch = await _started(fake)
     await fake.deliver(fake.message(42, 7, "what is this?",
                                     attachments=[_upload("shot.png", png_bytes(265, 51), "image/png")]))
-    assert await asyncio.wait_for(ch.read_input(), 1) == "what is this?"
+    assert await asyncio.wait_for(read_turn(ch), 1) == "what is this?"
     [part] = ch.take_images()
     assert part["type"] == "image_url" and part["image_url"]["url"].startswith("data:image/png;base64,")
     assert (part["_lh"]["width"], part["_lh"]["height"], part["_lh"]["name"]) == (265, 51, "shot.png")
@@ -185,7 +186,7 @@ async def test_an_image_with_text_reaches_the_turn_as_a_part(fake, tmp_path):
 async def test_an_image_only_message_is_a_turn_named_by_its_label(fake, tmp_path):
     ch = await _started(fake)
     await fake.deliver(fake.message(42, 7, "", attachments=[_upload("shot.png", png_bytes(265, 51))]))
-    assert await asyncio.wait_for(ch.read_input(), 1) == "[image: 265×51 png, shot.png]"
+    assert await asyncio.wait_for(read_turn(ch), 1) == "[image: 265×51 png, shot.png]"
     assert len(ch.take_images()) == 1
     await ch.stop()
 
@@ -193,7 +194,7 @@ async def test_an_image_only_message_is_a_turn_named_by_its_label(fake, tmp_path
 async def test_a_png_name_that_is_not_an_image_is_named_in_the_text(fake, tmp_path):
     ch = await _started(fake)
     await fake.deliver(fake.message(42, 7, "look", attachments=[_upload("fake.png", b"hello", "image/png")]))
-    text = await asyncio.wait_for(ch.read_input(), 1)
+    text = await asyncio.wait_for(read_turn(ch), 1)
     assert text.startswith("look\n[attachment fake.png not read: not a PNG, JPEG, GIF or WebP"), text
     assert ch.take_images() == []
     await ch.stop()
@@ -208,7 +209,7 @@ async def test_failed_download_oversize_and_over_cap_are_each_named(fake, tmp_pa
     huge = _upload("huge.png", b"x", "image/png", size=MAX_IMAGE_BYTES + 1)
     ch = await _started(fake)
     await fake.deliver(fake.message(42, 7, "", attachments=[broken, huge, *shots]))
-    text = await asyncio.wait_for(ch.read_input(), 1)
+    text = await asyncio.wait_for(read_turn(ch), 1)
     assert text.splitlines() == [
         "[attachment gone.png not read: download failed (OSError)]",
         "[attachment huge.png not read: 20.0 MiB is over the 20 MiB limit]",
@@ -234,7 +235,7 @@ async def test_non_image_attachments_stay_metadata_only(fake, tmp_path):
     assert [m.attachments for m in seen] == [(("notes.pdf", 8, "application/pdf"),)] * 2
     assert [m.load_images for m in seen] == [None, None]
     assert ch._queue.qsize() == 1, "the attachment-only message was enqueued"
-    assert await asyncio.wait_for(ch.read_input(), 1) == "what is this?"
+    assert await asyncio.wait_for(read_turn(ch), 1) == "what is this?"
     assert ch.take_images() == []
     await ch.stop()
 
