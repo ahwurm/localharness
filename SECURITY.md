@@ -442,6 +442,7 @@ global config, a project's whole `proposer:` section is ignored. These are all o
 - `dispatch.discord.token`
 - `dispatch.discord.allow`
 - `dispatch.discord.channels`
+- `dispatch.discord.owner`
 - `mobile.public_url`
 - `browser.executable_path` (the Chromium the browser plugin starts)
 - `browser.sandbox` (whether that Chromium runs sandboxed)

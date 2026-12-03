@@ -59,8 +59,9 @@ def test_token_never_rendered():
         assert SENTINEL not in text
 
 
-def test_global_only_paths_exactly_token_allow_channels():
-    assert global_only_paths(DispatchConfig) == {"discord.token", "discord.allow", "discord.channels"}
+def test_global_only_paths_are_the_machine_level_keys():
+    assert global_only_paths(DispatchConfig) == {
+        "discord.token", "discord.allow", "discord.channels", "discord.owner"}
 
 
 def test_importing_config_pulls_no_channel_dependencies():
