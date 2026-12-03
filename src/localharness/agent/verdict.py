@@ -1267,7 +1267,7 @@ def own_cli_read_only(tail: tuple[str, ...]) -> bool:
 
 _PYTHON_HEAD = re.compile(r"python[\d.]*")
 _PRIVILEGE_VALUE_FLAGS = frozenset("-u -g -C -D -h -p -R -T -U -r -t --user --group --chdir --host --prompt --role --type".split())
-_OWN_CLI_REDIRECT_VARS = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME")
+_OWN_CLI_REDIRECT_VARS = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME", "PYTHON*")
 
 
 def _own_module(name: str) -> bool:
