@@ -6,6 +6,9 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A reaction that approves a parked call in an idle Discord session closes its notice** — in 0.29.0 the follow-up turn ran, then the reaction's handler failed with an error and the notice was never marked as approved.
+
 ### Security
 - **The agent can no longer run a `localharness` command that is not read-only** — a shell call that runs the harness's own CLI, by name or path or through `env`, `uv run` or `python -m`, is refused in every mode unless it is exactly `localharness --version`, `--help`, `skills`, `plugins list` or `plugins info <name>`, and `localharness` itself refuses any other command when the agent started it; run such a command yourself, with a slash command or in a terminal (in a session started with `--config-dir X`, `skill-creator` asks you to run `localharness skills --config-dir X`).
 - **Discord replies show no link previews** — every message the bot sends or edits, a file included, carries Discord's suppress-embeds flag, so a link in a reply is not unfurled into a preview; click it to open.
