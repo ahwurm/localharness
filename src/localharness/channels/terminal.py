@@ -47,7 +47,7 @@ from localharness.channels.base import (
 )
 from localharness.channels.errors import ChannelStartError
 from localharness.channels.keys import KEYS, install_wire_sequences, nudge_legend
-from localharness.cli.theme import ENTITY_STYLES, SITE_INK
+from localharness.cli.theme import ENTITY_STYLES, REPLY_LEAD, SITE_INK
 from localharness.config.chords import ChordName
 from localharness.config.models import TerminalKeysConfig
 from localharness.core.bus import EventBus
@@ -1032,6 +1032,7 @@ def _build_persistent_input_app(
 # the plates give the runtime, and the two must stay tellable apart.
 TERMINAL_THEME = Theme({
     "agent.name":   f"bold {ENTITY_STYLES['agent']}",
+    "markdown.strong": f"bold {REPLY_LEAD}",
     "agent.text":   "white",
     "tool.call":    ENTITY_STYLES["tool"],
     "memory.call":  ENTITY_STYLES["memory"],   # memory-family burst lines (memory_search/get/remember)
@@ -1424,7 +1425,7 @@ class TerminalChannel(ChannelAdapter):
                 self._console.print(Panel(
                     Markdown(content),
                     title=f"[agent.name]{escape(agent_id)}[/agent.name]",
-                    border_style="cyan",
+                    border_style=ENTITY_STYLES["agent"],
                 ))
             else:
                 meta = metadata or {}

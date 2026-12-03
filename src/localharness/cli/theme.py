@@ -39,6 +39,7 @@ SITE_BENCH = "#F7857D"     # --color-bench    bench substrate / corpus split
 SITE_RESEARCH = "#FB9D59"  # --color-research autoresearch loop + component registry
 SITE_INK = "#E9EBEF"       # --color-ink      primary text — the reader's own voice
 SITE_DIM = "#9B9EA6"       # --color-dim      secondary text
+REPLY_LEAD = "#FFFFFF"     # bold text in a reply
 
 # The site paints the CONFIG group in --color-edge (#272B34), a near-black BORDER neutral.
 # As a terminal foreground on a dark ground that is unreadable, so config takes the site's
