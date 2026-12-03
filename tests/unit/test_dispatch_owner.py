@@ -738,6 +738,31 @@ async def test_refused_direct_message_warns_once(fake):
         await ch.stop()
 
 
+async def test_a_different_failure_is_logged_with_its_own_cause(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        fake.refuse_dms = True
+        await ch.turn_started("schedule")
+        send = ch._adapter.send
+
+        async def too_large(conversation, text):
+            raise ValueError("upload too large")
+
+        with capture_logs() as logs:
+            await ch.send_message("one")
+            await ch.send_message("two")
+            ch._adapter.send = too_large
+            await ch.send_message("three")
+            await ch.send_message("four")
+        causes = [e["error"] for e in _warnings(logs)]
+        assert len(causes) == 2 and "RuntimeError" in causes[0] and "upload too large" in causes[1]
+    finally:
+        ch._adapter.send = send
+        await ch.stop()
+
+
 async def test_owner_lookup_failure_warns_once_and_retries(fake, monkeypatch):
     import localharness.dispatch.channel as channel
 

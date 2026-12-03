@@ -332,7 +332,7 @@ class DispatchChannel(ChannelAdapter):
         self._turned = False
         self._owner_sent = self._owner_chars = 0
         self._owner_cut = False
-        self._owner_warned = False
+        self._owner_warned: set[str] = set()
         self._lookup_retry_at = 0.0
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
@@ -463,9 +463,10 @@ class DispatchChannel(ChannelAdapter):
         return target is None
 
     def _owner_unreachable(self, error: BaseException) -> None:
-        (log.debug if self._owner_warned else log.warning)(
+        kind = type(error).__name__
+        (log.debug if kind in self._owner_warned else log.warning)(
             OWNER_UNREACHABLE_LINE.format(channel_id=self.channel_id), error=repr(error))
-        self._owner_warned = True
+        self._owner_warned.add(kind)
 
     async def _attempt(self, call: Callable[[], Awaitable[Any]]) -> Any:
         try:
