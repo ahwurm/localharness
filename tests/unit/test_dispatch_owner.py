@@ -517,6 +517,40 @@ async def test_answer_while_a_turn_runs_opens_no_bracket(fake, tmp_path):
             repl._turn_task.cancel()
 
 
+async def test_answer_while_a_message_turn_is_starting_leaves_it_alone(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await ch.read_input()
+        message = await repl._open_bracket("message")
+        await _stage_one(gate)
+        await _tap(fake, ch._pending_notices[1], "✅")
+        assert len(turn.nudges) == 1 and turn.texts == [] and repl._turn_task is None
+        assert repl._bracket is message and ch._current_msg.text == "tidy the old notes"
+        assert _posts(fake, "c7")[-1][2].startswith("Pending #1 approved")
+
+
+async def test_a_message_waits_for_a_parked_answer_in_flight(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        parked = await repl._open_bracket("parked")
+        await fake.deliver(fake.message(42, 7, "hello"))
+        seen = []
+
+        async def noop(*_a, **_k):
+            return None
+
+        async def dispatch(text):
+            seen.append((text, repl._bracket is parked))
+            raise EOFError
+
+        repl._establish_workspace_trust, repl._dispatch_input, ch.stop = noop, dispatch, noop
+        running = asyncio.ensure_future(repl._run_classic())
+        await asyncio.sleep(0.2)
+        assert seen == [] and repl._bracket is parked
+        repl._close_bracket(parked)
+        await asyncio.wait_for(running, 2.0)
+        assert seen == [("hello", False)]
+
+
 async def test_parked_notice_without_target_goes_to_owner(fake, tmp_path):
     async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
         await fake.deliver(fake.message(42, 7, "tidy the old notes"))

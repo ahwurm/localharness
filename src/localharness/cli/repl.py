@@ -698,6 +698,8 @@ class OrchestratorREPL:
                         # parked call, `_answer_pending`) must finish before the next line is
                         # dispatched: one AgentLoop, one turn at a time (critic, 2026-09-12).
                         await self._await_turn_with_sigint(self._turn_task)
+                    while self._bracket is not None:
+                        await asyncio.sleep(0.05)
                     bracket = await self._open_bracket("message")
                     task = await self._dispatch_input(user_input)
                     # Run as a task so a mid-turn Ctrl+C cancels the turn, not the session.
@@ -1040,10 +1042,11 @@ class OrchestratorREPL:
         `_dispatch_input` (which normally starts the one `/approve` leaves behind) is not on this
         path.
         """
-        bracket = None if self._turn_running() else await self._open_bracket("parked")
+        busy = self._bracket is not None or self._turn_running()
+        bracket = None if busy else await self._open_bracket("parked")
         task = None
         try:
-            await self._handle_pending_answer(arg, approve=approve)
+            await self._handle_pending_answer(arg, approve=approve, nudge=busy)
             follow, self._slash_followup = self._slash_followup, None
             task = await self._start_user_turn(*follow) if follow is not None else None
             if task is not None:
@@ -1661,7 +1664,7 @@ class OrchestratorREPL:
         ]
         await self._channel.send_message("\n".join(lines), metadata={"style": "system.info"})
 
-    async def _handle_pending_answer(self, arg: str, *, approve: bool) -> None:
+    async def _handle_pending_answer(self, arg: str, *, approve: bool, nudge: bool = False) -> None:
         """`/approve [N]` and `/deny [N]` — answer one parked call; no argument takes the oldest.
 
         The gate only records the answer; nothing is dispatched here. An approval reaches the
@@ -1695,12 +1698,12 @@ class OrchestratorREPL:
             metadata={"style": "system.info"},
         )
         template = PENDING_APPROVED_NUDGE if approve else PENDING_DENIED_NUDGE
-        nudge = template.format(id=answered.id, rendering=answered.rendering)
-        if self._turn_running():
+        text = template.format(id=answered.id, rendering=answered.rendering)
+        if nudge or self._turn_running():
             if self._agent is not None:
-                self._agent.push_user_nudge(nudge)
+                self._agent.push_user_nudge(text)
         elif approve:
-            self._slash_followup = (nudge, "request")
+            self._slash_followup = (text, "request")
 
     async def _handle_slash(self, cmd: str) -> bool:
         """Handle a slash command from the ONE table (cli/slash_commands.py). Returns True if
