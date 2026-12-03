@@ -15,11 +15,17 @@ import pytest
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import PermissionRequest
 from localharness.dispatch.channel import (
+    PENDING_RESOLVED_LINES,
     PERMISSION_REACTIONS,
     PERMISSION_REACTIONS_UNGRANTABLE,
     DispatchChannel,
 )
-from tests.dispatch_support import build_dispatch_discord, discord_events, install_fake_discord
+from tests.dispatch_support import (
+    build_dispatch_discord,
+    discord_events,
+    install_fake_discord,
+    isolate_discord_env,
+)
 from localharness.agent.gate_types import ToolMeta
 from localharness.cli.repl import (
     MODE_EFFECTS,
@@ -305,14 +311,14 @@ class _RecordingChannel:
         self.sent.append(text)
 
 
-def _repl(channel, gate):
+def _repl(channel, gate, *, bus=None):
     from localharness.cli.repl import OrchestratorREPL
 
     return OrchestratorREPL(
         orchestrator=types.SimpleNamespace(active_workflow=None),
         agent_loop=None,
         channel=channel,
-        bus=EventBus(),
+        bus=bus or EventBus(),
         gate=gate,
     )
 
@@ -683,6 +689,41 @@ async def test_a_channel_resolver_takes_the_hotkey_path_for_a_named_id(tmp_path)
     finally:
         repl._turn_task.cancel()
         repl._unsubscribe_pending()
+
+
+@pytest.mark.asyncio
+async def test_a_reaction_that_approves_a_parked_call_in_an_idle_discord_session_runs_the_turn_and_closes_the_notice(
+    tmp_path, monkeypatch
+):
+    isolate_discord_env(monkeypatch, tmp_path)
+    fake = install_fake_discord(monkeypatch)
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=("7",), ack="✅")
+    gate = _gate(tmp_path)
+    gate.bus = ch.bus
+    repl = _repl(ch, gate, bus=ch.bus)
+    started: list[str] = []
+    repl._agent = _turn_agent(started)
+    repl._subscribe_pending()
+    await ch.start()
+    try:
+        await fake.deliver(fake.message(42, 7, "tidy the old notes"))
+        await ch.read_input()
+        await _stage_one(gate)
+        notice = ch._pending_notices[1]
+        await fake.react(notice.message.id, 42, "✅")
+        await asyncio.wait({notice.task}, timeout=2.0)
+        assert notice.task.done() and notice.task.exception() is None
+        await asyncio.wait_for(repl._turn_task, 2.0)
+        assert len(started) == 1 and "approved pending #1" in started[0]
+        closing = PENDING_RESOLVED_LINES["approve"].format(id=1)
+        assert any(
+            op == "edit" and target == f"m{notice.message.id}" and payload.endswith(closing)
+            for op, target, payload in fake.log
+        )
+        assert ch._pending_notices == {}
+    finally:
+        repl._unsubscribe_pending()
+        await ch.stop()
 
 
 @pytest.mark.asyncio

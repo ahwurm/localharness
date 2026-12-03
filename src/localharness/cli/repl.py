@@ -1153,7 +1153,7 @@ class OrchestratorREPL:
         self._turn_task = task
         self._current_task = text
         self._cancelled_by_user = False
-        self._channel.box_notify_working(True)
+        getattr(self._channel, "box_notify_working", lambda _working: None)(True)
         q = self._box_ctrl_q
         task.add_done_callback(lambda t: q.put_nowait(("turn_done", t)) if q is not None else None)
 
