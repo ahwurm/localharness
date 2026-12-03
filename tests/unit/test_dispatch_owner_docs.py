@@ -1,0 +1,27 @@
+"""The changelog and the security notes say what a Discord session may send its owner."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def _text(name: str) -> str:
+    return (_REPO / name).read_text(encoding="utf-8")
+
+
+def test_changelog_says_a_late_line_goes_to_the_owner_with_the_cap_and_the_warning():
+    unreleased = re.search(r"^## \[Unreleased\].*?(?=^## \[\d|\Z)", _text("CHANGELOG.md"), re.M | re.S).group(0)
+    bullet = next(b for b in unreleased.split("\n- ") if "a line sent after its turn has ended" in b)
+    for needle in ("owner's direct messages", "dropped and logged", "four messages a turn", "cut at <n> characters", "logged once a session"):
+        assert needle in bullet
+
+
+def test_security_notes_say_the_owner_is_machine_level_and_a_question_is_never_sent_first():
+    text = _text("SECURITY.md")
+    assert "The bot can message one account first, the owner." in text
+    assert "The owner is set in machine-level config." in text
+    assert "A question that holds a turn is never sent first." in text
+    assert "\n- `dispatch.discord.owner`\n" in text and text.count("`dispatch.discord.owner`") >= 2
