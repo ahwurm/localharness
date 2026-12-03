@@ -1965,3 +1965,25 @@ def test_security_and_changelog_say_what_session_start_commands_do():
     for needle in changelog_needles():
         assert missing(_swap(changelog, needle, "x"), [needle]) == [needle]
     assert stale_hook_sentences("Its hook commands do not run in this version; its fit report names them.") != []
+
+
+def _flat(rel: str) -> str:
+    return " ".join(_read(rel).split())
+
+
+def test_the_docs_say_the_agent_runs_only_the_read_only_own_commands_and_no_reply_carries_a_preview():
+    security, changelog = _flat("SECURITY.md"), _flat("CHANGELOG.md")
+    unreleased = changelog.split("## [Unreleased]", 1)[1].split("## [0.", 1)[0]
+    for needle in ("the call is refused in every mode, by the gate and by the CLI itself when it can see the agent started it",
+                   "`localharness --version`, `--help`, `skills`, `plugins list` and `plugins info <name>`",
+                   "bot sends carries no link preview"):
+        assert needle in security
+    assert "Links in replies show no preview" in _flat("docs/plugins/dispatch.md")
+    for needle in ("The agent can no longer run a `localharness` command that is not read-only",
+                   "Discord replies show no link previews", "suppress-embeds flag"):
+        assert needle in unreleased
+
+
+def test_skill_creator_asks_the_person_to_run_the_config_dir_form_the_gate_refuses():
+    text = _flat("src/localharness/assets/skills/skill-creator/SKILL.md")
+    assert text.count("ask the person to run `localharness skills --config-dir X`") == 2
