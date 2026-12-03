@@ -725,10 +725,14 @@ class OrchestratorREPL:
         """Tell the channel a turn of this origin starts; the token returned is the only thing that may end it."""
         token = self._bracket = object()
         started = getattr(self._channel, "turn_started", None)
-        if started is not None:
-            result = started(origin, due)
-            if inspect.isawaitable(result):
-                await result
+        try:
+            if started is not None:
+                result = started(origin, due)
+                if inspect.isawaitable(result):
+                    await result
+        except BaseException:
+            self._close_bracket(token)
+            raise
         return token
 
     def _close_bracket(self, token: object | None) -> None:

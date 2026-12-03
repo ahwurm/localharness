@@ -551,6 +551,37 @@ async def test_a_message_waits_for_a_parked_answer_in_flight(fake, tmp_path):
         assert seen == [("hello", False)]
 
 
+async def test_a_failed_turn_start_leaves_no_bracket_open(fake, tmp_path):
+    async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
+        started = ch.turn_started
+
+        async def failing(origin, due=None):
+            raise RuntimeError("cannot start")
+
+        ch.turn_started = failing
+        with pytest.raises(RuntimeError):
+            await repl._answer_pending("", approve=True)
+        ch.turn_started = started
+        assert repl._bracket is None
+        await fake.deliver(fake.message(42, 7, "hello"))
+        seen = []
+
+        async def noop(*_a, **_k):
+            return None
+
+        async def dispatch(text):
+            seen.append(text)
+            raise EOFError
+
+        repl._establish_workspace_trust, repl._dispatch_input, ch.stop = noop, dispatch, noop
+        running = asyncio.ensure_future(repl._run_classic())
+        try:
+            await asyncio.wait_for(asyncio.shield(running), 1.0)
+        finally:
+            running.cancel()
+        assert seen == ["hello"]
+
+
 async def test_parked_notice_without_target_goes_to_owner(fake, tmp_path):
     async with _parked_session(fake, tmp_path) as (ch, repl, gate, turn):
         await fake.deliver(fake.message(42, 7, "tidy the old notes"))
