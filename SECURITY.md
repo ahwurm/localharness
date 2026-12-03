@@ -254,10 +254,14 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   the turn.
 - **An external plugin's hook commands and servers run outside the harness.** An external plugin's hook commands and
   MCP servers run as separate processes with your privileges (a remote one is a server you connect to), each server held by
-  an agent of its own; the gate does not see them. Its installed copy is hashed whole when you turn it on (a `.git` folder is never copied, so nothing in the copy
+  an agent of its own; the gate does not see them. Its installed copy is hashed whole when you turn it on (a `.git` folder is never copied, and neither is a folder named `tests`, `test`, `docs`, `.changeset` or `.github` at the plugin's root, so nothing in the copy
   is left out of the hash), the hash is compared at every start before anything the plugin wrote is read, and a copy that
   changed does not load until you reinstall it or turn it on again; a plugin whose files cannot be read is left out with one
-  line and the others load. Every component of a skill's folder path, and of a `skills` or `commands` path in its manifest, must be
+  line and the others load.
+  The install report names each folder left out of the copy with its file count, and a command, server or manifest path into one is reported as not installed.
+  A skill whose text reads a file in such a folder fails when it is used, and nothing detects that.
+  The clone is stopped at 256 MiB or 10,000 files, and the installed copy is refused above 50 MiB or 2,000 files.
+  Every component of a skill's folder path, and of a `skills` or `commands` path in its manifest, must be
   letters, digits, `.`, `_` and `-` up to 64 characters (not `.` or `..`), so no text a plugin chose reaches a skill's directory line:
   a skill folder named otherwise does not load, and such a manifest path refuses the install; any other name the report shows goes through the
   display sanitiser and is cut at 64. A plugin skill's `review:` critics and checks are ignored. A reinstall that changes a hook command or its timeout, a server or the

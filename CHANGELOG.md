@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Fixed
+- **a real plugin repository now fits the plugin install caps** — `tests`, `test`, `docs`, `.changeset` and `.github` folders at the root of what you install (the repository, or the `--path` folder) are left out of the copy and named in the fit report (`left out, not installed: tests/ (1,670 files), docs/ (755).`); the same names deeper in the plugin are copied, and a command, server or manifest path into a left-out folder is reported as `… is not installed (tests/ is left out of every install)`. The clone is bounded at 256 MiB and 10,000 files, and the installed copy at 50 MiB and 2,000 files; the refusals say so and what to delete or narrow with `--path`.
+
 ## [0.32.0] — 2026-12-08
 
 **You can run one task with nobody to ask and read from the exit status how it ended.** `localharness run` does the task, writes the reply to standard output only when the turn ended with one, and says everything else on standard error.
