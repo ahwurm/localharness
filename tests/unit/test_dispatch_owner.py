@@ -738,7 +738,10 @@ async def test_refused_direct_message_warns_once(fake):
         await ch.stop()
 
 
-async def test_owner_lookup_failure_warns_once_and_retries(fake):
+async def test_owner_lookup_failure_warns_once_and_retries(fake, monkeypatch):
+    import localharness.dispatch.channel as channel
+
+    monkeypatch.setattr(channel, "OWNER_LOOKUP_BACKOFF_S", 0)
     ch = await _channel(fake)
     try:
         await _answered_turn(fake, ch)
@@ -771,6 +774,33 @@ async def test_owner_lookup_is_bounded(fake, monkeypatch):
         with capture_logs() as logs:
             await asyncio.wait_for(ch.send_message("late"), 1.0)
         assert _posts(fake, "c10042") == [] and len(_warnings(logs)) == 1
+    finally:
+        await ch.stop()
+
+
+async def test_a_failed_owner_lookup_is_not_repeated_on_every_send(fake, monkeypatch):
+    import localharness.dispatch.channel as channel
+
+    monkeypatch.setattr(channel, "OWNER_LOOKUP_TIMEOUT_S", 0.05)
+    clock = [100.0]
+    monkeypatch.setattr(channel, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    ch = await _channel(fake)
+    calls = []
+
+    async def never(owner_id):
+        calls.append(owner_id)
+        await asyncio.Event().wait()
+
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        ch._adapter.owner_conversation = never
+        for _ in range(3):
+            await ch.send_message("late")
+        assert calls == ["42"]
+        clock[0] += channel.OWNER_LOOKUP_BACKOFF_S
+        await ch.send_message("late")
+        assert calls == ["42", "42"]
     finally:
         await ch.stop()
 

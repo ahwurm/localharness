@@ -55,6 +55,8 @@ OWNER_UNREACHABLE_LINE = ("{channel_id}: cannot message the owner. Share a serve
                           "allow direct messages from its members.")
 OWNER_LOOKUP_TIMEOUT_S = 10.0
 """The bus cancels a handler after 30 s; looking the owner up must end well inside that."""
+OWNER_LOOKUP_BACKOFF_S = 30.0
+"""A failed owner lookup is not repeated for this long, so a hung gateway costs one wait, not one per send."""
 _UNDELIVERED = object()
 
 
@@ -331,6 +333,7 @@ class DispatchChannel(ChannelAdapter):
         self._owner_sent = self._owner_chars = 0
         self._owner_cut = False
         self._owner_warned = False
+        self._lookup_retry_at = 0.0
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
         self._handles: list[Any] = []
@@ -496,9 +499,12 @@ class DispatchChannel(ChannelAdapter):
         lookup = getattr(self._adapter, "owner_conversation", None)
         if not (self._owner and lookup and (self.background or self._turned)):
             return None
+        if time.monotonic() < self._lookup_retry_at:
+            return None
         try:
             return await asyncio.wait_for(lookup(self._owner), OWNER_LOOKUP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
+            self._lookup_retry_at = time.monotonic() + OWNER_LOOKUP_BACKOFF_S
             self._owner_unreachable(e)
             return None
 
