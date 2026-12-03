@@ -37,7 +37,7 @@ from localharness.plugins import discovery, hook_runner, plan
 from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
-    NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, PluginAgent, convert_agent, convert_command, fill,
+    LEFT_OUT, NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, PluginAgent, convert_agent, convert_command, fill,
     _frame, hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
@@ -50,7 +50,9 @@ MAX_DEPTH = 64
 HIDDEN_AGENT = "agent {name}: hidden by {holder} of that name."
 GIT_PROTOCOLS = "https:ssh"
 CLONE_SECONDS = 120
-CLONE_BYTES = 2 * MAX_BYTES
+CLONE_BYTES = 256 << 20
+CLONE_FILES = 10_000
+COUNT_CAP = 100_000
 CLONE_ERR_BYTES = 1 << 20
 
 LINK = "{} is a symbolic link; a plugin installs only from plain files and folders, so replace the link with what it points to."
@@ -62,7 +64,8 @@ GIT_USERINFO = ("a git URL with a name or token before '@' is not used, because 
 GIT_MISSING = "git is not installed; install git, or download the plugin and install its folder."
 CLONE_SLOW = "{url}: the clone took longer than {seconds} s and was stopped; clone it yourself and install its folder."
 CLONE_BIG = ("{url}: the clone grew past {mib} MiB or {files:,} files and was stopped; "
-             "a plugin installs only below 50 MiB and 2,000 files.")
+             "clone it yourself, delete what the plugin does not use, and install that folder.")
+CUT = "(tests/, docs/ and similar already left out); delete what it does not use, or install one subfolder with --path."
 CLONE_NOISY = "{url}: git wrote more than {kib} KiB of messages and was stopped; clone it yourself and install its folder."
 CLONE_FAILED = ("{url}: git clone failed ({tail}); check the URL opens in a browser, "
                 "or clone it yourself and install its folder.")
@@ -98,6 +101,7 @@ class Walk:
     hooks: tuple[tuple[str, str], ...] = ()
     agents: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
+    left_out: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -403,11 +407,59 @@ def _read(parent: Any, name: str, shown: str, room: int) -> tuple[bytes, int]:
         while chunk := os.read(fd, 1 << 16):
             read += len(chunk)
             if read > room:
-                raise InstallError(f"the plugin is larger than {MAX_BYTES >> 20} MiB; a plugin installs only below that.")
+                raise InstallError(f"the plugin is larger than {MAX_BYTES >> 20} MiB {CUT}")
             chunks.append(chunk)
     finally:
         os.close(fd)
     return b"".join(chunks), stat.S_IMODE(info.st_mode) & ~_SPECIAL_BITS
+
+
+def _open(parent: Any, name: str) -> tuple[Any, Any] | None:
+    try:
+        handle = _enter(parent, name)
+    except OSError:
+        return None
+    try:
+        return handle, os.scandir(handle)
+    except OSError:
+        _leave(handle)
+        return None
+
+
+def _count(parent: Any, name: str) -> int:
+    """The files under a left-out folder, by open handle: nothing is read or followed, and it stops at COUNT_CAP entries."""
+    files = seen = 0
+    frames = [top] if (top := _open(parent, name)) else []
+    try:
+        while frames and seen < COUNT_CAP:
+            handle, entries = frames[-1]
+            entry = None
+            with suppress(OSError):
+                entry = next(entries, None)
+            if entry is None:
+                entries.close()
+                _leave(handle)
+                frames.pop()
+                continue
+            seen += 1
+            folder = False
+            with suppress(OSError):
+                folder = entry.is_dir(follow_symlinks=False)
+            if not folder:
+                files += 1
+            elif len(frames) < MAX_DEPTH and (child := _open(handle, entry.name)):
+                frames.append(child)
+    finally:
+        for handle, entries in frames:
+            entries.close()
+            _leave(handle)
+    return COUNT_CAP if seen >= COUNT_CAP else files
+
+
+def _left_line(left_out: tuple[tuple[str, int], ...]) -> tuple[str, ...]:
+    parts = [f"{name}/ ({count:,}{'+' if count >= COUNT_CAP else ''}{(' file' if count == 1 else ' files') if i == 0 else ''})"
+             for i, (name, count) in enumerate(item for item in left_out if item[1])]
+    return (one_line(f"left out, not installed: {', '.join(parts)}."),) if parts else ()
 
 
 def _write(parent: Any, name: str, data: bytes, mode: int) -> None:
@@ -773,11 +825,13 @@ def _report(layout: Layout, contents: Mapping[str, bytes], context: Context, plu
 
 
 def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = None, plugin_root: Path | None = None,
-         owner: str | None = None, expect: str | None = None, parts: tuple[str, ...] = ()) -> Walk:
-    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report; a hash other than `expect` returns before anything is parsed; `parts` are folders entered below `root` by handle."""
+         owner: str | None = None, expect: str | None = None, parts: tuple[str, ...] = (),
+         left_out: tuple[tuple[str, int], ...] = ()) -> Walk:
+    """One pass over a plugin's files, by open folder handles so no link is ever followed: copy, cap, hash, read the layout, and with a context convert and report; a hash other than `expect` returns before anything is parsed; `parts` are folders entered below `root` by handle; a copy leaves out the `LEFT_OUT` folders at `root` and counts their files, and `left_out` is what an earlier copy counted, for the report."""
     contents: dict[str, bytes] = {}
     modes: dict[str, int] = {}
     folders = total = 0
+    left = list(left_out)
     stack: list[list[Any]] = []
     try:
         stack.append([_top(root, parts), None, "", []])
@@ -802,7 +856,9 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
                 mode = os.stat(_at(src, name), follow_symlinks=False, **_by(src)).st_mode
                 if stat.S_ISLNK(mode):
                     raise InstallError(LINK.format(shown))
-                if stat.S_ISDIR(mode):
+                if stat.S_ISDIR(mode) and copy_to is not None and not prefix and name in LEFT_OUT:
+                    left.append((name, _count(src, name)))
+                elif stat.S_ISDIR(mode):
                     folders += 1
                     if folders > MAX_DIRS:
                         raise InstallError(f"the plugin holds more than {MAX_DIRS:,} folders; a plugin installs only below that.")
@@ -816,7 +872,7 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
                         frame[1] = _enter(dst, name)
                 elif stat.S_ISREG(mode):
                     if len(contents) >= MAX_FILES:
-                        raise InstallError(f"the plugin holds more than {MAX_FILES:,} files; a plugin installs only below that.")
+                        raise InstallError(f"the plugin holds more than {MAX_FILES:,} files {CUT}")
                     contents[rel], modes[rel] = _read(src, name, shown, MAX_BYTES - total)
                     total += len(contents[rel])
                     if dst is not None:
@@ -839,7 +895,8 @@ def walk(root: Path, context: Context | None = None, *, copy_to: Path | None = N
             layout, contents, context, plugin_root or root, layout.name or owner or root.name)
     except RecursionError:
         raise InstallError("a file of the plugin nests data too deeply to be read; fix or remove it.") from None
-    return Walk(files=files, hash=digest, layout=layout, **report)
+    lines = (*report["lines"], *_left_line(tuple(left))) if context is not None else ()
+    return Walk(files=files, hash=digest, layout=layout, **{**report, "lines": lines}, left_out=tuple(left))
 
 
 def plugin_name(raw: str) -> str:
@@ -969,8 +1026,8 @@ def _await(proc: Any, dest: Path, shown: str, err: Any) -> None:
         if os.fstat(err.fileno()).st_size > CLONE_ERR_BYTES:
             raise InstallError(CLONE_NOISY.format(url=shown, kib=CLONE_ERR_BYTES >> 10))
         size, files = _grown(dest)
-        if size > CLONE_BYTES or files > MAX_FILES:
-            raise InstallError(CLONE_BIG.format(url=shown, mib=CLONE_BYTES >> 20, files=MAX_FILES))
+        if size > CLONE_BYTES or files > CLONE_FILES:
+            raise InstallError(CLONE_BIG.format(url=shown, mib=CLONE_BYTES >> 20, files=CLONE_FILES))
         if done:
             return
         if time.monotonic() - start > CLONE_SECONDS:
@@ -1044,11 +1101,12 @@ def stage(source: str, *, path: str | None, config_dir: Path, project_root: Path
             root, parts = _subfolder(named, path) if path is not None else (named, ())
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=holder))
         try:
-            name = plugin_name(walk(named, copy_to=staging, parts=parts).layout.name
-                               or (_repo_name(source) if git and root == named else root.name))
+            copied = walk(named, copy_to=staging, parts=parts)
+            name = plugin_name(copied.layout.name or (_repo_name(source) if git and root == named else root.name))
             if (why := _name_refusal(name, config_dir)) is not None:
                 raise InstallError(f"{name}: {why}")
-            shown = walk(staging, context_for(config_dir, project_root, name), plugin_root=holder / name, owner=name)
+            shown = walk(staging, context_for(config_dir, project_root, name), plugin_root=holder / name, owner=name,
+                         left_out=copied.left_out)
         except BaseException:
             _remove(staging)
             raise

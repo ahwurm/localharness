@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from localharness.plugins import external
 from localharness.plugins.external import InstallError, enable_walk, install, walk
 from localharness.plugins import discovery
 from localharness.plugins.discovery import EXTERNAL_DIR_NAME
-from tests.external_plugin import make_plugin, skill_md
+from tests.external_plugin import enable, hooks_json, make_plugin, skill_md
 from tests.unit.agent.test_auto_mode import SETTINGS, WRITE, _ctx
 
 
@@ -224,7 +225,9 @@ def test_everything_in_the_installed_copy_is_hashed_and_a_git_folder_is_not_inst
 
 def test_install_caps_files_folders_and_bytes(tmp_path, cfg):
     many = make_plugin(tmp_path / "many", files={f"f/{n}": "" for n in range(2001)})
-    assert _refusal(many, cfg) == "the plugin holds more than 2,000 files; a plugin installs only below that."
+    assert _refusal(many, cfg) == (
+        "the plugin holds more than 2,000 files (tests/, docs/ and similar already left out); "
+        "delete what it does not use, or install one subfolder with --path.")
 
     deep = make_plugin(tmp_path / "deep")
     for n in range(2001):
@@ -233,7 +236,9 @@ def test_install_caps_files_folders_and_bytes(tmp_path, cfg):
 
     big = make_plugin(tmp_path / "big")
     (big / "blob").write_bytes(b"x" * (51 * 1024 * 1024))
-    assert _refusal(big, cfg) == "the plugin is larger than 50 MiB; a plugin installs only below that."
+    assert _refusal(big, cfg) == (
+        "the plugin is larger than 50 MiB (tests/, docs/ and similar already left out); "
+        "delete what it does not use, or install one subfolder with --path.")
 
 
 def test_install_name_rules(tmp_path, cfg):
@@ -453,8 +458,8 @@ def test_clone_arguments_and_caps(tmp_path, cfg, monkeypatch):
     big = FakeGit(monkeypatch, files={"blob": b"0" * (2 << 20)}, exits=False)
     with pytest.raises(InstallError) as caught:
         external.clone(URL, holder)
-    assert str(caught.value) == (f"{URL}: the clone grew past 1 MiB or 2,000 files and was stopped; "
-                                 "a plugin installs only below 50 MiB and 2,000 files.")
+    assert str(caught.value) == (f"{URL}: the clone grew past 1 MiB or 10,000 files and was stopped; "
+                                 "clone it yourself, delete what the plugin does not use, and install that folder.")
     assert big.kills
     _no_leftovers(cfg)
 
@@ -614,3 +619,172 @@ def test_a_path_component_swapped_for_a_link_after_the_check_is_not_followed(tmp
         install(str(named), path="a/b", config_dir=cfg)
 
     assert _installed(cfg) == []
+
+
+FIVE = ("tests", "test", "docs", ".changeset", ".github")
+LEFT = "left out, not installed: {}."
+
+
+def _wide(base: str, count: int) -> dict[str, str]:
+    return {f"{base}/{n % 25}/{n}.txt": "" for n in range(count)}
+
+
+def _tree(copy: Path) -> set[str]:
+    return {p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()}
+
+
+def test_a_repository_with_big_test_and_doc_folders_installs_without_them(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo", files={
+        "skills/a/SKILL.md": skill_md("a"), "skills/a/tests/keep.txt": "nested", "hooks/run.sh": "#!/bin/sh\n",
+        **hooks_json("${CLAUDE_PLUGIN_ROOT}/hooks/run.sh"), **_wide("tests", 2500),
+        "docs/a.md": "x", "docs/b/c.md": "y", ".changeset/n.md": "z", ".github/w.yml": "w", "test/t.txt": "t"})
+
+    _, found = install(str(root), path=None, config_dir=cfg)
+
+    copy = cfg / "external-plugins" / "demo"
+    assert not any((copy / name).exists() for name in FIVE)
+    assert _tree(copy) == {".claude-plugin/plugin.json", "skills/a/SKILL.md", "skills/a/tests/keep.txt", "hooks/run.sh", "hooks/hooks.json"}
+    assert [line for line in found.lines if line.startswith("left out")] == [
+        LEFT.format(".changeset/ (1 file), .github/ (1), docs/ (2), test/ (1), tests/ (2,500)")]
+    enable(cfg, "demo")
+    assert external.integrity(cfg, "demo") is None
+    assert walk(copy).hash == found.hash
+
+
+def test_a_file_added_under_docs_of_the_installed_copy_changes_it(tmp_path, cfg):
+    install(str(make_plugin(tmp_path / "demo", files={"docs/a.md": "x"})), path=None, config_dir=cfg)
+    enable(cfg, "demo")
+    assert external.integrity(cfg, "demo") is None
+
+    (cfg / "external-plugins/demo/docs").mkdir()
+    (cfg / "external-plugins/demo/docs/late.md").write_text("late")
+
+    assert external.integrity(cfg, "demo") == external.CHANGED.format(name="demo")
+
+
+def test_a_file_named_like_a_left_out_folder_is_copied(tmp_path, cfg):
+    install(str(make_plugin(tmp_path / "demo", files={"docs": "a file", "tests": "another"})), path=None, config_dir=cfg)
+
+    copy = cfg / "external-plugins" / "demo"
+    assert (copy / "docs").read_text() == "a file" and (copy / "tests").read_text() == "another"
+
+
+def test_nothing_is_said_when_nothing_was_left_out(tmp_path, cfg):
+    _, found = install(str(make_plugin(tmp_path / "demo", files={"x.txt": "1"})), path=None, config_dir=cfg)
+
+    assert not [line for line in found.lines if line.startswith("left out")]
+
+
+def test_only_the_root_being_installed_is_cut_and_a_path_narrows_it(tmp_path, cfg):
+    repo = tmp_path / "repo"
+    make_plugin(repo / "sub", files={"skills/a/SKILL.md": skill_md("a"), "tests/t.txt": "t", "docs/d.md": "d"})
+    make_plugin(repo, name="outer", files={"docs/root.md": "r", "docs/more.md": "r"})
+
+    _, found = install(str(repo), path="sub", config_dir=cfg)
+
+    copy = cfg / "external-plugins" / "demo"
+    assert _tree(copy) == {".claude-plugin/plugin.json", "skills/a/SKILL.md"}
+    assert [line for line in found.lines if line.startswith("left out")] == [LEFT.format("docs/ (1 file), tests/ (1)")]
+
+
+def test_a_hook_command_and_a_server_naming_a_left_out_path_will_not_run(tmp_path, cfg):
+    mcp = {"x": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/docs/x.js"]}}
+    root = make_plugin(tmp_path / "demo", files={
+        **hooks_json("${CLAUDE_PLUGIN_ROOT}/tests/run.sh", 'bash "${CLAUDE_PLUGIN_ROOT}/.github/x.sh" go'),
+        ".mcp.json": json.dumps(mcp), "tests/run.sh": "#!/bin/sh\n", ".github/x.sh": "x", "docs/x.js": "x"})
+
+    _, found = install(str(root), path=None, config_dir=cfg)
+
+    assert "hooks: will not run: tests/run.sh is not installed (tests/ is left out of every install)." in found.lines
+    assert "hooks: will not run: .github/x.sh is not installed (.github/ is left out of every install)." in found.lines
+    assert "mcp x: will not run: docs/x.js is not installed (docs/ is left out of every install)." in found.lines
+    assert external.enable_walk(cfg, "demo").lines == tuple(line for line in found.lines if not line.startswith("left out"))
+
+
+def test_a_manifest_path_into_a_left_out_folder_reads_as_not_installed(tmp_path, cfg):
+    root = make_plugin(tmp_path / "demo", manifest={"skills": "./tests/skills"}, files={"tests/skills/a/SKILL.md": skill_md("a")})
+
+    with pytest.raises(LayoutError) as caught:
+        install(str(root), path=None, config_dir=cfg)
+
+    assert str(caught.value) == "will not run: ./tests/skills is not installed (tests/ is left out of every install)."
+    assert _installed(cfg) == []
+
+
+def test_a_plugin_still_over_the_caps_after_the_cut_is_refused_with_the_new_line(tmp_path, cfg):
+    many = make_plugin(tmp_path / "many", files={**_wide("lib", 2001), **_wide("tests", 3000)})
+
+    assert _refusal(many, cfg) == (
+        "the plugin holds more than 2,000 files (tests/, docs/ and similar already left out); "
+        "delete what it does not use, or install one subfolder with --path.")
+
+
+def test_a_left_out_folder_is_counted_never_read_and_never_followed(tmp_path, cfg, monkeypatch):
+    other = tmp_path / "other"
+    (other / "deep").mkdir(parents=True)
+    (other / "deep" / "f").write_text("f")
+    root = make_plugin(tmp_path / "demo", files={"tests/a": "a"})
+    os.symlink(other, root / "tests" / "link")
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(root / "tests" / "pipe")
+    (root / "tests" / "big").write_bytes(b"x" * (51 * 1024 * 1024))
+
+    _, found = install(str(root), path=None, config_dir=cfg)
+
+    expected = 4 if hasattr(os, "mkfifo") else 3
+    assert [line for line in found.lines if line.startswith("left out")] == [LEFT.format(f"tests/ ({expected} files)")]
+
+
+def test_counting_a_left_out_folder_stops_at_the_cap(tmp_path, cfg, monkeypatch):
+    monkeypatch.setattr(external, "COUNT_CAP", 50)
+    root = make_plugin(tmp_path / "demo", files=_wide("docs", 120))
+
+    _, found = install(str(root), path=None, config_dir=cfg)
+
+    assert [line for line in found.lines if line.startswith("left out")] == [LEFT.format("docs/ (50+ files)")]
+
+
+def test_the_clone_bound_is_its_own_pair_and_the_installed_caps_stay():
+    assert (external.CLONE_BYTES, external.CLONE_FILES) == (256 << 20, 10_000)
+    assert (external.MAX_BYTES, external.MAX_FILES) == (50 << 20, 2_000)
+
+
+def test_a_clone_of_a_few_thousand_files_finishes_and_one_past_the_bound_is_stopped(cfg, monkeypatch):
+    holder = _holder(cfg)
+    FakeGit(monkeypatch, files={f"d/{n}": b"" for n in range(4700)})
+
+    dest = external.clone(URL, holder)
+    assert (dest / "d" / "4699").exists()
+    shutil.rmtree(dest.parent)
+
+    big = FakeGit(monkeypatch, files={f"d/{n}": b"" for n in range(10_001)}, exits=False)
+    with pytest.raises(InstallError) as caught:
+        external.clone(URL, holder)
+
+    assert str(caught.value) == (f"{URL}: the clone grew past 256 MiB or 10,000 files and was stopped; "
+                                 "clone it yourself, delete what the plugin does not use, and install that folder.")
+    assert big.kills
+    _no_leftovers(cfg)
+
+
+def test_the_clone_watcher_stops_a_clone_past_the_byte_bound(tmp_path):
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    with open(dest / "blob", "wb") as blob:
+        blob.truncate(external.CLONE_BYTES + 1)
+
+    class Running:
+        def poll(self):
+            return None
+
+    with tempfile.TemporaryFile() as err, pytest.raises(InstallError) as caught:
+        external._await(Running(), dest, URL, err)
+
+    assert str(caught.value) == (f"{URL}: the clone grew past 256 MiB or 10,000 files and was stopped; "
+                                 "clone it yourself, delete what the plugin does not use, and install that folder.")
+
+
+def test_install_help_says_path_narrows_a_repository():
+    helped = CliRunner().invoke(app, ["plugins", "install", "--help"], env={"COLUMNS": "200"})
+
+    assert "Narrow a repository to the folder that holds the plugin." in " ".join(helped.output.replace("│", " ").split())

@@ -76,6 +76,15 @@ def _leaves(command: str) -> bool:
     return False
 
 
+def _absent(command: str) -> str | None:
+    """The line for a command whose path below the plugin root starts in a folder no install holds, or None."""
+    for m in _ROOT.finditer(command):
+        below = _WORD.match(command[m.end():])[0].replace("'", "").replace('"', "").removeprefix("/")
+        if "/" in below and (folder := convert.left_out_folder(below)):
+            return convert.not_installed(below, folder)
+    return None
+
+
 def _starts(matcher: Any) -> bool:
     """Whether a SessionStart matcher selects a fresh start, whose source is `startup`."""
     text = matcher.strip() if isinstance(matcher, str) else matcher
@@ -120,6 +129,8 @@ def plan(maps: Iterable[Mapping[str, Any]], root: Path) -> Plan:
             refused.append(f"hooks: will not run: {UNSHOWABLE.format(shown=seen_text[:100])}.")
         elif isinstance(entry.timeout, int) and abs(entry.timeout) >= 2**1024:
             refused.append(f"hooks: will not run: {command[:100]}: {BAD_TIMEOUT}.")
+        elif left := _absent(command):
+            refused.append(f"hooks: will not run: {left}.")
         else:
             runs.append(Hook(command, timeout_s(entry.timeout), bool(_ROOT.search(command)),
                               _ROOT.sub(lambda _: str(root), command), _shown_matcher(entry.matcher)))

@@ -23,6 +23,7 @@ MCP_FILE = ".mcp.json"
 _BUNDLE = re.compile(r"\.(mcpb|dxt)$", re.IGNORECASE)
 _DRIVE = re.compile(r"[A-Za-z]:")
 PLUGIN_ROOT_VAR = "CLAUDE_PLUGIN_ROOT"  # the host's path to the installed copy: set by the host, never by the person
+LEFT_OUT = ("tests", "test", "docs", ".changeset", ".github")  # folders at the installed root that a copy leaves out
 _ROOT_PREFIX = "${" + PLUGIN_ROOT_VAR
 _ROOT_REF = _ROOT_PREFIX + "}"
 _UP_STEP = re.compile(r"(^|[/\\])\.\.([/\\]|$)")
@@ -57,6 +58,16 @@ def _shown(raw: object) -> str:
     return one_line(str(raw))[:100]
 
 
+def left_out_folder(rel: str) -> str | None:
+    """The left-out folder a path below the plugin root starts in, or None."""
+    folder = rel.partition("/")[0]
+    return folder if folder in LEFT_OUT else None
+
+
+def not_installed(path: str, folder: str) -> str:
+    return f"{_shown(path)} is not installed ({folder}/ is left out of every install)"
+
+
 def _wrong_type(field: str) -> LayoutError:
     return LayoutError(f"{field} in plugin.json must be a path, a list of paths{_TAILS.get(field, '')}; fix the manifest.")
 
@@ -81,6 +92,8 @@ def _resolve(field: str, raw: object, files: Mapping[str, bytes], kind: Literal[
         raise LayoutError(f"{field} path {shown} has a name that is not {NAME_RULE}; rename it in the plugin.")
     found ={"file": rel in files, "dir": _is_dir(rel, files), "any": rel in files or _is_dir(rel, files)}[kind]
     if not found:
+        if (folder := left_out_folder(rel)) and folder not in files:
+            raise LayoutError(f"will not run: {not_installed(raw, folder)}.")
         raise LayoutError(f"{field} path {shown} is not in the plugin.")
     return rel
 
@@ -228,6 +241,7 @@ def with_plugin_root(server: dict, root: Path) -> dict | str:
     if server.get("transport") != "stdio":
         return server
     escaping: list[str] = []
+    absent: list[str] = []
 
     base = root.as_posix()
 
@@ -237,13 +251,15 @@ def with_plugin_root(server: dict, root: Path) -> dict | str:
         if ref and not ((tail == "" or tail.startswith("/")) and "${" not in tail and not head.endswith(("/", "\\"))
                         and not _UP_STEP.search(head) and (stays == base or stays.startswith(base + "/"))):
             escaping.append(text)
+        elif ref and "/" in (below := tail[1:]) and (folder := left_out_folder(below)):
+            absent.append(not_installed(below, folder))
         return text.replace(_ROOT_REF, str(root))
 
     out = dict(server, command=fill(server["command"]))
     if "args" in server:
         out["args"] = [fill(a) for a in server["args"]]
     out["env"] = {**{k: fill(v) for k, v in server.get("env", {}).items()}, PLUGIN_ROOT_VAR: str(root)}
-    return f"{_shown(escaping[0])} leads outside the plugin's folder" if escaping else out
+    return f"{_shown(escaping[0])} leads outside the plugin's folder" if escaping else absent[0] if absent else out
 
 
 # The one table from Claude Code's tool names to local tools; a name not here has no local tool.

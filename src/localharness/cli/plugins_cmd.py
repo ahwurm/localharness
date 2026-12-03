@@ -1669,7 +1669,7 @@ def _install_flow(loader: ConfigLoader, source: str, path: str | None, enable: b
 @plugins_app.command("install")
 def plugins_install(
     source: Annotated[str, typer.Argument(help="A folder, or an https or ssh git URL, holding a plugin in the Claude Code layout.")],
-    path: Annotated[Optional[str], typer.Option("--path", help="A folder inside it that holds the plugin.")] = None,
+    path: Annotated[Optional[str], typer.Option("--path", help="Narrow a repository to the folder that holds the plugin.")] = None,
     enable: Annotated[bool, typer.Option("--enable", help="Then show its report and ask to turn it on.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
