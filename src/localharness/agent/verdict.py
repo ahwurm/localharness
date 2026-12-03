@@ -59,7 +59,7 @@ from localharness.agent.gate_types import (
     VerdictResult,
 )
 from localharness.agent.permissions import PermissionResult
-from localharness.agent.shell_classify import _basename, _composing_runner, _peel, copy_operands, moved_into
+from localharness.agent.shell_classify import _basename, _composing_runner, _peel, classify_shell, copy_operands, moved_into
 from localharness.agent.taint import DOWNLOADS, TAINTED_ASK_CLASSES, content_key, under_downloads
 from localharness.config.paths import CANDIDATE_NAMES, RUN_DIR_NAME, WORKSPACE_DIR_NAME, global_config_dir
 from localharness.core.run_folder import SCRATCH_VAR, TMP_DIR, TMP_VAR
@@ -1267,7 +1267,7 @@ def own_cli_read_only(tail: tuple[str, ...]) -> bool:
 
 _PYTHON_HEAD = re.compile(r"python[\d.]*")
 _PRIVILEGE_VALUE_FLAGS = frozenset("-u -g -C -D -h -p -R -T -U -r -t --user --group --chdir --host --prompt --role --type".split())
-_OWN_CLI_DIR_VARS = re.compile(r"\bLOCALHARNESS_(?:DIR|HOME)\b")
+_OWN_CLI_REDIRECT_VARS = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME")
 
 
 def _own_module(name: str) -> bool:
@@ -1311,10 +1311,12 @@ def _launches_own_cli(argv: Iterable[str], settings: GateSettings) -> bool:
 
 def _own_cli_denies(segments: Iterable[ShellSegment], command: str, settings: GateSettings) -> Optional[VerdictResult]:
     """DENY a call that runs the harness's own CLI, but for the read-only forms against the usual config directory."""
-    for segment in segments:
+    if not any(segment.argv and _launches_own_cli(segment.argv, settings) for segment in segments):
+        return None
+    watched = replace(settings, exec_redirect_env_vars=(*settings.exec_redirect_env_vars, *_OWN_CLI_REDIRECT_VARS))
+    for segment in classify_shell(command, watched).segments:
         if segment.argv and _launches_own_cli(segment.argv, settings) and not (
-            segment.argv[0] == "localharness" and not segment.env_redirect
-            and not _OWN_CLI_DIR_VARS.search(command) and own_cli_read_only(segment.argv[1:])
+            segment.argv[0] == "localharness" and not segment.env_redirect and own_cli_read_only(segment.argv[1:])
         ):
             return VerdictResult(Verdict.DENY, OWN_CLI_DENY_REASON)
     return None
