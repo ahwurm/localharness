@@ -49,7 +49,7 @@ class FixtureChatAdapter:
     async def react_as(self, user: str, message_id: int, emoji: str) -> None:
         await self._on_reaction(user, message_id, emoji)
 
-    async def send(self, conversation: Any, text: str) -> Any:
+    async def send(self, conversation: Any, text: str, *, verbatim: bool = False) -> Any:
         handle = self._handle(conversation, text)
         self.log.append(("send", conversation, text, handle.id))
         return handle
@@ -57,7 +57,7 @@ class FixtureChatAdapter:
     async def react(self, message: Any, emoji: str) -> None:
         self.log.append(("react", message.id, emoji))
 
-    async def edit(self, handle: Any, text: str) -> None:
+    async def edit(self, handle: Any, text: str, *, verbatim: bool = False) -> None:
         self.log.append(("edit", handle.id, text))
 
     async def reply(self, handle: Any, text: str) -> Any:

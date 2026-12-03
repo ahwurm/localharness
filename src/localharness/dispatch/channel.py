@@ -94,11 +94,15 @@ class ChatAdapter(Protocol):
 
     async def connect(self, on_message: OnMessage, on_reaction: OnReaction) -> None: ...
     async def close(self) -> None: ...
-    async def send(self, conversation: Any, text: str) -> Any: ...
+    async def send(self, conversation: Any, text: str, *, verbatim: bool = False) -> Any: ...
     async def react(self, message: Any, emoji: str) -> None: ...
-    async def edit(self, handle: Any, text: str) -> None: ...
+    async def edit(self, handle: Any, text: str, *, verbatim: bool = False) -> None: ...
     async def reply(self, handle: Any, text: str) -> Any: ...
     async def send_file(self, conversation: Any, path: Any, mime: str) -> Any: ...
+
+
+def _verbatim(whole: bool) -> dict[str, bool]:
+    return {"verbatim": True} if whole else {}
 
 
 def _chunk(text: str, limit: int) -> list[str]:
@@ -229,6 +233,9 @@ PENDING_NO_RESOLVER_LINE = (
 installed (the REPL owns that wiring). The alternative is exactly the D7 failure: the person
 taps, nothing happens anywhere, and the message still says a reaction is how you answer."""
 
+PENDING_WHOLE_HEAD = "⏸ **needs you**  #{id}   ({total} pending)"
+PENDING_WHOLE_ANSWER = "react ✅ to run it, ❌ to skip, or reply `/approve {id}` · `/deny {id}`"
+
 PENDING_RAN_DECISIONS: frozenset[str] = frozenset({"allow_once", "allow_always"})
 """The ``PermissionResolved.decision`` values that mean the call may run.
 
@@ -258,6 +265,12 @@ def pending_notice_body(pending: Any, total: int, limit: int) -> str:
     return PENDING_NOTICE_MESSAGE.format(id=pending.id, rendering=rendering, total=total)
 
 
+def background_notice(pending_id: int, total: int, text: str, prefix: str = "") -> str:
+    """The notice for a call held whole: the prefix, the pending line, the gate's stored text, how to answer."""
+    return "\n".join([*([prefix] if prefix else []), PENDING_WHOLE_HEAD.format(id=pending_id, total=total), text,
+                      PENDING_WHOLE_ANSWER.format(id=pending_id)])
+
+
 class _ConfirmTaps:
     """The always-confirm message's reaction waiter: it hands each tap to the question's own queue,
     marked as a confirm tap, so one loop reads both messages in the order the taps arrived."""
@@ -279,6 +292,7 @@ class _PendingNotice:
     waiter: asyncio.Queue
     task: asyncio.Task | None = None
     conversation: Any = None
+    whole: bool = False
 
 
 
@@ -462,6 +476,23 @@ class DispatchChannel(ChannelAdapter):
         """Whether a send spends the owner budget: it has no conversation to answer."""
         return target is None
 
+    def _owner_room(self) -> bool:
+        return self._owner_sent < OWNER_MESSAGES
+
+    def _owner_reachable(self) -> bool:
+        return bool(self._owner and getattr(self._adapter, "owner_conversation", None)
+                    and (self.background or self._turned))
+
+    def _whole_notice(self, pending_id: int, total: int, text: str) -> str:
+        return background_notice(pending_id, total, text)
+
+    def notice_fits(self, pending_id: int, total: int, text: str) -> bool:
+        if self._target() is None and not (self._owner_reachable() and self._owner_room()):
+            return False
+        longest = max(len(line.format(id=pending_id))
+                      for line in (*PENDING_RESOLVED_LINES.values(), PENDING_NO_RESOLVER_LINE))
+        return len(self._whole_notice(pending_id, total, text)) + 1 + longest <= self._adapter.message_limit
+
     def _owner_unreachable(self, error: BaseException) -> None:
         kind = type(error).__name__
         (log.debug if kind in self._owner_warned else log.warning)(
@@ -480,7 +511,7 @@ class DispatchChannel(ChannelAdapter):
         """One adapter send; a counted one spends the budget or is dropped after one cut line, and never raises."""
         if not counted:
             return await call()
-        if self._owner_sent >= OWNER_MESSAGES:
+        if not self._owner_room():
             if not self._owner_cut:
                 self._owner_cut = True
                 await self._attempt(
@@ -497,13 +528,10 @@ class DispatchChannel(ChannelAdapter):
 
     async def _owner_conversation(self) -> Any:
         """The owner's direct messages, or None when nobody may be written to first."""
-        lookup = getattr(self._adapter, "owner_conversation", None)
-        if not (self._owner and lookup and (self.background or self._turned)):
-            return None
-        if time.monotonic() < self._lookup_retry_at:
+        if not self._owner_reachable() or time.monotonic() < self._lookup_retry_at:
             return None
         try:
-            return await asyncio.wait_for(lookup(self._owner), OWNER_LOOKUP_TIMEOUT_S)
+            return await asyncio.wait_for(self._adapter.owner_conversation(self._owner), OWNER_LOOKUP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
             self._lookup_retry_at = time.monotonic() + OWNER_LOOKUP_BACKOFF_S
             self._owner_unreachable(e)
@@ -605,9 +633,11 @@ class DispatchChannel(ChannelAdapter):
         if conversation is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_pending_no_target", pending_id=getattr(pending, "id", None))
             return
-        body = pending_notice_body(pending, total, self._adapter.message_limit)
+        whole = getattr(pending, "whole", False)
+        body = (self._whole_notice(pending.id, total, pending.rendering) if whole
+                else pending_notice_body(pending, total, self._adapter.message_limit))
         sent = await self._deliver(self._counted(target), conversation,
-                                   lambda: self._adapter.send(conversation, body), len(body))
+                                   lambda: self._adapter.send(conversation, body, **_verbatim(whole)), len(body))
         if sent is _UNDELIVERED:
             return
         waiter: asyncio.Queue = asyncio.Queue()
@@ -618,7 +648,7 @@ class DispatchChannel(ChannelAdapter):
             except Exception:  # noqa: BLE001 — a failed reaction must not drop the notice
                 log.warning(f"{self.channel_id}_pending_reaction_failed", emoji=emoji)
         notice = _PendingNotice(pending=pending, message=sent, body=body, waiter=waiter,
-                                conversation=conversation)
+                                conversation=conversation, whole=whole)
         self._pending_notices[int(pending.id)] = notice
         notice.task = asyncio.create_task(self._await_pending_reaction(notice))
 
@@ -640,7 +670,8 @@ class DispatchChannel(ChannelAdapter):
             # The notice stays registered: the human still has the text commands, and when they
             # use them the resolution event edits this same message.
             await self._edit_or_reply(
-                notice.message, notice.body, PENDING_NO_RESOLVER_LINE.format(id=notice.pending.id)
+                notice.message, notice.body, PENDING_NO_RESOLVER_LINE.format(id=notice.pending.id),
+                verbatim=notice.whole,
             )
             return
         self._pending_notices.pop(int(notice.pending.id), None)
@@ -683,14 +714,14 @@ class DispatchChannel(ChannelAdapter):
         logged and dropped — the call is already resolved in the gate."""
         line = PENDING_RESOLVED_LINES[action].format(id=notice.pending.id)
         try:
-            await self._edit_or_reply(notice.message, notice.body, line)
+            await self._edit_or_reply(notice.message, notice.body, line, verbatim=notice.whole)
         except Exception:  # noqa: BLE001 — the answer is recorded; the annotation is cosmetic
             log.warning(f"{self.channel_id}_pending_note_failed",
                         message_id=getattr(notice.message, "id", None))
 
-    async def _edit_or_reply(self, sent: Any, body: str, line: str) -> None:
+    async def _edit_or_reply(self, sent: Any, body: str, line: str, *, verbatim: bool = False) -> None:
         try:
-            await self._adapter.edit(sent, f"{body}\n{line}")
+            await self._adapter.edit(sent, f"{body}\n{line}", **_verbatim(verbatim))
         except Exception:  # noqa: BLE001 — fall back to saying it somewhere the person will see
             await self._adapter.reply(sent, line)
 

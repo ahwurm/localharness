@@ -261,6 +261,9 @@ class PendingCall:
     read by a human deciding whether a queued call is still worth running, and "queued at 14:02"
     only means something on a clock they share."""
 
+    whole: bool = False
+    """The rendering is the whole call, fenced, built for a session no person at a terminal started."""
+
 
 PENDING_OBSERVATION = (
     "needs a human (pending #{id}: {rendering}). The human is not required to answer now. "

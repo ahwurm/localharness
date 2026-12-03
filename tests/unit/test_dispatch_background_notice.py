@@ -1,0 +1,150 @@
+"""A held call's whole-call notice on the dispatch channel."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from localharness.agent.gate_types import PendingCall, PermissionRequest
+from localharness.channels.base import ChannelAdapter
+from localharness.channels.terminal import TerminalChannel
+from localharness.core.bus import EventBus
+from localharness.dispatch.adapters.discord import plain_links
+from localharness.dispatch.channel import (
+    OWNER_MESSAGES,
+    PENDING_NO_RESOLVER_LINE,
+    PENDING_RESOLVED_LINES,
+    background_notice,
+    pending_notice_body,
+)
+from tests.dispatch_support import (
+    build_dispatch_discord, install_fake_discord, isolate_discord_env, read_turn)
+
+TEXT = ("held: it deletes files outside the project\n```\nbash_exec\ncurl [docs](https://example.com/a)\n```\n"
+        "nothing is left out")
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    isolate_discord_env(monkeypatch, tmp_path)
+    return install_fake_discord(monkeypatch)
+
+
+async def _channel(fake, *, owner="42"):
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=["7"], ack="", owner=owner)
+    await ch.start()
+    return ch
+
+
+async def _turn(fake, ch, text="hello"):
+    await fake.deliver(fake.message(42, 7, text))
+    await read_turn(ch)
+
+
+def _pending(rendering, *, whole, pending_id=1):
+    return PendingCall(
+        id=pending_id,
+        request=PermissionRequest(tool_name="bash_exec", tool_params={}, klass="shell-destructive", key=None,
+                                  grantable=False, reason="r", display=rendering),
+        rendering=rendering, agent_label="", session_id="s", created_at=0.0, whole=whole)
+
+
+def _sends(fake, target):
+    return [r for r in fake.log if r[0] == "send" and r[1] == target]
+
+
+class _Resolver:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, action, pending_id):
+        self.calls.append((action, pending_id))
+
+
+async def test_background_notice_is_sent_as_built(fake):
+    ch = await _channel(fake)
+    resolver = ch._pending_resolver = _Resolver()
+    try:
+        await _turn(fake, ch)
+        await ch.send_pending_notice(_pending(TEXT, whole=True), 1)
+        notice = background_notice(1, 1, TEXT)
+        assert _sends(fake, "c7")[-1] == ("send", "c7", notice)
+        assert "[docs](https://example.com/a)" in notice
+        assert fake.suppressed[-1] == ("send", True)
+        message_id = fake.last_sent.id
+        assert [r[2] for r in fake.log if r[0] == "react" and r[1] == f"m{message_id}"][-2:] == ["✅", "❌"]
+        await fake.react(message_id, 42, "✅")
+        for _ in range(6):
+            await asyncio.sleep(0)
+        assert resolver.calls == [("approve", 1)]
+        assert ("edit", f"m{message_id}", notice + "\n" + PENDING_RESOLVED_LINES["approve"].format(id=1)) in fake.log
+        assert fake.suppressed[-1] == ("edit", True)
+    finally:
+        await ch.stop()
+
+
+async def test_notice_fits_is_exact_at_the_limit(fake):
+    ch = await _channel(fake)
+    try:
+        await _turn(fake, ch)
+        longest = max(len(line.format(id=1)) for line in (*PENDING_RESOLVED_LINES.values(), PENDING_NO_RESOLVER_LINE))
+        n = ch._adapter.message_limit - len(background_notice(1, 1, "")) - 1 - longest
+        assert ch.notice_fits(1, 1, "x" * n)
+        assert not ch.notice_fits(1, 1, "x" * (n + 1))
+        assert not ch.notice_fits(10, 1, "x" * n)
+        assert not ch.notice_fits(1, 10, "x" * n)
+        before = len(fake.log)
+        ch.notice_fits(1, 1, "x")
+        assert len(fake.log) == before
+    finally:
+        await ch.stop()
+
+
+async def test_an_ordinary_pending_call_keeps_the_short_notice(fake):
+    ch = await _channel(fake)
+    try:
+        await _turn(fake, ch)
+        pending = _pending("bash_exec: curl [docs](https://example.com/a)", whole=False)
+        await ch.send_pending_notice(pending, 1)
+        sent = _sends(fake, "c7")[-1][2]
+        assert sent == plain_links(pending_notice_body(pending, 1, ch._adapter.message_limit))
+        assert "docs (<https://example.com/a>)" in sent
+    finally:
+        await ch.stop()
+
+
+def test_a_channel_that_cannot_say_has_no_room():
+    assert TerminalChannel(EventBus(), {}).notice_fits(1, 1, "x") is False
+    assert ChannelAdapter.notice_fits(object(), 1, 1, "x") is False
+
+
+async def test_notice_fits_is_false_when_the_owner_budget_is_spent(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await _turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule")
+        assert ch.notice_fits(1, 1, "x")
+        for _ in range(OWNER_MESSAGES):
+            await ch.send_message("y")
+        assert len(_sends(fake, "c10042")) == OWNER_MESSAGES
+        before = len(fake.log)
+        assert not ch.notice_fits(1, 1, "x")
+        assert len(fake.log) == before
+        await ch.turn_started("schedule")
+        assert ch.notice_fits(1, 1, "x")
+    finally:
+        await ch.stop()
+
+
+async def test_notice_fits_is_false_when_the_notice_has_no_destination(fake):
+    ch = await _channel(fake, owner="")
+    ch.background = True
+    try:
+        await ch.turn_started("schedule")
+        assert not ch.notice_fits(1, 1, "x")
+        await _turn(fake, ch)
+        assert ch.notice_fits(1, 1, "x")
+    finally:
+        await ch.stop()

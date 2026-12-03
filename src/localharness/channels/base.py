@@ -313,6 +313,10 @@ class ChannelAdapter(ABC):
     false` locks out of `unattended` and "always". False is the safe default: a new channel that
     says nothing is treated as remote."""
 
+    def notice_fits(self, pending_id: int, total: int, text: str) -> bool:
+        """Would a parked call's whole-call notice reach the person whole, in one message; False parks nothing."""
+        return False
+
     def waiting_asks(self) -> int:
         """Permission asks queued behind a hosted application; a channel with no host has none."""
         return 0
