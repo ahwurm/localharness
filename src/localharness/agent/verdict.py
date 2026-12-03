@@ -43,6 +43,7 @@ from localharness.agent.gate_types import (
     DEFAULT_MODE,
     DOTTED_VARIANT_SEPARATOR,
     HARNESS_CONFIG_FILES,
+    OWN_CLI_READ_ONLY_FORMS,
     TOOL_SCRIPT_UNCONFIRMED,
     UNCONFIRMED_TOOL_SCRIPT_REASON,
     UNGRANTABLE_CLASSES,
@@ -222,6 +223,8 @@ dispatch (the ``delegate`` family). Shell is judged per segment, not by kind
 READ_ONLY_DENY_REASON = "not permitted in read-only mode"
 """PRD §3.4: the soft-deny text. It is returned to the model AS the tool observation, so the
 model can re-plan rather than retry — hence a sentence, not an error code."""
+
+OWN_CLI_DENY_REASON = "this is the harness's own command: run it yourself, with a slash command or in a terminal."
 
 PRIVATE_PLAN_REASON = "a task's plan is changed with /task plan, not edited"
 PRIVATE_DOC_REASON = "a task document is not editable by the agent; ask the person to edit it, then /task accept {doc}"
@@ -1256,6 +1259,24 @@ def _run_text_deny(words: Iterable[str], ctx: GateContext) -> Optional[VerdictRe
     return None
 
 
+def own_cli_read_only(tail: tuple[str, ...]) -> bool:
+    return any(len(form) == len(tail) and all(
+        (not t.startswith("-") and t != "") if f == "<name>" else t == f for f, t in zip(form, tail)
+    ) for form in OWN_CLI_READ_ONLY_FORMS)
+
+
+def _launches_own_cli(argv: tuple[str, ...], settings: GateSettings) -> bool:
+    return argv[0] == "localharness"
+
+
+def _own_cli_denies(segments: Iterable[ShellSegment], command: str, settings: GateSettings) -> Optional[VerdictResult]:
+    """DENY a call that runs the harness's own CLI, but for the read-only forms."""
+    for segment in segments:
+        if segment.argv and _launches_own_cli(segment.argv, settings) and not own_cli_read_only(segment.argv[1:]):
+            return VerdictResult(Verdict.DENY, OWN_CLI_DENY_REASON)
+    return None
+
+
 def candidate_basenames(candidates: Iterable[Path]) -> set[str]:
     """The basenames of the instructions candidates, and of what a candidate that is a link resolves to."""
     names: set[str] = set()
@@ -1557,7 +1578,8 @@ def _evaluate_shell(
     anchor = _shell_anchor(tool_name, params, ctx)
     words = tuple(_shell_words(classified.segments, anchor))
     denied = _private_deny(((w, kind == "removal") for w, kind in words if kind in ("write", "removal")), anchor, ctx
-                           ) or _run_text_deny((w for w, _ in words), ctx)
+                           ) or _run_text_deny((w for w, _ in words), ctx
+                           ) or _own_cli_denies(classified.segments, command, settings)
     if denied is None and ctx.leaves_no_trace:
         reason = next((r for w, kind in words if kind != "source"
                        and (r := _no_trace_reason(w, _resolve(w, anchor), ctx, named=True))), None)

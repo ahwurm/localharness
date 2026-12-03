@@ -1012,6 +1012,17 @@ Matched on the FIRST path component under the config directory, so ``config.yaml
 ``config.yaml`` (a backup is not read by anything) and a file called ``config.yaml`` sitting
 inside ``agents/`` is not either."""
 
+OWN_CLI_READ_ONLY_FORMS: tuple[tuple[str, ...], ...] = (
+    ("--version",),
+    ("--help",),
+    ("plugins", "list"),
+    ("plugins", "info", "<name>"),
+    ("skills",),
+)
+"""The only argv tails after ``localharness`` the gate does not refuse. Matched token for token;
+``<name>`` stands for one token that does not begin with ``-``. A constant, not a settings field:
+the CLI reads it before any config loads."""
+
 HARNESS_CONFIG_FILES: tuple[str, ...] = ("config.yaml", "overrides.yaml")
 """The files that hold the harness's own settings — in the machine's config folder and in any
 project's `.localharness/`. The agent's write/edit tools and shell commands the gate can read as
