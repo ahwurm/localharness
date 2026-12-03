@@ -10,7 +10,7 @@ from localharness.cli.library import _adopt_written
 from localharness.cli.workspace import decide_machine_trust, uncovered
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader
-from tests.unit.strata_fixture import CONFIG_NAME, flash_next, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, flash_next, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.trust_support import g, write_yaml  # noqa: F401 — g is a fixture
 
 PROVIDER = {"provider_type": "vllm", "base_url": "http://127.0.0.1:9/v1", "default_model": "m"}
@@ -25,7 +25,7 @@ def engine(tmp_path, g):
     shard, mmproj = flash_next(models)
     root = strata_tree(tmp_path, model=shard)
     lifecycle = {"runtime": "strata", "gpu": True, "engine_dir": str(root), "engine_config": CONFIG_NAME,
-                 "model": str(shard), "mmproj": str(mmproj), "served_name": "swift-1.5-iq3_xxs", "port": 8083}
+                 "model": str(shard), "served_name": "swift-1.5-iq3_xxs", "port": 8083}
     write_yaml(g / "config.yaml", {"version": "1", "provider": PROVIDER})
     write_yaml(g / "overrides.yaml", {"extra_endpoints": [
         {"name": PEER, "base_url": "http://127.0.0.1:8083/v1", "provider_type": "strata", "gpu": True,

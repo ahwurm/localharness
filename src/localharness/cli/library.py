@@ -78,7 +78,7 @@ PEERS_NOT_WRITTEN_LINE = "The other {n} models were not written to overrides.yam
 LATER_LINE = "Later: just run localharness start — it brings back your last choice."
 LATER_MODEL_CLAUSE = " /model {name} switches in a session."
 BULLET = "• {name} ({clause}) ← {path} · {size} · first seen {date}"
-STRATA_BULLET = "• {name} (Strata{projector}) ← {path} · {engine_dir} · {config}"
+STRATA_BULLET = "• {name} (Strata) ← {path} · {engine_dir} · {config}"
 DECLINED_TAG = " (declined earlier)"
 NEW_ONE_QUESTION = "New model {name} — set it up?"
 NEW_MANY_QUESTION = "{n} new models — set them up?"
@@ -673,20 +673,19 @@ def setup_bullet(config_path: Path, s: model_library.Shown) -> str:
         spec = s.record.spec
         return STRATA_BULLET.format(
             name=visible_text(unique_preset_name(s.name, recorded_names_ports(global_dir)[0])),
-            projector=f", +{visible_text(os.path.basename(spec.mmproj))}" if spec.mmproj else "",
             path=shown_path(spec.model), engine_dir=shown_path(s.engine_dir), config=visible_text(s.config))
     name = unique_preset_name(_label(s), recorded_names_ports(global_dir)[0])
     return _bullet_lines([s], {s.real: name}, managed_server.vllm_binary(global_dir))[0]
 
 
 def strata_peer(preset, *, port: int) -> EndpointRef:
-    """A launchable Strata peer for a preset: its install, its config, the shards and projector of the record it copies."""
+    """A launchable Strata peer for a preset: its install, its config, the shards of the record it copies."""
     spec = preset.record.spec
     return EndpointRef(
         name=preset.name, base_url=f"http://127.0.0.1:{port}/v1", provider_type="strata", gpu=True,
         lifecycle=ManagedServerConfig(
             runtime="strata", engine_dir=shown_path(preset.engine_dir), engine_config=preset.config,
-            model=str(spec.model), mmproj=spec.mmproj, served_name=preset.name, port=port, gpu=True))
+            model=str(spec.model), served_name=preset.name, port=port, gpu=True))
 
 
 def ask_set_up(name: str, *, person: bool) -> interview.Answer:

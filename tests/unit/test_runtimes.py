@@ -15,7 +15,7 @@ from localharness.provider.runtimes import RUNTIMES, row_of
 
 COLUMNS = {
     "strategy", "unit_servable", "label", "key_env", "probe", "price", "argv", "facts", "record_fields", "name",
-    "gguf", "checkpoint", "path_binary", "exposed_by_default", "scrub", "window_note", "derived_args"}
+    "gguf", "checkpoint", "path_binary", "exposed_by_default", "scrub", "window_note", "derived_args", "launch_env"}
 
 
 def _record(runtime, **over):
@@ -115,7 +115,7 @@ def test_record_fields_are_the_runtime_only_fields():
         "config_ini", "speculative")
     assert RUNTIMES["vllm"].record_fields == ("reasoning_parser", "tool_call_parser")
     assert RUNTIMES["ollama"].record_fields == RUNTIMES["lmstudio"].record_fields == ()
-    assert RUNTIMES["strata"].record_fields == ("mmproj", "served_name", "engine_dir", "engine_config")
+    assert RUNTIMES["strata"].record_fields == ("served_name", "engine_dir", "engine_config")
 
 
 def test_the_site_answers_each_row_carries():
@@ -293,3 +293,8 @@ def test_window_lines_takes_the_rows_note(runtime, tail):
         served=4096, trained=8192, fits=None, free_bytes=None, total_bytes=None, weights_bytes=None,
         asked=None, mode="not-computed", runtime=runtime)
     assert autosense.window_lines(report, AutosenseConfig()) == [f"window: served 4,096 · trained 8,192{tail}"]
+
+
+def test_the_runtimes_launch_environment_wins_over_the_records_own():
+    env, _ = server.child_environment("strata", BASE_ENV, record_env={"STRATA_NO_PRESET": "0"})
+    assert env["STRATA_NO_PRESET"] == "1"

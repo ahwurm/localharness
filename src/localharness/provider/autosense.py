@@ -61,6 +61,7 @@ class FreeMemory:
     free_bytes: int
     total_bytes: int
     source: str  # "nvidia-smi" or "meminfo"
+    ram_held: int = 0  # system RAM a stopping incumbent returns, lifted onto MemAvailable by `compute_fit`
 
 
 def _smi(query: str) -> str | None:
@@ -143,16 +144,18 @@ def held_by(pid: int, *, container: str | None = None) -> int | None:
     return sum(mib) * _MIB if mib else None
 
 
-def memory_after_stop(mem: "FreeMemory | None", held: int | None) -> "FreeMemory | None":
-    """`mem` once the incumbent holding `held` bytes is gone. With `held` unknown: on a GPU card, the card
-    less 1 GiB; on unified memory (`meminfo`), `mem` as probed — its total is the whole machine's RAM,
-    which every other process shares, so "all but 1 GiB" would plan beside memory they hold."""
+def memory_after_stop(mem: "FreeMemory | None", held: int | None, ram_held: int = 0) -> "FreeMemory | None":
+    """`mem` once the incumbent holding `held` bytes of GPU memory and `ram_held` of RAM is gone. With `held`
+    unknown: on a GPU card, the card less 1 GiB; on unified memory (`meminfo`), only the RAM it holds — the
+    total is the whole machine's RAM, which every other process shares, so "all but 1 GiB" would plan
+    beside memory they hold."""
     if mem is None:
         return None
-    if held is None and mem.source == "meminfo":
-        return mem
-    free = mem.free_bytes + held if held is not None else mem.total_bytes - 2**30
-    return replace(mem, free_bytes=max(0, min(free, mem.total_bytes)))
+    if mem.source == "meminfo":
+        free = mem.free_bytes + (held or 0) + ram_held
+    else:
+        free = mem.free_bytes + held if held is not None else mem.total_bytes - 2**30
+    return replace(mem, free_bytes=max(0, min(free, mem.total_bytes)), ram_held=ram_held)
 
 
 def _read_meminfo() -> dict[str, int] | None:
@@ -167,6 +170,14 @@ def _read_meminfo() -> dict[str, int] | None:
     except (OSError, ValueError, IndexError):
         return None
     return found if len(found) == 2 else None
+
+
+def _meminfo(mem: "FreeMemory | None") -> dict[str, int] | None:
+    """`_read_meminfo` with `MemAvailable` lifted by the RAM `mem` says a stopping incumbent returns, capped at what is in use."""
+    mi = _read_meminfo()
+    if mi is None or mem is None:
+        return mi
+    return {**mi, "MemAvailable": mi["MemAvailable"] + max(0, min(mem.ram_held, mi["MemTotal"] - mi["MemAvailable"]))}
 
 
 def free_memory(ratios: Any) -> FreeMemory | None:
@@ -839,7 +850,7 @@ def compute_fit(server: Any, ratios: Any, *, attached_served: int | None = None,
     weights = weights_bytes(server.model, server.mmproj)
     mmproj = (weights_bytes(server.mmproj) or 0) if server.mmproj else 0
     split = read_split(server.model, header) if header else None
-    mi = _read_meminfo() if meminfo else None
+    mi = _meminfo(mem) if meminfo else None
     if as_launched:
         from localharness.provider import tuning  # function-local: tuning imports this module
 
@@ -850,7 +861,7 @@ def compute_fit(server: Any, ratios: Any, *, attached_served: int | None = None,
     row = row_of(server.runtime)
     if split is not None and attached_served is None and offload == "gpu" and mem is not None and weights is not None \
             and row is not None and row.gguf:
-        ram = mi or (_read_meminfo() if split.experts else None)
+        ram = mi or (_meminfo(mem) if split.experts else None)
         fits = place_llamacpp(
             split, header, name="", weights=weights, mmproj=mmproj, free_bytes=mem.free_bytes, meminfo=ram,
             cache_type_k=k, cache_type_v=v, share=draft_share, autosense=ratios, extra_args=extra).fits

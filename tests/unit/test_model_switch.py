@@ -665,8 +665,8 @@ def test_payload_why_follows_setup_digits_foreign_not_offered(tmp_path):
     assert (why["Qwen/Qwen3-4B"], why["70"], why["held-model"]) == (ms.ROW_SETUP, ms.ROW_DIGITS, ms.ROW_FOREIGN)
     assert why["ckpt"] == "its checkpoint at [path withheld] — fix its permissions"
     for name in ("strata-a", "strata-b"):
-        assert "strata" in why[name] and "owner and mode checks" in why[name]
-    assert why["strata-a"].startswith("its Strata install at strata no longer passes the owner and mode checks")
+        assert "Strata" in why[name] and "owner and mode checks" in why[name]
+    assert why["strata-a"].startswith("its Strata install no longer passes the owner and mode checks")
     assert [why[n] for n in (LIVE_PATH, "llama3.1:8b", "mixtral", "qwen-27b")] == [None] * 4
 
 

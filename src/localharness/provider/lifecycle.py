@@ -705,13 +705,13 @@ def _remembered_applies(
 ) -> bool:
     """Is the ledger's retry record still the shape to plan (spec 20 §6.4)? Not when the binary, the KV
     cache type knob or `draft_p_min` changed since, or the record now sets `context` / `speculative`
-    (the person chose); not when the fresh fit is above the recorded one (the full shape is tried
+    (the person chose) or its engine's config fixes the window; not when the fresh fit is above the recorded one (the full shape is tried
     again). An unknown fresh fit counts as not larger (R-09c). Pure."""
     if rem.binary != str(spec.binary):
         return False
     if rem.kv_cache_type != autosense.kv_cache_type or rem.draft_p_min != autosense.draft_p_min:
         return False
-    if spec.context is not None or spec.speculative is not None:
+    if spec.context is not None or spec.speculative is not None or has_engine_config(spec.runtime):
         return False
     return fresh_fit is None or fresh_fit <= rem.full_fit
 
@@ -773,7 +773,7 @@ def confirm_launch(
         plan_spec, sensed, _, plan_autosense, *_ = plan.inputs
         try:
             if plan.shape == "retry" and plan.cause == "death":
-                if plan.full_fit is not None:
+                if plan.full_fit is not None and not has_engine_config(plan_spec.runtime):
                     speed_stats.record_retry(
                         ledger, record_key, full_fit=plan.full_fit,
                         free_bytes=sensed.memory.free_bytes if sensed.memory else None,
@@ -2008,7 +2008,12 @@ def memory_after_launch(
     rec = procfs.read_process(launch.pid)
     docker = isinstance(rec, procfs.ProcRecord) and os.path.basename(rec.exe or "") in procfs.DOCKER_EXES
     held = _auto.held_by(launch.pid, container=server.DOCKER_CONTAINER_NAME) if docker else _auto.held_by(launch.pid)
-    return _auto.memory_after_stop(free, held)
+    ram = procfs.held_ram(launch.pid, launch.start) if launch.start is not None and isinstance(rec, procfs.ProcRecord) and not docker else 0
+    if ram and (mi := _auto._read_meminfo()) is not None:
+        ram = min(ram, mi["MemTotal"] - mi["MemAvailable"])
+    elif ram:
+        ram = 0
+    return _auto.memory_after_stop(free, held, ram)
 
 
 def swap_refusal(
@@ -2030,7 +2035,11 @@ def swap_refusal(
         plan_launch(spec, sense_launch(spec, config_dir, autosense, **seen), decision,
                     autosense=autosense, api_key_held=keyed, floor=floor)
     except server.LaunchRefused as exc:
-        return f"{exc} {heavy_label(incumbent)} keeps serving." if incumbent is not None else str(exc)
+        if incumbent is None:
+            return str(exc)
+        label, ram = heavy_label(incumbent), getattr(seen["memory"], "ram_held", 0)
+        counted = f"That counts the {ram / 2**30:.1f} GiB stopping {label} frees; " if ram else ""
+        return f"{exc} {counted}{label} keeps serving."
     return None
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -26,13 +27,14 @@ from localharness.provider.gguf_header import (
 )
 from localharness.config.models import AutosenseConfig, EndpointRef, ManagedServerConfig
 from localharness.config.overlay import overlay_lock
-from localharness.core.private_files import NotRegularFile, atomic_write_text, open_regular
+from localharness.core.private_files import NotRegularFile, atomic_write_text, has_acl, open_regular, others_can_write
+from localharness.core.sanitize import visible_text
 from localharness.provider import procfs
 from localharness.provider.tuning import MODEL_CONFIG_CAP
 
 __all__ = ["LIBRARY_FILE", "LIBRARY_VERSION", "LIBRARY_CAP", "Entry", "Library", "Shown", "Found", "Checkpoint",
            "library_path", "scan", "peers_for", "free_ports", "checkpoints", "snapshots", "snapshot_of",
-           "StrataInstall", "strata_roots", "strata_install", "flash_next_quant"]
+           "StrataInstall", "strata_roots", "strata_install", "strata_problems", "flash_next_quant"]
 
 LIBRARY_FILE = "model-library.json"
 LIBRARY_VERSION = 1
@@ -45,7 +47,11 @@ _UNLOADED = "its snapshot holds an entry the harness does not load"
 _NO_WEIGHTS = "its snapshot holds no safetensors weights of a text-generation model"
 SWIFT_SHARD = re.compile(
     r"Swift-Qwen3\.8-Flash-Next-GSQ-RCO-(?P<quant>[A-Za-z0-9_]+)-0000[12]-of-00002\.gguf")
+STRATA_COMMIT = "70ac2f24647cbd6c645de9e8916ea30435aa9f86"
 _FLASH_NEXT_ARCHITECTURE = "qwen4exp"
+DATA_DIR_NAME = "Strata-data"
+NO_TERMINAL = ("{clone} is a Strata clone with no terminal/ folder, the layout the harness supports — "
+               "move it aside and run the install command localharness doctor shows for a missing clone")
 
 
 def _repo_ok(repo: object) -> bool:
@@ -442,34 +448,56 @@ class StrataInstall:
 
 
 def strata_roots(autosense: AutosenseConfig) -> tuple[Path, ...]:
-    if autosense.strata_dir:
-        return (Path(os.path.expanduser(autosense.strata_dir)),)
-    return tuple(Path(os.path.expanduser(p)) for p in ("~/Strata", "~/src/Strata"))
+    clones = (autosense.strata_dir,) if autosense.strata_dir else ("~/Strata", "~/src/Strata")
+    return tuple(Path(os.path.expanduser(c)) / "terminal" for c in clones)
 
 
-def _private(st: os.stat_result) -> bool:
-    return st.st_uid == os.getuid() and not st.st_mode & 0o022
+def _open(path: Path | str, st: os.stat_result, *, fix: bool) -> str:
+    said = visible_text(path)
+    if not fix or said != str(path):
+        return f"{said} can be written by other accounts"
+    cure = "chmod go-w" if st.st_mode & stat.S_IWOTH or not has_acl(path, st) else "setfacl -b"
+    return f"{said} can be written by other accounts — run: {cure} {shlex.quote(str(path))}"
 
 
-def _lstat_ok(path: Path | str, kind: Callable[[int], bool], *, executable: bool = False) -> bool:
+def _closed(path: Path | str, st: os.stat_result, *, fix: bool = True) -> str | None:
+    if st.st_uid != os.getuid():
+        return f"{visible_text(path)} is owned by another account"
+    return _open(path, st, fix=fix) if others_can_write(path, st) else None
+
+
+def path_defect(path: Path | str, kind: Callable[[int], bool], *, executable: bool = False, closed: bool = True,
+                fix: bool = True) -> str | None:
+    said = visible_text(path)
     try:
         st = os.lstat(path)
     except OSError:
-        return False
-    return kind(st.st_mode) and _private(st) and (not executable or bool(st.st_mode & stat.S_IXUSR))
+        st = None
+    if st is not None and stat.S_ISLNK(st.st_mode):
+        return f"{said} is a link; the harness runs only regular files"
+    if st is None or not kind(st.st_mode) or (executable and not st.st_mode & stat.S_IXUSR):
+        return f"{said} is missing or is not a regular {'folder' if kind is stat.S_ISDIR else 'file'}"
+    return _closed(path, st, fix=fix) if closed else None
 
 
-def _interpreter_ok(path: Path) -> bool:
+def _interpreter_defect(path: Path) -> str | None:
     """A regular executable, or a link whose target is a regular executable owned by the user or root and closed to group and world."""
     try:
-        is_link = stat.S_ISLNK(os.lstat(path).st_mode)
-        target = os.stat(path) if is_link else None
+        link = stat.S_ISLNK(os.lstat(path).st_mode)
     except OSError:
-        return False
-    if target is None:
-        return _lstat_ok(path, stat.S_ISREG, executable=True)
-    return (stat.S_ISREG(target.st_mode) and target.st_uid in (0, os.getuid())
-            and not target.st_mode & 0o022 and bool(target.st_mode & 0o111))
+        link = False
+    if not link:
+        return path_defect(path, stat.S_ISREG, executable=True)
+    real = os.path.realpath(path)
+    try:
+        target = os.stat(real)
+    except OSError:
+        return f"{visible_text(real)} is missing or is not a regular file"
+    if not (stat.S_ISREG(target.st_mode) and target.st_mode & 0o111):
+        return f"{visible_text(real)} is missing or is not a regular file"
+    if target.st_uid == 0:
+        return _open(real, target, fix=False) if target.st_mode & 0o022 else None
+    return _closed(real, target, fix=False)
 
 
 def _native_of(root: Path, config: Path) -> str | None:
@@ -484,26 +512,46 @@ def _native_of(root: Path, config: Path) -> str | None:
         return None
 
 
-def _install_at(root: Path, known: Collection[str]) -> StrataInstall | None:
-    tree = (_lstat_ok(root, stat.S_ISDIR)
-            and all(_lstat_ok(root / d, stat.S_ISDIR) for d in ("serve", "engine", ".venv", ".venv/bin"))
-            and _lstat_ok(root / "serve" / "server.py", stat.S_ISREG)
-            and _lstat_ok(root / "engine" / "strata", stat.S_ISREG, executable=True)
-            and _interpreter_ok(root / ".venv" / "bin" / "python"))
-    if not tree:
-        return None
+def _data_defect(data: Path) -> str | None:
+    defect = path_defect(data, stat.S_ISDIR)
+    gone = defect and not os.path.lexists(data)
+    return f"{defect} — Strata's setup creates it beside the clone; re-run it (localharness doctor shows how)" if gone else defect
+
+
+def _problems(engine: Path, known: Collection[str]) -> tuple[tuple[tuple[str, str], ...], list[str]]:
+    if not os.path.lexists(engine) and os.path.lexists(engine.parent):
+        return (), [NO_TERMINAL.format(clone=visible_text(engine.parent))]
+    data = Path(os.path.dirname(os.path.dirname(engine))) / DATA_DIR_NAME
+    problems = list(filter(None, (
+        path_defect(engine.parent, stat.S_ISDIR, closed=False),
+        path_defect(engine, stat.S_ISDIR),
+        *(path_defect(engine / d, stat.S_ISDIR) for d in ("serve", "engine", ".venv", ".venv/bin")),
+        path_defect(engine / "serve" / "server.py", stat.S_ISREG),
+        path_defect(engine / "engine" / "strata", stat.S_ISREG, executable=True),
+        _interpreter_defect(engine / ".venv" / "bin" / "python"),
+        _data_defect(data))))
     try:
-        names = sorted(e.name for e in os.scandir(root) if e.name.startswith("strata-") and e.name.endswith(".json"))
+        names = sorted(e.name for e in os.scandir(engine) if e.name.startswith("strata-") and e.name.endswith(".json"))
     except OSError:
-        return None
-    configs = tuple((n, real) for n in names if _lstat_ok(root / n, stat.S_ISREG)
-                    and (real := _native_of(root, root / n)) in known)
-    return StrataInstall(root, configs) if configs else None
+        names = []
+    named = [(n, real) for n in names if (real := _native_of(engine, engine / n)) in known]
+    defects = {n: path_defect(engine / n, stat.S_ISREG) for n, _ in named}
+    problems += [d for d in defects.values() if d]
+    configs = tuple((n, real) for n, real in named if not defects[n])
+    if not problems and not configs:
+        problems.append(f"{visible_text(engine)} has no config for a model file you have — localharness doctor says how to set one up")
+    return configs, problems
 
 
 def strata_install(roots: Iterable[Path], known: Collection[str]) -> StrataInstall | None:
     """The first root that is an install: owned and closed by mode, regular files, a config naming a known file. Nothing in it runs."""
-    return next(filter(None, (_install_at(r, known) for r in roots)), None)
+    judged = ((r, *_problems(r, known)) for r in roots)
+    return next((StrataInstall(r, configs) for r, configs, problems in judged if not problems), None)
+
+
+def strata_problems(roots: Iterable[Path], known: Collection[str]) -> list[str]:
+    judged = [(r, _problems(r, known)[1]) for r in roots]
+    return [] if any(not p for _, p in judged) else next((p for r, p in judged if os.path.lexists(r.parent)), [])
 
 
 def flash_next_quant(path: str | os.PathLike[str]) -> str | None:

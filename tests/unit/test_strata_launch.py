@@ -14,12 +14,16 @@ from localharness.agent import context as agent_context
 from localharness.config import trust
 from localharness.provider import lifecycle, procfs, server, strata
 from tests.unit.launch_support import popen  # noqa: F401
-from tests.unit.strata_fixture import CONFIG_NAME, strata_record
+from tests.unit.strata_fixture import CONFIG_NAME, strata_record, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_stop_server_expect import PID, START, llama_spec, record, refusal_line, stat_line, write_pidfile
 from tests.unit.test_strata_activate import BASE, SENSED, SERVED, make_world, sensing  # noqa: F401
 
 PEER = "strata-peer"
 UNCONFIRMED = strata.UNCONFIRMED.format(name=SERVED)
+
+
+def changed(what: str, why: str = "changed since you confirmed it") -> str:
+    return strata.CHANGED.format(name=SERVED, what=what, why=why)
 
 
 def copy_file(world):
@@ -33,7 +37,7 @@ async def test_a_launch_whose_server_py_changed_after_the_record_is_refused_befo
     (world.engine / "serve" / "server.py").write_text("print('changed')\n", encoding="utf-8")
     with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=None)
-    assert str(refused.value) == UNCONFIRMED
+    assert str(refused.value) == changed("server.py")
     assert popen == [] and not copy_file(world).exists()
 
 
@@ -52,7 +56,7 @@ async def test_config_bytes_changed_between_the_record_and_the_launch_are_refuse
     path.write_text(json.dumps(config), encoding="utf-8")
     with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=None)
-    assert str(refused.value) == UNCONFIRMED
+    assert str(refused.value) == changed(f"config file {CONFIG_NAME}")
     assert popen == [] and not copy_file(world).exists()
 
 
@@ -60,9 +64,28 @@ async def test_a_file_swapped_after_start_checked_is_refused_at_the_launch(make_
     world = make_world(peer=PEER)
     assert [e["name"] for e in trust.machine_snapshot(world.config_dir) if e["name"].endswith("strata_code")]
     (world.engine / "engine" / "strata").write_text("#!/bin/sh\n", encoding="utf-8")
-    with pytest.raises(server.LaunchRefused):
+    with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=None)
-    assert popen == []
+    assert str(refused.value) == changed("engine") and popen == []
+
+
+async def test_a_hashed_file_that_cannot_be_read_is_named_as_unreadable(make_world, popen, monkeypatch):  # noqa: F811
+    world = make_world(peer=PEER)
+    real = trust.strata_entries
+    monkeypatch.setattr(trust, "strata_entries", lambda *a: [
+        {**e, "shown": "unreadable (engine/strata)", "sha256": None} if e["shown"].endswith("(engine/strata)") else e
+        for e in real(*a)])
+    with pytest.raises(server.LaunchRefused) as refused:
+        await world.activate(autosense=None)
+    assert str(refused.value) == changed("engine", "cannot be read") and popen == []
+
+
+async def test_a_record_with_no_confirmation_of_its_own_says_it_was_never_confirmed(make_world, popen):  # noqa: F811
+    world = make_world(peer=PEER)
+    world.peer = "another-peer"
+    with pytest.raises(server.LaunchRefused) as refused:
+        await world.activate(autosense=None)
+    assert str(refused.value) == UNCONFIRMED and popen == []
 
 
 async def test_a_launch_with_no_machine_record_is_refused(make_world, popen, monkeypatch):  # noqa: F811
@@ -80,8 +103,7 @@ async def test_an_install_made_group_writable_since_the_set_up_is_refused(make_w
     (world.engine / path).chmod(0o777)
     with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=None)
-    assert str(refused.value) == strata.NOT_AN_INSTALL.format(name=SERVED, engine_dir=world.engine.name)
-    assert str(world.engine.parent) not in str(refused.value)
+    assert str(refused.value) == strata.NOT_AN_INSTALL.format(name=SERVED, engine_dir=str(world.engine))
     assert popen == [] and not copy_file(world).exists()
 
 
@@ -90,13 +112,13 @@ async def test_the_planned_launch_is_checked_the_same_way(make_world, popen, sen
     (world.engine / "serve" / "server.py").write_text("print('changed')\n", encoding="utf-8")
     with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=SENSED)
-    assert str(refused.value) == UNCONFIRMED and popen == []
+    assert str(refused.value) == changed("server.py") and popen == []
 
 
 # ------------------------------------------------------------------------------- identity and stop
 
 CFG = Path("/cfg")
-SPEC = strata_record(Path("/e/Strata"), Path("/m/a.gguf"), Path("/m/p.gguf"))
+SPEC = strata_record(Path("/e/Strata"), Path("/m/a.gguf"))
 PYTHON = "/usr/bin/python3.12"
 ENGINE = "/e/Strata/engine/strata"
 
@@ -266,7 +288,8 @@ async def test_a_llamacpp_stop_still_signals_the_group_first_and_reproves_before
 # ------------------------------------------------------------------------------- readiness, window, logs, environment
 
 KEY = "sk-held-0123456789abcdef"
-BLOCKED = ("STRATA_SKIP_SHA256", "STRATA_PREBUILT_URL", "STRATA_SOURCE", "STRATA_EXECV", "HF_ENDPOINT")
+BLOCKED = ("STRATA_SKIP_SHA256", "STRATA_PREBUILT_URL", "STRATA_SOURCE", "STRATA_EXECV", "HF_ENDPOINT", "STRATA_BIN",
+           "STRATA_NATIVE_HELPER_DIR", "STRATA_PRESET_DIR", "STRATA_KEEP_LEFTOVERS")
 
 
 def answers(*steps):

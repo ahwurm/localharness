@@ -2199,10 +2199,7 @@ class OrchestratorREPL:
             await self._set_up_and_switch(entry)
             return
         elif entry.kind not in ("live", "cold"):
-            from localharness.cli.workspace import visible_text
-            await self._send_info(next(
-                (line for line in model_ops.entry_lines(entries) if visible_text(entry.name) in line),
-                entry.name))
+            await self._send_info(model_ops.entry_row(entries, entry))
             return
         else:
             target = entry.name if entry.kind == "live" else entry.record.served

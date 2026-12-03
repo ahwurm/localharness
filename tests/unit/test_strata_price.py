@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from localharness.config.models import AutosenseConfig
 from localharness.provider import autosense, lifecycle, server, speed_stats, strata
 from localharness.provider.autosense import window_lines
 from tests.unit.launch_support import popen  # noqa: F401
-from tests.unit.strata_fixture import flash_next, strata_config, strata_record, strata_tree
+from tests.unit.strata_fixture import flash_next, strata_config, strata_record, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_plan_launch_floor import _world
 from tests.unit.test_strata_activate import SENSED, make_world, max_context, sensing, world  # noqa: F401
 
@@ -24,7 +25,7 @@ AUTO = AutosenseConfig()
 def _spec(tmp_path, config=None, **over):
     shard, projector = flash_next(tmp_path)
     engine = strata_tree(tmp_path, config=config(shard) if config else None, model=shard)
-    return strata_record(engine, shard, projector, **over)
+    return strata_record(engine, shard, **over)
 
 
 def _plan(spec, config_dir, floor=None):
@@ -45,7 +46,7 @@ def test_the_flash_next_record_plans_its_window_with_the_experts_pinned_in_ram(t
 GIB = 2**30
 NAME = "swift-1.5-iq3_xxs"
 RAM_SENTENCE = (NAME + " cannot run here: its experts need 40.0 GiB of RAM and only {free} GiB is free beside the "
-                "system's reserve — close something that holds RAM, or pick a smaller quant.")
+                "system's reserve — close something that holds RAM; about {more} GiB more is needed.")
 
 
 def _meminfo(monkeypatch, *, available, total=int(61.17 * GIB)):
@@ -67,7 +68,7 @@ def test_a_box_with_31_gib_available_refuses_with_the_ram_sentence_and_the_box_w
     _world(monkeypatch, available=52.9)
     assert _plan(spec, tmp_path).report.placement.experts_ram == 42_912_972_800
     _world(monkeypatch, available=31.4)
-    assert _refusal(spec, tmp_path) == RAM_SENTENCE.format(free="22.1")
+    assert _refusal(spec, tmp_path) == RAM_SENTENCE.format(free="22.1", more="17.9")
 
 
 def test_unreadable_ram_refuses_with_the_unreadable_sentence(tmp_path, monkeypatch):
@@ -114,11 +115,90 @@ def test_the_launch_prices_its_own_reading_of_the_ram_not_an_earlier_one(tmp_pat
     assert "its experts need" in _refusal(spec, tmp_path)
 
 
-def test_dense_layers_the_projector_and_the_windows_kv_above_the_free_gpu_are_the_vram_sentence(tmp_path, monkeypatch):
-    _world(monkeypatch, free=3 * GIB)
-    assert _refusal(_spec(tmp_path), tmp_path) == (
-        NAME + " cannot run here: it needs 5.5 GiB of GPU memory for a 65,536-token window and 3.0 GiB is free — "
-        "stop what holds the GPU, or pick a smaller quant.")
+def _vram_need(spec, tmp_path, monkeypatch) -> str:
+    _world(monkeypatch, free=GIB)
+    return re.search(r"it needs ([\d.]+) GiB of GPU memory", _refusal(spec, tmp_path)).group(1)
+
+
+def _cells(tmp_path, spec) -> tuple[int, int]:
+    split = lifecycle.sense_launch(spec, tmp_path, AUTO).split
+    return split.gpu, split.kv_main
+
+
+def _with_args(tmp_path, *add, drop=()):
+    def config(shard):
+        cfg = strata_config(shard)
+        args = cfg["args"]
+        cfg["args"] = [t for i, t in enumerate(args) if t not in drop and (i == 0 or args[i - 1] not in drop)] + list(add)
+        return cfg
+    return _spec(tmp_path, config)
+
+
+def test_the_vram_sentence_prices_the_dense_layers_and_the_resident_part_of_the_kv_in_strata_cells(tmp_path, monkeypatch):
+    spec = _spec(tmp_path)
+    gpu, kv_main = _cells(tmp_path, spec)
+    assert _vram_need(spec, tmp_path, monkeypatch) == autosense.gib(gpu + (kv_main + 1) * 1056 * 32768)
+    assert "for a 65,536-token window and 1.0 GiB is free — stop what holds the GPU" in _refusal(spec, tmp_path)
+
+
+def test_a_kv_resident_above_the_window_prices_the_window(tmp_path, monkeypatch):
+    spec = _with_args(tmp_path, "--kv-resident", "131072", drop=("--kv-resident",))
+    gpu, kv_main = _cells(tmp_path, spec)
+    assert _vram_need(spec, tmp_path, monkeypatch) == autosense.gib(gpu + (kv_main + 1) * 1056 * 65536)
+
+
+def test_no_kv_resident_prices_the_whole_window(tmp_path, monkeypatch):
+    spec = _with_args(tmp_path, drop=("--kv-resident",))
+    gpu, kv_main = _cells(tmp_path, spec)
+    assert _vram_need(spec, tmp_path, monkeypatch) == autosense.gib(gpu + (kv_main + 1) * 1056 * 65536)
+
+
+@pytest.mark.parametrize("kind", ["fp16", "int8", "q4_0", "k8v4"])
+def test_each_kv_type_is_priced_from_strata_cells_over_the_layers_plus_the_draft_layer(tmp_path, monkeypatch, kind):
+    _world(monkeypatch)
+    spec = _with_args(tmp_path, "--kv", kind, drop=("--kv",))
+    _, kv_main = _cells(tmp_path, spec)
+    assert _plan(spec, tmp_path).report.placement.kv_per_token == (kv_main + 1) * strata.STRATA_KV_CELL[kind]
+
+
+def test_an_absent_kv_is_priced_as_fp16(tmp_path, monkeypatch):
+    _world(monkeypatch)
+    spec = _with_args(tmp_path, drop=("--kv",))
+    _, kv_main = _cells(tmp_path, spec)
+    assert _plan(spec, tmp_path).report.placement.kv_per_token == (kv_main + 1) * 2112
+
+
+def test_without_mtp_the_draft_layer_is_not_priced(tmp_path, monkeypatch):
+    _world(monkeypatch)
+    spec = _with_args(tmp_path, drop=("--mtp",))
+    _, kv_main = _cells(tmp_path, spec)
+    assert _plan(spec, tmp_path).report.placement.kv_per_token == kv_main * 1056
+
+
+def test_the_layers_come_from_the_header_when_the_tensors_gave_no_split():
+    header = {"block_count": 48, "full_attention_interval": 4}
+    assert strata._kv_layers(header, None, ["--mtp", "x"]) == 13 and strata._kv_layers(header, None, []) == 12
+    assert strata._kv_layers({"block_count": 48}, None, []) is None
+
+
+def test_the_kv_cells_are_the_four_names_the_engine_takes():
+    assert dict(strata.STRATA_KV_CELL) == {"fp16": 2112, "int8": 1056, "q4_0": 576, "k8v4": 816}
+
+
+def test_a_projector_beside_the_shards_does_not_change_the_price(tmp_path, monkeypatch):
+    _world(monkeypatch)
+    placement = _plan(_spec(tmp_path), tmp_path).report.placement
+    assert placement.mmproj == 0 and placement.gpu_bytes == _cells(tmp_path, _spec(tmp_path))[0]
+
+
+@pytest.mark.parametrize("window", [65536, 131072, 262144])
+def test_the_ram_rule_gives_the_same_answer_for_every_window(tmp_path, monkeypatch, window):
+    spec = _spec(tmp_path, context=window)
+    _world(monkeypatch, available=51389 / 1024)
+    plan = _plan(spec, tmp_path)
+    assert plan.report.mode == "record" and plan.report.placement.experts_ram == _experts(spec, tmp_path)
+    _world(monkeypatch, available=49.0)
+    assert "about" in _refusal(spec, tmp_path) and "GiB more is needed" in _refusal(spec, tmp_path)
 
 
 def test_unknown_free_gpu_memory_is_not_computed_and_does_not_refuse(tmp_path, monkeypatch):
@@ -141,7 +221,7 @@ def test_a_configs_window_under_the_floor_names_the_config_file(tmp_path, monkey
     _world(monkeypatch)
     spec = _spec(tmp_path, lambda shard: strata_config(shard, args=["--native", str(shard), "--max-context", "8192"]))
     assert _refusal(spec, tmp_path, FLOOR) == (
-        NAME + " is set to an 8,192-token window (--max-context in strata-swift-IQ3_XXS.json) and the harness "
+        NAME + " is set to an 8,192-token window (--max-context in strata-swift-iq3_xxs.json) and the harness "
         "needs at least 13,824 — raise it, or unset it so the harness sizes the window.")
 
 
@@ -220,14 +300,13 @@ def death(text: str = "Strata died during startup") -> RuntimeError:
     return RuntimeError(text)
 
 
-async def test_a_config_window_that_dies_is_relaunched_once_at_half_and_the_retry_is_remembered(world, sensing, popen, monkeypatch):
+async def test_a_config_window_that_dies_is_relaunched_once_at_half_and_nothing_is_remembered(world, sensing, popen, monkeypatch):
     deaths = Deaths(world, monkeypatch, popen, death(), [NAME])
     live = await world.activate(autosense=SENSED)
     assert len(popen) == 2 and deaths.windows == ["65536", "32768"]
     assert popen[0]["cmd"] == popen[1]["cmd"]
     assert [(stop["launch"], stop["parent_first"], stop["expect"].port) for stop in deaths.stops] == [("binary", True, 8083)]
-    record = deaths.ledger()
-    assert record.full_fit == 65536 and record.dropped == ()
+    assert deaths.ledger() is None
     assert window_lines(live.window, SENSED)[0].endswith(" (after one retry at --max-context 32,768)")
 
 
@@ -251,7 +330,7 @@ async def test_a_file_changed_between_the_first_death_and_the_relaunch_is_refuse
     monkeypatch.setattr(server, "stop_server", stop_then_change)
     with pytest.raises(server.LaunchRefused) as refused:
         await world.activate(autosense=SENSED)
-    assert str(refused.value) == strata.UNCONFIRMED.format(name=NAME) and len(popen) == 1
+    assert str(refused.value) == strata.CHANGED.format(name=NAME, what="server.py", why="changed since you confirmed it") and len(popen) == 1
 
 
 @pytest.mark.parametrize("floor,launches", [(32768, 2), (32769, 1)])
@@ -314,28 +393,26 @@ async def test_a_second_death_whose_stop_fails_still_ends_with_the_twice_sentenc
         await world.activate(autosense=SENSED)
 
 
-async def test_the_next_launch_after_a_remembered_retry_plans_the_halved_window_directly(world, sensing, popen, monkeypatch):
+async def test_the_next_launch_after_a_death_retry_plans_the_config_window_again(world, sensing, popen, monkeypatch):
     deaths = Deaths(world, monkeypatch, popen, death(), [NAME], [NAME])
     await world.activate(autosense=SENSED)
     deaths.server_stopped()
     sensed = lifecycle.sense_launch(world.spec, world.config_dir, SENSED)
     plan = lifecycle.plan_launch(world.spec, sensed, server.launch_decision(world.spec, False), autosense=SENSED, api_key_held=False)
-    assert (plan.shape, plan.cause, plan.serve_kwargs["context"]) == ("retry", "remembered", 32768)
+    assert (plan.shape, plan.serve_kwargs["context"]) == ("full", 65536)
     await world.activate(autosense=SENSED)
-    assert max_context(world.copy) == "32768" and len(popen) == 3
+    assert max_context(world.copy) == "65536" and len(popen) == 3
 
 
-async def test_a_full_shape_that_serves_clears_the_remembered_record_and_the_ledger_is_written_once(world, sensing, popen, monkeypatch):
-    deaths = Deaths(world, monkeypatch, popen, death(), [NAME], [NAME])
-    written = []
-    real = speed_stats.record_retry
-    monkeypatch.setattr(speed_stats, "record_retry", lambda *a, **kw: (written.append(1), real(*a, **kw))[1])
+async def test_a_stale_retry_record_is_cleared_by_the_next_launch_that_serves_the_config_window(world, sensing, popen, monkeypatch):
+    deaths = Deaths(world, monkeypatch, popen, [NAME])
+    speed_stats.record_retry(
+        speed_stats.default_speed_stats_path(world.config_dir), lifecycle.record_key(world.spec), full_fit=65536,
+        free_bytes=None, dropped=(), binary=str(world.spec.binary), kv_cache_type=SENSED.kv_cache_type,
+        draft_p_min=SENSED.draft_p_min)
+    assert deaths.ledger() is not None
     await world.activate(autosense=SENSED)
-    assert len(written) == 1 and deaths.ledger() is not None
-    deaths.server_stopped()
-    world.spec = world.spec.model_copy(update={"context": 65536})
-    await world.activate(autosense=SENSED)
-    assert deaths.ledger() is None and len(written) == 1
+    assert deaths.windows == ["65536"] and deaths.ledger() is None
 
 
 async def test_a_pinned_context_that_dies_is_relaunched_once_at_the_same_window_and_remembers_nothing(world, sensing, popen, monkeypatch):

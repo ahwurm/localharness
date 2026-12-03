@@ -24,6 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+try:
+    import grp
+    import pwd
+except ImportError:
+    grp = pwd = None  # type: ignore[assignment]
+
 log = logging.getLogger(__name__)
 
 PRIVATE_FILE_MODE = 0o600
@@ -504,3 +510,33 @@ def remove_dir(name: str, dir_fd: "int | Path") -> tuple[str, ...]:
     except OSError:
         return (name,)
     return ()
+
+
+def has_acl(path: str | os.PathLike[str], st: os.stat_result) -> bool:
+    """Whether `path` carries a POSIX ACL; a read that fails for another reason than "unsupported" says yes."""
+    try:
+        names = os.listxattr(path, follow_symlinks=False)
+    except OSError as e:
+        return e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP)
+    except AttributeError:
+        return True
+    return "system.posix_acl_access" in names or (stat.S_ISDIR(st.st_mode) and "system.posix_acl_default" in names)
+
+
+def others_can_write(path: str | os.PathLike[str], st: os.stat_result) -> bool:
+    """Whether another account can write `path`; where accounts cannot be read, it says yes."""
+    if st.st_mode & stat.S_IWOTH:
+        return True
+    if not st.st_mode & stat.S_IWGRP:
+        return False
+    if grp is None or pwd is None:
+        return True
+    try:
+        members = set(grp.getgrgid(st.st_gid).gr_mem)
+    except KeyError:
+        return True
+    users = pwd.getpwall()
+    me = {u.pw_name for u in users if u.pw_uid == os.geteuid()}
+    # with an ACL the group bit is the mask, so a group-write bit may stand for a named user's write
+    return (bool(members - me) or any(u.pw_gid == st.st_gid and u.pw_uid != os.geteuid() for u in users)
+            or has_acl(path, st))

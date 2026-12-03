@@ -2575,8 +2575,8 @@ class AutosenseConfig(BaseModel):
         "--spec-draft-p-min for a derived draft-mtp (llama.cpp's own default is 0.0)."))
 
     strata_dir: Optional[str] = Field(default=None, description=(
-        "The Strata install the harness may launch (a program the harness runs); unset means "
-        "~/Strata, else ~/src/Strata. Machine-level only."))
+        "The Strata clone the harness may launch from (a program the harness runs; its `terminal/` "
+        "folder is the install); unset means ~/Strata, else ~/src/Strata. Machine-level only."))
 
     @field_validator("strata_dir")
     @classmethod

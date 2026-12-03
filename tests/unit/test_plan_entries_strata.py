@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 from localharness.cli import model_cmd, model_ops
 from localharness.cli.app import app
 from localharness.provider import autosense, lifecycle, model_library, server, speed_stats
-from tests.unit.strata_fixture import CONFIG_NAME, flash_next, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, flash_next, put_config, strata_config, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_plan_entries import SERVING, entries_of
 from tests.unit.test_serve_cmd import GIB, PRIMARY, PRIMARY_URL, llama_peer, serve_world
 
@@ -32,7 +32,7 @@ def install(world, shard1: Path, **kw) -> Path:
 
 def strata_peer(world, shard1: Path) -> dict:
     return {"name": f"{NAME}-strata", "base_url": "http://127.0.0.1:8083/v1", "provider_type": "strata", "gpu": True,
-            "lifecycle": {"runtime": "strata", "engine_dir": str(world.home / "src" / "Strata"),
+            "lifecycle": {"runtime": "strata", "engine_dir": str(world.home / "src" / "Strata" / "terminal"),
                           "engine_config": CONFIG_NAME, "model": str(shard1), "served_name": f"{NAME}-strata",
                           "port": 8083, "gpu": True}}
 
@@ -51,6 +51,24 @@ def test_a_sensed_install_marks_the_entry_and_makes_the_strata_set_up_pickable(t
     picked = entries.pick(f"{NAME}-strata")
     assert (picked.kind, picked.runtime, picked.name) == ("setup", "strata", f"{NAME}-strata")
     assert (picked.setup.config, picked.setup.real, picked.setup.record.name) == (CONFIG_NAME, str(shard1), NAME)
+
+
+def test_a_config_sense_refuses_makes_no_strata_entry(tmp_path, monkeypatch):
+    world, shard1 = flash_world(tmp_path, monkeypatch)
+    install(world, shard1, config=strata_config(shard1, env={"X": "1"}))
+
+    entries = entries_of(world, SERVING)
+
+    assert entries.strata == () and "Strata available" not in line_of(entries)
+
+
+def test_the_first_config_sense_accepts_is_the_one_offered(tmp_path, monkeypatch):
+    world, shard1 = flash_world(tmp_path, monkeypatch)
+    engine = install(world, shard1, config=strata_config(shard1, env={"X": "1"}))
+    put_config(engine / "strata-swift-q.json", strata_config(shard1))
+    (engine / "strata-swift-q.json").chmod(0o664)
+
+    assert entries_of(world, SERVING).pick(f"{NAME}-strata").setup.config == "strata-swift-q.json"
 
 
 def test_localharness_model_prints_the_suffix(tmp_path, monkeypatch):
@@ -318,3 +336,14 @@ def test_a_listing_senses_the_install_every_time(tmp_path, monkeypatch):
     entries_of(world, SERVING)
 
     assert len(senses) == 2
+
+
+def test_a_strata_record_whose_server_answers_with_no_models_is_still_listed_and_pickable(tmp_path, monkeypatch):
+    world, shard1 = flash_world(tmp_path, monkeypatch)
+    install(world, shard1)
+    world.edit_config(lambda c: c["extra_endpoints"].append(strata_peer(world, shard1)))
+    world.rerecord()
+
+    entries = entries_of(world, {PRIMARY_URL: (PRIMARY,), "http://127.0.0.1:8083/v1": ()})
+
+    assert not isinstance(entries.pick(f"{NAME}-strata"), (str, type(None)))

@@ -24,7 +24,7 @@ from localharness.config.paths import RUN_DIR_NAME
 from localharness.core.caps import Caps, capped
 from localharness.core.private_files import (
     _DIR_FLAGS, OPEN_TO_OTHERS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, atomic_write_text,
-    empty_dir, in_background, open_private_dir, read_private_text, remove_dir,
+    empty_dir, in_background, open_private_dir, others_can_write, read_private_text, remove_dir,
 )
 from localharness.core.sanitize import one_line
 
@@ -266,24 +266,11 @@ def _unmake(home: Path, made: list[Path]) -> None:
 
 
 def _shared(path: Path) -> bool:
-    """Can another account write `path`: o+w, or g+w with a group someone else is in?"""
-    import grp
-    import pwd
     try:
-        st = os.stat(path)
+        real = os.path.realpath(path)
+        return others_can_write(real, os.stat(real))
     except OSError:
         return False
-    if st.st_mode & stat.S_IWOTH:
-        return True
-    if not st.st_mode & stat.S_IWGRP:
-        return False
-    try:
-        members = set(grp.getgrgid(st.st_gid).gr_mem)
-    except KeyError:
-        return True
-    users = pwd.getpwall()
-    me = {u.pw_name for u in users if u.pw_uid == os.geteuid()}
-    return bool(members - me) or any(u.pw_gid == st.st_gid and u.pw_uid != os.geteuid() for u in users)
 
 
 def _ours(fd: int) -> bool:

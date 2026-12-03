@@ -265,6 +265,60 @@ def is_self_or_descendant(pid: int, ancestor: int, *, depth: int = 16) -> bool:
     return False
 
 
+RAM_TREE_DEPTH = 4
+RAM_TREE_PROCESSES = 64
+STATUS_CAP = 16 * 1024
+
+
+def _read_proc_file(pid: int, *parts: str, cap: int) -> bytes:
+    with open(_proc_path(str(pid), *parts), "rb") as fh:
+        raw = fh.read(cap + 1)
+    if len(raw) > cap:
+        raise ValueError("over cap")
+    return raw
+
+
+def _ram_of(pid: int, start: int | None) -> tuple[int, int, list[int]]:
+    """`(uid, RssAnon + RssShmem bytes, children)` of `pid`; raises when its start time is not `start`, moves during the read, or a file is missing."""
+    before = start_time_from_stat(_read_proc_file(pid, "stat", cap=STAT_CAP))
+    if before is None or (start is not None and before != start):
+        raise ValueError("not the proven process")
+    fields = {k: v.split() for k, _, v in (line.partition(":") for line in
+                                           _read_proc_file(pid, "status", cap=STATUS_CAP).decode("ascii", "replace").splitlines())}
+    children = [int(c) for task in os.listdir(_proc_path(str(pid), "task"))
+                for c in _read_proc_file(pid, "task", task, "children", cap=STAT_CAP).split()]
+    if start_time_from_stat(_read_proc_file(pid, "stat", cap=STAT_CAP)) != before:
+        raise ValueError("pid reused during the read")
+    # File-backed resident pages are page cache that MemAvailable already counts as reclaimable: only anonymous and shared memory return on exit.
+    return int(fields["Uid"][0]), (int(fields["RssAnon"][0]) + int(fields["RssShmem"][0])) * 1024, children
+
+
+def held_ram(pid: int, start: int) -> int:
+    """RAM bytes (anonymous plus shared) that `pid`, the proven process started at `start`, and its same-uid descendants give back on exit; 0 when any read fails or a bound is exceeded."""
+    try:
+        uid, total, level = None, 0, [pid]
+        seen = {pid}
+        for depth in range(RAM_TREE_DEPTH + 2):
+            if level and depth > RAM_TREE_DEPTH:
+                return 0
+            nxt: list[int] = []
+            for p in level:
+                owner, held, children = _ram_of(p, start if p == pid else None)
+                if uid is None and owner != os.getuid():
+                    return 0
+                uid = owner if uid is None else uid
+                if owner == uid:
+                    total += held
+                    nxt += [c for c in children if c not in seen]
+                    seen.update(children)
+                if len(seen) > RAM_TREE_PROCESSES:
+                    return 0
+            level = nxt
+        return total
+    except (OSError, ValueError, KeyError, IndexError):
+        return 0
+
+
 # ------------------------------------------------------------------------------- one process
 
 

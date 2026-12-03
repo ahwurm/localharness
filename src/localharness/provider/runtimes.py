@@ -31,6 +31,7 @@ class Runtime:
     scrub: tuple[str, ...]
     window_note: str | None
     derived_args: Mapping[str, str]
+    launch_env: Mapping[str, str] = MappingProxyType({})
 
 
 def _strategy(cls_name: str, module: str = "lifecycle") -> Callable[[Any], Any]:
@@ -106,11 +107,10 @@ RUNTIMES: Mapping[str, Runtime] = MappingProxyType({
         unit_servable=lambda spec: True, label=lambda spec: "Strata",
         key_env="STRATA_API_KEY", probe=_probe("_probe_strata"), price=_price("price", "strata"),
         argv=_argv("argv", "strata"), facts=_no_parsers,
-        record_fields=("mmproj", "served_name", "engine_dir", "engine_config"),
+        record_fields=("served_name", "engine_dir", "engine_config"),
         gguf=True, checkpoint=False, path_binary=None, exposed_by_default=False,
-        scrub=("STRATA_API_KEY", "STRATA_SKIP_SHA256", "STRATA_PREBUILT_URL", "STRATA_SOURCE", "STRATA_EXECV",
-               "HF_ENDPOINT"),
-        window_note=None, derived_args=MappingProxyType({})),
+        scrub=("STRATA_*", "HF_ENDPOINT"),
+        window_note=None, derived_args=MappingProxyType({}), launch_env=MappingProxyType({"STRATA_NO_PRESET": "1"})),
 })
 
 

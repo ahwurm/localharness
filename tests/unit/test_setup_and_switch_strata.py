@@ -10,10 +10,11 @@ from localharness.agent.gate_types import Decision
 from localharness.cli import interview, model_cmd, workspace
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader
-from localharness.provider import autosense, lifecycle, speed_stats
+from localharness.config.models import ManagedServerConfig
+from localharness.provider import autosense, lifecycle, speed_stats, strata
 from localharness.provider.autosense import FreeMemory
 from tests.unit.interview_support import scripted
-from tests.unit.strata_fixture import CONFIG_NAME, PROJECTOR, flash_next, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, PROJECTOR, flash_next, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_launch_paths_repl import _liveness_not_launched, _no_machine_probes  # noqa: F401 — autouse
 from tests.unit.test_plan_entries import SERVING, entries_of, twin_files
 from tests.unit.test_plan_entries_strata import NAME, fake_live, flash_world, install, invoke, swapping
@@ -59,12 +60,12 @@ def test_a_person_adopts_the_strata_preset_beside_the_llamacpp_one(tmp_path, mon
     assert result.exit_code == 0, result.output
     [question] = asked.asked
     assert question.question == "Set it up and switch?"
-    assert f"• {STRATA} (Strata, +{PROJECTOR}) ← {shard1} · ~/src/Strata · {CONFIG_NAME}" in " ".join(result.output.split())
+    assert f"• {STRATA} (Strata) ← {shard1} · ~/src/Strata/terminal · {CONFIG_NAME}" in " ".join(result.output.split())
     llama, strata = overrides(world)
     assert strata["provider_type"] == "strata" and strata["gpu"] is True and strata["name"] == STRATA
-    expected = {"runtime": "strata", "engine_dir": "~/src/Strata", "engine_config": CONFIG_NAME, "model": str(shard1),
-                "mmproj": str(shard1.parent / PROJECTOR), "served_name": STRATA, "port": 8083, "gpu": True}
-    assert {k: strata["lifecycle"][k] for k in expected} == expected
+    expected = {"runtime": "strata", "engine_dir": "~/src/Strata/terminal", "engine_config": CONFIG_NAME, "model": str(shard1),
+                "served_name": STRATA, "port": 8083, "gpu": True}
+    assert {k: strata["lifecycle"][k] for k in expected} == expected and "mmproj" not in strata["lifecycle"]
     assert (world.g / "config.yaml").read_bytes() == config_before
     assert llama == yaml.safe_load(config_before)["extra_endpoints"][0]
     assert uncovered(world) == []
@@ -85,6 +86,24 @@ def box(tmp_path, monkeypatch):
     terminal(monkeypatch)
     world.before = state(world)
     return world
+
+
+def test_sense_record_and_relaunch_agree(tmp_path, monkeypatch):
+    world, shard1 = flash_world(tmp_path, monkeypatch)
+    pin_box(monkeypatch)
+    install(world, shard1)
+    fake_live(monkeypatch)
+    terminal(monkeypatch)
+    swapping(monkeypatch)
+    scripted(monkeypatch, "set-up")
+    assert invoke(world, STRATA).exit_code == 0
+    _, written = overrides(world)
+    spec = ManagedServerConfig(**written["lifecycle"])
+
+    engine, why = strata.sense(spec)
+
+    assert why is None
+    assert strata.verify_recorded(world.g, spec, STRATA, engine) is None
 
 
 def state(world) -> tuple[bytes, bytes, dict | None]:
@@ -186,7 +205,7 @@ async def test_the_repl_asks_through_the_channel_writes_the_strata_peer_and_laun
     [request] = channel.requests
     assert (request.grantable, request.reason) == (False, "Set it up and switch?")
     assert request.tool_params == {"model": STRATA}
-    assert any(m.startswith(f"• {STRATA} (Strata, +{PROJECTOR}) ← {box.shard}") for m in channel.messages)
+    assert any(m.startswith(f"• {STRATA} (Strata) ← {box.shard}") for m in channel.messages)
     assert STRATA in [ep.name for ep in harness.extra_endpoints]
     [target] = swaps
     assert (target.spec.runtime, target.spec.model, target.spec.port) == ("strata", str(box.shard), 8083)

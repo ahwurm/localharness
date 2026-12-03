@@ -1471,6 +1471,8 @@ def test_refused_variable_stops_the_server_at_connect(monkeypatch):
          "bad: env may not carry VLLM_API_KEY, the harness's own; remove it."),
         (dict(transport="stdio", command="srv", env={"A": "${LLAMA_ARG_CTX_SIZE:-4}"}),
          "bad: env may not carry LLAMA_ARG_CTX_SIZE, the harness's own; remove it."),
+        (dict(transport="stdio", command="srv", env={"A": "${STRATA_FOO}"}),
+         "bad: env may not carry STRATA_FOO, the harness's own; remove it."),
     )
     for fields, line in cases:
         config = MCPServerConfig(name="bad", **fields)

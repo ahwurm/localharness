@@ -92,3 +92,11 @@ def test_a_refused_process_read_says_nothing(world, monkeypatch):
     _live(monkeypatch, holder="model.gguf", outcome=procfs.ProcRefusal("is gone"))
 
     assert "serving now" not in _swift_row(_doctor(world))
+
+
+def test_a_strata_record_serving_with_mtp_carries_no_live_mtp_clause(tmp_path, monkeypatch):
+    from tests.unit.strata_fixture import strata_record
+    spec = strata_record(tmp_path / "Strata" / "terminal", tmp_path / "m.gguf")
+    _live(monkeypatch, holder="m.gguf", outcome=_record(("python", "serve/server.py", "--engine", "strata", "--config", "c.json")))
+
+    assert doctor_cmd._live_mtp(tmp_path, spec) is None

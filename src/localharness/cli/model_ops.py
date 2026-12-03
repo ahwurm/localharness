@@ -1203,7 +1203,7 @@ def _strata_source(e: PlanEntry, name: str) -> ServingRecord:
 def _strata_pass(entries: list[PlanEntry], *, auto: Any, has_strata: set[str], taken: set[str],
                  offer: bool) -> tuple[list[PlanEntry], tuple[PlanEntry, ...], dict[str, str]]:
     """Marks the Flash-Next entries an install names, makes their ``-strata`` set-ups, and says why each other one would hear of Strata."""
-    from localharness.provider import model_library
+    from localharness.provider import model_library, strata
     from localharness.provider.gguf_header import unique_preset_name
 
     files = {e.name: f for e in entries if (f := _file_of(e)) is not None}
@@ -1213,8 +1213,9 @@ def _strata_pass(entries: list[PlanEntry], *, auto: Any, has_strata: set[str], t
     install = model_library.strata_install(model_library.strata_roots(auto), set(files.values())) if auto is not None else None
     configs: dict[str, str] = {}
     for config, real in install.configs if install is not None else ():
-        configs.setdefault(real, config)
-    out, strata, offers = [], [], {}
+        if real not in configs and strata.sense(strata.probe_spec(install.engine_dir, config, real))[1] is None:
+            configs[real] = config
+    out, setups, offers = [], [], {}
     for e in entries:
         file = flash.get(e.name)
         if file is None:
@@ -1223,14 +1224,14 @@ def _strata_pass(entries: list[PlanEntry], *, auto: Any, has_strata: set[str], t
             name = unique_preset_name(f"{e.name}-strata", taken)
             taken.add(name)
             preset = StrataPreset(name, install.engine_dir, configs[file], _strata_source(e, name), file)
-            strata.append(PlanEntry(name, "setup", "strata", setup=preset))
+            setups.append(PlanEntry(name, "setup", "strata", setup=preset))
             out.append(replace(e, strata=name))
         else:
             out.append(e)
             reason = "refused" if e.refusal else e.where
             if offer and reason in ("refused", "experts in RAM"):
                 offers[e.name] = reason
-    return out, tuple(strata), offers
+    return out, tuple(setups), offers
 
 
 def plan_entries(
@@ -1305,7 +1306,7 @@ def plan_entries(
 
     serving = set()
     for url, ids in live.items():
-        owner = _attribute([r for r in records if _norm_url(r.base_url) == url], ids) if ids is not None else None
+        owner = _attribute([r for r in records if _norm_url(r.base_url) == url], ids) if ids else None
         if owner is not None:
             serving.add(owner.prefix)
     cold, refused = [], []
@@ -1361,7 +1362,7 @@ def not_offered_reason(sentence: str, name: str) -> str:
 
 
 STRATA_AVAILABLE = " · Strata available: /model {name}"
-STRATA_OFFER = "Strata is built for this model; localharness doctor shows how to install it beside your shards."
+STRATA_OFFER = "Strata is built for this model; localharness doctor shows how to install it."
 LINE_CAP = 120
 """The width a not-offered row's advice and a reason with no short form are cut to, with a `…`."""
 
@@ -1397,6 +1398,12 @@ def refusal_rows(sentence: str, name: str) -> tuple[str, str]:
     return _cut(not_offered_reason(sentence, name)), ""
 
 
+def _twin_clauses(e: PlanEntry) -> str:
+    from localharness.cli.workspace import visible_text as vt
+
+    return "".join(f" · {_runtime_label(t.spec.runtime)}: /model {vt(t.name)}" for t in e.twins if t.spec is not None)
+
+
 def entry_lines(entries: Entries) -> list[str]:
     """The list as the lines both surfaces print, one row to a model: `name · clause · …`; every name and URL passes ``visible_text``."""
     from localharness.cli.workspace import visible_text as vt
@@ -1417,14 +1424,24 @@ def entry_lines(entries: Entries) -> list[str]:
             else:
                 lead = "     "
             lines.append(f"{lead}{vt(e.name)}" + "".join(f" · {c}" for c in clauses)
-                         + (STRATA_AVAILABLE.format(name=vt(e.strata)) if e.strata else "") + (f" · {e.rate}" if e.rate else ""))
+                         + (STRATA_AVAILABLE.format(name=vt(e.strata)) if e.strata else "")
+                         + _twin_clauses(e)
+                         + (f" · {e.rate}" if e.rate else ""))
     for e in sorted(entries.not_offered, key=lambda e: e.name):
         fact, advice = refusal_rows(e.refusal or "", e.name)
-        lines.append(f"  –  {vt(e.name)} · not offered · {vt(fact)}" + (STRATA_AVAILABLE.format(name=vt(e.strata)) if e.strata else ""))
+        lines.append(f"  –  {vt(e.name)} · not offered · {vt(fact)}" + (STRATA_AVAILABLE.format(name=vt(e.strata)) if e.strata else "") + _twin_clauses(e))
         if advice:
             lines.append(_cut(f"     {vt(advice)}"))
     lines.extend(f"  · {vt(note)}" for note in entries.notes)
     return lines
+
+
+def entry_row(entries: Entries, entry: PlanEntry) -> str:
+    """The printed row that starts with `entry`'s own name, not one that merely mentions it."""
+    from localharness.cli.workspace import visible_text as vt
+
+    own = re.compile(rf"(?:  \d+\. |     |  –  ){re.escape(vt(entry.name))}(?: · |$)")
+    return next((line for line in entry_lines(entries) if own.match(line)), entry.name)
 
 
 def foreign_lines(entries: Entries, config_dir: Any) -> list[str]:

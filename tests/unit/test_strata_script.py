@@ -11,7 +11,7 @@ from localharness.cli.app import app
 from localharness.config.loader import ConfigLoader
 from localharness.provider import server, strata, units
 from tests.unit.launch_support import popen  # noqa: F401
-from tests.unit.strata_fixture import CONFIG_NAME, flash_next, strata_record, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, flash_next, strata_record, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_serve_cmd import _Exec, serve_world
 
 NAME = "flash-strata"
@@ -22,7 +22,7 @@ KEY = "k-held-7f3a91"
 def strata_peer(engine, shard, projector, *, keyed: bool = False) -> dict:
     return {"name": NAME, "base_url": URL, "provider_type": "strata", "gpu": True, **({"api_key": KEY} if keyed else {}),
             "lifecycle": {"runtime": "strata", "engine_dir": str(engine), "engine_config": CONFIG_NAME,
-                          "model": str(shard), "mmproj": str(projector), "served_name": NAME, "port": 8083, "gpu": True,
+                          "model": str(shard), "served_name": NAME, "port": 8083, "gpu": True,
                           **({"require_api_key": True} if keyed else {})}}
 
 
@@ -65,8 +65,8 @@ async def test_the_script_prints_the_launch_activate_runs_and_its_copy_is_the_on
     copy_file = strata.copy_path(world.g, 8083)
     assert f"cat > {copy_file} <<'STRATA_COPY'" in result.stdout.splitlines()
     assert result.stdout.splitlines()[-1] == (
-        f"cd {world.engine} && exec .venv/bin/python serve/server.py --engine strata --config {copy_file} "
-        "--port 8083 --host 127.0.0.1")
+        f"cd {world.engine} && exec env STRATA_NO_PRESET=1 .venv/bin/python serve/server.py --engine strata "
+        f"--config {copy_file} --port 8083 --host 127.0.0.1 --offline")
     assert KEY not in result.stdout and "# STRATA_API_KEY=<extra_endpoints.flash-strata.api_key>" in result.stdout
     assert not copy_file.exists()
     assert heredoc(result.stdout) == await activate(world, popen, monkeypatch)
@@ -80,7 +80,7 @@ def test_all_renders_a_strata_preset_as_a_shell_function_beside_the_others(tmp_p
     blocks = result.stdout.split("\n\n")
     assert len(blocks) == 2 and all(block.split("\n")[0].endswith("() {") for block in blocks)
     assert "<<'STRATA_COPY'" not in blocks[0] and "<<'STRATA_COPY'" in blocks[1]
-    assert "exec .venv/bin/python serve/server.py --engine strata" in blocks[1]
+    assert "exec env STRATA_NO_PRESET=1 .venv/bin/python serve/server.py --engine strata" in blocks[1]
 
 
 def served(world, monkeypatch, events: list):
@@ -114,8 +114,24 @@ def test_serve_writes_the_copy_then_changes_to_the_engine_dir_then_execs_the_ven
     engine = str(world.engine)
     assert path == f"{engine}/.venv/bin/python" and argv == [
         f"{engine}/.venv/bin/python", f"{engine}/serve/server.py", "--engine", "strata", "--config", str(copy_file),
-        "--port", "8083", "--host", "127.0.0.1"]
+        "--port", "8083", "--host", "127.0.0.1", "--offline"]
     assert copy_file.is_file() and world.pidfile_at_exec[0] is not None
+
+
+async def test_the_units_exec_starts_the_argv_and_launch_environment_the_detached_launch_does(tmp_path, monkeypatch, popen):  # noqa: F811
+    world = strata_world(tmp_path, monkeypatch, keyed=True)
+    for name in ("STRATA_SKIP_SHA256", "STRATA_NO_PRESET", "HF_ENDPOINT"):
+        monkeypatch.setenv(name, "0")
+    await activate(world, popen, monkeypatch)
+    monkeypatch.setattr(server, "server_pid", lambda config_dir: None)
+    world.pid_file.unlink(missing_ok=True)
+    result = served(world, monkeypatch, [])
+    assert isinstance(result.exception, _Exec), world.err
+    _, argv, env = world.execs[0]
+    strata_names = lambda e: {k: v for k, v in e.items() if k.startswith("STRATA_") or k == "HF_ENDPOINT"}  # noqa: E731
+
+    assert argv == popen[0]["cmd"] and argv[-1] == "--offline"
+    assert strata_names(env) == strata_names(popen[0]["env"]) == {"STRATA_NO_PRESET": "1", "STRATA_API_KEY": KEY}
 
 
 def test_serve_refuses_files_changed_after_the_trust_check_before_anything_is_written(tmp_path, monkeypatch):
@@ -132,13 +148,13 @@ def test_serve_refuses_files_changed_after_the_trust_check_before_anything_is_wr
     result = served(world, monkeypatch, events)
 
     assert result.exit_code == serve_cmd.EXIT_REFUSED and world.execs == [] and events == []
-    assert strata.UNCONFIRMED.format(name=NAME) in world.said()
+    assert strata.CHANGED.format(name=NAME, what="server.py", why="changed since you confirmed it") in world.said()
     assert not strata.copy_path(world.g, 8083).exists() and not world.pid_file.exists()
 
 
 def test_the_exec_environment_drops_the_blocklisted_strata_names(tmp_path):
-    names = ("STRATA_SKIP_SHA256", "STRATA_PREBUILT_URL", "STRATA_SOURCE", "STRATA_EXECV", "HF_ENDPOINT")
-    spec = strata_record(tmp_path, tmp_path / "m.gguf", tmp_path / "p.gguf")
+    names = ("STRATA_SKIP_SHA256", "STRATA_PREBUILT_URL", "STRATA_SOURCE", "STRATA_EXECV", "HF_ENDPOINT", "STRATA_KEEP_LEFTOVERS")
+    spec = strata_record(tmp_path, tmp_path / "m.gguf")
 
     env = serve_cmd._exec_environment(
         {"PATH": "/bin", **dict.fromkeys(names, "1")}, "/home/x", {"USER": "u"}, spec, KEY, None)

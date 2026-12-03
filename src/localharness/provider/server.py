@@ -813,8 +813,8 @@ def child_environment(
     """The environment a launched server inherits, and the sorted names dropped from `base`.
 
     Built in this order: copy `base`, scrub the launched runtime's own namespace, apply the
-    record's `env:`, then set `KEY_ENV[runtime]` last when keyed, so nothing inherited or recorded
-    can replace the key the harness holds. The scrub is a blocklist, never an allowlist:
+    record's `env:`, apply the runtime's `launch_env`, then set `KEY_ENV[runtime]` last when keyed, so
+    nothing inherited or recorded can replace the key the harness holds. The scrub is a blocklist, never an allowlist:
     CUDA_VISIBLE_DEVICES, LD_LIBRARY_PATH, PATH and HF_HOME must survive. Pure over `base`.
 
     `xdg_config_home` (a llama.cpp launch's harness-owned config directory, D-30) is set after the
@@ -832,10 +832,12 @@ def child_environment(
     dropped = sorted(name for name in base if _scrubbed(runtime, name))
     row = row_of(runtime)
     build_jobs = row is not None and row.checkpoint and "MAX_JOBS" not in base and "MAX_JOBS" not in (record_env or {})
-    if not dropped and not record_env and not api_key and xdg_config_home is None and not hf_offline and not build_jobs:
+    launch_env = row.launch_env if row is not None else {}
+    if not dropped and not record_env and not launch_env and not api_key and xdg_config_home is None and not hf_offline and not build_jobs:
         return None, []
     env = {name: value for name, value in base.items() if name not in dropped}
     env.update(record_env or {})
+    env.update(launch_env)
     if xdg_config_home is not None:
         env["XDG_CONFIG_HOME"] = xdg_config_home
     if hf_offline:

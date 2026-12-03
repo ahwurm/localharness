@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -14,6 +15,7 @@ import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -29,33 +31,58 @@ from localharness.provider.runtimes import RUNTIMES
 from localharness.provider.tuning import MODEL_CONFIG_CAP
 
 READY_SECONDS = 900 + 60
-ALLOWED_KEYS = ("model_name", "sampling", "reasoning_effort", "parallel", "gpu", "args")
-HARNESS_KEYS = ("host", "port", "cwd", "log")
 ALLOWED_FLAGS = (
     "--pack", "--native", "--ple-gguf", "--expert-profile", "--expert-cache", "--prefill", "--spec",
-    "--spec-min-p", "--mtp", "--max-context", "--kv", "--kv-resident", "--vram-reserve-mib", "--mmap-experts",
-    "--resident-experts", "--resident-budget-gib")
+    "--spec-min-p", "--mtp", "--max-context", "--kv", "--kv-resident", "--pool-workers", "--vram-reserve-mib",
+    "--mmap-experts", "--resident-experts", "--resident-budget-gib")
 NATIVE_MISMATCH = ("{name}'s Strata config serves another file than its `model:` path — "
                    "re-run Strata's setup with --gguf-dir, or fix the record.")
-CONFIG_REFUSAL = ("{name}'s Strata config {what} — fix {engine_config} (or re-run Strata's setup); "
-                  "the harness launches Strata only with the keys, flags and paths it allows.")
+NATIVE_NOT_SWIFT = ("{name}'s Strata config serves a file that is not one of the Swift Flash-Next shards — the harness "
+                    "runs Strata only on the Swift Flash-Next shards it was validated with.")
+CONFIG_REFUSAL = ("{name}'s Strata config {what} — the harness runs Strata only as localharness doctor's "
+                  "command sets it up.")
+DATA_REFUSAL = ("has its data folder {path} owned by another account or writable by one — Strata reads models and "
+                "tokenizers from it, so only you may be able to change it")
 UNCONFIRMED = "{name} cannot run here: its record has changes you have not confirmed — run localharness start on a terminal."
-NOT_AN_INSTALL = "{name} cannot run here: its Strata install at {engine_dir} no longer passes the owner and mode checks."
+CHANGED = "{name} cannot run here: Strata's {what} {why} — run localharness start on a terminal."
+CODE_NAMES = MappingProxyType({"serve/server.py": "server.py", "engine/strata": "engine"})
+NOT_AN_INSTALL = ("{name} cannot run here: its Strata install no longer passes the owner and mode checks — "
+                  "localharness doctor says what is wrong (the install is {engine_dir}, the clone's terminal/ folder).")
 STRATA_HEADROOM = 10 * 10**9
+STRATA_RAM_REFUSAL = ("{name} cannot run here: its experts need {need} GiB of RAM and only {free} GiB is free beside "
+                      "the system's reserve — close something that holds RAM; about {more:.1f} GiB more is needed.")
 STRATA_TWICE = "Strata could not load {name} twice; its low-RAM setup (setup.sh --low-ram) or the llama.cpp preset may."
 NO_WINDOW = ("{name}'s Strata config sets no --max-context — re-run Strata's setup with --context, "
              "or set `context:` on {name}'s record.")
 COPY_DELIMITER = "STRATA_COPY"
 VENV_PYTHON = ".venv/bin/python"
+ENGINE = "engine/strata"
 SERVE_PY = "serve/server.py"
-SINGLE_FLAGS = ("--max-context", "--native", "--kv")
+SINGLE_FLAGS = ("--max-context", "--native", "--kv", "--kv-resident", "--pool-workers")
+POSITIVE = MappingProxyType({"--max-context": 10**9, "--kv-resident": 10**9, "--pool-workers": 1024})
+# bytes per token per layer for 2 KV heads x 256, K and V with scales (Strata terminal/setup.py:9033, :303-304)
+STRATA_KV_CELL = MappingProxyType({"fp16": 2112, "int8": 1056, "q4_0": 576, "k8v4": 816})
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 EXPANDED = re.compile(r"[$`%]")
-DATA_DIR_NAME = "Strata-data"
 EFFORT_VALUES = ("none", "low", "medium", "high")
-SAMPLING_KEYS = (
-    "sequence", "top_k", "top_p", "min_p", "xtc_probability", "xtc_threshold", "temp", "penalty_last_n",
-    "penalty_repeat", "mirostat", "mirostat_tau", "mirostat_eta")
+
+
+def _real(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _whole(x: Any) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+SAMPLING = MappingProxyType({
+    "temp": ("temperature", lambda x: _real(x) and x >= 0),
+    "top_p": ("top_p", lambda x: _real(x) and 0 < x <= 1),
+    "min_p": ("min_p", lambda x: _real(x) and 0 <= x <= 1),
+    "top_k": ("top_k", lambda x: _whole(x) and 1 <= x <= 64),
+    "penalty_repeat": ("repetition_penalty", lambda x: _real(x) and x > 0),
+    "penalty_last_n": ("penalty_last_n", lambda x: _whole(x) and x >= 0)})
+SAMPLING_VALID = MappingProxyType(dict(SAMPLING.values()))
 
 
 def _root(spec: ManagedServerConfig) -> Path:
@@ -80,7 +107,7 @@ def log_path(config_dir: Path, port: int) -> Path:
 
 def argv(srv: ManagedServerConfig, *, config_copy: str | None = None, **_: Any) -> list[str]:
     return [interpreter(srv), serve_py(srv), "--engine", "strata", *(["--config", config_copy] if config_copy else []),
-            "--port", str(srv.port), "--host", "127.0.0.1"]
+            "--port", str(srv.port), "--host", "127.0.0.1", "--offline"]
 
 
 @dataclass(frozen=True)
@@ -117,7 +144,7 @@ def _value(args: list[str], flag: str) -> str | None:
 def roots(spec: ManagedServerConfig) -> tuple[str, ...]:
     """The realpaths a path argument may sit under: the install, Strata's data beside it, the model's folder."""
     engine = os.path.realpath(_root(spec))
-    return (engine, os.path.join(os.path.dirname(engine), DATA_DIR_NAME),
+    return (engine, os.path.join(os.path.dirname(os.path.dirname(engine)), model_library.DATA_DIR_NAME),
             os.path.dirname(os.path.realpath(os.path.expanduser(str(spec.model)))))
 
 
@@ -166,27 +193,69 @@ def _count(value: Any, least: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
-def _bad_keys(data: Mapping[str, Any], args: list[str]) -> list[str]:
-    checks = {
-        "gpu": lambda v: _count(v, 0), "parallel": lambda v: _count(v, 1),
-        "model_name": lambda v: isinstance(v, str) and "\n" not in v and "\r" not in v,
-        "reasoning_effort": lambda v: v in EFFORT_VALUES and isinstance(v, str),
-        "sampling": lambda v: isinstance(v, dict) and all(
-            isinstance(x, (int, float, str)) and not isinstance(x, bool) for x in v.values())}
-    bad = [k for k in sorted(checks) if k in data and not checks[k](data[k])]
-    if any(v is None or not re.fullmatch(r"[0-9]{1,9}", v) or int(v) < 1 for v in _flag_values(args, "--max-context")):
-        bad.append("--max-context")
-    bad += [f"--kv {_shown(v or '')}".strip() for v in _flag_values(args, "--kv") if v is None or v.lower() not in _auto.KV_BYTES]
+def _within(path: Any, spec: ManagedServerConfig, *folders: str) -> bool:
+    return isinstance(path, str) and "\x00" not in path and inside(os.path.realpath(_root(spec) / os.path.expanduser(path)), folders)
+
+
+def _exe(value: Any, spec: ManagedServerConfig) -> bool:
+    return isinstance(value, str) and "\x00" not in value and os.path.realpath(_root(spec) / value) == os.path.realpath(_root(spec) / ENGINE)
+
+
+def _sampling_ok(value: Any, spec: ManagedServerConfig) -> bool:
+    return isinstance(value, dict) and all(k in SAMPLING_VALID and SAMPLING_VALID[k](x) for k, x in value.items())
+
+
+def _always(value: Any, spec: ManagedServerConfig) -> bool:
+    return True
+
+
+CONFIG_KEYS = MappingProxyType({
+    "model_name": ("carried", lambda v, spec: isinstance(v, str) and "\n" not in v and "\r" not in v),
+    "sampling": ("carried", _sampling_ok),
+    "reasoning_effort": ("carried", lambda v, spec: isinstance(v, str) and v in EFFORT_VALUES),
+    "parallel": ("carried", lambda v, spec: _count(v, 1)),
+    "gpu": ("carried", lambda v, spec: _count(v, 0)),
+    "args": ("carried", _always),
+    "exe": ("path", _exe),
+    "tokenizer": ("path", lambda v, spec: _within(v, spec, *roots(spec)[:2])),
+    "lib_dirs": ("path", lambda v, spec: isinstance(v, list) and all(
+        _within(d, spec, os.path.join(roots(spec)[0], ".venv")) for d in v)),
+    **dict.fromkeys(("host", "port", "cwd", "log"), ("set", _always)),
+    **dict.fromkeys(("args_written", "gpus_asked", "open_browser"), ("dropped", _always))})
+
+
+def _bad_keys(data: Mapping[str, Any], args: list[str], spec: ManagedServerConfig) -> list[str]:
+    bad = [k for k in sorted(data) if k in CONFIG_KEYS and not CONFIG_KEYS[k][1](data[k], spec)]
+    bad += [f for f, most in POSITIVE.items() for v in _flag_values(args, f)
+            if v is None or not re.fullmatch(r"[0-9]{1,9}", v) or not 1 <= int(v) <= most]
+    bad += [f"--kv {_shown(v or '')}".strip() for v in _flag_values(args, "--kv") if v not in STRATA_KV_CELL]
     return bad
 
 
-def _header_sampling(spec: ManagedServerConfig) -> dict[str, Any]:
+def _unclosed_data(args: list[str], tokenizer: Any, spec: ManagedServerConfig) -> str | None:
+    folder, base = roots(spec)[1], roots(spec)[0]
+    tokens = [*(t.partition("=")[2] if is_flag(t) else t for t in args), *([tokenizer] if isinstance(tokenizer, str) else [])]
+    for part in (p for t in tokens for p in (re.split(r"[=,:]", t) if "=" in t else [t])):
+        path = os.path.normpath(os.path.join(base, os.path.expanduser(part)))
+        if not inside(path, (folder,)):
+            continue
+        names = Path(path).relative_to(folder).parts
+        for chain in (Path(folder).joinpath(*names[:i]) for i in range(len(names) + 1)):
+            if not os.path.lexists(chain):
+                break
+            if model_library.path_defect(chain, lambda m: stat.S_ISDIR(m) or stat.S_ISREG(m), fix=False):
+                return str(chain)
+    return None
+
+
+def _sampled(spec: ManagedServerConfig) -> dict[str, Any]:
     try:
         found = gguf_header.read_header(
-            os.path.expanduser(str(spec.model)), {f"general.sampling.{k}" for k in SAMPLING_KEYS})
+            os.path.expanduser(str(spec.model)), {f"general.sampling.{k}" for k in SAMPLING})
     except (OSError, gguf_header.GgufHeaderError):
         return {}
-    return {k.rpartition(".")[2]: float(f"{v:.7g}") if isinstance(v, float) else v for k, v in found.items()}
+    pairs = ((SAMPLING[k.rpartition(".")[2]], float(f"{v:.7g}") if isinstance(v, float) else v) for k, v in found.items())
+    return {name: v for (name, valid), v in pairs if valid(v)}
 
 
 def sense(spec: ManagedServerConfig) -> tuple[EngineConfig | None, str | None]:
@@ -194,7 +263,7 @@ def sense(spec: ManagedServerConfig) -> tuple[EngineConfig | None, str | None]:
     name = _auto._label(spec)
 
     def refuse(what: str) -> tuple[None, str]:
-        return None, CONFIG_REFUSAL.format(name=name, what=what, engine_config=_shown(str(spec.engine_config), 120))
+        return None, CONFIG_REFUSAL.format(name=name, what=what)
 
     try:
         with os.fdopen(private_files.open_regular(_root(spec) / str(spec.engine_config)), "rb") as fh:
@@ -219,8 +288,10 @@ def sense(spec: ManagedServerConfig) -> tuple[EngineConfig | None, str | None]:
     served = os.path.realpath(_root(spec) / native) if native else None
     if served != os.path.realpath(os.path.expanduser(str(spec.model))):
         return None, NATIVE_MISMATCH.format(name=name)
+    if not all(model_library.SWIFT_SHARD.fullmatch(os.path.basename(p)) for p in (native, served)):
+        return None, NATIVE_NOT_SWIFT.format(name=name)
     offences = []
-    keys = sorted(k for k in data if k not in ALLOWED_KEYS + HARNESS_KEYS)
+    keys = sorted(k for k in data if k not in CONFIG_KEYS)
     if keys:
         offences.append(f"sets {', '.join(_shown(k) for k in keys)}")
     flags = dict.fromkeys(t.partition("=")[0] for t in args if is_flag(t))
@@ -229,16 +300,24 @@ def sense(spec: ManagedServerConfig) -> tuple[EngineConfig | None, str | None]:
         offences.append(f"passes {', '.join(_shown(f) for f in stray)}")
     outside = _paths(args, spec)
     if outside:
-        offences.append(f"names {', '.join(_shown(p) for p in outside)} outside the Strata install, its data and the model folder")
+        offences.append(f"names {', '.join(_shown(p) for p in outside)} outside the Strata install, its data folder (Strata-data, "
+                        "which must sit beside the clone — re-run Strata's setup without --data-dir) and the model folder")
+    unclosed = _unclosed_data(args, data.get("tokenizer"), spec)
+    if unclosed:
+        offences.append(DATA_REFUSAL.format(path=_shown(unclosed, 200)))
     shared = shared_folder(spec)
     if shared:
         offences.append(f"has its model in {_shown(shared, 200)}, which is the root, your home or open to every user")
-    bad = _bad_keys(data, args)
+    bad = _bad_keys(data, args, spec)
     if bad:
         offences.append(f"has a bad value for {', '.join(bad)}")
     if offences:
         return refuse("; ".join(offences))
-    return EngineConfig(raw, data, hashlib.sha256(raw).hexdigest(), _header_sampling(spec)), None
+    return EngineConfig(raw, data, hashlib.sha256(raw).hexdigest(), _sampled(spec)), None
+
+
+def probe_spec(engine_dir: Path | str, config: str, file: str) -> ManagedServerConfig:
+    return ManagedServerConfig.model_construct(runtime="strata", engine_dir=str(engine_dir), engine_config=config, model=file)
 
 
 def verify_recorded(config_dir: Path, spec: ManagedServerConfig, peer: str | None, engine: EngineConfig) -> str | None:
@@ -247,19 +326,34 @@ def verify_recorded(config_dir: Path, spec: ManagedServerConfig, peer: str | Non
     known = {os.path.realpath(os.path.expanduser(str(spec.model)))}
     install = model_library.strata_install((_root(spec),), known)
     if install is None or str(spec.engine_config) not in dict(install.configs):
-        return NOT_AN_INSTALL.format(name=name, engine_dir=_shown(Path(spec.engine_dir).name, 200))
+        return NOT_AN_INSTALL.format(name=name, engine_dir=_shown(str(spec.engine_dir), 200))
     recorded = trust.recorded_machine(config_dir)
     if recorded is None:
         return UNCONFIRMED.format(name=name)
     prefix = "server." if peer is None else f"extra_endpoints.{peer}.lifecycle."
     held = {(e.get("kind"), e.get("name"), e.get("sha256")) for e in recorded["entries"]}
-    code = [(e["kind"], e["name"], e.get("sha256")) for e in trust.strata_entries(
-        config_dir, "", prefix, {"engine_dir": spec.engine_dir, "engine_config": spec.engine_config})
-        if e["name"] == prefix + "strata_code"]
-    if code and all(entry[2] and entry in held for entry in code) and (
-            trust.LAUNCH_KIND, prefix + "engine_config", engine.sha256) in held:
+    code = [(CODE_NAMES.get(e["shown"].rpartition("(")[2].rstrip(")"), "code"), e["name"], e.get("sha256")) for e in
+            trust.strata_entries(config_dir, "", prefix, {"engine_dir": spec.engine_dir, "engine_config": spec.engine_config})
+            if e["name"] == prefix + "strata_code"]
+    wanted = [(f"config file {_shown(str(spec.engine_config))}", prefix + "engine_config", engine.sha256), *code]
+    if not code or {entry for _, entry, _ in wanted} - {n for _, n, _ in held}:
+        return UNCONFIRMED.format(name=name)
+    for what, entry, digest in wanted:
+        if not digest:
+            return CHANGED.format(name=name, what=what, why="cannot be read")
+        if (trust.LAUNCH_KIND, entry, digest) not in held:
+            return CHANGED.format(name=name, what=what, why="changed since you confirmed it")
+    return None
+
+
+def _kv_layers(header: Mapping[str, Any], split: "_auto.TensorSplit | None", args: list[str]) -> int | None:
+    if split:
+        base = split.kv_main
+    elif header.get("block_count") and header.get("full_attention_interval"):
+        base = header["block_count"] // header["full_attention_interval"]
+    else:
         return None
-    return UNCONFIRMED.format(name=name)
+    return base + bool(_flag_values(args, "--mtp"))
 
 
 def price(spec: ManagedServerConfig, sensed: "lifecycle.Sensed", tuned: Any, autosense: Any,
@@ -279,20 +373,23 @@ def price(spec: ManagedServerConfig, sensed: "lifecycle.Sensed", tuned: Any, aut
         return _auto.Price(None, None, None, None, _auto.RAM_UNKNOWN_REFUSAL.format(name=name, need=_auto.gib(experts)))
     headroom = max(STRATA_HEADROOM, autosense.unified_reserve_ratio * meminfo["MemTotal"])
     if experts + headroom > meminfo["MemAvailable"]:
-        return _auto.Price(None, None, None, None, _auto.RAM_REFUSAL.format(
-            name=name, need=_auto.gib(experts), free=_auto.gib(max(0, meminfo["MemAvailable"] - headroom))))
-    gpu = (split.gpu if split else 0) + sensed.mmproj
-    kv = _auto.kv_bytes_per_token(header, *[_value(args, "--kv")] * 2, split)
+        room = max(0, meminfo["MemAvailable"] - headroom)
+        return _auto.Price(None, None, None, None, STRATA_RAM_REFUSAL.format(
+            name=name, need=_auto.gib(experts), free=_auto.gib(room), more=(experts - room) / 2**30))
+    gpu = split.gpu if split else 0
+    layers = _kv_layers(header, split, args)
+    kv = layers * STRATA_KV_CELL[_value(args, "--kv") or "fp16"] if layers else None
+    resident = min(window, int(kept)) if (kept := _value(args, "--kv-resident")) else window
     free = mem.free_bytes if mem else None
-    if free is not None and kv is not None and gpu + kv * window > free:
+    if free is not None and kv is not None and gpu + kv * resident > free:
         return _auto.Price(None, None, None, None, _auto.VRAM_REFUSAL.format(
-            name=name, need=_auto.gib(gpu + kv * window), window=f" for {_auto.window_phrase(window)}", free=_auto.gib(free),
+            name=name, need=_auto.gib(gpu + kv * resident), window=f" for {_auto.window_phrase(window)}", free=_auto.gib(free),
             remedy=_auto.VRAM_REMEDY))
     if floor and window < floor:
         return _auto.Price(None, None, None, None, _auto.CONTEXT_FLOOR_REFUSAL.format(
             name=name, window=_auto.window_phrase(window), where=where, floor=floor))
     placement = _auto.Placement(
-        window, "strata", gpu, sensed.mmproj, experts, kv, free or 0, free or 0, None, None,
+        window, "strata", gpu, 0, experts, kv, free or 0, free or 0, None, None,
         parallel=sensed.engine.data.get("parallel", 1))
     report = _auto.WindowReport(
         served=None, trained=header.get("context_length"), fits=window, free_bytes=free,
@@ -322,10 +419,11 @@ def copy_of(engine: EngineConfig, spec: ManagedServerConfig, *, context: int | N
             args[at + 1] = str(context)
         else:
             args[at] = f"--max-context={context}"
-    copy = {k: engine.data[k] for k in ALLOWED_KEYS if k in engine.data}
+    copy = {k: v for k, v in engine.data.items() if CONFIG_KEYS[k][0] in ("carried", "path")}
     if not copy.get("sampling") and engine.sampling:
         copy["sampling"] = dict(engine.sampling)
-    return {**copy, "model_name": spec.served_name, "args": args, "host": "127.0.0.1", "port": port,
+    return {**copy, "exe": str(_root(spec) / ENGINE), "model_name": spec.served_name, "args": args,
+            "host": "127.0.0.1", "port": port,
             "cwd": str(_root(spec)), "log": str(log_path(config_dir, port))}
 
 
@@ -370,8 +468,10 @@ def render_script(
 ) -> str:
     """The launch as POSIX sh: write the copy through a quoted here-document, then exec the venv python; no key value."""
     window = _value(copy.get("args", []), "--max-context")
+    env = [f"{k}={v}" for k, v in RUNTIMES[spec.runtime].launch_env.items()]
     clauses = ([f"window: {int(window):,} (--max-context)"] if window else []) + [
-        f"environment: {tuning.SCRUBBED_SHOWN[spec.runtime]} dropped"]
+        f"environment: {' '.join(env)} set; {tuning.SCRUBBED_SHOWN[spec.runtime]} are dropped when localharness "
+        "launches it — your shell's are not removed by this script"]
     head = [f"# {name} — the launch `localharness start` / `/model` runs ({version})", "# " + "; ".join(clauses),
             f"# writes {copy_file}, the file localharness start uses for this port — stop the managed server first"]
     key_env = RUNTIMES[spec.runtime].key_env
@@ -380,7 +480,7 @@ def render_script(
     quote = lambda tok: visible(shlex.quote(tok))  # noqa: E731
     head = [visible(line) for line in head]
     head += [f"mkdir -p -m 700 {quote(str(copy_file.parent))}", f"cat > {quote(str(copy_file))} <<'{COPY_DELIMITER}'"]
-    run = " ".join(map(quote, [VENV_PYTHON, SERVE_PY, *plan.argv[2:]]))
+    run = " ".join(map(quote, ["env", *env, VENV_PYTHON, SERVE_PY, *plan.argv[2:]]))
     tail = [f"chmod 600 {quote(str(copy_file))}", f"cd {quote(str(_root(spec)))} && exec {run}"]
     document = [*copy_text(copy).removesuffix("\n").split("\n"), COPY_DELIMITER]
     if function is None:

@@ -61,10 +61,12 @@ def test_strata_only_refusal_message_is_exact(runtime, base):
         runtime=runtime, engine_dir="/e", engine_config="c.json", **base)
 
 
-def test_a_strata_record_keeps_the_fields_it_shares_with_llamacpp():
+def test_a_strata_record_keeps_the_fields_it_shares_with_llamacpp_and_refuses_a_projector():
     record = ManagedServerConfig(runtime="strata", model="/x/m.gguf", engine_dir="/e", engine_config="c.json",
-                                 served_name="s", mmproj="/x/p.gguf")
-    assert (record.mmproj, record.served_name) == ("/x/p.gguf", "s")
+                                 served_name="s")
+    assert (record.mmproj, record.served_name) == (None, "s")
+    assert "mmproj is llama.cpp-only" in _refusal(runtime="strata", model="/x/m.gguf", engine_dir="/e",
+                                                  engine_config="c.json", mmproj="/x/p.gguf")
 
 
 def test_llamacpp_only_fields_are_reported_before_vllm_only_ones():

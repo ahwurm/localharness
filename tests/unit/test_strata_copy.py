@@ -11,7 +11,7 @@ from localharness.provider import server, strata
 from localharness.provider.tuning import MODEL_CONFIG_CAP
 from tests.unit.gguf_support import write_gguf
 from tests.unit.launch_support import popen  # noqa: F401
-from tests.unit.strata_fixture import CONFIG_NAME, strata_config, strata_record, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, SHARD1, put_config, strata_config, strata_record, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.test_strata_activate import SENSED, SERVED, make_world, sensing, with_args  # noqa: F401
 
 
@@ -46,12 +46,12 @@ async def test_one_refusal_names_every_key_and_flag(make_world, popen):  # noqa:
 def build(tmp_path, *, extra=(), header=None, **over):
     models = tmp_path / "models"
     models.mkdir(exist_ok=True)
-    model = write_gguf(models / "m.gguf", {
+    model = write_gguf(models / SHARD1, {
         "general.architecture": "qwen4exp", **{f"general.sampling.{k}": v for k, v in (header or {}).items()}})
     config = strata_config(model, **over)
     config["args"] += list(extra)
     engine = strata_tree(tmp_path, config=config, model=model)
-    return strata_record(engine, model, model), engine
+    return strata_record(engine, model), engine
 
 
 def sensed(tmp_path, **kw):
@@ -65,11 +65,12 @@ def copy_for(tmp_path, **kw):
     return strata.copy_of(found, spec, context=None, port=8083, config_dir=tmp_path)
 
 
-OUTSIDE = "names {} outside the Strata install, its data and the model folder"
+OUTSIDE = ("names {} outside the Strata install, its data folder (Strata-data, which must sit beside the clone — "
+           "re-run Strata's setup without --data-dir) and the model folder")
 
 
 def test_a_path_under_the_install_its_data_or_the_model_folder_passes(tmp_path):
-    engine, models = tmp_path / "Strata", tmp_path / "models"
+    engine, models = tmp_path / "Strata" / "terminal", tmp_path / "models"
     inside = [f"{engine}/mtp/rt", f"{tmp_path}/Strata-data/x", f"{models}/shard2.gguf", "mtp/rt"]
     for token in inside:
         assert sensed(tmp_path, extra=("--pack", token))[0][1] is None, token
@@ -112,7 +113,7 @@ def test_a_nul_byte_in_an_argument_refuses_with_the_config_sentence(tmp_path):
     for extra in (("--pack", "/x\x00y"), ("--ple-gguf=a\x00",)):
         assert sensed(tmp_path, extra=extra)[0][1] == refusal("has a NUL byte in an argument")
     config = strata_config(str(spec.model) + "\x00")
-    (tmp_path / "Strata" / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+    put_config(tmp_path / "Strata" / "terminal" / CONFIG_NAME, config)
     assert strata.sense(spec)[1] == refusal("has a NUL byte in an argument")
 
 
@@ -126,10 +127,10 @@ def test_a_symlink_leading_out_of_the_install_is_outside(tmp_path):
 
 def test_a_native_path_through_a_symlink_in_the_model_folder_passes(tmp_path):
     spec, engine = build(tmp_path)
-    link = tmp_path / "models" / "link.gguf"
+    link = tmp_path / "models" / SHARD1.replace("00001", "00002")
     link.symlink_to(spec.model)
     config = strata_config(link)
-    (engine / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+    put_config(engine / CONFIG_NAME, config)
     assert strata.sense(spec)[1] is None
 
 
@@ -143,7 +144,9 @@ def test_every_offending_path_is_named_in_args_order(tmp_path):
     ({"parallel": 0}, "parallel"), ({"parallel": "2"}, "parallel"), ({"parallel": True}, "parallel"),
     ({"reasoning_effort": "max"}, "reasoning_effort"), ({"reasoning_effort": 1}, "reasoning_effort"),
     ({"model_name": "a\nb"}, "model_name"), ({"model_name": 5}, "model_name"),
-    ({"sampling": {"temp": [1]}}, "sampling"), ({"sampling": {"temp": True}}, "sampling"), ({"sampling": 1}, "sampling"),
+    ({"sampling": {"temperature": [1]}}, "sampling"), ({"sampling": {"temperature": True}}, "sampling"),
+    ({"sampling": 1}, "sampling"), ({"sampling": {"temp": 0.7}}, "sampling"), ({"sampling": {"top_k": 100}}, "sampling"),
+    ({"sampling": {"top_p": 0}}, "sampling"), ({"sampling": {"temperature": "0.7"}}, "sampling"),
 ])
 def test_a_value_of_the_wrong_type_refuses_naming_its_key(tmp_path, over, named):
     (_, why), *_ = sensed(tmp_path, **over)
@@ -158,15 +161,15 @@ def test_a_max_context_that_is_not_decimal_digits_refuses_naming_the_flag(tmp_pa
     spec, _ = build(tmp_path, args=[])
     config = strata_config(spec.model)
     config["args"] = [t for t in config["args"] if t not in ("--max-context", "65536")] + list(extra)
-    (tmp_path / "Strata" / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+    put_config(tmp_path / "Strata" / "terminal" / CONFIG_NAME, config)
     assert strata.sense(spec)[1] == refusal("has a bad value for --max-context")
 
 
 def _with_kv(tmp_path, *kv):
     spec, _ = build(tmp_path, args=[])
     config = strata_config(spec.model)
-    config["args"] = [t for t in config["args"] if t not in ("--kv", "q8_0")] + list(kv)
-    (tmp_path / "Strata" / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+    config["args"] = [t for t in config["args"] if t not in ("--kv", "int8")] + list(kv)
+    put_config(tmp_path / "Strata" / "terminal" / CONFIG_NAME, config)
     return strata.sense(spec)[1]
 
 
@@ -175,8 +178,14 @@ def test_an_unknown_or_missing_kv_value_refuses_naming_the_flag(tmp_path, kv, na
     assert _with_kv(tmp_path, *kv) == refusal(f"has a bad value for {named}")
 
 
-def test_a_known_kv_type_passes(tmp_path):
-    assert _with_kv(tmp_path, "--kv", "Q4_0") is None
+@pytest.mark.parametrize("kind", ["fp16", "int8", "q4_0", "k8v4"])
+def test_each_of_strata_kv_types_passes(tmp_path, kind):
+    assert _with_kv(tmp_path, "--kv", kind) is None
+
+
+@pytest.mark.parametrize("kind", ["q8_0", "f16", "INT8"])
+def test_a_llamacpp_kv_name_or_another_case_is_refused(tmp_path, kind):
+    assert _with_kv(tmp_path, "--kv", kind) == refusal(f"has a bad value for --kv {kind}")
 
 
 @pytest.mark.parametrize("flag,extra", [
@@ -199,7 +208,7 @@ def test_inside_is_false_when_the_paths_cannot_be_compared():
 def test_the_levels_counts_and_numbers_that_are_allowed_pass(tmp_path):
     for level in strata.EFFORT_VALUES:
         assert sensed(tmp_path, reasoning_effort=level, parallel=2, gpu=1)[0][1] is None
-    assert sensed(tmp_path, header={"temp": 1, "sequence": "top_k;temp"})[0][1] is None
+    assert sensed(tmp_path, header={"temp": 1})[0][1] is None
 
 
 def test_a_single_dash_flag_is_named_and_a_negative_number_is_a_value(tmp_path):
@@ -211,21 +220,21 @@ def test_everything_wrong_is_one_sentence_in_a_fixed_order(tmp_path):
     (_, why), *_ = sensed(
         tmp_path, extra=("-x", "--pack", "/z"), gpu=True, env={}, cors_origins=[])
     assert why == refusal(
-        "sets cors_origins, env; passes -x; names /z outside the Strata install, its data and the model folder; "
+        f"sets cors_origins, env; passes -x; {OUTSIDE.format('/z')}; "
         "has a bad value for gpu")
 
 
 def test_the_header_fills_sampling_when_the_config_has_none(tmp_path):
     header = {"temp": 1.0, "top_k": 20, "top_p": 0.95}
-    assert copy_for(tmp_path, header=header)["sampling"] == header
+    assert copy_for(tmp_path, header=header)["sampling"] == {"temperature": 1.0, "top_k": 20, "top_p": 0.95}
 
 
 def test_an_empty_sampling_object_is_filled_and_a_set_one_is_kept(tmp_path):
     header = {"temp": 1.0, "top_k": 20}
     spec, engine = build(tmp_path, header=header)
-    for given, wanted in (({}, header), ({"temp": 0.2}, {"temp": 0.2})):
+    for given, wanted in (({}, {"temperature": 1.0, "top_k": 20}), ({"temperature": 0.2}, {"temperature": 0.2})):
         config = strata_config(spec.model, sampling=given)
-        (engine / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+        put_config(engine / CONFIG_NAME, config)
         found, _ = strata.sense(spec)
         assert strata.copy_of(found, spec, context=None, port=8083, config_dir=tmp_path)["sampling"] == wanted
 
@@ -247,7 +256,7 @@ def test_a_config_of_exactly_the_cap_is_read_and_one_byte_more_is_refused(tmp_pa
 @pytest.mark.parametrize("config", [{}, {"args": []}])
 def test_a_config_naming_no_model_refuses_with_the_native_sentence(tmp_path, config):
     spec, engine = build(tmp_path)
-    (engine / CONFIG_NAME).write_text(json.dumps(config), "utf-8")
+    put_config(engine / CONFIG_NAME, config)
     assert strata.sense(spec)[1] == strata.NATIVE_MISMATCH.format(name=SERVED)
 
 
@@ -261,7 +270,7 @@ def test_two_copies_of_the_same_config_are_byte_identical_and_keep_the_args_orde
     first, second = (strata.copy_text(copy_for(tmp_path, header={"temp": 1.0})) for _ in range(2))
     assert first == second
     args = json.loads(first)["args"]
-    assert args[:1] == ["--native"] and args[2:4] == ["--max-context", "65536"]
+    assert args[:1] == ["--pack"] and args[args.index("--max-context") + 1] == "65536"
 
 
 COPY = {"model_name": SERVED, "args": ["--native", "m"], "port": 8083}
@@ -341,3 +350,147 @@ async def test_a_launch_never_rewrites_the_persons_config(make_world, popen):  #
     before = source.read_bytes()
     await world.activate(autosense=None)
     assert popen and source.read_bytes() == before
+
+
+def test_the_config_strata_writes_senses_clean_and_its_copy_carries_what_the_server_needs(tmp_path):
+    copy = copy_for(tmp_path, header={"temp": 0.7})
+    engine, clone = tmp_path / "Strata" / "terminal", tmp_path / "Strata"
+    assert copy["exe"] == str(engine / "engine" / "strata")
+    assert copy["tokenizer"] == f"{tmp_path}/Strata-data/packs/swift-iq3_xxs/tokenizer"
+    assert copy["lib_dirs"] == [f"{engine}/.venv/lib/python3.12/site-packages/nvidia/cu13/lib"]
+    assert not {"args_written", "gpus_asked", "open_browser"} & copy.keys()
+    assert (copy["host"], copy["port"], copy["cwd"]) == ("127.0.0.1", 8083, str(engine))
+    assert copy["model_name"] == SERVED and copy["sampling"] == {"temperature": 0.7} and clone.is_dir()
+
+
+def test_the_dropped_keys_are_accepted_and_not_copied(tmp_path):
+    copy = copy_for(tmp_path, open_browser=True, args_written=["--anything"])
+    assert not {"args_written", "gpus_asked", "open_browser"} & copy.keys()
+
+
+@pytest.mark.parametrize("key", ["env", "before_load", "mcp_servers"])
+def test_a_key_that_runs_code_or_reaches_out_is_refused_by_name(tmp_path, key):
+    assert sensed(tmp_path, **{key: {}})[0][1] == refusal(f"sets {key}")
+
+
+@pytest.mark.parametrize("exe", ["/bin/sh", "component:strata-engine", "../x", "engine/other"])
+def test_an_exe_that_is_not_the_hashed_engine_is_a_bad_value(tmp_path, exe):
+    assert sensed(tmp_path, exe=exe)[0][1] == refusal("has a bad value for exe")
+
+
+def test_a_relative_exe_naming_the_hashed_engine_passes(tmp_path):
+    assert sensed(tmp_path, exe="engine/strata")[0][1] is None
+
+
+def test_a_tokenizer_in_the_model_folder_is_refused_and_one_in_the_data_folder_passes(tmp_path):
+    assert sensed(tmp_path, tokenizer=str(tmp_path / "models" / "tok"))[0][1] == refusal("has a bad value for tokenizer")
+    assert sensed(tmp_path, tokenizer=f"{tmp_path}/Strata-data/packs/swift-iq3_xxs/tokenizer")[0][1] is None
+
+
+def test_a_lib_dir_outside_the_venv_or_reaching_out_through_a_link_is_refused(tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    assert sensed(tmp_path, lib_dirs=[str(outside)])[0][1] == refusal("has a bad value for lib_dirs")
+    _, _, engine = sensed(tmp_path)
+    (engine / ".venv" / "lib" / "out").symlink_to(outside)
+    assert sensed(tmp_path, lib_dirs=[str(engine / ".venv" / "lib" / "out")])[0][1] == refusal("has a bad value for lib_dirs")
+
+
+@pytest.mark.parametrize("name", ["hy4-flash-x.strata", "inkling.gguf"])
+def test_a_native_file_that_is_not_a_swift_shard_is_refused_with_its_own_sentence(tmp_path, name):
+    spec, engine = build(tmp_path)
+    other = write_gguf(tmp_path / "models" / name, {"general.architecture": "qwen4exp"})
+    put_config(engine / CONFIG_NAME, strata_config(other))
+    spec = spec.model_copy(update={"model": str(other)})
+    assert strata.sense(spec)[1] == strata.NATIVE_NOT_SWIFT.format(name=SERVED)
+
+
+def test_a_link_named_like_a_shard_cannot_stand_in_for_another_file(tmp_path):
+    spec, engine = build(tmp_path)
+    other = write_gguf(tmp_path / "models" / "inkling.gguf", {"general.architecture": "qwen4exp"})
+    link = tmp_path / "models" / SHARD1.replace("00001", "00002")
+    link.symlink_to(other)
+    put_config(engine / CONFIG_NAME, strata_config(link))
+    assert strata.sense(spec.model_copy(update={"model": str(other)}))[1] == strata.NATIVE_NOT_SWIFT.format(name=SERVED)
+
+
+@pytest.mark.parametrize("key", ["exe", "tokenizer"])
+@pytest.mark.parametrize("value", ["a\x00b", 5, None, ["x"], {"a": 1}, True])
+def test_an_exe_or_tokenizer_that_is_not_a_clean_string_is_a_bad_value_not_an_exception(tmp_path, key, value):
+    assert sensed(tmp_path, **{key: value})[0][1] == refusal(f"has a bad value for {key}")
+
+
+@pytest.mark.parametrize("value", [
+    ["a\x00b"], [5], [None], [["x"]], 5, None, "x", {"a": 1}, [{"a": 1}], True])
+def test_lib_dirs_that_are_not_a_list_of_clean_strings_is_a_bad_value_not_an_exception(tmp_path, value):
+    assert sensed(tmp_path, lib_dirs=value)[0][1] == refusal("has a bad value for lib_dirs")
+
+
+def test_a_path_in_the_data_folder_under_a_folder_others_can_write_is_refused_naming_it(tmp_path):
+    spec, _ = build(tmp_path)
+    packs = tmp_path / "Strata-data" / "packs"
+    packs.chmod(0o777)
+    assert strata.sense(spec)[1] == refusal(strata.DATA_REFUSAL.format(path=packs))
+    packs.chmod(0o775)
+    assert strata.sense(spec)[1] is None
+
+
+def test_a_path_in_the_data_folder_under_a_link_is_refused(tmp_path):
+    spec, _ = build(tmp_path)
+    packs = tmp_path / "Strata-data" / "packs"
+    packs.rename(tmp_path / "real-packs")
+    packs.symlink_to(tmp_path / "real-packs")
+    assert strata.DATA_REFUSAL.format(path=packs) in strata.sense(spec)[1]
+
+
+@pytest.mark.parametrize("extra", [("--pool-workers", "0"), ("--pool-workers", "-1"), ("--pool-workers", "abc"),
+                                   ("--pool-workers", "1025"), ("--pool-workers",), ("--kv-resident", "0"),
+                                   ("--kv-resident", "x")])
+def test_a_pool_workers_or_kv_resident_that_is_not_a_positive_integer_is_refused(tmp_path, extra):
+    spec, engine = build(tmp_path, args=[])
+    config = strata_config(spec.model)
+    flag = extra[0]
+    at = config["args"].index(flag)
+    config["args"][at:at + 2] = list(extra)
+    put_config(engine / CONFIG_NAME, config)
+    assert strata.sense(spec)[1] == refusal(f"has a bad value for {flag}")
+
+
+def test_a_pool_workers_in_range_passes(tmp_path):
+    assert sensed(tmp_path)[0][1] is None
+    assert copy_for(tmp_path)["args"][-2:] == ["--pool-workers", "15"]
+
+
+@pytest.mark.parametrize("flag", ["--pool-workers", "--kv-resident"])
+def test_a_repeated_pool_workers_or_kv_resident_is_refused_naming_it(tmp_path, flag):
+    assert sensed(tmp_path, extra=(flag, "2"))[0][1] == refusal(f"repeats {flag}")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, -1.0, "hot"])
+def test_a_header_temperature_that_is_not_a_finite_non_negative_number_is_dropped(tmp_path, value):
+    assert "sampling" not in copy_for(tmp_path, header={"temp": value})
+
+
+def test_a_header_value_outside_strata_range_is_dropped_and_the_rest_renamed(tmp_path):
+    header = {"temp": 0.7, "top_k": 0, "top_p": 0.8, "penalty_repeat": 1.05, "xtc_probability": 0.0, "mirostat": 2}
+    assert copy_for(tmp_path, header=header)["sampling"] == {"temperature": 0.7, "top_p": 0.8, "repetition_penalty": 1.05}
+    assert copy_for(tmp_path, header={"top_k": 20, "min_p": 0.0, "penalty_last_n": 64})["sampling"] == {
+        "top_k": 20, "min_p": 0.0, "penalty_last_n": 64}
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_configs_own_sampling_of_nan_or_infinity_is_refused(tmp_path, value):
+    assert sensed(tmp_path, sampling={"temperature": value})[0][1] == refusal("has a bad value for sampling")
+
+
+@pytest.mark.parametrize("joined,named", [
+    ("--pool-workers=4", None), ("--kv-resident=32768", None),
+    ("--pool-workers=0", "--pool-workers"), ("--kv-resident=x", "--kv-resident")])
+def test_a_joined_flag_value_is_checked_like_a_separate_one(tmp_path, joined, named):
+    spec, engine = build(tmp_path, args=[])
+    config = strata_config(spec.model)
+    flag = joined.partition("=")[0]
+    at = config["args"].index(flag)
+    config["args"][at:at + 2] = [joined]
+    put_config(engine / CONFIG_NAME, config)
+    assert strata.sense(spec)[1] == (refusal(f"has a bad value for {named}") if named else None)

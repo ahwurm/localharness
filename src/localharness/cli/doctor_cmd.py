@@ -599,7 +599,9 @@ def _live_mtp(cfg_path: Path, spec) -> str | None:
     """Whether the record's verified live process drafts, from its own argv; None when none is live or readable."""
     from localharness.provider import autosense, lifecycle, procfs
 
-    if not RUNTIMES[spec.runtime].gguf or (launch := lifecycle.own_launch(cfg_path, [spec])) is None:
+    if not RUNTIMES[spec.runtime].gguf or has_engine_config(spec.runtime):
+        return None
+    if (launch := lifecycle.own_launch(cfg_path, [spec])) is None:
         return None
     rec = procfs.read_process(launch.pid)
     if not isinstance(rec, procfs.ProcRecord):
@@ -644,31 +646,45 @@ def _tuning_rows(cfg_path: Path, harness: HarnessConfig) -> list[str]:
     return rows
 
 
-STRATA_COMMAND = ("git clone https://github.com/Niko1221/Strata ~/src/Strata && cd ~/src/Strata && ./setup.sh --yes --no-start "
-                  "--family swift --model {quant} --gguf-dir {gguf_dir} --context 65536 --vision no --no-browser")
-STRATA_ABSENT_ROW = "Strata: not installed — {command}"
-STRATA_FOUND_ROW = "Strata: {engine_dir} · {configs} — /model names the entry to pick"
+STRATA_COMMAND = ("git clone https://github.com/Niko1221/Strata ~/src/Strata; cd ~/src/Strata && git checkout --detach {commit} && "
+                  "./setup.sh --yes --no-start --family swift --model {quant} --gguf-dir {gguf_dir} --context 65536 --vision no")
+STRATA_ABSENT_ROW = "Strata: not installed — no git clone at {where}. Validated at v0.2.24: {command}"
+STRATA_FOUND_ROW = "Strata: {engine_dir} · {configs}"
+STRATA_PICK = " — /model names the entry to pick"
+STRATA_UNUSABLE_ROW = "Strata: {engine_dir} is not usable — {first}{more}"
 
 
 def _strata_row(cfg_path: Path, harness: HarnessConfig) -> str | None:
-    """The `Strata:` row: the install's configs, or the command to run when a Flash-Next file is known and none is sensed. Runs nothing."""
+    """The `Strata:` row: the install's configs, why it is refused, or the command to run when a Flash-Next file is known and none is sensed. Runs nothing."""
     from localharness.cli import library, model_ops
     from localharness.cli.workspace import shown_path, visible_text
-    from localharness.provider.model_library import flash_next_quant, strata_install, strata_roots
+    from localharness.provider import strata
+    from localharness.provider.model_library import STRATA_COMMIT, flash_next_quant, strata_install, strata_problems, strata_roots
 
     real = os.path.realpath
     known = tuple(dict.fromkeys(
         [real(os.path.expanduser(str(r.spec.model))) for r in model_ops.serving_records(harness) if r.spec is not None and r.spec.model]
         + [s.real for s in library.listing(cfg_path).shown if s.model is not None]))
-    if install := strata_install(strata_roots(harness.autosense), known):
-        configs = "; ".join(f"{visible_text(name)} serves {visible_text(os.path.basename(file))}" for name, file in install.configs)
-        return STRATA_FOUND_ROW.format(engine_dir=shown_path(install.engine_dir), configs=configs)
+    roots = strata_roots(harness.autosense)
+    if install := strata_install(roots, known):
+        refusals = [strata.sense(strata.probe_spec(install.engine_dir, name, file))[1] for name, file in install.configs]
+        configs = "; ".join(
+            f"{visible_text(name)}: {visible_text(refusal)}" if refusal else f"{visible_text(name)} serves {visible_text(os.path.basename(file))}"
+            for (name, file), refusal in zip(install.configs, refusals))
+        return STRATA_FOUND_ROW.format(engine_dir=shown_path(install.engine_dir), configs=configs) + (STRATA_PICK if None in refusals else "")
     file = next((f for f in known if flash_next_quant(f)), None)
     if file is None:
         return None
+    if problems := strata_problems(roots, known):
+        more = f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""
+        return STRATA_UNUSABLE_ROW.format(
+            engine_dir=shown_path(next(r for r in roots if os.path.lexists(r.parent))), first=problems[0], more=more)
     shown = shown_path(os.path.dirname(file))
     gguf_dir = "~/" + shlex.quote(shown[2:]) if shown.startswith("~/") else shlex.quote(shown)
-    return STRATA_ABSENT_ROW.format(command=STRATA_COMMAND.format(quant=flash_next_quant(file), gguf_dir=gguf_dir))
+    named = harness.autosense.strata_dir
+    where = f"{shown_path(named)} (named by autosense.strata_dir)" if named else "~/Strata or ~/src/Strata (autosense.strata_dir names another place)"
+    return STRATA_ABSENT_ROW.format(
+        where=where, command=STRATA_COMMAND.format(commit=STRATA_COMMIT, quant=flash_next_quant(file), gguf_dir=gguf_dir))
 
 
 SAMPLING_SET_ROW = "Sampling: temperature {temp} from {rung} (the model's own is {own} — unset {rung} to use it)"

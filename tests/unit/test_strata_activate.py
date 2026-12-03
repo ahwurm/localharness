@@ -14,9 +14,10 @@ from localharness.agent import context as agent_context
 from localharness.config.models import AutosenseConfig
 from localharness.provider import autosense, lifecycle, procfs, server, strata
 from localharness.provider.autosense import FreeMemory
+from localharness.provider.runtimes import RUNTIMES
 from tests.unit.launch_support import popen  # noqa: F401
 from tests.unit.procfs_support import fake_proc  # noqa: F401
-from tests.unit.strata_fixture import CONFIG_NAME, confirm_machine, flash_next, strata_config, strata_record, strata_tree
+from tests.unit.strata_fixture import CONFIG_NAME, confirm_machine, flash_next, strata_config, strata_record, strata_tree, private_group  # noqa: F401 — an autouse fixture
 from tests.unit.trust_support import write_yaml
 
 BASE = "http://127.0.0.1:8083/v1"
@@ -30,7 +31,7 @@ class World:
         self.engine = strata_tree(tmp_path, config=config(shard) if config else None, model=shard)
         self.config_dir = tmp_path / "cfg"
         self.config_dir.mkdir()
-        self.spec = strata_record(self.engine, shard, projector)
+        self.spec = strata_record(self.engine, shard)
         self.peer = peer
         life = {"runtime": "strata", "engine_dir": str(self.engine), "engine_config": CONFIG_NAME, "model": str(shard)}
         write_yaml(self.config_dir / ("overrides.yaml" if peer else "config.yaml"), {
@@ -67,14 +68,18 @@ def world(make_world):
 
 
 async def test_a_strata_record_launches_through_its_row_end_to_end(world, popen, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("STRATA_SKIP_SHA256", "1")
+    for name in ("STRATA_SKIP_SHA256", "STRATA_UPDATE_TRUSTED_KEYS", "STRATA_KEEP_LEFTOVERS", "HF_ENDPOINT"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("STRATA_NO_PRESET", "")
     live = await world.activate(autosense=None)
     engine, copy = str(world.engine), str(strata.copy_path(world.config_dir, 8083))
     assert popen[0]["cmd"] == [
         f"{engine}/.venv/bin/python", f"{engine}/serve/server.py", "--engine", "strata", "--config", copy,
-        "--port", "8083", "--host", "127.0.0.1"]
+        "--port", "8083", "--host", "127.0.0.1", "--offline"]
     assert popen[0]["cwd"] == engine
-    assert "STRATA_SKIP_SHA256" not in popen[0]["env"] and live.dropped_env == ("STRATA_SKIP_SHA256",)
+    assert popen[0]["env"]["STRATA_NO_PRESET"] == "1"
+    assert not {n for n in popen[0]["env"] if n.startswith("STRATA_")} - {"STRATA_NO_PRESET"} and "HF_ENDPOINT" not in popen[0]["env"]
+    assert live.dropped_env == ("HF_ENDPOINT", "STRATA_KEEP_LEFTOVERS", "STRATA_NO_PRESET", "STRATA_SKIP_SHA256", "STRATA_UPDATE_TRUSTED_KEYS")
     assert world.copy["model_name"] == SERVED
     assert world.copy["args"][world.copy["args"].index("--native") + 1] == str(world.shard)
     assert live.served_models == [SERVED] and live.handle == 4242 and "/health" in world.requests
@@ -153,7 +158,7 @@ def test_a_window_the_config_never_set_is_appended_to_its_arguments(tmp_path):
     at = config["args"].index("--max-context")
     del config["args"][at:at + 2]
     engine = strata.EngineConfig(b"", config, "")
-    copy = strata.copy_of(engine, strata_record(tmp_path, shard, shard), context=8192, port=8083, config_dir=tmp_path)
+    copy = strata.copy_of(engine, strata_record(tmp_path, shard), context=8192, port=8083, config_dir=tmp_path)
     assert copy["args"][-2:] == ["--max-context", "8192"]
 
 
@@ -224,15 +229,15 @@ def test_the_script_writes_the_copy_then_execs_the_venv_python_from_the_engine_d
     lines = script.split("\n")
     copy_file = strata.copy_path(world.config_dir, 8083)
     assert lines[0].startswith("# swift — ") and lines[0].endswith("(0.19.1)")
-    assert lines[1] == ("# window: 65,536 (--max-context); environment: "
-                        "STRATA_API_KEY/STRATA_SKIP_SHA256/STRATA_PREBUILT_URL/STRATA_SOURCE/STRATA_EXECV/HF_ENDPOINT dropped")
+    assert lines[1] == ("# window: 65,536 (--max-context); environment: STRATA_NO_PRESET=1 set; STRATA_*/HF_ENDPOINT are dropped "
+                        "when localharness launches it — your shell's are not removed by this script")
     assert lines[2] == (f"# writes {copy_file}, the file localharness start uses for this port — "
                         "stop the managed server first")
     assert lines[3] == "# STRATA_API_KEY=<key>"
     assert lines[4:6] == [f"mkdir -p -m 700 {copy_file.parent}", f"cat > {copy_file} <<'STRATA_COPY'"]
     assert lines[-2] == f"chmod 600 {copy_file}"
-    assert lines[-1] == (f"cd {world.engine} && exec .venv/bin/python serve/server.py --engine strata "
-                         f"--config {copy_file} --port 8083 --host 127.0.0.1")
+    assert lines[-1] == (f"cd {world.engine} && exec env STRATA_NO_PRESET=1 .venv/bin/python serve/server.py "
+                         f"--engine strata --config {copy_file} --port 8083 --host 127.0.0.1 --offline")
     assert _heredoc(script) == copy
 
 
@@ -241,9 +246,17 @@ async def test_the_script_and_activate_start_the_same_process_from_the_same_byte
     script, _ = _script(world, keyed=True)
     assert _heredoc(script) == strata.copy_path(world.config_dir, 8083).read_text("utf-8")
     assert shlex.split(script.split("\n")[-1]) == [
-        "cd", str(world.engine), "&&", "exec", ".venv/bin/python", "serve/server.py", *popen[0]["cmd"][2:]]
+        "cd", str(world.engine), "&&", "exec", "env", "STRATA_NO_PRESET=1", ".venv/bin/python", "serve/server.py", *popen[0]["cmd"][2:]]
+    assert popen[0]["env"]["STRATA_NO_PRESET"] == "1"
     assert "k-secret-123" not in script and popen[0]["env"]["STRATA_API_KEY"] == "k-secret-123"
     assert "k-secret-123" not in " ".join(popen[0]["cmd"])
+
+
+def test_the_script_sets_the_launch_environment_it_names_in_its_head(world, sensing):
+    script, _ = _script(world)
+    env = " ".join(f"{k}={v}" for k, v in RUNTIMES['strata'].launch_env.items())
+    assert f"environment: {env} set; {'/'.join(RUNTIMES['strata'].scrub)} are dropped" in script
+    assert f"exec env {env} .venv/bin/python" in script
 
 
 def test_an_unkeyed_script_prints_no_key_line(world, sensing):
@@ -261,7 +274,7 @@ def test_a_path_with_a_space_is_one_quoted_token(world, sensing):
     spec = world.spec.model_copy(update={"engine_dir": "/opt/my engine"})
     plan = SimpleNamespace(argv=strata.argv(spec, config_copy="/c/a b.json"), serve_kwargs={"context": None}, env_names=())
     script, _ = _script(world, plan=plan, spec=spec)
-    assert script.split("\n")[-1].startswith("cd '/opt/my engine' && exec .venv/bin/python serve/server.py")
+    assert script.split("\n")[-1].startswith("cd '/opt/my engine' && exec env STRATA_NO_PRESET=1 .venv/bin/python serve/server.py")
     assert "--config '/c/a b.json'" in script
 
 
