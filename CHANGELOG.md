@@ -4,7 +4,9 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.29.2] — 2026-12-03
+
+**A value the harness parses from a secret file is masked in tool results, the logs and the history, and Strata support is re-grounded on the real v0.2.24 install.** The harness masks what it parses from `.env`, `~/.ssh` and the other secret files, and the opt-in Strata runtime now matches the installer's layout and flags.
 
 **Strata support, re-grounded on the real Strata v0.2.24 install and run against it.** The opt-in Strata runtime now matches the installer's actual layout and Strata's own flag names, and was validated on an RTX 5090 workstation on 2026-12-03: [docs/runtimes/strata.md](docs/runtimes/strata.md).
 
@@ -29,7 +31,14 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`${STRATA_*}` in an MCP server's `env` or `headers` is refused** — as the other runtimes' key and launch variables are.
 - **the shared run-folder check also counts a group that is another account's primary group, and an ACL entry** — a project folder one of those can write keeps the run folder under the config directory.
 
+### Security
+- **a value parsed from a secret file is masked in what the model, the logs and the history receive** — at the start of a session the harness reads every file on the new `permissions.ask.secret_paths_home` and `secret_paths_workspace` lists (`~/.ssh`, `~/.aws`, `.env`, `*.pem` and the rest; a project can add a path, never remove one) and replaces each value it parses with `[masked API_KEY, 20 chars]`: on any line of a tool result that carries its name, and anywhere in the result of a shell command that names its file. A PEM block keeps its armor lines around `[masked, N lines]`, a URL's password and path are masked and its host is not, and a value under 8 characters is shown. The masking runs before a result is cut, so the session log, `bus-events.jsonl`, the history, the content store, a subagent's results and an MCP server's saved result hold the masked text. A tool call that writes the mask of a value the harness holds is refused, and the model is told how to use the value from the shell. This is accident prevention, not a boundary: a command that prints part of a value or changes it prints it unmasked, and a helper that reads the file itself returns it as it is (`SECURITY.md` lists the rest).
+
 ### Known limitations
+- **masking does not cover transformed or partial output** — a command that prints part of a value or changes it prints it unmasked.
+- **masking does not cover a helper that reads the file itself** — a command that fetches a credential on its own returns a value that no argument names; SECURITY.md lists the kinds.
+- **a variable the launching shell exported is not masked.**
+- **a value under 8 characters is shown, and so is a file or line that cannot be parsed** — including `~/.netrc` and binary credential stores.
 - **only the git-clone install is recognised** — the release installer's folder (`~/.local/share/strata`) and a custom `--data-dir` are not.
 - **only the Swift Flash-Next shards** — other quants' or families' files are not offered; vision is not set up.
 - **64 GB of RAM is tight** — the IQ3_XXS launch needs about 49.3 GiB available (40.0 GiB of experts and a 10 GB headroom), and each load moved 0.8 to 1.6 GiB into swap on the test machine, which did not come back.
