@@ -858,10 +858,10 @@ floor; a Strata retry's halved `--max-context` is the config's own window halved
 window and the floor. Those settings and the derived flags are not part of the record, and a record field set to a
 value pins it. A model you switch yourself with `/model` on a terminal
 (or in Zed), or with `localharness model` typed at a terminal, is re-recorded as you set it and
-asks nothing; one switched from a remote channel, or by a command the agent ran in the shell
-tool or from `python_exec`, is not, and asks at the next start. (Both tools mark the commands they
-run; agent code that deliberately clears the marker is not caught, which is no more than
-`python_exec` can already do to the files themselves.) `effort` is in neither list: it is a request
+asks nothing; one switched from a remote channel is not, and asks at the next start; a
+`localharness model` the agent runs in the shell tool or from `python_exec` is refused. (Both tools
+mark the commands they run; agent code that deliberately clears the marker is not caught, which is
+no more than `python_exec` can already do to the files themselves.) `effort` is in neither list: it is a request
 setting, not a launch decision, and a peer's `api_key` and headers are never written to the record. The
 `config_ini` key names llama-server's own config file, so a relaunch acts on nothing the record
 did not fingerprint. A No to a peer's `bind_all: true` is written as `lifecycle.bind_all: false` into
@@ -2528,8 +2528,8 @@ Added with the mobile plugin:
   never answer its own question; what it sends pings nobody but the person it replies to (no
   `@everyone`, role or user mention from model text); and a masked link (`[text](url)`) is sent as
   its text followed by the plain address, so the address you would open is in view. A message the
-  bot sends carries no link preview. Whether Discord still fetches the URL by itself is checked
-  live. Files that users upload are kept as metadata only and are not passed
+  bot sends carries no link preview. Whether Discord still fetches the URL by itself has not been
+  checked against a live server. Files that users upload are kept as metadata only and are not passed
   to the model; outbound files are read only from core's artifact folder. Limits: one settings
   section, `dispatch.discord.*`, feeds every dispatch adapter today (a second platform would share
   Discord's token and allow-list until it gets its own section), and this plugin build has not yet
