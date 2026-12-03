@@ -1288,8 +1288,13 @@ def _launches_own_cli(argv: Iterable[str], settings: GateSettings) -> bool:
         return True
     if (composed := _composing_runner(argv, settings)) is not None:
         return _launches_own_cli(composed[1], settings)
-    if _PYTHON_HEAD.fullmatch(argv[0]) and (found := _first_module(argv[1:])):
-        return _own_module(found[0])
+    if argv[:3] == ["uv", "tool", "run"]:
+        return _launches_own_cli(["uvx", *argv[3:]], settings)
+    if (_PYTHON_HEAD.fullmatch(argv[0]) or argv[:2] == ["coverage", "run"]) and (found := _first_module(argv[1:])):
+        module, rest = found
+        if module == "runpy":
+            return bool(rest) and _own_module(rest[0])
+        return _own_module(module) or _launches_own_cli([module, *rest], settings)
     return False
 
 
