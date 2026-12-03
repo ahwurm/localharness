@@ -1264,6 +1264,7 @@ LIVE_PROVIDER_GATES: dict[str, str] = {
     # live_llamacpp (which ATTACHES to an already-running server), so opting into the attach round
     # trip never also launches a second GPU process. Gated on its own env var.
     "live_llamacpp_lifecycle": "LOCALHARNESS_LIVE_LLAMACPP_LIFECYCLE",
+    "live_discord": "LOCALHARNESS_LIVE_DISCORD",
 }
 
 
