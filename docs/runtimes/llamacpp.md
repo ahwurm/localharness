@@ -203,7 +203,7 @@ uses:
 - **`-ngl` too high for the box** — an OOM at load shows up in the harness's serve log
   (`~/.localharness/vllm/serve.log` — yes, that directory is named `vllm` even for a
   llama.cpp-managed server; it's a shared, inherited path, not a bug).
-- **`runtime: llamacpp` requires `binary`** — there's no PATH fallback like Ollama/LM Studio get;
-  the config is rejected at load if it's missing.
+- **`runtime: llamacpp` needs `binary` to launch** — there's no PATH fallback like Ollama/LM Studio get;
+  a config without it still loads, and the launch is refused with `no llama-server — set server.binary`.
 - **Port defaults to 8081** (vLLM's convention) if you omit `port:` — always set it to `8080`
   explicitly for llama.cpp, as shown above.
