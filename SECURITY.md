@@ -2613,10 +2613,12 @@ Added with the mobile plugin:
   its text followed by the plain address, so the address you would open is in view. A message the
   bot sends carries no link preview. Whether Discord still fetches the URL by itself has not been
   checked against a live server. Files that users upload are kept as metadata only and are not passed
-  to the model; outbound files are read only from core's artifact folder. Limits: one settings
-  section, `dispatch.discord.*`, feeds every dispatch adapter today (a second platform would share
-  Discord's token and allow-list until it gets its own section), and this plugin build has not yet
-  been verified against a live Discord server.
+  to the model; outbound files are read only from core's artifact folder. The bot can message one
+  account first, the owner. The owner is set in machine-level config. A question that holds a turn
+  is never sent first. In `auto` a parked call's notice is, and the owner may approve that one call.
+  Limits: one settings section, `dispatch.discord.*`, feeds every dispatch adapter today (a second
+  platform would share Discord's token and allow-list until it gets its own section), and this
+  plugin build has not yet been verified against a live Discord server.
 
 **Two live sessions on one agent are warned about, not prevented.** `history.jsonl` and
 `compact.md` take unlocked appends, so a terminal session and a web session on the same
