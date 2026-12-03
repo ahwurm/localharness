@@ -298,7 +298,7 @@ class AskConfig(BaseModel):
     narrowed by `loader.ConfigLoader._narrow_project_layer_ask`:
 
     * tighten-only — `destructive_signatures`, `protected_paths_home`,
-      `protected_paths_workspace`, `write_shaped_commands`, `payload_commands`,
+      `protected_paths_workspace`, `secret_paths_home`, `secret_paths_workspace`, `write_shaped_commands`, `payload_commands`,
       `pipe_to_shell_sources`, `pipe_to_shell_sinks`, `interpreter_commands`, `inline_by_nature`,
       `source_commands`, `git_config_dangerous_keys`, `exec_redirect_env_vars`:
       a project layer may ADD entries (the result is the union with the global layer's list, or
@@ -379,6 +379,12 @@ class AskConfig(BaseModel):
     )
     protected_paths_workspace: Optional[list[str]] = Field(
         default=None, description="Override the ungrantable protected names inside a workspace."
+    )
+    secret_paths_home: Optional[list[str]] = Field(
+        default=None, description="Override the paths under $HOME whose values are masked in tool results."
+    )
+    secret_paths_workspace: Optional[list[str]] = Field(
+        default=None, description="Override the names inside a workspace whose values are masked in tool results."
     )
     protected_config_dir_entries: Optional[list[str]] = Field(
         default=None,

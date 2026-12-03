@@ -403,6 +403,8 @@ ASK_TIGHTEN_ONLY_FIELDS: frozenset[str] = frozenset({
     "destructive_signatures",
     "protected_paths_home",
     "protected_paths_workspace",
+    "secret_paths_home",
+    "secret_paths_workspace",
     "protected_paths_system",
     "protected_config_dir_entries",
     "write_shaped_commands",

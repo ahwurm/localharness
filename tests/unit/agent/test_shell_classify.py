@@ -1192,3 +1192,24 @@ def test_settings_drive_the_rule_sets() -> None:
     assert classify_shell("rm -rf x", relaxed).destructive is False
     strict = GateSettings(read_only_signatures=frozenset())
     assert classify_shell("ls", strict).segments[0].read_only is False
+
+
+@pytest.mark.parametrize(
+    ("command", "reads"),
+    [
+        ("cut -d= -f2 < .env", [".env"]),
+        ("cut -d= -f2 < '.env local'", [".env local"]),
+        ("cut -d= -f2 <.env", [".env"]),
+        ("tr a b < in.txt > out.txt", ["in.txt"]),
+        ("cat < a.txt 2>err < b.txt", ["a.txt", "b.txt"]),
+        ("cat <<EOF\nx\nEOF", []),
+        ("cat <<< .env", []),
+        ("cat <&3", []),
+        ("cat <(echo .env)", []),
+    ],
+)
+def test_input_redirect_targets_are_read_targets_and_nothing_else(command, reads):
+    from localharness.agent.shell_classify import _extract_redirections
+
+    assert _extract_redirections(command)[2] == reads
+    assert not any(s.write_targets for s in classify_shell("cut < .env", GateSettings()).segments)

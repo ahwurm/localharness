@@ -52,6 +52,7 @@ from localharness.agent.context import (
 from localharness.plugins.api import ContextBudget
 from localharness.tools.builtin.agent_tool import FOREGROUND, resolved
 from localharness.tools.capabilities import CoResidenceError, fetches
+from localharness.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
     from localharness.agent.affordance import Affordances
@@ -1070,7 +1071,7 @@ PRIVATE_PROMPT_LINE = (
 )
 
 def base_system_prompt(cfg, *, tool_call_mode: str, guardrails: str, skills: str = "", index: str = "",
-                       scratch: bool = False) -> str:
+                       scratch: bool = False, masked: bool = False) -> str:
     """The turn-invariant system prompt: role, facts, rules, guardrails, the skills listing and the index; no instructions or memory."""
     system_prompt = _assemble_role(cfg)
     # Date only (no clock time) so the vLLM prefix cache churns daily, not per-turn.
@@ -1092,6 +1093,12 @@ def base_system_prompt(cfg, *, tool_call_mode: str, guardrails: str, skills: str
         "person's latest request and corrections and stop where they asked. Say plainly what is "
         "done, what the critics still flag, and what you do not know."
     )
+    if masked:
+        system_prompt += (
+            "\n\n`[masked NAME, N chars]` stands for a real value you cannot see. Never write it into a file "
+            "or a command. To use the value, read it in the shell (`set -a; . ./.env`) and refer to `$NAME`. "
+            "If asked for the value, say its name and length and that it is in the person's file."
+        )
     if tool_call_mode != "native":
         system_prompt += (
             "\n\nWhen you have finished using tools, respond directly to the user. "
@@ -1432,6 +1439,7 @@ class AgentLoop:
             skills=self._skill_listing(),
             index=self._index,
             scratch=self._scratch_named(),
+            masked=self._mask() is not None,
         ) + self._private_line() + self._plugin_sections()
         return fixed_tokens(self._ctx._token_counter, prompt, schemas)
 
@@ -1738,6 +1746,26 @@ class AgentLoop:
         store = getattr(self._ctx, "_content_store", None)
         if store is not None:
             store.reset()
+
+    def _mask(self) -> Callable[[str], str] | None:
+        return self._tools.mask if isinstance(self._tools, ToolRegistry) else None
+
+    def _masked(self, node: Any) -> Any:
+        """`node` with the masker applied to every string in it, as the registry applies it to a result."""
+        mask = self._mask()
+        if mask is None:
+            return node
+
+        def walk(n: Any) -> Any:
+            if isinstance(n, str):
+                return mask(n)
+            if isinstance(n, dict):
+                return {k: walk(v) for k, v in n.items()}
+            if isinstance(n, (list, tuple)):
+                return [walk(v) for v in n]
+            return walk(n.model_dump()) if hasattr(n, "model_dump") else n
+
+        return walk(node)
 
     async def _dispatch_tool(self, session: Session, tool_call: Any) -> Any:
         """Dispatch one allowed call, then record the saved pages it read and the files it wrote."""
@@ -2051,6 +2079,7 @@ class AgentLoop:
                 skills=self._skill_listing(),
                 index=self._index,
                 scratch=self._scratch_named(),
+                masked=self._mask() is not None,
             ) + self._private_line()
             # The project's own file, fenced, directly after Guardrails and ahead of the memory slot.
             # The role is built once per turn, so this is the one call at assembly (the turn-end check is
@@ -2471,7 +2500,7 @@ class AgentLoop:
             session.push({
                 "role": "assistant",
                 "content": content,
-                "tool_calls": raw_tool_calls,
+                "tool_calls": self._masked(raw_tool_calls),
             })
 
             # 7. Extract tool calls FIRST, so the Action can carry has_tool_calls — the
@@ -2886,7 +2915,7 @@ class AgentLoop:
                     action_type="tool_call",
                     tool_call_id=tool_call.id,
                     tool_name=tool_call.name,
-                    tool_params=tool_call.arguments,
+                    tool_params=self._masked(tool_call.arguments),
                     # The response that produced this call: its model and wall time, but no
                     # tokens -- that response's usage lives on its one llm_response row.
                     model=_req_model,
@@ -2903,7 +2932,7 @@ class AgentLoop:
                 # this loop holds no channel handle, so it cannot tell anyone anything.
                 perm_result = await self._gate_check(session, tool_call)
                 if not perm_result.allowed:
-                    denied_text = f"{DENIED_OBSERVATION_PREFIX}{perm_result.reason}"
+                    denied_text = self._masked(f"{DENIED_OBSERVATION_PREFIX}{perm_result.reason}")
                     session.push(_tool_message(
                         tool_call, denied_text, ok=False, denied=True,
                         staged=getattr(perm_result, "pending", None) is not None,
@@ -2915,7 +2944,7 @@ class AgentLoop:
                         tool_call_id=tool_call.id,
                         tool_name=tool_call.name,
                         output="[DENIED]",
-                        error=f"{DENIED_OBSERVATION_PREFIX}{perm_result.reason}",
+                        error=denied_text,
                     ))
                     continue
 
@@ -2964,7 +2993,7 @@ class AgentLoop:
                         if tool_call.name in DELEGATE_TOOLS and isinstance(status, str) and status in DELEGATION_WORDS:
                             delegation_status = status
                     except Exception as exc:
-                        result_content = f"Error: {exc}"
+                        result_content = self._masked(f"Error: {exc}")
                         is_error = True
                 else:
                     result_content = "No tool registry available."
@@ -3716,7 +3745,7 @@ class AgentLoop:
         session.push({
             "role": "assistant",
             "content": content,
-            "tool_calls": raw_tool_calls,
+            "tool_calls": self._masked(raw_tool_calls),
         })
 
         tool_calls = _extract_tool_calls(response_message, tool_call_mode)
@@ -3763,7 +3792,7 @@ class AgentLoop:
                 # `StepResult.tool_calls_executed`, so a turn whose every call was denied
                 # reported the same number as one where every call ran.
                 session.push(_tool_message(
-                    tool_call, f"{DENIED_OBSERVATION_PREFIX}{perm.reason}", ok=False, denied=True,
+                    tool_call, self._masked(f"{DENIED_OBSERVATION_PREFIX}{perm.reason}"), ok=False, denied=True,
                     staged=getattr(perm, "pending", None) is not None,
                 ))
                 continue
@@ -3778,7 +3807,7 @@ class AgentLoop:
                     success = result.success
                     outside = bool(result.metadata.get("outside"))
                 except Exception as exc:
-                    result_content = f"Error: {exc}"
+                    result_content = self._masked(f"Error: {exc}")
             session.push(_tool_message(tool_call, result_content, ok=success, outside=outside))
             executed += 1
 

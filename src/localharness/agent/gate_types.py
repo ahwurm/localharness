@@ -333,6 +333,7 @@ class ShellSegment:
     inline_interpreter: bool = False
     write_targets: tuple[str, ...] = ()
     unresolvable_write: bool = False
+    read_targets: tuple[str, ...] = ()
 
     target_scoped_destructive: bool = False
     """True when this segment's destructiveness is entirely a question of WHERE it points —
@@ -951,6 +952,19 @@ the directory appears. ``.git`` keeps its whole subtree: there is no part of it 
 hand, and ``.git/hooks`` and ``.git/config`` both re-point what the next ordinary git command
 executes."""
 
+SECRET_PATHS_HOME_DEFAULT: tuple[str, ...] = (
+    "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.kube", "~/.docker",
+    "~/.git-credentials", "~/.netrc", "~/.npmrc", "~/.pypirc",
+    "~/.config/gcloud", "~/.azure",
+    "~/AppData/Roaming/GitHub CLI", "~/AppData/Local/Microsoft/Credentials",
+)
+"""Where the person's credentials live, in every mode: the secret files the harness masks."""
+
+SECRET_PATHS_WORKSPACE_DEFAULT: tuple[str, ...] = (
+    ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
+)
+"""Names matched at any depth inside the workspace."""
+
 PROTECTED_CONFIG_DIR_ENTRIES: tuple[str, ...] = (
     "config.yaml",
     "overrides.yaml",
@@ -1241,6 +1255,8 @@ class GateSettings:
     write_shaped_commands: frozenset[str] = WRITE_SHAPED_COMMANDS_DEFAULT
     protected_paths_home: tuple[str, ...] = PROTECTED_PATHS_HOME_DEFAULT
     protected_paths_workspace: tuple[str, ...] = PROTECTED_PATHS_WORKSPACE_DEFAULT
+    secret_paths_home: tuple[str, ...] = SECRET_PATHS_HOME_DEFAULT
+    secret_paths_workspace: tuple[str, ...] = SECRET_PATHS_WORKSPACE_DEFAULT
     protected_config_dir_entries: tuple[str, ...] = PROTECTED_CONFIG_DIR_ENTRIES
     protected_paths_system: tuple[str, ...] = PROTECTED_PATHS_SYSTEM_DEFAULT
     protected_paths_system_exempt: tuple[str, ...] = PROTECTED_PATHS_SYSTEM_EXEMPT_DEFAULT

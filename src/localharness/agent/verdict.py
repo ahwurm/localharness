@@ -2024,7 +2024,7 @@ def _shell_paths(
     read: list[Path] = []
     written: list[Path] = []
     for segment in classify_shell(command, settings).segments:
-        for word in segment.argv:
+        for word in (*segment.argv, *segment.read_targets):
             path = _resolve(word, anchor)
             if path is not None and path.parts[-2:] != DOWNLOADS:
                 read.append(path)

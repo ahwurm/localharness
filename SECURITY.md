@@ -75,8 +75,9 @@ the servers you were shown. `${VAR}` and
 command, arguments and environment, never in a URL or header, and only as a whole path component: the reference must be followed by `/` or end the text, and the result must stay inside the installed copy), when it
 connects and never into the stored text; never in `url`, `command` or `args` (that one name apart), never in a project's file, and never for
 `LOCALHARNESS_*` or a variable a runtime of the harness keeps for its own key or launch (every `STRATA_` name among them), which is refused in any letter case. A value filled in
-(four characters or more) is masked, as a stored value is, in the server's errors, logs and notice lines; a successful tool result is not masked,
-because the server holds the value and may return it. `/mcp add` asks before it fills in or connects an entry that carries `${VAR}` and that your machine's
+(four characters or more) is masked, as a stored value is, in the server's errors, logs and notice lines; a successful tool result goes through the
+same masking as any other result (a configured secret anywhere in it, a value from a secret file on a line that names it, see
+[What ends up in logs](#what-ends-up-in-logs)), and a value the server holds that is in neither is returned as it is. `/mcp add` asks before it fills in or connects an entry that carries `${VAR}` and that your machine's
 record does not already cover: the question names each variable and where it goes (`sends EXA_API_KEY to mcp.exa.ai`), and an entry for a project's file is never filled in. The trust question `localharness start` asks in
 a project lists them when there are any (so does the question about a workspace outside your
 project), and a Yes records exactly what you were shown: each server's command, arguments,
@@ -1506,10 +1507,45 @@ No setting LocalHarness treats as a secret is written to `.repl_history`, `bus-e
 recorded as changed, with `**********` for its old and new value. The phone token is printed to
 nothing but a terminal (see [`localharness mobile`](#localharness-mobile)). `vllm/serve.log` holds the
 launch command, which never contains a key, because a required key travels in the server's
-environment. **What this does NOT cover:** what reaches the conversation as ordinary text — a key
-you paste into a message, or a file the agent reads that holds one, your own `config.yaml`
-included — is written to the history and the session log like any other text. To keep a key out
-of your shell history, set it with `localharness components set <secret setting> -`.
+environment.
+
+**Secret files.** A secret path is a path on `permissions.ask.secret_paths_home` (`~/.ssh`, `~/.aws`, `~/.gnupg`,
+`~/.config/gh`, `~/.kube`, `~/.docker`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.config/gcloud`,
+`~/.azure` and the two Windows credential folders) or `permissions.ask.secret_paths_workspace` (`.env`, `.env.*`, `*.pem`,
+`*.key`, `id_rsa*`, `id_ed25519*`, at any depth in the project). A path is matched as written and as resolved, so a link to
+one counts, in every mode. A project can add a secret path and never remove one. At the start of a session the harness
+reads every secret file that exists, within the bounds `grep` keeps (not `node_modules`, a virtualenv, `build` or `dist`,
+a file over 1,000,000 bytes, a link, a pipe or a binary), and keeps each name and value it can parse: a JSON string, a
+`name = value` or `name: value` line (a commented-out one too), a URL's password and its path and query, never its scheme
+or host. A project file git tracks and has not changed since `HEAD` is left out, since its text is already published; one
+with any local change is read. A value under 8 characters is not kept. A value is then replaced by `[masked NAME, N chars]`:
+
+- on any line of any result that also carries its name (`read`, `grep`, `cat`, a diff, `git_read` of an untracked file);
+- anywhere in the result of a shell command whose arguments name its file or a folder that holds it (`source .env && echo $KEY`);
+- a PEM block, wherever it appears, keeps its two armor lines around `[masked, N lines]`;
+- each line of 8 or more characters of a PEM block found in a secret file, wherever it appears (a `grep` hit, a cut-off `read`);
+- a value of your configuration that is a secret, wherever it appears.
+
+The masking runs in the one place a tool result is made, before it is cut, so the session log, `bus-events.jsonl`, the history, the
+ledgers, the content store, a subagent's results and an MCP server's saved result hold the masked text; so do the error and
+refusal lines the loop builds and the tool calls it records. A call to `edit`, `write` or the shell that carries the mask of a
+value the harness holds is refused, so the mask is never written into your files. The model is told what the mask means and is
+shown how to use the value from the shell (`set -a; . ./.env`); a command it runs gets the real value.
+
+**This is accident prevention, not a boundary.** A command that prints part of a value or changes it (cut, reversed, encoded)
+prints it unmasked; a helper that reads the file itself (`gh auth token`, `aws configure get`, `kubectl config view --raw`, a
+`docker-credential-*` program, a script that loads `.env` and logs a key) returns a value that no argument names; a file
+reached through a shell variable or a glob, or opened by `python_exec`, is not named to the masker, though a line that carries
+its name still is masked. A secret in a path not on the list (`~/.cargo/credentials.toml`, `~/.config/rclone`) is not seen;
+add the path. A file the fill skips, or one it did not reach inside `grep`'s file and time bounds (a warning says so), is
+not masked. A tracked, unchanged project file is shown whole. A value under 8 characters is shown; so is a line no grammar
+parses, which includes `~/.netrc`; a binary credential store is not parsed; a value removed from a file but still in git history
+is shown by `git_read`; a variable the launching shell exported is shown by `printenv` and `echo $NAME`. In XML tool-call mode the
+model's own message holds each call as it wrote it.
+
+**What this does NOT cover:** a key you paste into a message, a key the model already holds, and a secret in text no rule above
+reaches are written to the history and the session log like any other text. To keep a key out of your shell history, set it
+with `localharness components set <secret setting> -`.
 
 ## Threat model: prompt injection
 

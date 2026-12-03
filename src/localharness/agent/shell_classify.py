@@ -2706,13 +2706,22 @@ def _matching(text: str, open_index: int) -> int:
 def _classify_one(
     text: str, settings: GateSettings, cwd: _Cwd | None = None
 ) -> tuple[ShellSegment | None, list[ShellSegment], list[str], str | None]:
+    """The classification of one command, its host segment carrying the files its ``<`` redirects read."""
+    host, extras, dropped, head = _classify_command(text, settings, cwd)
+    reads = tuple(_extract_redirections(text)[2])
+    return (replace(host, read_targets=reads) if host and reads else host), extras, dropped, head
+
+
+def _classify_command(
+    text: str, settings: GateSettings, cwd: _Cwd | None = None
+) -> tuple[ShellSegment | None, list[ShellSegment], list[str], str | None]:
     """One command: redirections, drop rule, wrapper peel, payload lift, signature, targets.
 
     Returns ``(host segment or None if dropped, lifted payload segments, dropped texts,
     head token)``. PRD §3.2 steps 4-8. A ``cd`` here moves ``cwd`` for the segments after it.
     """
     cwd = _Cwd() if cwd is None else cwd
-    command_text, redirect_targets = _extract_redirections(text)
+    command_text, redirect_targets, _ = _extract_redirections(text)
     argv, prefix_assignments = _strip_prefixes(_tokenize(command_text))
     program = argv[0] if argv else ""  # as written: the verdict's tool-script rule reads the path
     if argv:
@@ -5265,14 +5274,14 @@ def _sed_files(argv: list[str]) -> list[str]:
 
 # --------------------------------------------------------------------------- tokenizing
 
-def _extract_redirections(text: str) -> tuple[str, list[str]]:
-    """Pull ``>``/``>>`` targets out of one command, returning the rest (PRD §3.2 step 8).
+def _extract_redirections(text: str) -> tuple[str, list[str], list[str]]:
+    """Pull ``>``/``>>`` targets and ``<`` file operands out of one command, returning the rest (PRD §3.2 step 8).
 
-    Input redirections (``<``, ``<<<``) and fd duplications (``2>&1``) are removed without a
-    target. ``shlex`` cannot do this: it has no operator grammar.
+    Heredocs, here-strings and fd duplications are removed without a target. ``shlex`` cannot do this: it has no operator grammar.
     """
     out: list[str] = []
     targets: list[str] = []
+    reads: list[str] = []
     index = 0
     quote: str | None = None
     while index < len(text):
@@ -5328,11 +5337,13 @@ def _extract_redirections(text: str) -> tuple[str, list[str]]:
             if ">" in operator and word and not word.startswith("&"):
                 if not duplicates_fd or not FD_DUPLICATION_OPERAND_RE.match(_unquote(word)):
                     targets.append(_unquote(word))
+            elif operator == "<" and word and not word.startswith(("&", "(")):
+                reads.append(_unquote(word))
             out.append(" ")
             continue
         out.append(char)
         index += 1
-    return "".join(out), targets
+    return "".join(out), targets, reads
 
 
 FD_DUPLICATION_OPERAND_RE = re.compile(r"^(?:[0-9]+|-)-?$")

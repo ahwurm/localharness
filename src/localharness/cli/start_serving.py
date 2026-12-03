@@ -280,7 +280,7 @@ async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | No
     index = render_index(root, machine_dir, held, config_dir_flag, slash=True,
                          scratch=RunFolder(machine_dir / "run" / ("0" * 12)).scratch) if machine_dir is not None else ""
     prompt = base_system_prompt(agent_config, tool_call_mode="native", guardrails="", skills=render_listing(skills),
-                                index=index, scratch=machine_dir is not None)
+                                index=index, scratch=machine_dir is not None, masked=True)
     return harness_floor(fixed_tokens(TokenCounter(offline=True), prompt, schemas), agent_config.max_tokens)
 
 

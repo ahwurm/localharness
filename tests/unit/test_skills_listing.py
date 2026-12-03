@@ -394,7 +394,7 @@ async def test_launch_floor_prices_the_listing_and_the_skill_schema(tmp_path, pk
     await start_serving.launch_floor(_ROOT, found.skills)
     [(prompt, schemas)] = fixed
     assert prompt == base_system_prompt(
-        _ROOT, tool_call_mode="native", guardrails="", skills=render_listing(found.skills))
+        _ROOT, tool_call_mode="native", guardrails="", skills=render_listing(found.skills), masked=True)
     assert prompt.endswith(render_listing(found.skills))
     assert schemas[-1] == skill_schema()
 
@@ -405,7 +405,7 @@ async def test_launch_floor_without_skills_is_todays_floor(tmp_path, pkg, monkey
     empty = await start_serving.launch_floor(_ROOT, ())
     assert bare == empty
     for prompt, schemas in fixed:
-        assert prompt == base_system_prompt(_ROOT, tool_call_mode="native", guardrails="")
+        assert prompt == base_system_prompt(_ROOT, tool_call_mode="native", guardrails="", masked=True)
         assert not any(s.name == "skill" for s in schemas)
 
 

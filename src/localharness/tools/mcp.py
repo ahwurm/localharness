@@ -659,7 +659,7 @@ class MCPClientManager:
 
         if self._save_root is None:
             return "", NO_PROJECT_FOLDER
-        data = text.encode("utf-8", "replace")
+        data = (self._registry.mask or str)(text).encode("utf-8", "replace")
         if len(data) > MCP_RESULT_MAX_BYTES:
             return "", f"nothing saved: the result is {len(data)} bytes, over the {MCP_RESULT_MAX_BYTES} a saved result may hold"
         try:

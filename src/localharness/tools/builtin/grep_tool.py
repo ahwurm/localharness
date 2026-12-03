@@ -23,7 +23,7 @@ EXCLUDED_DIRS = frozenset({
 })
 
 
-def _iter_candidate_files(root: str, glob: str, include_hidden: bool):
+def _iter_candidate_files(root: str, glob: str, include_hidden: bool, prune_excluded: bool = False):
     """Deterministic pre-order os.scandir walk that prunes excluded/hidden dirs before
     descending and yields file paths whose basename matches `glob`. No full-tree sort:
     entries are sorted per directory only, so traversal starts producing immediately."""
@@ -44,7 +44,7 @@ def _iter_candidate_files(root: str, glob: str, include_hidden: bool):
                 continue
             if is_dir:
                 if name.startswith("."):
-                    if not include_hidden:
+                    if not include_hidden or (prune_excluded and name in EXCLUDED_DIRS):
                         continue
                 elif name in EXCLUDED_DIRS:
                     continue

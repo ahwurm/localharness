@@ -2799,6 +2799,14 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
 
     # --- 2. Core infrastructure ---
     tool_registry = ToolRegistry()
+    from localharness.agent.gate import settings_from as _secret_settings_from
+    from localharness.core.masking import Masker
+    from localharness.tools.secret_files import is_secret, read_secret
+
+    _secret_settings = _secret_settings_from(agent_config.permissions)
+    masker = Masker(
+        secret=lambda path: is_secret(path, _secret_settings, _boundary or Path.cwd()), read=read_secret)
+    tool_registry.set_masker(masker)
     # git_read is rooted at the SAME boundary the gate uses below (derived from where you stand;
     # config may only narrow it - spec 17 section 7.3), so it is computed once, here, and shared.
     from localharness.agent.gate import derive_session_boundary
@@ -2865,6 +2873,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.agent.context import ContentStore
         # A rebuild keeps the store: the carried conversation's stubs name handles it holds.
         eviction_store = (resume.eviction_store if resume is not None else None) or ContentStore()
+        eviction_store.adopt_mask(masker.text)
         try:
             if agent_config.context.tool_result_eviction:
                 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
@@ -3257,6 +3266,14 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             run=run,
             scratch=scratch,
         )
+        from localharness.agent.verdict import call_paths as _call_paths
+        from localharness.config.redact import secret_values
+        from localharness.tools.secret_files import fill
+
+        masker.bind(lambda tool, params: [
+            os.path.realpath(p) for p in _call_paths(tool, params, None, gate.context(), gate.settings)[0]])
+        fill(masker, _secret_settings, _boundary or Path.cwd(),
+             secret_values(type(harness), harness.model_dump()) | secret_values(type(agent_config), agent_config.model_dump()))
         if resume is not None and resume.gate_mode != gate.mode:
             from localharness.agent.gate_types import MODE_STRICTNESS
 

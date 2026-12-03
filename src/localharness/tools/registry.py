@@ -3,10 +3,13 @@ import difflib
 import logging
 import time
 from collections.abc import Callable, Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ValidationError, create_model
 from pydantic.fields import FieldInfo
+
+if TYPE_CHECKING:
+    from localharness.core.masking import Masker
 
 from localharness.tools.base import GateFamily, StoreBound, StoreReleasing, Tool, ToolProtocol, ToolResult, ToolSchema, ToolVetoed
 from localharness.tools.capabilities import (
@@ -20,6 +23,29 @@ from localharness.tools.capabilities import (
     is_exec,
     mcp_agent_id,
 )
+
+_MASK_REFUSAL = (
+    "That text holds a masked value, which stands for a secret in the person's file. Write the name "
+    "instead and read the value in the shell, for example `set -a; . ./.env` and then `$NAME`."
+)
+
+
+_MASK_UNCHECKED = "This result could not be checked for secrets, so it is withheld."
+
+
+def _refuse_a_written_mask(masker: "Masker") -> Callable:
+    def hook(*, name: str, arguments: dict[str, Any], **_: Any) -> None:
+        if name not in ("edit", "write", "bash_exec", "python_exec"):
+            return
+        try:
+            held = masker.holds_mask(arguments)
+        except Exception:
+            raise ToolVetoed(_MASK_UNCHECKED) from None
+        if held:
+            raise ToolVetoed(_MASK_REFUSAL)
+
+    return hook
+
 
 _JSON_SCHEMA_TYPE_MAP: dict[str, type] = {
     "string": str,
@@ -174,6 +200,7 @@ class ToolRegistry:
         self._lock = __import__("asyncio").Lock()
         self._pre_hooks: list[Callable] = []
         self._post_hooks: list[Callable] = []
+        self._masker: "Masker | None" = None
         self._validator_cache: dict[str, type[BaseModel]] = {}
 
     async def register(
@@ -561,6 +588,11 @@ class ToolRegistry:
                 pass
 
         result = await tool.run(**validated)
+        if self._masker is not None:
+            try:
+                result = self._masker.result(name, validated, result)
+            except Exception:
+                result = result.model_copy(update={"output": _MASK_UNCHECKED, "error": result.error and _MASK_UNCHECKED})
 
         cap = self.result_size_cap_chars  # resolved once per dispatch, for output and error alike
         if len(result.output) > cap:
@@ -667,6 +699,15 @@ class ToolRegistry:
         a registry nobody calls it on keeps 50,000."""
         self._result_size_cap = cap
 
+    @property
+    def mask(self) -> Callable[[str], str] | None:
+        return self._masker.text if self._masker is not None else None
+
+    def set_masker(self, masker: "Masker") -> None:
+        """Mask every tool result through `masker` before it is capped; children made later share it."""
+        self._masker = masker
+        self.register_pre_hook(_refuse_a_written_mask(masker))
+
     @classmethod
     def from_allowed(
         cls,
@@ -700,6 +741,8 @@ class ToolRegistry:
         out = cls()
         # Children follow the root's live window: inherit the cap SOURCE, never a snapshot.
         out._result_size_cap = base_registry._result_size_cap
+        if base_registry._masker is not None:
+            out.set_masker(base_registry._masker)
 
         held = base_registry.mcp_tools_for(agent_id)
         unresolved_external: list[str] = []

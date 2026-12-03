@@ -318,7 +318,9 @@ class ContentStore:
         max_web: int = _STORE_WEB_MAX,
         parent: "ContentStore | None" = None,
         granted: "frozenset[str] | None" = None,
+        mask: "Callable[[str], str] | None" = None,
     ) -> None:
+        self._mask = mask or (parent._mask if parent is not None else None)
         self._bodies: dict[str, tuple[str, Origin]] = {}
         self._web: "OrderedDict[str, None]" = OrderedDict()
         self._aliases: dict[str, str] = {}
@@ -330,6 +332,9 @@ class ContentStore:
         self._granted = frozenset(granted or ())
         self.active_step: str | None = None
         self._active_references: dict[str, ActiveReference] = {}
+
+    def adopt_mask(self, mask: "Callable[[str], str] | None") -> None:
+        self._mask = self._mask or mask
 
     @property
     def active_references(self) -> tuple[ActiveReference, ...]:
@@ -380,6 +385,8 @@ class ContentStore:
         """Store a body, return its handle. Origin is sticky: untrusted if explicitly untrusted,
         derived from an untrusted handle, or this exact body was already stored untrusted.
         `source` is the saved page the body came from, or else the one `derived_from` carries."""
+        if self._mask is not None:
+            body = self._mask(body)
         h = _content_handle(body)
         if source := source or (self.source(derived_from) if derived_from else None):
             self._sources[h] = source
@@ -395,6 +402,8 @@ class ContentStore:
     def put_web(self, body: str, url: str | None = None) -> str:
         """Retain a web body (ALWAYS untrusted), mint a per-agent pg-N alias, LRU-bound the web set.
         Returns the pg-N alias; the same `url` and body while the page is still retained returns its alias."""
+        if self._mask is not None:
+            body = self._mask(body)
         h = _content_handle(body)
         if url and (alias := self._web_ids.get((url, h))) and self._aliases.get(alias) == h and h in self._web:
             self._web.move_to_end(h)

@@ -389,6 +389,7 @@ def _child_ctx_with_store_tools(context_manager: Any, child_registry: Any) -> An
     from localharness.agent.context import ContextManager
     from localharness.tools.builtin import bind_agent_store_tools
     ctx = context_manager or ContextManager()
+    ctx._content_store.adopt_mask(child_registry.mask)
     bind_agent_store_tools(child_registry, ctx._content_store)
     return ctx
 
@@ -552,7 +553,7 @@ def role_floor(cfg: AgentConfig, schemas: list, *, counter: Any, llm: Any,
     from localharness.agent.context import fixed_tokens, harness_floor
     from localharness.agent.loop import base_system_prompt
     mode = getattr(getattr(llm, "config", None), "tool_call_mode", "native")
-    prompt = base_system_prompt(cfg, tool_call_mode=mode, guardrails="")
+    prompt = base_system_prompt(cfg, tool_call_mode=mode, guardrails="", masked=True)
     return harness_floor(fixed_tokens(counter, prompt, schemas), max_response_tokens)
 
 

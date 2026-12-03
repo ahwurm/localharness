@@ -40,7 +40,7 @@ _MIXED_DIR_CORE = {
             "session_accumulator", "session_resume", "session_trust", "skill_session", "skills_cmd", "slash_commands", "start_cmd", "start_serving", "theme", "ui",
             "update_cmd", "validate_cmd", "workspace"),
     "channels": ("__init__", "acp", "base", "clipboard", "errors", "input_router", "keys", "terminal"),
-    "tools": ("__init__", "base", "capabilities", "hooks", "mcp", "registry"),
+    "tools": ("__init__", "base", "capabilities", "hooks", "mcp", "registry", "secret_files"),
     "tools/builtin": ("__init__", "agent_tool", "bash_tool", "chunk_tool", "cruncher_exec",
                       "edit_tool", "git_read_tool", "glob_tool", "grep_tool", "load_document_tool", "netguard", "paths",
                       "python_tool", "read_tool", "skill_tool", "task_tool", "tool_result_get_tool", "web_tool", "write_tool"),
