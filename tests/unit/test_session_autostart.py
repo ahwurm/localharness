@@ -527,8 +527,17 @@ def test_every_unmet_condition_is_listed_in_one_run(world):
 
     code, out, err = on(world, "ghost")
 
-    assert (code, out, err) == (2, [], [sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE, ghost_line(world, "ghost")])
+    assert (code, out, err) == (2, [], [sa.NO_ACCOUNT_LINE, ghost_line(world, "ghost")])
     assert nothing_written(world)
+
+
+def test_the_enable_command_is_given_once_when_dispatch_is_off_and_the_account_is_missing(world):
+    set_dispatch(world, enabled=False, allow=["42", "43"])
+
+    code, out, err = on(world)
+
+    assert (code, out, err) == (2, [], [sa.OWNER_LESS_LINE])
+    assert "<bot token>" in sa.NO_ACCOUNT_LINE and "…" not in sa.NO_ACCOUNT_LINE
 
 
 def test_the_config_directory_line_comes_first(world):
@@ -542,7 +551,7 @@ def test_the_config_directory_line_comes_first(world):
     assert (code, out) == (2, [])
     assert err == [
         sa.CONFIG_ELSEWHERE_LINE.format(source="--config-dir", config_dir=autostart.display_path(other)),
-        sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE,
+        sa.NO_ACCOUNT_LINE,
         sa.NOT_MACHINE_AGENT_LINE.format(agent="ghost", config_dir=autostart.display_path(other))]
 
 
