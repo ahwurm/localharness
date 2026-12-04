@@ -459,6 +459,19 @@ async def test_clock_jump_fires_once(tmp_path: Path) -> None:
     keeper._lock.close()
 
 
+async def test_a_clock_stepped_back_mid_session_still_fires_at_the_time_it_shows(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 9, 30))
+    _stamp(cfg, CRON, "UTC", armed_at=_utc(2026, 12, 1, 8, 30), last_due=_utc(2026, 12, 3, 9, 0), fired_at=_utc(2026, 12, 3, 9, 0, 5))
+    keeper, _, _ = _keeper(cfg, clock)
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 2, 8, 0)
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 2, 9, 0, 30)
+    assert await keeper.tick() == _utc(2026, 12, 2, 9, 0)
+    keeper._lock.close()
+
+
 def test_keeper_for_keeps_only_a_schedule_with_cron_and_task(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     _z("Europe/Berlin")
 

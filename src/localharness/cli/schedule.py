@@ -135,13 +135,17 @@ def write_record(config_dir: Path, agent: str, record: Record) -> None:
     }))
 
 
+def _clamped(record: Record, now: datetime) -> Record:
+    return Record(record.key, *(None if t is None else min(t, now) for t in record[1:]))
+
+
 def load_record(config_dir: Path, agent: str, key: str, now: datetime) -> tuple[Record, bool]:
     """The record for `key`, with any time later than `now` reset to it; a fresh one armed at `now` and True when none is kept."""
     now = now.astimezone(UTC)
     record = read_record(config_dir, agent)
     if record is None or record.key != key:
         return Record(key, now, None, None), True
-    return Record(key, *(None if t is None else min(t, now) for t in record[1:])), False
+    return _clamped(record, now), False
 
 
 def read_approval(config_dir: Path, agent: str) -> str | None:
@@ -257,12 +261,14 @@ class Keeper:
     def _due(self) -> datetime | None:
         if not self._kept or self._held_back():
             return None
+        self._record = _clamped(self._record, self._now().astimezone(UTC))
         return latest_due(self._base(), self._now(), self._schedule.cron, self._zone)
 
     def _wait(self) -> float:
         if not self._kept:
             return TICK_CAP_S
         now = self._now()
+        self._record = _clamped(self._record, now.astimezone(UTC))
         if self._held_back():
             ahead = self._retry_at
         else:
