@@ -23,6 +23,27 @@ localharness start --channel discord --autostart off
 
 `localharness start --channel discord --autostart on`, run at a terminal, writes a systemd user unit that starts the session at login, and at boot once `loginctl enable-linger` is on, and starts it again 30 seconds after it ends, `/quit` included; a fault only you can fix stops it, and `status` says which kind and names the command that shows its log. It needs the owner set (one allowed account, or `discord.owner`) and a machine-level agent (`--agent <id>`; without it, the one the unit already runs, else the one `start` opens), and lists everything missing at once. The session works in its own folder, `~/.local/state/localharness/background/discord/`, which the harness makes and trusts while it is empty and `off` keeps; it loads no agent, skill, instruction file or MCP server from that folder. Turn on the model unit too, `localharness model --autostart on`, so a model server is up when the session starts; `status` shows both.
 
+## A schedule
+
+A machine-level agent can be prompted on a schedule while the background session runs. The schedule goes in the agent's file in `~/.localharness/agents/`; a project's agent file cannot set one.
+
+```yaml
+# ~/.localharness/agents/orchestrator.yaml
+name: orchestrator
+role: Keeps the folder tidy
+schedule:
+  cron: "0 9 * * *"
+  timezone: Europe/Berlin
+  task: Say what day it is and list the files in the folder.
+```
+
+```bash
+localharness start --channel discord --autostart on       # shows the schedule and asks before it runs with nobody watching
+localharness start --channel discord --autostart status   # shows the schedule, whether it is approved, its next and last run
+```
+
+`on` prints the cron, the zone, the whole task and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`.
+
 ## What it adds
 
 - The `discord` channel for `localharness start --channel`. No tool and no command.
@@ -53,6 +74,7 @@ The token comes only from `dispatch.discord.token`. The deprecated environment v
 
 - **Not yet run against a live Discord server.** The plugin is tested offline against a stand-in for the Discord library: logging in, the reactions and a real file upload are unverified.
 - The background session has not been run across a reboot: its unit is tested against a stand-in for the service manager.
+- Scheduled runs are tested against the stand-in only: a run at its due time, a suspend across a due time and a restart after a missed time have not been run against a live server.
 - Attached pictures are tested against the stand-in only: a real Discord upload reaching the model has not been run. Other files (PDFs, text) are still not passed to the model; the turn sees their name nowhere, only the message text.
 - The token is stored as it is in your global `overrides.yaml` (owner-only, mode 600, when LocalHarness writes it); every command shows it as `**********`.
 - There is one settings section, `dispatch.discord.*`. A second chat platform added today would share Discord's token, allow list and channels.

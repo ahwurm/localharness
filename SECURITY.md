@@ -2284,6 +2284,19 @@ harness's own by its first line alone and its environment is not anchored in the
 would write now, and a drop-in beside it is not detected; the agent cannot write there, since the
 user's systemd directory is a protected path.
 
+**A scheduled task.** A scheduled task is the person's standing instruction, read from
+machine-level config. It runs with nobody watching, under the session's mode. It runs only after
+`localharness start --channel discord --autostart on` showed it at the terminal and the person
+approved it; a schedule that changed runs nothing until it is approved again, and a project cannot
+set one. In `auto`, the default, a scheduled turn that reads a web page or an MCP reply, in an agent
+that also holds shell, can be steered by that text to run any shell command off the blacklist with
+no question, such as sending files or the memory store to a URL. Every later due time then repeats
+the standing task with nobody watching. An interpreter one-liner, which can write the agent file,
+the schedule files or the allowlist, is asked about once the turn has read outside content, and one
+tap on that notice approves it; in a turn that has read none it runs with no question. The
+capability floor keeps web tools and shell in different agents and the taint gate asks about its
+own classes; neither stops a plain command. A person who wants less sets a stricter machine mode.
+
 **The background session's folder.** The session works in a folder the harness made, outside its
 config directory (`$XDG_STATE_HOME/localharness/background/discord/`, by default under
 `~/.local/state/`), and recorded as trusted, with no approved MCP server, in the call that made it

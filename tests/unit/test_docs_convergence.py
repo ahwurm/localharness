@@ -2087,6 +2087,21 @@ def test_the_security_notes_describe_the_discord_session_unit_and_its_folder():
         assert needle in dispatch
 
 
+SCHEDULE_DOC_NEEDLES = {
+    "SECURITY.md": ("A scheduled task is the person's standing instruction, read from machine-level config.",
+                    "It runs with nobody watching, under the session's mode.", "sets a stricter machine mode"),
+    "docs/plugins/dispatch.md": ("schedule:", "cron:", "task:", "--autostart on", "--autostart status"),
+}
+
+
+def test_the_docs_say_what_a_scheduled_task_is():
+    for rel, needles in SCHEDULE_DOC_NEEDLES.items():
+        text = _flat(rel)
+        assert missing(text, needles) == []
+        for needle in needles:
+            assert missing(_swap(text, needle, "x"), [needle]) == [needle]
+
+
 def test_machine_only_list_requires_the_schedule_entry():
     code = machine_only_code_set()
     assert "schedule.*" in code
