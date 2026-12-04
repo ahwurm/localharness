@@ -177,7 +177,7 @@ def test_background_mode_can_tighten_from_channel(tmp_path):
 
 
 async def test_background_instructions_on_refused_from_channel(tmp_path, instructions_home):
-    from localharness.cli.repl import INSTRUCTIONS_FROM_CHANNEL_REFUSAL
+    from localharness.config.project_records import INSTRUCTIONS_FROM_CHANNEL_REFUSAL
     from localharness.config.project_records import open_project_instructions
     from tests.unit.instructions_support import make_root
     from localharness.cli.repl import OrchestratorREPL
@@ -202,6 +202,31 @@ async def test_background_instructions_on_refused_from_channel(tmp_path, instruc
     assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "off"
     sent = await instructions(True, "on")
     assert sent[-1][1] == {"style": "system.info"} and handle.state.state == "yes"
+
+
+async def test_background_instructions_on_refused_from_acp(tmp_path, instructions_home):
+    from localharness.config.project_records import INSTRUCTIONS_FROM_CHANNEL_REFUSAL
+    from tests.unit.test_instructions_channels import _block, _handle, _prompt_channel
+
+    handle = _handle(tmp_path)
+    channel, conn = _prompt_channel(tmp_path, handle)
+    gate = _gate(tmp_path)
+    gate.attach_channel(_Remote("acp"), operator=False)
+    channel._gate = gate
+    await channel.prompt("sess", _block("/instructions off"))
+    await channel.prompt("sess", _block("/instructions on"))
+    assert conn.texts()[-1] == INSTRUCTIONS_FROM_CHANNEL_REFUSAL
+    assert handle.state.state == "off"
+    gate.attach_channel(_Remote("acp"), operator=True)
+    await channel.prompt("sess", _block("/instructions on"))
+    assert handle.state.state == "yes"
+
+
+def test_a_channel_without_an_id_is_background(tmp_path):
+    gate = _gate(tmp_path)
+    gate.attach_channel(types.SimpleNamespace(can_ask=False), operator=False)
+    assert gate.background is True
+    assert gate.channel_name == "none"
 
 
 WRITE = ToolMeta(destructive=True, group="fs.write")

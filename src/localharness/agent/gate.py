@@ -537,12 +537,12 @@ class PermissionGate:
         two do: whether a question can sit open until somebody answers is a fact about the
         surface it is drawn on, not about the call (PRD §3.5's Timeout column).
         """
-        self.channel_name = getattr(channel, "channel_id", "none")
+        channel_id = getattr(channel, "channel_id", None)
+        self.channel_name = channel_id or "none"
         self.has_review_surface = bool(getattr(channel, "has_review_surface", False))
         self.ask_holds_dialog = bool(getattr(channel, "ask_holds_dialog", False))
         self._local_operator = bool(getattr(channel, "local_operator", False))
-        self._background = (
-            self.channel_name not in ("none", "terminal") and not self._local_operator and not operator)
+        self._background = channel_id != "terminal" and not self._local_operator and not operator
         if self._background:
             self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
                 (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))

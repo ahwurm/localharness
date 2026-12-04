@@ -1738,13 +1738,19 @@ _DECLINED_REPLY = "instructions are not used in this session (the workspace was 
 _USAGE = "usage: /instructions off | on | show"
 
 
-def run_instructions_command(handle: ProjectInstructions | None, arg: str) -> str:
+INSTRUCTIONS_FROM_CHANNEL_REFUSAL = "an instruction file is approved at a terminal, not from here."
+
+
+def run_instructions_command(handle: ProjectInstructions | None, arg: str, *, background: bool = False) -> str:
     """The one ``/instructions`` handler the REPL and ACP share (D-59); the reply is the text.
 
-    ``off`` / ``on`` / ``show`` only: no preview of the file and no diff of a change (D-01)."""
+    ``off`` / ``on`` / ``show`` only: no preview of the file and no diff of a change (D-01).
+    A background session never turns an instruction file on: that trust decision is made at a terminal."""
+    word = arg.strip().lower()
+    if word == "on" and background:
+        return INSTRUCTIONS_FROM_CHANNEL_REFUSAL
     if handle is None:
         return "no instructions file in this workspace"
-    word = arg.strip().lower()
     if word not in ("off", "on", "show"):
         return _USAGE
     if word == "show":

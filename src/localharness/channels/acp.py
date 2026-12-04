@@ -764,7 +764,9 @@ class AcpChannel(ChannelAdapter):
         if instructions_arg is not None:
             from localharness.config.project_records import run_instructions_command
 
-            await self.send_message(run_instructions_command(self._instructions, instructions_arg))
+            gate = self._gate
+            await self.send_message(run_instructions_command(
+                self._instructions, instructions_arg, background=gate is not None and gate.background is True))
             return PromptResponse(stop_reason="end_turn")
 
         if images:
