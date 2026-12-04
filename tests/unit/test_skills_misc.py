@@ -29,7 +29,7 @@ from localharness.tools.builtin.skill_tool import SkillTool, skill_schema
 from localharness.tools.registry import ToolRegistry
 from tests.unit.agent.test_auto_mode import SETTINGS, SHELL, WRITE, _ctx, _shell, _verdict
 from tests.unit.test_docs_convergence import (
-    _NUMBER_WORDS, _read, bullets, check_denylist, check_protected_entries_doc, section,
+    _NUMBER_WORDS, PROTECTED_LIST, _read, bullets, check_denylist, check_protected_entries_doc, section,
 )
 from tests.unit.test_capabilities import _production_registry
 from tests.unit.test_leftover_plugin_section import _CONFIG, _agent_file
@@ -107,9 +107,8 @@ def global_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
-def test_skills_and_the_cue_record_are_the_last_two_of_fifteen_protected_config_entries() -> None:
-    assert len(PROTECTED_CONFIG_DIR_ENTRIES) == 15
-    assert PROTECTED_CONFIG_DIR_ENTRIES[-2:] == ("skills", "affordance")
+def test_skills_and_the_cue_record_are_protected_config_entries() -> None:
+    assert {"skills", "affordance"} <= set(PROTECTED_CONFIG_DIR_ENTRIES)
 
 
 def test_a_model_write_to_the_cue_record_asks_in_auto_mode(project, global_dir) -> None:
@@ -261,12 +260,12 @@ def test_the_origins_comparison_bites() -> None:
     assert _gate_gaps(tuple(reversed(ORIGINS))) == set()
 
 
-def test_security_md_names_skills_and_the_cue_record_in_the_fifteen_entry_sentence() -> None:
+def test_security_md_names_skills_and_the_cue_record_in_the_protected_entry_sentence() -> None:
     text = (Path(__file__).resolve().parents[2] / "SECURITY.md").read_text(encoding="utf-8")
-    sentence = re.search(r"one fifteen-entry list protects (.*?)\. ", " ".join(text.split()))
+    sentence = PROTECTED_LIST.search(" ".join(text.split()))
 
     assert check_protected_entries_doc(text) == []
-    assert sentence is not None and "`skills/**`" in sentence.group(1) and "`affordance/**`" in sentence.group(1)
+    assert sentence is not None and "`skills/**`" in sentence.group(2) and "`affordance/**`" in sentence.group(2)
 
 
 def _cfg(add):

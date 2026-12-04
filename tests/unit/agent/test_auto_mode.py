@@ -214,6 +214,7 @@ def test_in_project_only_git_is_protected_wholesale(project):
     (".localharness/overrides.yaml.lock.bak", Verdict.ALLOW),
     (".localharness/server-floor.json", Verdict.ASK),
     (".localharness/server-floor.json.bak", Verdict.ALLOW),
+    (".localharness/dispatch/discord.lock", Verdict.ASK),
 ])
 def test_only_the_harness_files_that_decide_what_runs_are_protected(relative, expected, project):
     """The narrowing the replay forced (owner ruling 2026-09-11, "only hard blacklists… and even
@@ -253,6 +254,18 @@ def test_the_global_config_dir_answers_by_the_same_list(project, tmp_path, monke
     assert _verdict("write", {"path": str(config_dir / "model-library.json.bak")}, ctx, WRITE) is Verdict.ALLOW
     assert _verdict("write", {"path": str(config_dir / "server-floor.json")}, ctx, WRITE) is Verdict.ASK
     assert _verdict("write", {"path": str(config_dir / "server-floor.json.bak")}, ctx, WRITE) is Verdict.ALLOW
+    assert _verdict("write", {"path": str(config_dir / "dispatch" / "discord.lock")}, ctx, WRITE) is Verdict.ASK
+
+
+def test_a_write_to_the_session_lock_is_an_ungrantable_protected_ask(project, tmp_path, monkeypatch):
+    config_dir = tmp_path / "global"
+    config_dir.mkdir()
+    monkeypatch.setenv("LOCALHARNESS_DIR", str(config_dir))
+    decision = evaluate("write", {"path": str(config_dir / "dispatch" / "discord.lock")}, WRITE,
+                        _ctx(project), SETTINGS)
+
+    assert decision.verdict is Verdict.ASK and decision.request.klass == "protected-path"
+    assert decision.request.grantable is False
 
 
 @pytest.mark.parametrize("template", [
@@ -260,7 +273,7 @@ def test_the_global_config_dir_answers_by_the_same_list(project, tmp_path, monke
     "rm -f {p}", "rm -rf {p}", "shred -u {p}", "uv run rm {p}", "echo hi && rm {p}",
 ])
 @pytest.mark.parametrize("entry", ["project_records.yaml", "project_records.yaml.lock", "config.yaml",
-                                   "model-library.json", "overrides.yaml.lock"])
+                                   "model-library.json", "overrides.yaml.lock", "dispatch/discord.lock"])
 def test_a_plain_delete_or_move_away_of_a_protected_config_entry_asks_in_auto(
         entry, template, project, tmp_path, monkeypatch):
     """CR-01 it2 (ruling taken on the owner's behalf by the GSD run): a write to the instructions
