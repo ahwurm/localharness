@@ -535,7 +535,7 @@ def test_every_unmet_condition_is_listed_in_one_run(world):
     assert nothing_written(world)
 
 
-def test_the_config_directory_line_comes_first(world):
+def test_the_config_directory_line_stands_alone_and_says_what_to_type(world):
     other = elsewhere(world)
     data = yaml.safe_load((other / "config.yaml").read_text(encoding="utf-8"))
     data["dispatch"].update(enabled=False, discord={"token": TOKEN, "allow": []})
@@ -544,10 +544,17 @@ def test_the_config_directory_line_comes_first(world):
     code, out, err = on(world, "ghost", config_dir=other)
 
     assert (code, out) == (2, [])
-    assert err == [
-        sa.CONFIG_ELSEWHERE_LINE.format(source="--config-dir", config_dir=autostart.display_path(other)),
-        sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE,
-        sa.NOT_MACHINE_AGENT_LINE.format(agent="ghost", config_dir=autostart.display_path(other))]
+    assert err == [f"--config-dir makes the config directory {autostart.display_path(other)}; a background session "
+                   "reads ~/.localharness only: run this again without --config-dir "
+                   "and with LOCALHARNESS_DIR and LOCALHARNESS_HOME unset"]
+
+
+@pytest.mark.parametrize("case", [case_dir_variable, case_home_variable])
+def test_a_variable_source_is_named_in_the_config_directory_line(world, case):
+    kw, line = case(world)
+
+    assert line.startswith(("LOCALHARNESS_DIR makes", "LOCALHARNESS_HOME makes"))
+    assert line.endswith("without --config-dir and with LOCALHARNESS_DIR and LOCALHARNESS_HOME unset")
 
 
 def test_the_owner_less_line_is_dispatchs_own():

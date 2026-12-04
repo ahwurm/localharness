@@ -61,7 +61,8 @@ OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner,
                    "localharness plugins enable dispatch --set discord.owner=<id>")
 NOT_MACHINE_AGENT_LINE = "{agent} is not a machine-level agent: put its file in {config_dir}/agents/"
 CONFIG_ELSEWHERE_LINE = ("{source} makes the config directory {config_dir}; a background session reads "
-                         "~/.localharness only, so this layout cannot be a background session")
+                         "~/.localharness only: run this again without --config-dir "
+                         "and with LOCALHARNESS_DIR and LOCALHARNESS_HOME unset")
 CONFIG_UNREADABLE_LINE = "the config cannot be loaded: {why}"
 FOREIGN_ON_LINE = "autostart on: {path} is not the unit localharness wrote: remove it and run this again"
 RESTARTED_CLAUSE = " — session restarted"
@@ -205,15 +206,15 @@ def preconditions(cfg: Path, agent: str | None, environ: Mapping[str, str]) -> t
     off = next((p for p in (cfg, global_config_dir()) if os.path.realpath(p) != home_config), None)
     if off is not None:
         source = next((n for n in ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME") if environ.get(n)), "--config-dir")
-        lines.append(CONFIG_ELSEWHERE_LINE.format(source=source, config_dir=autostart.display_path(off)))
+        return [CONFIG_ELSEWHERE_LINE.format(source=source, config_dir=autostart.display_path(off))], agent or ""
     if not (cfg / "config.yaml").exists():
-        return [*lines, NO_CONFIG_LINE], agent or ""
+        return [NO_CONFIG_LINE], agent or ""
     try:
         loader = ConfigLoader(config_dir=cfg, local_config_dir=None)
         resolution = resolve(loader)
         agents = loader.discover_agents()
     except Exception as exc:  # noqa: BLE001
-        return [*lines, CONFIG_UNREADABLE_LINE.format(why=visible_text(exc))], agent or ""
+        return [CONFIG_UNREADABLE_LINE.format(why=visible_text(exc))], agent or ""
     entry = resolution.plan.entry("dispatch")
     if entry is None or entry.state != "on":
         lines += resolution.problems(include=lambda e: e.name == "dispatch") or [DISPATCH_OFF_LINE]
