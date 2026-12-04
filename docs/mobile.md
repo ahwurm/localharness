@@ -268,8 +268,9 @@ Zed, set `channels.remote_unattended: false` in your machine config: the phone t
 naming the setting for `unattended` and for a launch, its questions offer no "always", and the list
 marks each launch row `launch from the terminal`. A switch to a model already served still takes
 one tap. The default, `true`, locks none of the three, and `localharness doctor` shows a row while
-it is on. Discord is refused a launch whatever the setting, since it cannot put the launch
-question. See [SECURITY.md](../SECURITY.md#a-paired-phone-or-discord-account).
+it is on. A `localharness mobile` that no person at a terminal started is locked whatever the
+setting says, and the phone can only make its mode stricter. Discord is refused a launch whatever
+the setting, since it cannot put the launch question. See [SECURITY.md](../SECURITY.md#a-paired-phone-or-discord-account).
 
 **Memory and Pictures appear only when the session has them.** The drawer's Memory button shows
 when memory is on: list and search facts, open one with its history, edit it, forget it (two

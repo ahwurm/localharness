@@ -2495,6 +2495,8 @@ class ChannelsConfig(BaseModel):
             "remote channel with one line naming this setting; an interactive terminal (a tty, "
             "without --no-input, not launched by the agent) and Zed are never affected, while a "
             "--no-input, piped or agent-launched session is locked like a remote one. "
+            "Not for a session on a remote channel that no person at a terminal started: that one "
+            "is locked whatever this says, and its mode can only be made stricter from the channel. "
             "Machine-level only."
         ),
     )
