@@ -295,9 +295,74 @@ def test_a_failing_disable_removes_nothing(world):
     code, out, err = off(world)
 
     assert (code, out) == (1, [])
-    assert err == [autostart._verb_error("off", "disable", units.ManagerResult(1, "", "boom"), None)]
+    assert err == [sa.verb_failed("off", "disable", units.ManagerResult(1, "", "boom"), sa.OFF_AGAIN)]
+    assert err[0].startswith("autostart off: disable failed (exit 1): boom; nothing was removed")
     assert path.exists()
     assert RELOAD not in world.verbs
+
+
+def test_a_failing_reload_after_removal_says_what_to_run(world):
+    path = written(world)
+    says(world)
+    world.manager.answer(RELOAD, out="", code=1, err="no bus")
+
+    code, out, err = off(world)
+
+    assert (code, out) == (1, [])
+    assert err == [sa.verb_failed("off", "daemon-reload", units.ManagerResult(1, "", "no bus"), sa.RELOAD_AGAIN)]
+    assert not path.exists()
+
+
+def test_off_that_cannot_remove_the_file_refuses_in_one_line(world):
+    path = written(world)
+    says(world)
+
+    def read_only():
+        raise PermissionError(13, "Operation not permitted")
+
+    world.monkeypatch.setattr(units, "remove_session_unit", read_only)
+
+    code, out, err = off(world)
+
+    assert (code, out) == (1, [])
+    assert err == [autostart.REFUSED_LINE.format(mode="off", why="[Errno 13] Operation not permitted")]
+    assert path.exists() and RELOAD not in world.verbs
+
+
+def unloaded(world: World) -> None:
+    world.manager.answer(SHOW, out="FragmentPath=\nDropInPaths=\nActiveState=inactive\nUnitFileState=\n"
+                                   "NRestarts=0\nExecMainStatus=0\nMainPID=0\n")
+
+
+def test_off_removes_a_file_the_manager_never_loaded(world):
+    path = written(world)
+    unloaded(world)
+
+    code, out, err = off(world)
+
+    assert (code, err) == (0, [])
+    assert world.verbs == [("systemctl", "--user", "disable", units.SESSION_UNIT), RELOAD]
+    assert not path.exists()
+    assert out == [sa.OFF_RECEIPT.format(path=shown(), folder=autostart.display_path(world.folder))]
+
+
+def test_off_for_a_loaded_unit_whose_file_is_gone_says_what_to_run(world):
+    says(world)
+
+    code, out, err = off(world)
+
+    assert (code, out, err) == (1, [], [sa.GONE_LINE.format(path=shown())])
+    assert "daemon-reload" in err[0] and units.SESSION_UNIT in err[0]
+    assert world.verbs == []
+
+
+def test_a_failing_enable_on_says_what_to_run_again(world):
+    world.manager.answer_prefix("systemctl", "--user", "enable", out="", code=1, err="boom")
+
+    code, out, err = on(world)
+
+    assert (code, out) == (1, [])
+    assert err == [sa.verb_failed("on", "enable", units.ManagerResult(1, "", "boom"), sa.ON_AGAIN)]
 
 
 def test_off_without_the_service_manager_says_so(world):

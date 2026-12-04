@@ -62,7 +62,16 @@ CONFIG_ELSEWHERE_LINE = ("{source} makes the config directory {config_dir}; a ba
 CONFIG_UNREADABLE_LINE = "the config cannot be loaded: {why}"
 FOREIGN_ON_LINE = "autostart on: {path} is not the unit localharness wrote: remove it and run this again"
 RESTARTED_CLAUSE = " — session restarted"
+GONE_LINE = ("autostart off: {path} is gone but the manager still has the unit: run "
+             "systemctl --user disable --now " + units.SESSION_UNIT + ", then systemctl --user daemon-reload")
+ON_AGAIN = "once that is fixed, run localharness start --channel discord --autostart on again"
+OFF_AGAIN = "nothing was removed; once that is fixed, run localharness start --channel discord --autostart off again"
+RELOAD_AGAIN = "the file is removed; run systemctl --user daemon-reload"
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
+
+
+def verb_failed(mode: str, verb: str, result: "units.ManagerResult | None", then: str) -> str:
+    return f"{autostart._verb_error(mode, verb, result, None)}; {then}"
 
 
 def status_lines() -> list[str]:
@@ -110,7 +119,12 @@ def turn_off(*, out: autostart.Say, err: autostart.Say) -> int:
         return 1
     path = units.session_unit_path()
     shown = autostart.display_path(path)
-    if not os.path.lexists(path) and not getattr(units.session_unit_state(), "fragment_path", ""):
+    state = units.session_unit_state()
+    loaded = bool(getattr(state, "fragment_path", ""))
+    if not os.path.lexists(path):
+        if loaded:
+            err(GONE_LINE.format(path=shown))
+            return 1
         out(autostart.OFF_NOTHING.format(path=shown))
         return 0
     body = units.read_session_unit()
@@ -118,15 +132,22 @@ def turn_off(*, out: autostart.Say, err: autostart.Say) -> int:
         err(autostart.OFF_FOREIGN.format(path=shown, why="it has no localharness mark"))
         return 1
     folder = units.session_unit_fields(body)[1]
-    units.systemctl_user("reset-failed", units.SESSION_UNIT)
-    disabled = units.systemctl_user("disable", "--now", units.SESSION_UNIT)
-    if disabled is None or disabled.code != 0:
-        err(autostart._verb_error("off", "disable", disabled, None))
+    try:
+        if state is not None and not loaded:
+            units.systemctl_user("disable", units.SESSION_UNIT)
+        else:
+            units.systemctl_user("reset-failed", units.SESSION_UNIT)
+            disabled = units.systemctl_user("disable", "--now", units.SESSION_UNIT)
+            if disabled is None or disabled.code != 0:
+                err(verb_failed("off", "disable", disabled, OFF_AGAIN))
+                return 1
+        units.remove_session_unit()
+    except OSError as exc:
+        err(autostart.REFUSED_LINE.format(mode="off", why=visible_text(exc)))
         return 1
-    units.remove_session_unit()
     reloaded = units.systemctl_user("daemon-reload")
     if reloaded is None or reloaded.code != 0:
-        err(autostart._verb_error("off", "daemon-reload", reloaded, None))
+        err(verb_failed("off", "daemon-reload", reloaded, RELOAD_AGAIN))
         return 1
     out(OFF_RECEIPT.format(path=shown, folder=autostart.display_path(folder) if folder else "-"))
     return 0
@@ -235,7 +256,7 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     for verb, *args in [("daemon-reload",), *steps]:
         result = units.systemctl_user(verb, *args)
         if result is None or result.code != 0:
-            err(autostart._verb_error("on", verb, result, None))
+            err(verb_failed("on", verb, result, ON_AGAIN))
             return 1
     if captured.dropped:
         err(autostart.captured_text(captured))
