@@ -2294,8 +2294,8 @@ no question, such as sending files or the memory store to a URL. Every later due
 the standing task with nobody watching. An interpreter one-liner, which can write the agent file,
 the schedule files or the allowlist, is asked about once the turn has read outside content, and one
 tap on that notice approves it; in a turn that has read none it runs with no question. The
-capability floor keeps web tools and shell in different agents and the taint gate asks about its
-own classes; neither stops a plain command. A person who wants less sets a stricter machine mode.
+capability floor keeps web tools and shell in different agents and the approval gate asks only about
+its own classes; neither stops a plain command. A person who wants less sets a stricter machine mode.
 
 **The background session's folder.** The session works in a folder the harness made, outside its
 config directory (`$XDG_STATE_HOME/localharness/background/discord/`, by default under
