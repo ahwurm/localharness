@@ -65,6 +65,8 @@ __all__ = [
     "VERB_TIMEOUTS", "systemctl_user", "JOURNAL_TAIL_LINES", "JOURNAL_REF_LINE", "journal_tail",
     "LINGER_DIR", "current_user", "linger_on", "Launcher", "other_launchers", "STOPPED_WITHHELD_LINE",
     "STOPPED_LIVE_PIDFILE_LINE", "STOPPED_START_LIMIT_LINE", "translate_exit",
+    "SESSION_UNIT", "session_unit_path", "render_session_unit", "read_session_unit", "write_session_unit",
+    "remove_session_unit",
 ]
 
 JOURNAL_LINES = 200
@@ -999,6 +1001,90 @@ def remove_harness_unit() -> bool:
     there was none or the directory is missing, not a directory or a link. A link planted at the name
     is unlinked itself, never what it points at."""
     path = harness_unit_path()
+    return _unlink_in_dir(path.parent, path.name)
+
+
+SESSION_UNIT = "localharness-session-discord.service"
+_SESSION_HEADER_TAIL = " — `localharness start --channel discord --autostart off` removes it"
+
+
+def session_unit_path() -> Path:
+    return harness_unit_path().parent / SESSION_UNIT
+
+
+def render_session_unit(interpreter: str, config_dir, agent: str, folder: str, path: str, *, home: str,
+                        version: str | None = None) -> str:
+    """The text of the Discord session's unit; pure. ValueError for any value the unit cannot carry."""
+    interp = _absolute_unit_path(interpreter)
+    cfg = _absolute_unit_path(unit_config_dir(config_dir))
+    wd = _absolute_unit_path(folder)
+    home = _absolute_unit_path(home)
+    agent = _unit_value(agent)
+    path = ":".join(_absolute_unit_path(element) for element in path.split(":"))
+    shown = resolved_version() if version is None else version
+    if not isinstance(shown, str) or not UNIT_VERSION_PATTERN.fullmatch(shown):
+        raise ValueError(f"not a version the unit header can carry: {shown!r}")
+    return "\n".join([
+        f"{UNIT_HEADER_PREFIX}{shown}{_SESSION_HEADER_TAIL}",
+        "[Unit]",
+        "Description=LocalHarness Discord session",
+        f"After={HARNESS_UNIT}",
+        "StartLimitIntervalSec=0",
+        "",
+        "[Service]",
+        f"WorkingDirectory={wd}",
+        f"Environment=HOME={home}",
+        f"Environment=PATH={path}",
+        f"ExecStart={interp} -I -m localharness start --channel discord --agent {agent} --no-input "
+        f"--config-dir {cfg}",
+        f"UnsetEnvironment={' '.join(_UNSET_ENVIRONMENT)}",
+        "Restart=always",
+        "RestartSec=30",
+        "RestartPreventExitStatus=78 200",
+        "KillSignal=SIGINT",
+        "",
+        "[Install]",
+        "WantedBy=default.target",
+        "",
+    ])
+
+
+def read_session_unit() -> str | None:
+    """The session unit file's text, or None, as `read_harness_unit` reads the model unit's."""
+    path = session_unit_path()
+    try:
+        dir_fd = open_private_dir(path.parent, create=False)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(open_regular(path.name, dir_fd=dir_fd), "rb") as fh:
+            raw = fh.read(UNIT_FILE_CAP + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(dir_fd)
+    if len(raw) > UNIT_FILE_CAP:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def write_session_unit(body: str) -> Path:
+    """Write `body` as the session unit file (0600) as `write_harness_unit` does; OSError propagates."""
+    path = session_unit_path()
+    dir_fd = open_private_dir(path.parent, create=True)
+    try:
+        atomic_write_text(path.name, body, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    return path
+
+
+def remove_session_unit() -> bool:
+    """Unlink the session unit file by directory descriptor; a link at the name is unlinked itself."""
+    path = session_unit_path()
     return _unlink_in_dir(path.parent, path.name)
 
 
