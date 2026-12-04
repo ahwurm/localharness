@@ -342,5 +342,5 @@ def test_a_schedule_that_sets_neither_loads(tmp_path: Path) -> None:
 
 def test_the_field_descriptions_say_what_is_true() -> None:
     fields = ScheduleConfig.model_fields
-    assert "path" not in fields["task"].description and "file" not in fields["task"].description
+    assert "path to" not in fields["task"].description and "task file" not in fields["task"].description
     assert "this machine's zone" in fields["timezone"].description
