@@ -160,6 +160,12 @@ running after start_plugins). Both refuse: asking for a channel and getting the 
 silent fallback the tier-1 check exists to end."""
 
 
+class ChannelPluginRefusal(typer.BadParameter):
+    """A channel whose plugin is not running: only a person can fix it."""
+
+    exit_code = EXIT_REFUSED
+
+
 def _channel_plugin(channel_mode: str) -> str | None:
     """The bundled channel plugin whose static manifest names `channel_mode`."""
     from localharness.plugins.builtin import bundled_plugins
@@ -2939,7 +2945,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         if channel_refusal is not None:
             # Nothing has started (start_plugins was skipped, MCP is step 6); the finally below
             # still closes the LLM client.
-            raise typer.BadParameter(channel_refusal, param_hint="--channel")
+            raise ChannelPluginRefusal(channel_refusal, param_hint="--channel")
 
         # One slot object reaches the loop AND the channel; the memory plugin occupies it when it
         # started, and it is empty with memory off or when memory failed to start.
@@ -3516,7 +3522,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 reason = ((plugin_result.failed.get(owner_name) if plugin_result is not None else None)
                           or (f"unconfigured — set {unset}" if unset else None)
                           or plugin_error or "see the warnings above")
-                raise typer.BadParameter(CHANNEL_PLUGIN_NOT_RUNNING.format(
+                raise ChannelPluginRefusal(CHANNEL_PLUGIN_NOT_RUNNING.format(
                     name=channel_mode, plugin=owner_name, reason=reason), param_hint="--channel")
             make = getattr(owner.plugin, "make_channel", None)
             channel = make(channel_mode, bus) if make else owner.plugin.channels()[channel_mode](bus=bus, config={})

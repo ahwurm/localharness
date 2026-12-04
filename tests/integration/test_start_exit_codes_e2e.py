@@ -66,3 +66,43 @@ def test_a_discord_login_failure_exits_with_what_a_retry_can_do(tmp_path, monkey
     assert "Discord login failed" in _flat(result.output)
     assert (fails or "OSError") in _flat(result.output)
     assert TOKEN not in result.output and TOKEN not in result.stderr
+
+
+def _plugin_that_will_not_start(monkeypatch):
+    from localharness.dispatch.plugin import DispatchPlugin
+
+    async def start(self, ctx):
+        raise RuntimeError("settings exploded")
+
+    monkeypatch.setattr(DispatchPlugin, "start", start)
+
+
+@pytest.mark.parametrize(
+    ("settings", "says", "breaks"),
+    [
+        (SETTINGS.replace("['42']", "[]"), "allowlist empty", None),
+        (SETTINGS.replace(f"    token: {TOKEN}\n", ""), "bot token missing", None),
+        (SETTINGS.replace("enabled: true", "enabled: false"), "which is off", None),
+        (SETTINGS, "which did not start", _plugin_that_will_not_start),
+    ],
+    ids=["empty-allowlist", "no-token", "plugin-off", "plugin-failed"],
+)
+def test_a_fault_only_a_person_can_fix_exits_78(tmp_path, monkeypatch, settings, says, breaks):
+    if breaks is not None:
+        breaks(monkeypatch)
+    result, fake = _drive(tmp_path, monkeypatch, settings=settings)
+
+    assert result.exit_code == 78, result.output
+    _ended_cleanly(result)
+    assert says in _flat(result.output)
+    assert fake.client is None
+
+
+def test_a_model_server_that_does_not_answer_exits_1(tmp_path, monkeypatch):
+    async def silent(llm, max_retries=3, delay=2.0):
+        return (False, None, None, "Connection error.")
+
+    result, fake = _drive(tmp_path, monkeypatch, probe=silent)
+
+    assert result.exit_code == 1, result.output
+    assert fake.client is None

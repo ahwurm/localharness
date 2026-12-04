@@ -303,6 +303,13 @@ def test_the_installed_library_takes_the_keywords_the_adapter_passes():
     assert any(p.kind is Parameter.VAR_KEYWORD for p in signature(discord.Message.reply).parameters.values())
 
 
+def test_the_installed_library_has_the_errors_the_adapter_reads():
+    discord = pytest.importorskip("discord")
+
+    assert issubclass(discord.LoginFailure, Exception)
+    assert issubclass(discord.PrivilegedIntentsRequired, Exception)
+
+
 @pytest.mark.parametrize("text, shown", [
     ("no link here, [brackets] and (parens) https://ok.example", None),
     ("`code[0](x)` stays", None),
@@ -353,7 +360,7 @@ async def test_claude_codes_env_file_is_never_read(fake, tmp_path):
     channel = plugin.make_channel("discord", EventBus())
     with pytest.raises(ChannelStartError) as e:
         await channel.start()
-    assert str(e.value) == TOKEN_MISSING
+    assert str(e.value) == TOKEN_MISSING and e.value.permanent is True
     assert fake.client is None and fake.log == [], "a refused start reached the client"
 
 

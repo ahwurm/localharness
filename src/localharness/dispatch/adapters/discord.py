@@ -109,10 +109,11 @@ class DiscordAdapter:
         except ImportError as e:
             raise ChannelStartError(
                 "discord.py not installed — install the dispatch extra: uv sync --extra dispatch "
-                "(or pip install 'localharness[dispatch]')"
+                "(or pip install 'localharness[dispatch]')",
+                permanent=True,
             ) from e
         if not self._token:
-            raise ChannelStartError(TOKEN_MISSING)
+            raise ChannelStartError(TOKEN_MISSING, permanent=True)
         self._discord = discord
         deliver = on_message  # the channel's gate; the name is reused by discord's event below
         intents = discord.Intents.default()
