@@ -1,6 +1,8 @@
 """Turning the Discord session's user unit off and asking what it is doing."""
 from __future__ import annotations
 
+import os
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,9 @@ from tests.unit.units_support import FakeManager, fake_manager  # noqa: F401 —
 INTERPRETER = "/opt/lh/bin/python"
 SHELL_PATH = "/usr/local/bin:/usr/bin:/bin"
 RELOAD = ("systemctl", "--user", "daemon-reload")
+ENABLE_SESSION = ("systemctl", "--user", "enable", units.SESSION_UNIT)
+ENABLE_NOW_SESSION = ("systemctl", "--user", "enable", "--now", units.SESSION_UNIT)
+RESTART_SESSION = ("systemctl", "--user", "restart", units.SESSION_UNIT)
 SHOW = ("systemctl", "--user", "show", "-p", units._STATE_PROPS, "--", units.SESSION_UNIT)
 
 
@@ -296,3 +301,52 @@ def test_off_without_the_service_manager_says_so(world):
     code, out, err = off(world)
 
     assert (code, out, err) == (1, [], [autostart.NO_MANAGER_LINE])
+
+
+def on(world: World, agent: str | None = None, *, environ=None, config_dir: Path | None = None):
+    out, err = [], []
+    code = sa.turn_on(config_dir or world.cfg, agent, environ=os.environ if environ is None else environ,
+                      cwd=str(world.home), out=out.append, err=err.append)
+    return code, out, err
+
+
+def receipt_for(world: World, *, agent: str = "orchestrator", folder: Path | None = None) -> str:
+    shown_paths = dict(path=shown(), agent=agent, folder=autostart.display_path(folder or world.folder))
+    if units.linger_on():
+        return sa.RECEIPT_BOOT.format(**shown_paths)
+    return sa.RECEIPT_LOGIN.format(user=units.current_user(), **shown_paths)
+
+
+def test_folder_made_trusted_and_empty_of_servers(world):
+    code, out, err = on(world)
+
+    assert code == 0
+    assert world.folder.is_dir()
+    assert stat.S_IMODE(world.folder.stat().st_mode) & 0o077 == 0
+    assert trust.is_trusted(world.folder) is True
+    assert trust.recorded_executables(world.folder) == {"fingerprint": trust.fingerprint([]), "servers": []}
+    assert units.session_unit_path().read_text(encoding="utf-8") == units.render_session_unit(
+        INTERPRETER, world.cfg, "orchestrator", str(world.folder), SHELL_PATH, home=str(world.home))
+    assert world.verbs == [RELOAD, ENABLE_NOW_SESSION]
+
+
+@pytest.mark.parametrize("linger", [True, False])
+def test_the_receipt_says_boot_or_login_by_linger(tmp_path, monkeypatch, fake_manager, linger):
+    world = session_world(tmp_path, monkeypatch, fake_manager, linger=linger)
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, [])
+    assert out == [receipt_for(world)]
+    assert ("linger on" in out[0]) is linger
+
+
+def test_on_names_the_agent_given(world):
+    (world.cfg / "agents" / "helper.yaml").write_text("name: helper\n", encoding="utf-8")
+
+    code, out, err = on(world, "helper")
+
+    assert (code, err) == (0, [])
+    assert units.session_unit_fields(units.session_unit_path().read_text(encoding="utf-8")) == (
+        "helper", str(world.folder))
+    assert out == [receipt_for(world, agent="helper")]
