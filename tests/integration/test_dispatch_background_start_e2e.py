@@ -17,7 +17,7 @@ START_MODE = "guarded"
 UNTRUSTED_LINE = (
     "this workspace is not trusted, so the session runs in guarded mode — "
     "boundary-crossing and destructive calls will ask first")
-START_LINES_TO_OWNER = [("send", "c10042", UNTRUSTED_LINE)] * 2
+START_LINES_TO_OWNER = [("send", "c10042", UNTRUSTED_LINE)]
 
 
 async def _wait_for(pred, what: str, timeout: float = 15.0) -> None:

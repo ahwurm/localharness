@@ -174,6 +174,26 @@ async def test_the_trust_question_gets_the_handle_and_none_without_one(monkeypat
     assert seen[1] == {"instructions": None}
 
 
+async def test_each_start_notice_is_sent_once(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from localharness.cli import coauthor, session_trust
+
+    async def _trust(gate, notice=None, **kw):
+        notice("trust line")
+
+    async def _coauthor(gate, workspace, notice=None):
+        notice("co-author line")
+
+    monkeypatch.setattr(session_trust, "establish_session_trust", _trust)
+    monkeypatch.setattr(coauthor, "settle_coauthor_startup", _coauthor)
+    channel = RecordingChannel([])
+
+    await _trust_repl(channel, None, MagicMock())._establish_workspace_trust()
+
+    assert channel.sent == [("trust line", INFO), ("co-author line", INFO)]
+
+
 async def test_a_yes_to_the_session_question_makes_the_file_usable_through_the_handle(
         tmp_path, instructions_home):
     from localharness.agent.gate import PermissionGate

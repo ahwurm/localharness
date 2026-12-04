@@ -1349,6 +1349,7 @@ class OrchestratorREPL:
             return
         for text in pending:
             await _notice_later(text)
+        pending.clear()
 
         # Co-author consent (spec 14): settle once per project + install the hook.
         # Best-effort — a failure here costs a log line, never the session.
