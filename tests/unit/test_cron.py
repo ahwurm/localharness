@@ -345,3 +345,15 @@ def test_the_field_descriptions_say_what_is_true() -> None:
     assert "path to" not in fields["task"].description and "task file" not in fields["task"].description
     assert "this machine's zone" in fields["timezone"].description
     assert "starts with *" in fields["cron"].description
+
+
+def test_the_cron_module_imports_only_the_standard_library() -> None:
+    import ast
+    import sys
+
+    from localharness.core import cron
+
+    tree = ast.parse(Path(cron.__file__).read_text(encoding="utf-8"))
+    roots = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    roots |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert roots <= set(sys.stdlib_module_names)

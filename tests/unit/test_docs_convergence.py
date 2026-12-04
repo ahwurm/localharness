@@ -2085,3 +2085,12 @@ def test_the_security_notes_describe_the_discord_session_unit_and_its_folder():
                    "`localharness model --autostart on`",
                    "has not been run across a reboot"):
         assert needle in dispatch
+
+
+def test_machine_only_list_requires_the_schedule_entry():
+    code = machine_only_code_set()
+    assert "schedule.*" in code
+    good = f"{MACHINE_ONLY_HEADING}\n\nA project cannot set these.\n\n" + "".join(
+        f"- `{p}`\n" for p in sorted(code))
+    assert check_machine_only_list(good.replace("- `schedule.*`\n", ""), code) == [
+        "machine-level only in code, not listed in SECURITY.md: schedule.*"]
