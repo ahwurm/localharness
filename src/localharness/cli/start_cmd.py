@@ -1844,7 +1844,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     if not config_file.exists():
         from localharness.orchestrator.router import AgentCreationFlow
         console.print(AgentCreationFlow.no_config_message())
-        raise typer.Exit(EXIT_REFUSED if no_input else 0)
+        raise typer.Exit(EXIT_REFUSED if no_input and not list_models else 0)
 
     # First start after a package upgrade: fold in any newer shipped security defaults
     # (revision-stamped, additive, backed up) BEFORE the config is loaded. Best-effort —
