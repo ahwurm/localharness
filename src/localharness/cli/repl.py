@@ -772,7 +772,7 @@ class OrchestratorREPL:
         try:
             if (late := late_line(due, datetime.now(UTC))) is not None:
                 await self._channel.send_message(late, metadata={"style": "system.info"})
-            task = await self._start_user_turn(text, "typed")
+            task = await self._start_user_turn(text, "typed", scheduled=True)
             if task is not None:
                 self._turn_task = task
                 self._cancelled_by_user = False
@@ -868,7 +868,7 @@ class OrchestratorREPL:
 
         return await self._start_user_turn(user_input, "typed")
 
-    async def _start_user_turn(self, text: str, subtype: str = "request") -> Optional[asyncio.Task]:
+    async def _start_user_turn(self, text: str, subtype: str = "request", *, scheduled: bool = False) -> Optional[asyncio.Task]:
         """Publish the UserMessage and start the turn task for one line of ordinary input.
 
         The tail of `_dispatch_input`, named so `/approve` can reach it too: an approval typed at
@@ -884,7 +884,9 @@ class OrchestratorREPL:
         # cap when staged) plus the ones the channel's transport carried with this very line (a
         # phone upload, a chat attachment), fitted now. A picture that cannot fit stops the line:
         # half a message, sent silently, is the failure this feature exists to avoid.
-        images, self._staged_images = list(self._staged_images), []
+        images = []
+        if not scheduled:  # the person staged them for a message, not for a task nobody typed
+            images, self._staged_images = list(self._staged_images), []
         carried = getattr(self._channel, "take_images", list)()
         if not isinstance(carried, list):   # a stand-in without the seam carries nothing
             getattr(carried, "close", lambda: None)()  # an un-awaited coroutine, closed quietly

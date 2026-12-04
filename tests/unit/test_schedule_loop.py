@@ -12,7 +12,9 @@ import pytest
 from localharness.cli import repl as repl_module
 from localharness.cli.repl import OrchestratorREPL
 from localharness.core.bus import EventBus
+from localharness.core.content import image_part
 from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
+from tests.unit.test_image_content import png_bytes
 
 DUE = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
 TASK = "Say what day it is"
@@ -263,6 +265,29 @@ async def test_a_tick_and_a_read_finishing_together_lose_neither(fake):
         assert [e[0] for e in s.events] == [TASK, "hello"]
         sends = [r[1] for r in fake.log if r[0] == "send"]
         assert sends == ["c10042", "c7"]
+        await s.say("bye")
+        await wait(s.task)
+
+
+async def test_a_scheduled_turn_leaves_the_staged_pictures_for_the_next_message(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        picture = image_part(png_bytes(8, 8), name="shot.png")
+        s.repl._staged_images.append(picture)
+        sent = {}
+        inner = s.repl._agent.run_turn
+
+        async def run_turn(task, **kw):
+            sent[task] = kw.get("images")
+            await inner(task, **kw)
+
+        s.repl._agent.run_turn = run_turn
+        s.start()
+        await wait(s.done[TASK].wait())
+        assert sent == {TASK: None} and s.repl._staged_images == [picture]
+        await s.say("hello")
+        await wait(s.done["hello"].wait())
+        assert sent["hello"] == [picture] and s.repl._staged_images == []
         await s.say("bye")
         await wait(s.task)
 
