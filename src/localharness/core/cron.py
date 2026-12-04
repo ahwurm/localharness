@@ -14,6 +14,7 @@ _FIELDS = (
     ("day of week", 0, 7),
 )
 _ITEM = re.compile(r"(?:\*|([0-9]+)(?:-([0-9]+))?)(?:/([0-9]+))?")
+_NO_NAMES = "names and @ aliases are not supported: write five numeric fields, for example 0 0 * * *"
 _FOUR_YEARS_IN_DAYS = 1461
 _ZONE_UNREAD = (
     "UTC (this machine's zone could not be read; "
@@ -27,6 +28,8 @@ def _expand(text: str, name: str, lo: int, hi: int) -> frozenset[int]:
 
     values: set[int] = set()
     for item in text.split(","):
+        if re.search("[A-Za-z]", item):
+            raise refuse(_NO_NAMES)
         m = _ITEM.fullmatch(item)
         if not m:
             raise refuse(f"{item!r} is not *, a number or a-b")
@@ -45,6 +48,8 @@ def _expand(text: str, name: str, lo: int, hi: int) -> frozenset[int]:
 
 
 def _parse(cron: str) -> tuple[list[frozenset[int]], bool]:
+    if cron.lstrip().startswith("@"):
+        raise ValueError(_NO_NAMES)
     parts = cron.split()
     if len(parts) != 5:
         raise ValueError(f"expected five fields (minute hour day month weekday), got {len(parts)}")

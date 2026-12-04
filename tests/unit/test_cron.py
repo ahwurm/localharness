@@ -87,7 +87,6 @@ def test_next_due_in_utc(after: datetime, cron: str, expected: datetime) -> None
     ("cron", "named"),
     [
         ("0 9 * * MON", "day of week"),
-        ("@daily", "five fields"),
         ("0 9 * JAN *", "month"),
         ("5/15 * * * *", "minute"),
         ("60 * * * *", "minute"),
@@ -105,6 +104,12 @@ def test_next_due_in_utc(after: datetime, cron: str, expected: datetime) -> None
 )
 def test_a_cron_outside_the_grammar_is_refused_naming_the_field(cron: str, named: str) -> None:
     with pytest.raises(ValueError, match=named):
+        next_due(THURSDAY, cron, UTC)
+
+
+@pytest.mark.parametrize("cron", ["@daily", "@hourly 9", "0 9 * * MON", "0 9 * JAN *", "0 9 * * mon-fri"])
+def test_a_name_or_an_alias_is_refused_saying_it_is_not_supported(cron: str) -> None:
+    with pytest.raises(ValueError, match="names and @ aliases are not supported: write five numeric fields, for example 0 0 \\* \\* \\*"):
         next_due(THURSDAY, cron, UTC)
 
 
