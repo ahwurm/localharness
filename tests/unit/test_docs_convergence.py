@@ -2055,7 +2055,8 @@ def test_the_docs_say_the_agent_runs_only_the_read_only_own_commands_and_no_repl
     security, changelog = _flat("SECURITY.md"), _flat("CHANGELOG.md")
     unreleased = changelog.split("## [0.29.1]", 1)[1].split("## [0.29.0]", 1)[0]
     for needle in ("the call is refused in every mode, by the gate and by the CLI itself when it can see the agent started it",
-                   "`localharness --version`, `--help`, `skills`, `plugins list` and `plugins info <name>`",
+                   "`localharness --version`, `--help`, `skills`, `plugins list`, `plugins info <name>` and "
+                   "`start --channel discord --autostart status`",
                    "bot sends carries no link preview"):
         assert needle in security
     assert "Links in replies show no preview" in _flat("docs/plugins/dispatch.md")

@@ -11,8 +11,11 @@ import pytest
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.verdict import OWN_CLI_DENY_REASON, GateContext, evaluate
+from localharness.cli import session_autostart
 from localharness.cli.app import main
 from tests.unit.test_plugin_resolve import write_folder_plugin
+from tests.unit.test_session_autostart import session_world
+from tests.unit.units_support import fake_manager  # noqa: F401 — the fixture
 
 SETTINGS = GateSettings()
 SHELL_META = ToolMeta(destructive=True, group="shell")
@@ -37,6 +40,16 @@ DENIED = (
     "localharness --config-dir /tmp/x skills",
     "localharness skills extra",
     "localharness start",
+    "localharness start --channel discord --autostart on",
+    "localharness start --channel discord --autostart off",
+    "localharness start --agent helper --channel discord --autostart status",
+    "localharness start --channel discord --autostart status --config-dir /tmp/x",
+    "localharness start -c discord --autostart status",
+    "localharness start --channel=discord --autostart status",
+    "localharness start --channel discord --autostart=status",
+    "localharness start --autostart status --channel discord",
+    "localharness start --channel discord --autostart status now",
+    "LOCALHARNESS_DIR=/tmp/x localharness start --channel discord --autostart status",
     "env -u LOCALHARNESS_COMMIT localharness start",
     "/usr/local/bin/localharness plugins enable x",
     "env X=1 localharness plugins enable x",
@@ -118,6 +131,7 @@ LISTED = (
     "localharness --help",
     "localharness plugins list",
     "localharness plugins info dispatch",
+    "localharness start --channel discord --autostart status",
     "/usr/local/bin/localharness --version",
     "env X=1 localharness plugins list",
     "timeout 5 localharness --help",
@@ -213,6 +227,8 @@ OFF_THE_LIST = (
     ["plugins", "enable", "dispatch", "--set", "discord.allow=1"],
     ["components", "set", "dispatch.discord.allow", "1"],
     ["start"],
+    ["start", "--channel", "discord", "--autostart", "on"],
+    ["start", "--channel", "discord", "--autostart", "off"],
     ["skills", "--config-dir", "/tmp/x"],
     ["--config-dir", "/tmp/x", "skills"],
     ["-h"],
@@ -238,6 +254,16 @@ def test_the_cli_refuses_a_form_off_the_list_when_the_agent_started_it(isolated,
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == OWN_CLI_DENY_REASON
+
+
+def test_the_status_form_runs_under_the_marker(tmp_path, monkeypatch, fake_manager, capsys):
+    session_world(tmp_path, monkeypatch, fake_manager)
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", "1")
+    monkeypatch.setattr(sys, "argv", ["localharness", "start", "--channel", "discord", "--autostart", "status"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code in (0, None)
+    assert session_autostart.STATUS_OFF_LINE in capsys.readouterr().out
 
 
 def test_without_the_marker_the_cli_runs_as_before(isolated, monkeypatch, capsys):

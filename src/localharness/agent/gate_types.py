@@ -1053,6 +1053,7 @@ OWN_CLI_READ_ONLY_FORMS: tuple[tuple[str, ...], ...] = (
     ("plugins", "list"),
     ("plugins", "info", "<name>"),
     ("skills",),
+    ("start", "--channel", "discord", "--autostart", "status"),
 )
 """The only argv tails after ``localharness`` the gate does not refuse. Matched token for token;
 ``<name>`` stands for one token that does not begin with ``-``. A constant, not a settings field:

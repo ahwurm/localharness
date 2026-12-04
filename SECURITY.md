@@ -662,9 +662,9 @@ read and argue with. Each step below says what it does in `auto`.
      name. When the agent runs the harness's own CLI in any form that is
      not read-only, the call is refused in every mode, by the gate and by the CLI itself when it can
      see the agent started it. The read-only forms are exactly `localharness --version`, `--help`,
-     `skills`, `plugins list` and `plugins info <name>`. The gate refuses only a command whose argv it can
-     read. A computed name (variable indirection, command substitution), a script piped or written to a shell,
-     an alias or a copy of the binary, and an interpreter one-liner that starts it are not covered; the CLI's
+     `skills`, `plugins list`, `plugins info <name>` and `start --channel discord --autostart status`. The gate
+     refuses only a command whose argv it can read. A computed name (variable indirection, command
+     substitution), a script piped or written to a shell, an alias or a copy of the binary, and an interpreter one-liner that starts it are not covered; the CLI's
      own refusal catches them only while `LOCALHARNESS_COMMIT` survives.
 
      A second class sits beside the protected entries and is refused outright, never asked, in every mode:
