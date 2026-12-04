@@ -625,7 +625,8 @@ read and argue with. Each step below says what it does in `auto`.
      `plugins/**`). `.git` keeps its whole subtree: there is no part of it you write by hand, and
      `.git/hooks` and `.git/config` both re-point what the next ordinary git command executes. The
      rest of a project's `.localharness/` — agents, tools, state, memory — is ordinary project
-     content and is not protected, and neither are `.env` files or keys inside your own repository,
+     content and is not protected (except in a session no person at a terminal started, where its
+     `agents/`, `divisions/` and `org.yaml` are, as the paragraph below says), and neither are `.env` files or keys inside your own repository,
      which `guarded` still asks about.
      The home and system protected sets apply in full on top of this: `~/.ssh`, `~/.aws`,
      `~/.gnupg`, `~/.config/gh`, `~/.kube`, `~/.docker`, `~/.git-credentials`, `~/.netrc`,
@@ -949,7 +950,8 @@ behaved before v0.14**, named honestly. It is
 never a default, and from v0.14.1 it is settable the same way the others are: `/mode unattended` in
 the terminal, `mode unattended` in Discord, the picker in Zed, or `permissions.mode: unattended` in
 the config file of a bench run or a scheduled job. From the phone and Discord it can be switched on
-only while `channels.remote_unattended` is `true`, the default (see
+only while `channels.remote_unattended` is `true`, the default, and the session is not one no person at a terminal
+started, which is locked whatever the setting says (see
 [A paired phone or Discord account](#a-paired-phone-or-discord-account)). A session that turns its own gate off is a
 decision a person can make out loud; a config file is still the right place for a job nobody is
 watching. Ordered from most permissive to strictest —
@@ -2490,9 +2492,10 @@ in cleartext to every hop between the phone and this machine. The token file is 
 durable copy of the token, and owner-only stops other accounts, not the agent: while
 `localharness mobile` runs, a process running as you — one the agent starts included — holds what a
 paired phone holds (see [A paired phone or Discord account](#a-paired-phone-or-discord-account)),
-and with `channels.remote_unattended` left at its default that includes the switch to
-`unattended` and a model launch, whose confirm it can answer as the phone would (setting it to
-`false` closes both paths, though not `/task new`, `run` or `accept`).
+and with `channels.remote_unattended` left at its default that includes, in a session a person
+started at a terminal, the switch to `unattended` and a model launch, whose confirm it can answer as
+the phone would (setting it to `false` closes both paths, though not `/task new`, `run` or `accept`;
+a session nobody started at a terminal is locked whatever the setting says).
 The QR drawn on a terminal carries the token into that terminal's scrollback (a tmux
 history, a `script` log). A token an older release printed — into a `localharness mobile | tee`
 log, or journald — is still in those logs; `--rotate-token` makes those copies useless.
@@ -2614,13 +2617,17 @@ Added with the mobile plugin:
   records the grant (✅ on the question counts once). The bot ignores its own reactions, so it can
   never answer its own question; what it sends pings nobody but the person it replies to (no
   `@everyone`, role or user mention from model text); and a masked link (`[text](url)`) is sent as
-  its text followed by the plain address, so the address you would open is in view. A message the
+  its text followed by the plain address, so the address you would open is in view (a held call's notice in a
+  session no person at a terminal started is the one exception: it is sent as it is, so what you read is what runs). A message the
   bot sends carries no link preview. Whether Discord still fetches the URL by itself has not been
   checked against a live server. Files that users upload are kept as metadata only and are not passed
   to the model; outbound files are read only from core's artifact folder.
   The bot can message one account first, the owner. The owner is set in machine-level config.
   A question that holds a turn is never sent first. In `auto` a parked call's notice is, and the
-  owner may approve that one call. Limits: one settings section, `dispatch.discord.*`, feeds every
+  owner may approve that one call. In a session no person at a terminal started that notice is
+  the call whole, every parameter shown, sent exactly as built inside a fence: no link in it is
+  rewritten and no piece of it is cut. A call that cannot be shown whole in one notice, or that is held after the
+  turn has already sent the owner its four messages, is skipped, and the owner gets one line saying so. Limits: one settings section, `dispatch.discord.*`, feeds every
   dispatch adapter today (a second platform would share Discord's token and allow-list until it
   gets its own section), and this plugin build has not yet been
   verified against a live Discord server.
