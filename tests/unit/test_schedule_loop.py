@@ -392,3 +392,14 @@ async def test_a_failing_scheduled_turn_leaves_the_session_running(fake, caplog,
         await s.say("bye")
         await wait(s.task)
         assert s.repl._bracket is None
+
+
+async def test_a_scheduled_task_starting_with_a_slash_is_a_message_not_a_command(fake):
+    keeper = Keeper([DUE], text="/quit")
+    async with session(fake, keeper) as s:
+        s.start()
+        await wait(s.done["/quit"].wait())
+        assert s.dispatched == [] and s.events == [("/quit", "typed", DUE)]
+        assert not s.task.done()
+        await s.say("bye")
+        await wait(s.task)
