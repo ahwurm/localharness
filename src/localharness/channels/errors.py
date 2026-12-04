@@ -6,7 +6,11 @@ class ChannelError(Exception):
 
 
 class ChannelStartError(ChannelError):
-    """Channel failed to start (resource unavailable, bus subscription failed)."""
+    """Channel failed to start (resource unavailable, bus subscription failed); `permanent` means only a person can fix it, so it must not be started again."""
+
+    def __init__(self, message: str = "", *, permanent: bool = False) -> None:
+        super().__init__(message)
+        self.permanent = permanent
 
 
 class ChannelOutputError(ChannelError):

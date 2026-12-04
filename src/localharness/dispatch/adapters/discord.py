@@ -162,7 +162,9 @@ class DiscordAdapter:
         if not ready.is_set():
             err = None if task.cancelled() else task.exception()
             why = f"{type(err).__name__}: {err}" if err else "the client stopped before it was ready"
-            raise ChannelStartError(f"Discord login failed — {why.replace(self._token, '**********')}") from None
+            raise ChannelStartError(
+                f"Discord login failed — {why.replace(self._token, '**********')}",
+                permanent=isinstance(err, (discord.LoginFailure, discord.PrivilegedIntentsRequired))) from None
 
     async def close(self) -> None:
         if self._client is not None:

@@ -165,6 +165,8 @@ class FakeDiscord:
         mod.AllowedMentions = AllowedMentions
         mod.Client = Client
         mod.File = File
+        mod.LoginFailure = type("LoginFailure", (Exception,), {})
+        mod.PrivilegedIntentsRequired = type("PrivilegedIntentsRequired", (Exception,), {})
         return mod
 
 
