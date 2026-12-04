@@ -208,7 +208,7 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
         return 1
     folder = Path(kept_folder) if kept_folder else state_folder()
     try:
-        captured = units.capture_shell_env(environ, cwd)
+        captured = units.capture_shell_env({"PATH": environ.get("PATH", "")}, cwd)
         body = units.render_session_unit(sys.executable, config_dir, name, str(folder), captured.env["PATH"],
                                          home=units.harness_home())
     except ValueError as exc:
@@ -233,7 +233,7 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
         if result is None or result.code != 0:
             err(autostart._verb_error("on", verb, result, None))
             return 1
-    if any(variable == "PATH" for variable, _ in captured.dropped):
+    if captured.dropped:
         err(autostart.captured_text(captured))
     out(receipt(path, name, folder) + (RESTARTED_CLAUSE if running else ""))
     return 0

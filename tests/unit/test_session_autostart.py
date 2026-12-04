@@ -633,13 +633,21 @@ def test_a_trust_record_that_cannot_be_written_leaves_no_folder(world):
     assert not world.folder.exists() and not units.session_unit_path().exists() and world.verbs == []
 
 
+def test_variables_the_unit_does_not_carry_neither_refuse_nor_are_reported(world):
+    environ = {**os.environ, "HF_HOME": "/mnt/my disk/hf", "LD_LIBRARY_PATH": "lib:/usr/lib"}
+
+    code, out, err = on(world, environ=environ)
+
+    assert (code, err) == (0, [])
+
+
 def test_a_dropped_path_element_is_reported(world):
     environ = {**os.environ, "PATH": "bin:/usr/bin:/bin"}
 
     code, out, err = on(world, environ=environ)
 
     assert code == 0
-    assert err == [autostart.captured_text(units.capture_shell_env(environ, str(world.home)))]
+    assert err == [autostart.captured_text(units.capture_shell_env({"PATH": environ["PATH"]}, str(world.home)))]
     assert "\nEnvironment=PATH=/usr/bin:/bin\n" in units.session_unit_path().read_text(encoding="utf-8")
 
 
