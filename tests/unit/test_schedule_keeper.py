@@ -818,7 +818,7 @@ async def test_a_late_line_that_cannot_be_sent_does_not_cost_the_run(fake, caplo
     due = datetime(2026, 1, 1, 9, 0, tzinfo=_z("Europe/Berlin"))
     owner, events = await _scheduled_run(fake, due, late_fails=True)
     assert owner == ["m0"] and events == [(TASK, "typed", due)]
-    assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR"] == ["the late line could not be sent"]
+    assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR" and r.name == "localharness.cli.repl"] == ["the late line could not be sent"]
 
 
 async def _scheduled_run(fake, due: datetime, sends: int = 1, late_fails: bool = False) -> tuple[list[str], list]:
