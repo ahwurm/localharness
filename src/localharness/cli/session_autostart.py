@@ -14,7 +14,7 @@ from rich.console import Console
 from localharness.cli import autostart, schedule
 from localharness.cli.workspace import local_operator, visible_text
 from localharness.config import trust
-from localharness.config.loader import ConfigLoader
+from localharness.config.loader import ConfigLoader, ConfigValidationError
 from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir, resolve_config_dir
 from localharness.core.cron import resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
@@ -63,6 +63,7 @@ NOT_MACHINE_AGENT_LINE = "{agent} is not a machine-level agent: put its file in 
 CONFIG_ELSEWHERE_LINE = ("{source} makes the config directory {config_dir}; a background session reads "
                          "~/.localharness only: run this again without --config-dir "
                          "and with LOCALHARNESS_DIR and LOCALHARNESS_HOME unset")
+SCHEDULE_INVALID_LINE = "schedule: {file} does not load: {field}: {why}"
 CONFIG_UNREADABLE_LINE = "the config cannot be loaded: {why}"
 FOREIGN_ON_LINE = "autostart on: {path} is not the unit localharness wrote: remove it and run this again"
 RESTARTED_CLAUSE = " — session restarted"
@@ -132,6 +133,20 @@ def status_lines() -> list[str]:
     return unit_lines(units.session_unit_state())
 
 
+def schedule_invalid_line(cfg: Path, agent: str) -> str | None:
+    """The line naming the agent file and the schedule's own load error; None when the agent loads or fails for another reason."""
+    try:
+        ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(agent)
+    except ConfigValidationError as exc:
+        bad = next((e for e in exc.errors if e.field_path.split(".")[0] == "schedule"), None)
+        if bad is not None:
+            return SCHEDULE_INVALID_LINE.format(file=autostart.display_path(exc.path), field=bad.field_path,
+                                                why=visible_text(bad.message))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def schedule_status(cfg: Path, state: object) -> list[str]:
     """The agent's schedule lines for `status`: the agent the unit file names, else the one `on` would pick."""
     body = units.read_session_unit()
@@ -144,7 +159,8 @@ def schedule_status(cfg: Path, state: object) -> list[str]:
         except Exception:  # noqa: BLE001
             return []
         agent = default_root_agent(agents)["name"] if agents else "orchestrator"
-    return schedule.schedule_lines(cfg, agent, unit=marked, running=is_running(state))
+    invalid = schedule_invalid_line(cfg, agent)
+    return [invalid] if invalid else schedule.schedule_lines(cfg, agent, unit=marked, running=is_running(state))
 
 
 def doctor_row() -> str:
@@ -226,6 +242,8 @@ def preconditions(cfg: Path, agent: str | None, environ: Mapping[str, str]) -> t
     name = agent or (default_root_agent(agents)["name"] if agents else "orchestrator")
     if name not in {a.get("name") for a in agents}:
         lines.append(NOT_MACHINE_AGENT_LINE.format(agent=visible_text(name), config_dir=autostart.display_path(cfg)))
+    elif invalid := schedule_invalid_line(cfg, name):
+        lines.append(invalid)
     return lines, name
 
 

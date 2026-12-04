@@ -860,15 +860,37 @@ def test_a_refused_on_asks_nothing_and_writes_no_approval(world):
     assert asked == [] and not (world.cfg / "schedule").exists()
 
 
-def test_an_agent_that_does_not_load_asks_nothing(world):
+def invalid_line(world: World, field: str, why: str) -> str:
+    return (f"schedule: {autostart.display_path(world.cfg / 'agents' / 'orchestrator.yaml')} "
+            f"does not load: {field}: {why}")
+
+
+@pytest.mark.parametrize(("block", "field", "why"), [
+    ({"cron": "@daily", "task": TASK}, "schedule.cron",
+     "Value error, names and @ aliases are not supported: write five numeric fields, for example 0 0 * * *"),
+    ({"cron": "0 9 * * *"}, "schedule", "Value error, task is missing: a schedule needs both cron and task"),
+], ids=["alias", "no-task"])
+def test_an_agent_whose_schedule_does_not_load_is_refused_by_on_and_named_by_status(world, block, field, why):
     (world.cfg / "agents" / "orchestrator.yaml").write_text(
-        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": {"cron": "not a cron", "task": TASK}}), encoding="utf-8")
+        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": block}), encoding="utf-8")
+    line = invalid_line(world, field, why)
+    ask, asked = asking(True)
+
+    refused(world, line, ask=ask)
+
+    assert asked == [] and not (world.cfg / "schedule").exists()
+    assert line in stdout_lines(invoke(world, *DISCORD, "--autostart", "status"))
+
+
+def test_an_agent_that_fails_to_load_for_another_reason_says_nothing_of_a_schedule(world):
+    (world.cfg / "agents" / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "schedule": {"cron": "0 9 * * *", "task": TASK}}), encoding="utf-8")
     ask, asked = asking(True)
 
     code, out, err = on(world, ask=ask)
 
     assert (code, out, err) == (0, [receipt_for(world)], []) and asked == []
-    assert not (world.cfg / "schedule").exists()
+    assert shown_lines(world) == []
 
 
 def test_a_name_that_is_not_a_file_name_is_not_asked_about(world):
@@ -1083,10 +1105,6 @@ def test_status_with_no_session_unit_names_the_schedule_and_that_no_session_is_o
 def test_status_with_no_schedule_adds_nothing(world):
     (world.cfg / "agents" / "orchestrator.yaml").write_text(
         yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary"}), encoding="utf-8")
-    assert shown_lines(world) == []
-    (world.cfg / "agents" / "orchestrator.yaml").write_text(
-        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": {"cron": "x", "task": TASK}}),
-        encoding="utf-8")
     assert shown_lines(world) == []
     assert shown_lines(world, unit=False, running=False) == []
 
