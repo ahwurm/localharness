@@ -4,7 +4,9 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.30.0] — 2026-12-04
+
+**A Discord session can stay running in the background, message its owner first, and be prompted by its own schedule once you approve it at a terminal.** It starts as a systemd user unit, and nothing in the channel can loosen what it may do.
 
 ### Added
 - **`dispatch.discord.owner`** — the one Discord account the bot may message first; machine-level only, and refused at load unless it is one of `dispatch.discord.allow`. Unset, it is the single entry of `allow`; with several allowed accounts and none named, nothing is sent first and `doctor` says so.
@@ -32,6 +34,14 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A project cannot set an agent's `schedule`** — a `schedule` in a project's agent file, or in its file over a built-in agent, is ignored with one warning naming the file (`schedule in '<file>' ignored: a schedule is set at machine level only.`), and the schedule in your own machine-level agent file stands.
 - **The agent cannot write the `schedule/` folder of a config directory** — a write, delete or move of a schedule's record, approval or lock asks in every mode and cannot be granted, so only `--autostart on` at a terminal can approve a schedule.
 - **A Discord or phone session that no person at a terminal started is locked** — whatever `channels.remote_unattended` says, its mode can only be made stricter from the channel, `/instructions on` is refused there, its questions offer no "always" and no grant is recorded from it; it still starts in the machine's configured mode, `guarded` in a folder you have not trusted. Whether a person started it is read from the terminal (a tty on stdin and stdout, no `--no-input`) and the marker the harness sets on the agent's commands, so a `--no-input`, piped or agent-started `localharness start --channel discord`, or a `localharness mobile` with no terminal, which under the default `remote_unattended: true` could switch to `unattended` and answer "always", no longer can. In such a session a call that touches a protected path is refused instead of held for a reaction. `agents/`, `divisions/` and `org.yaml` in a config directory are protected there too. On Discord a call held there posts its notice and no second message repeating it. Its notice shows the held call whole, every parameter with each character outside printable ASCII as a Unicode escape, and says why it was held; a call that cannot be shown whole in one notice, or one held after a turn has already sent you its four messages, is skipped and the model is told to leave it. A phone session, or an ACP session an agent started, cannot show a call whole, so when no person at a terminal started it, it holds no call in `auto` or `unattended`: each call that would wait for your approval is skipped instead. On Discord you get one line saying so in place of the denial line.
+
+### Known limitations
+- **the live Discord checks and the reboot check have not been run** — replies, the owner's direct messages, a held call approved by reaction, a scheduled run against a real server and the unit after a reboot are tested against stand-ins only.
+- **Linux and systemd only** — the session unit is a systemd user unit.
+- **one schedule and one task per agent.**
+- **a restart starts a fresh Discord conversation** — a follow-up after a reboot has no context, and a held call does not survive it.
+- **a model server that stays down is not announced** — the run is late, and says so when it happens.
+- **a phone or agent-started Zed session that counts as a background session skips every call that would wait for approval.**
 
 ## [0.29.2] — 2026-12-03
 

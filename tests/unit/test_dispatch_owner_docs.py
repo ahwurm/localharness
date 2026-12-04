@@ -13,7 +13,7 @@ def _text(name: str) -> str:
 
 
 def test_changelog_says_a_late_line_goes_to_the_owner_with_the_cap_and_the_warning():
-    unreleased = re.search(r"^## \[Unreleased\].*?(?=^## \[\d|\Z)", _text("CHANGELOG.md"), re.M | re.S).group(0)
+    unreleased = re.search(r"^## \[0\.30\.0\].*?(?=^## \[\d|\Z)", _text("CHANGELOG.md"), re.M | re.S).group(0)
     bullet = next(b for b in unreleased.split("\n- ") if "a line sent after its turn has ended" in b)
     for needle in ("owner's direct messages", "dropped and logged", "four messages a turn", "cut at <n> characters", "logged once a session"):
         assert needle in bullet
