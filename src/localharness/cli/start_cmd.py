@@ -1844,7 +1844,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     if not config_file.exists():
         from localharness.orchestrator.router import AgentCreationFlow
         console.print(AgentCreationFlow.no_config_message())
-        raise typer.Exit(0)
+        raise typer.Exit(EXIT_REFUSED if no_input else 0)
 
     # First start after a package upgrade: fold in any newer shipped security defaults
     # (revision-stamped, additive, backed up) BEFORE the config is loaded. Best-effort —
@@ -4013,7 +4013,7 @@ def start_app(
     if first_start:
         # First start: no config. On a terminal, run init's core setup here and go on into the
         # session — no "run localharness init" bounce (owner ruling 2026-10-03). Without a person
-        # to ask, _start_async's own welcome hint and exit 0 stand (the web/ACP callers use it too).
+        # to ask, _start_async's own welcome hint stands (the web/ACP callers use it too); --no-input exits 78.
         from localharness.cli.init_cmd import core_setup  # only a first start pays
         from localharness.cli.workspace import local_operator
         if local_operator(no_input):

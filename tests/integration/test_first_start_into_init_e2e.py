@@ -156,8 +156,8 @@ def test_a_first_start_on_a_terminal_sets_up_the_core_and_goes_on_into_the_sessi
     assert ConfigLoader(config_dir=tmp_path).load_harness().provider.base_url == DISCARD
 
 
-def _hint_only(result, g: Path, detect: AsyncMock, sessions: list) -> None:
-    _exited(result)
+def _hint_only(result, g: Path, detect: AsyncMock, sessions: list, code: int = 0) -> None:
+    _exited(result, code)
     flat = _flat(result)
     assert HINT in flat and LEAD not in flat, flat
     detect.assert_not_called()
@@ -165,8 +165,8 @@ def _hint_only(result, g: Path, detect: AsyncMock, sessions: list) -> None:
     assert sessions == []
 
 
-@pytest.mark.parametrize("flag", ["--no-input", "--list-models"])
-def test_a_first_start_with_no_input_keeps_the_welcome_hint_and_writes_nothing(tmp_path, monkeypatch, flag):
+@pytest.mark.parametrize(("flag", "code"), [("--no-input", 78), ("--list-models", 0)])
+def test_a_first_start_with_no_input_keeps_the_welcome_hint_and_writes_nothing(tmp_path, monkeypatch, flag, code):
     """A terminal IS attached: --no-input (nobody to ask) alone keeps the setup out, and so does
     --list-models (a listing of the configured server, not a session)."""
     sessions = _machine(tmp_path, monkeypatch)
@@ -174,7 +174,7 @@ def test_a_first_start_with_no_input_keeps_the_welcome_hint_and_writes_nothing(t
     _terminal(monkeypatch)
     _questions(monkeypatch)
 
-    _hint_only(_start(tmp_path, flag), tmp_path, detect, sessions)
+    _hint_only(_start(tmp_path, flag), tmp_path, detect, sessions, code)
 
 
 def test_a_first_start_without_a_terminal_keeps_the_welcome_hint_and_writes_nothing(tmp_path, monkeypatch):
