@@ -14,10 +14,10 @@ from tests.unit.test_start_cmd import _capture_start_console, _stub_start_bounda
 SETTINGS = "dispatch:\n  enabled: true\n  discord:\n    token: tkn\n    allow: ['42']\n    channels: ['7']\n"
 REPLY = "pong from the model"
 START_MODE = "guarded"
-UNTRUSTED_LINE = (
-    "this workspace is not trusted, so the session runs in guarded mode — "
-    "boundary-crossing and destructive calls will ask first")
-START_LINES_TO_OWNER = [("send", "c10042", UNTRUSTED_LINE)]
+CANNOT_ASK_LINE = (
+    "this workspace has no trust record and this channel cannot ask, so the session runs in "
+    "guarded mode. Run localharness here interactively once to decide.")
+START_LINES_TO_OWNER = [("send", "c10042", CANNOT_ASK_LINE)]
 
 
 async def _wait_for(pred, what: str, timeout: float = 15.0) -> None:

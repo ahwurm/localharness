@@ -198,7 +198,7 @@ async def establish_session_trust(
         _say(notice, RECOGNIZED_NOTICE.format(count=count, plural="" if count == 1 else "s"))
         return gate.mode
 
-    if getattr(gate, "asker", None) is None:
+    if getattr(gate, "asker", None) is None or getattr(gate, "background", False):
         # Fail closed, and record NOTHING: nobody was asked, so nobody answered, and a later
         # interactive session in this directory still gets its one question.
         return _decline(gate, notice, CANNOT_ASK_NOTICE)

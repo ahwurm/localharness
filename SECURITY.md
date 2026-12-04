@@ -570,7 +570,7 @@ and only the last one is a prompt (`cli/session_trust.py`):
    question shows for that server and confirms that one server in your machine's agent file; a
    server saved into a project's agent file still waits for this question. A "no" is recorded too, and the session runs `guarded`.
 
-**A session that cannot ask and has no record runs `guarded` and records nothing** — fail closed,
+**A session that cannot ask, or that no person at a terminal started, and has no record runs `guarded` and records nothing** — fail closed,
 and leave the question for the next interactive session in that directory rather than answering it
 on that person's behalf. **An explicitly configured `permissions.mode` skips all of this**:
 `guarded` and `read-only` already ask or refuse, and `trusted` and `unattended` are deliberate

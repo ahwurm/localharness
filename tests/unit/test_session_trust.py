@@ -18,6 +18,7 @@ import pytest
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import Decision, PermissionRequest
 from localharness.cli.session_trust import (
+    CANNOT_ASK_NOTICE,
     RECOGNIZED_NOTICE,
     TRUST_OPTIONS_LEGEND,
     TRUST_QUESTION,
@@ -133,6 +134,51 @@ async def test_a_channel_that_cannot_ask_runs_guarded_and_records_nothing(tmp_pa
     assert await establish_session_trust(gate, notices.append) == UNTRUSTED_MODE
     assert trust.is_trusted_tree(project) is None, "an unasked question must record nothing"
     assert UNTRUSTED_MODE in notices[0]
+
+
+class _Remote:
+    can_ask = True
+
+    def __init__(self, channel_id: str) -> None:
+        self.channel_id = channel_id
+        self.seen: list[PermissionRequest] = []
+
+    async def ask_permission(self, request: PermissionRequest) -> Decision:
+        self.seen.append(request)
+        return Decision(kind="allow_once")
+
+
+@pytest.mark.asyncio
+async def test_a_background_session_with_no_trust_record_runs_guarded_and_records_nothing(tmp_path):
+    project = tmp_path / "unit-folder"
+    project.mkdir()
+    store = trust.trust_store_path()
+    before = store.read_bytes() if store.exists() else None
+    remote = _Remote("discord")
+    gate = _gate(tmp_path, project)
+    gate.attach_channel(remote)
+    notices: list[str] = []
+
+    assert gate.background is True
+    assert await establish_session_trust(gate, notices.append) == UNTRUSTED_MODE
+    assert remote.seen == []
+    assert trust.is_trusted_tree(project) is None
+    assert (store.read_bytes() if store.exists() else None) == before
+    assert notices == [CANNOT_ASK_NOTICE.format(mode=UNTRUSTED_MODE)]
+
+
+@pytest.mark.asyncio
+async def test_a_discord_session_started_at_a_terminal_still_asks(tmp_path):
+    project = tmp_path / "by-hand"
+    project.mkdir()
+    remote = _Remote("discord")
+    gate = _gate(tmp_path, project)
+    gate.attach_channel(remote, operator=True)
+
+    assert gate.background is False
+    assert await establish_session_trust(gate) == "auto"
+    assert len(remote.seen) == 1
+    assert trust.is_trusted_tree(project) is True
 
 
 # ------------------------------------------------------------------ recognition
@@ -304,7 +350,7 @@ async def test_the_question_goes_through_the_channels_own_ask_path(tmp_path):
             return Decision(kind="allow_once")
 
     gate = _gate(tmp_path, project)
-    gate.attach_channel(_Channel())
+    gate.attach_channel(_Channel(), operator=True)
     assert await establish_session_trust(gate) == "auto"
 
     (request,) = seen
