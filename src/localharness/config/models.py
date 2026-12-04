@@ -931,7 +931,7 @@ class ContextConfig(BaseModel):
 
 
 class ScheduleConfig(BaseModel):
-    """Scheduled execution configuration (v2 — parsed but not executed in v1)."""
+    """A cron, its time zone and the prompt's text."""
     model_config = ConfigDict(frozen=False, extra="forbid")
 
     cron: Optional[str] = Field(
@@ -1348,7 +1348,7 @@ class AgentConfig(BaseModel):
 
     schedule: Optional[ScheduleConfig] = Field(
         default=None,
-        description="Scheduled execution (v2). Parsed but not executed in v1.",
+        description="The agent's cron, time zone and task; only the machine-level agent file may set it.",
     )
 
     # --- Channel ---
