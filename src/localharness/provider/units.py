@@ -1077,7 +1077,7 @@ def session_unit_fields(body: str) -> tuple[str | None, str | None]:
 
 
 def session_unit_current(body: str) -> bool:
-    """True only when `body` is what `render_session_unit` writes now for the values the file names."""
+    """True only when `body` is what `render_session_unit` writes for the values and the version it names."""
     tokens = _exec_start_tokens(body)
     agent, folder = session_unit_fields(body)
     config_dir = _flag_value(tokens, "--config-dir")
@@ -1085,8 +1085,10 @@ def session_unit_current(body: str) -> bool:
     path = _the_one(_service_values(body, "Environment=PATH="))
     if not tokens or None in (agent, folder, config_dir, home, path):
         return False
+    version, sep, _ = body.split("\n", 1)[0][len(UNIT_HEADER_PREFIX):].partition(" — ")
     try:
-        return render_session_unit(tokens[0], config_dir, agent, folder, path, home=home) == body
+        return bool(sep) and render_session_unit(tokens[0], config_dir, agent, folder, path, home=home,
+                                                  version=version) == body
     except ValueError:
         return False
 

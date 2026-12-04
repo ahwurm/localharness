@@ -181,9 +181,8 @@ def older_harness(world: World) -> None:
         version="0.0.1"))
 
 
-@pytest.mark.parametrize("edit", [hand_edit, older_harness], ids=["hand-edit", "older-harness"])
-def test_status_says_when_the_file_is_not_what_on_writes_now(world, edit):
-    edit(world)
+def test_status_says_when_the_file_is_not_what_on_writes_now(world):
+    hand_edit(world)
     says(world)
 
     lines = sa.status_lines()
@@ -192,8 +191,9 @@ def test_status_says_when_the_file_is_not_what_on_writes_now(world, edit):
     assert lines[1] == sa.UNIT_STALE_LINE
 
 
-def test_a_unit_on_wrote_is_not_called_stale(world):
-    written(world)
+@pytest.mark.parametrize("write", [written, older_harness], ids=["written-now", "older-version-header"])
+def test_a_unit_on_wrote_is_not_called_stale(world, write):
+    write(world)
     says(world)
 
     assert sa.UNIT_STALE_LINE not in sa.status_lines()

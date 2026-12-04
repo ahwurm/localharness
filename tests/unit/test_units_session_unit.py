@@ -194,11 +194,13 @@ def test_the_fields_are_the_agent_and_the_folder():
 
 @pytest.mark.parametrize("body, current", [
     (render(version=None), True),
-    (render(version="0.0.1"), False),
+    (render(version="0.0.1"), True),
+    (GOLDEN.replace("0.30.0", "0.30.0 x", 1), False),
+    (GOLDEN.replace(" — `localharness", " `localharness", 1), False),
     (GOLDEN.replace("RestartSec=30", "RestartSec=5"), False),
     (GOLDEN.replace("RestartSec=30\n", "RestartSec=30\nEnvironment=FOO=1\n"), False),
     (GOLDEN.replace(f"Environment=HOME={HOME}\n", ""), False),
-], ids=["as-written-now", "older-header", "hand-edit", "extra-environment", "home-missing"])
+], ids=["as-written-now", "older-header", "bad-version", "no-version-separator", "hand-edit", "extra-environment", "home-missing"])
 def test_a_unit_is_current_only_as_on_writes_it_now(body, current):
     assert u.session_unit_current(body) is current
 
