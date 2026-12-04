@@ -43,6 +43,8 @@ EXIT_NO_FOLDER_LINE = ("stopped (exit 200): the folder is missing; "
 EXIT_NO_PROGRAM_LINE = ("could not start (exit 203): the harness was moved or upgraded since on; "
                         "run localharness start --channel discord --autostart on again")
 EXIT_OTHER_LINE = "last exit {code}; it starts again within 30 seconds"
+EXIT_STOPPED_LINE = ("last exit {code}; it is stopped: "
+                     "run localharness start --channel discord --autostart on to start it")
 OFF_RECEIPT = ("autostart off: removed {path}; the discord session no longer starts at login. "
                "Its folder {folder} and trust record stay")
 RECEIPT_BOOT = "autostart on: {path} runs {agent} on discord at login and boot (linger on); folder {folder}"
@@ -90,8 +92,10 @@ def status_lines() -> list[str]:
     lines.append(autostart.LINGER_ON_LINE if units.linger_on() else autostart.LINGER_OFF_LINE.format(
         user=visible_text(units.current_user())))
     code = getattr(state, "exec_main_status", 0)
-    if code:
-        lines.append(EXIT_LINES.get(code) or EXIT_OTHER_LINE.format(code=code))
+    active = getattr(state, "active_state", "")
+    if code and (code in EXIT_LINES or active in ("activating", "inactive", "failed")):
+        other = EXIT_OTHER_LINE if active == "activating" else EXIT_STOPPED_LINE
+        lines.append(EXIT_LINES.get(code) or other.format(code=code))
     return [*lines, LOG_LINE]
 
 

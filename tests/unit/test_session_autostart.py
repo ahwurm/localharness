@@ -199,15 +199,18 @@ def test_a_unit_on_wrote_is_not_called_stale(world):
     assert sa.UNIT_STALE_LINE not in sa.status_lines()
 
 
-@pytest.mark.parametrize("code,line", [
-    (78, sa.EXIT_REFUSED_LINE), (200, sa.EXIT_NO_FOLDER_LINE), (203, sa.EXIT_NO_PROGRAM_LINE),
-    (1, sa.EXIT_OTHER_LINE.format(code=1)), (0, None)], ids=["78", "200", "203", "1", "0"])
-def test_the_last_exit_is_given_in_words(world, code, line):
+@pytest.mark.parametrize("code,active,line", [
+    (78, "failed", sa.EXIT_REFUSED_LINE), (200, "failed", sa.EXIT_NO_FOLDER_LINE),
+    (203, "failed", sa.EXIT_NO_PROGRAM_LINE), (1, "activating", sa.EXIT_OTHER_LINE.format(code=1)),
+    (2, "inactive", sa.EXIT_STOPPED_LINE.format(code=2)), (1, "failed", sa.EXIT_STOPPED_LINE.format(code=1)),
+    (0, "active", None)], ids=["78", "200", "203", "restarting", "inactive", "failed", "0"])
+def test_the_last_exit_is_given_in_words(world, code, active, line):
     world.folder.mkdir(parents=True)
     written(world)
-    says(world, exit_status=code)
+    says(world, active=active, exit_status=code)
 
-    expected = on_lines(world)
+    expected = [sa.STATUS_ON_LINE.format(path=shown(), file_state="enabled", active_state=active, restarts=0, pid=4242),
+                *on_lines(world)[1:]]
     if line is not None:
         expected.insert(-1, line)
     assert sa.status_lines() == expected
