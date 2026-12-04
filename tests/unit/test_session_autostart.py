@@ -7,6 +7,7 @@ import stat
 import re
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1009,6 +1010,88 @@ def test_on_and_off_at_a_terminal_reach_the_unit(world):
     assert result.exit_code == 0, (result.output, result.exception)
     assert stdout_lines(result) == [sa.OFF_RECEIPT.format(path=shown(), folder=autostart.display_path(world.folder))]
     assert not units.session_unit_path().exists()
+
+NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+HEAD = "schedule: 0 9 * * * in Europe/Berlin"
+
+
+def approve_now(world: World, *, fired: datetime | None = None) -> None:
+    schedule.write_approval(world.cfg, "orchestrator", schedule.approval_digest(loaded_schedule(world)))
+    if fired is not None:
+        schedule.write_record(world.cfg, "orchestrator", schedule.Record(
+            schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired))
+
+
+def shown_lines(world: World, *, unit: bool = True, running: bool = True) -> list[str]:
+    return schedule.schedule_lines(world.cfg, "orchestrator", unit=unit, running=running, now=NOW)
+
+
+def test_status_shows_an_approved_schedule_with_its_next_and_last_run(world):
+    schedule_agent(world)
+    approve_now(world, fired=datetime(2026, 12, 3, 8, 0, tzinfo=UTC))
+
+    assert shown_lines(world) == [HEAD + ", approved", "next: 2026-12-04 09:00 Europe/Berlin",
+                                  "last fired: 2026-12-03 09:00 Europe/Berlin"]
+    approve_now(world)
+    (world.cfg / "schedule" / "orchestrator.json").unlink()
+    assert shown_lines(world) == [HEAD + ", approved", "next: 2026-12-04 09:00 Europe/Berlin"]
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("approval", ["none", "another task"])
+def test_status_of_an_unapproved_schedule_is_the_changed_line_only(world, approval, running):
+    schedule_agent(world)
+    if approval != "none":
+        approve_now(world, fired=NOW)
+        schedule_agent(world, task="Say what time it is")
+
+    assert shown_lines(world, running=running) == [
+        HEAD, schedule.CHANGED_LINE, *([schedule.STILL_FIRES_LINE] if running else [])]
+    assert (world.cfg / "schedule").exists() is (approval != "none")
+    assert schedule.STILL_FIRES_LINE == "the running session still fires what was approved when it started."
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_status_with_no_session_unit_names_the_schedule_and_that_no_session_is_on(world, approved):
+    schedule_agent(world)
+    if approved:
+        approve_now(world, fired=NOW)
+
+    assert shown_lines(world, unit=False, running=False) == [HEAD, schedule.NO_SESSION_LINE]
+
+
+def test_status_with_no_schedule_adds_nothing(world):
+    (world.cfg / "agents" / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary"}), encoding="utf-8")
+    assert shown_lines(world) == []
+    (world.cfg / "agents" / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": {"cron": "x", "task": TASK}}),
+        encoding="utf-8")
+    assert shown_lines(world) == []
+    assert shown_lines(world, unit=False, running=False) == []
+
+
+def test_status_prints_the_schedule_between_the_session_and_the_model(world):
+    schedule_agent(world)
+    world.folder.mkdir(parents=True)
+    written(world)
+    says(world)
+    approve_now(world, fired=datetime(2026, 12, 3, 8, 0, tzinfo=UTC))
+    world.manager.calls.clear()
+    before = tree(world.home), tree(world.tmp)
+
+    result = invoke(world, *DISCORD, "--autostart", "status", terminal=False)
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    lines = stdout_lines(result)
+    mid = len(on_lines(world))
+    assert lines[:mid] == on_lines(world) and lines[-1] == autostart.STATUS_OFF_LINE
+    assert lines[mid:-1][0] == HEAD + ", approved"
+    assert re.fullmatch(r"next: \d{4}-\d\d-\d\d 09:00 Europe/Berlin", lines[mid + 1])
+    assert lines[mid + 2:-1] == ["last fired: 2026-12-03 09:00 Europe/Berlin"]
+    assert (tree(world.home), tree(world.tmp)) == before
+    assert not (world.cfg / "schedule" / "orchestrator.lock").exists()
+    assert {call[2] for call in world.manager.calls} == {"show"} and world.manager.calls.count(SHOW) == 1
 
 
 def test_agent_is_read_by_on_only(world):

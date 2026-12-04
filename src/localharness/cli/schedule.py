@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from localharness.config.loader import ConfigLoader
 from localharness.core.cron import next_due, resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text, open_private_dir, read_private_text
@@ -25,6 +26,11 @@ CHANGED_LINE = ("this schedule has not been approved as it stands. "
                 "Run at the machine: localharness start --channel discord --autostart on")
 HELD_LINE = "session {pid} keeps the schedule"
 NEXT_LINE = "next: {time} {zone}"
+SCHEDULE_LINE = "schedule: {cron} in {zone}"
+SCHEDULE_APPROVED_LINE = SCHEDULE_LINE + ", approved"
+LAST_FIRED_LINE = "last fired: {time} {zone}"
+NO_SESSION_LINE = "no background session is on, so nothing runs this schedule"
+STILL_FIRES_LINE = "the running session still fires what was approved when it started."
 BAD_NAME_LINE = "the agent's name is not a plain file name; its schedule is not kept"
 LATE_AFTER = timedelta(minutes=5)
 LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
@@ -162,6 +168,25 @@ def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> dateti
         else:
             hi = mid
     return due
+
+
+def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, now: datetime | None = None) -> list[str]:
+    """What `status` says of the agent's schedule; nothing is written and a schedule that does not load says nothing."""
+    try:
+        plan = ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(agent).schedule
+    except Exception:  # noqa: BLE001
+        return []
+    if plan is None or not (plan.cron and plan.task) or not plain_name(agent):
+        return []
+    zone, name = resolve_zone(plan.timezone)
+    fields = {"cron": plan.cron, "zone": zone_shown(zone, name)}
+    if not unit:
+        return [SCHEDULE_LINE.format(**fields), NO_SESSION_LINE]
+    if read_approval(config_dir, agent) != approval_digest(plan):
+        return [SCHEDULE_LINE.format(**fields), CHANGED_LINE, *([STILL_FIRES_LINE] if running else [])]
+    record = read_record(config_dir, agent)
+    fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, zone, name))
+    return [line for line in (SCHEDULE_APPROVED_LINE.format(**fields), next_line(plan, now or datetime.now(UTC)), fired) if line]
 
 
 def late_line(due: datetime, now: datetime) -> str | None:

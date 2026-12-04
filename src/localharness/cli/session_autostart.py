@@ -85,10 +85,12 @@ def verb_failed(mode: str, verb: str, result: "units.ManagerResult | None", then
     return f"{autostart._verb_error(mode, verb, result, None)}; {then}"
 
 
-def status_lines() -> list[str]:
-    """The session unit's lines, read from its file and one `show`; nothing is written."""
+def is_running(state: object) -> bool:
+    return state is not None and state.active_state in ("active", "activating", "reloading")
+
+
+def unit_lines(state: object) -> list[str]:
     path = units.session_unit_path()
-    state = units.session_unit_state()
     if not os.path.lexists(path) and not getattr(state, "fragment_path", ""):
         return [STATUS_OFF_LINE]
     shown = autostart.display_path(path)
@@ -117,6 +119,26 @@ def status_lines() -> list[str]:
         other = EXIT_OTHER_LINE if active == "activating" else EXIT_STOPPED_LINE
         lines.append(EXIT_LINES.get(code) or other.format(code=code))
     return [*lines, LOG_LINE]
+
+
+def status_lines() -> list[str]:
+    """The session unit's lines, read from its file and one `show`; nothing is written."""
+    return unit_lines(units.session_unit_state())
+
+
+def schedule_status(cfg: Path, state: object) -> list[str]:
+    """The agent's schedule lines for `status`: the agent the unit file names, else the one `on` would pick."""
+    body = units.read_session_unit()
+    marked = body is not None and body.startswith(units.UNIT_HEADER_PREFIX)
+    agent = units.session_unit_fields(body)[0] if marked else None
+    if agent is None:
+        from localharness.cli.start_cmd import default_root_agent
+        try:
+            agents = ConfigLoader(config_dir=cfg, local_config_dir=None).discover_agents()
+        except Exception:  # noqa: BLE001
+            return []
+        agent = default_root_agent(agents)["name"] if agents else "orchestrator"
+    return schedule.schedule_lines(cfg, agent, unit=marked, running=is_running(state))
 
 
 def doctor_row() -> str:
@@ -293,7 +315,7 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
         err(autostart.REFUSED_LINE.format(mode="on", why=visible_text(exc)))
         return 2
     state = units.session_unit_state()
-    running = state is not None and state.active_state in ("active", "activating", "reloading")
+    running = is_running(state)
     try:
         added = approve_schedule(config_dir, name, state, out=out, ask=ask)
     except OSError as exc:
@@ -347,7 +369,8 @@ def run(mode: str, channel: str, agent: str | None, config_dir: str | None, *, n
         err_console.print(line, markup=False, soft_wrap=True)
 
     if mode == "status":
-        for line in (*status_lines(), *autostart.status_lines(cfg)):
+        state = units.session_unit_state()
+        for line in (*unit_lines(state), *schedule_status(cfg, state), *autostart.status_lines(cfg)):
             out(line)
         raise typer.Exit(0)
     if not local_operator(False):
