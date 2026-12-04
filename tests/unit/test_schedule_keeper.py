@@ -6,6 +6,8 @@ import inspect
 import json
 import os
 import stat
+import subprocess
+import sys
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,6 +18,7 @@ import pytest
 from localharness.cli import schedule
 from localharness.cli.schedule import (
     CHANGED_LINE,
+    DOWN_LOG,
     Keeper,
     Record,
     approval_digest,
@@ -23,6 +26,7 @@ from localharness.cli.schedule import (
     latest_due,
     load_record,
     plain_name,
+    probe_for,
     read_approval,
     read_record,
     record_key,
@@ -31,7 +35,9 @@ from localharness.cli.schedule import (
 )
 from localharness.config.models import ScheduleConfig
 from localharness.core.cron import resolve_zone
-from tests.unit.test_schedule_loop import fake, posts, session, wait  # noqa: F401
+from localharness.core.filelock import try_lock
+from tests.unit.test_filelock import HOLDER
+from tests.unit.test_schedule_loop import fake, posts, session, settle, wait  # noqa: F401
 
 TASK = "Say what day it is"
 CRON = "0 9 * * *"
@@ -247,7 +253,7 @@ class Clock:
             await self._moved.wait()
 
 
-def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool = True, say=None):
+def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool = True, say=None, reachable=None):
     schedule = schedule or ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
     if approved:
         write_approval(cfg, "orchestrator", approval_digest(schedule))
@@ -256,12 +262,12 @@ def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool
     async def tell(line: str) -> None:
         said.append(line)
 
-    async def reachable() -> bool:
+    async def answer() -> bool:
         probe.calls += 1
         return probe.up
 
     keeper = Keeper(cfg, "orchestrator", schedule, zone or resolve_zone(schedule.timezone),
-                    say=say or tell, reachable=reachable, now=clock.now, sleep=clock.sleep)
+                    say=say or tell, reachable=reachable or answer, now=clock.now, sleep=clock.sleep)
     return keeper, said, probe
 
 
@@ -488,6 +494,260 @@ async def test_keeper_lines_go_to_the_owner_over_an_open_bracket(fake, tmp_path:
         assert (line == CHANGED_LINE) if not approved else (line.startswith("schedule armed, next ") and TASK in line)
         assert posts(fake, "c7") == ["probe"]
         s.repl._close_bracket(token)
+        await s.say("bye")
+        await wait(s.task)
+    keeper._lock.close()
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "localharness.cli.schedule" and r.levelname == "WARNING"]
+
+
+async def _armed(cfg: Path, clock: Clock, **kw):
+    """A keeper that has armed at the clock's time."""
+    keeper, said, probe = _keeper(cfg, clock, **kw)
+    assert await keeper.tick() is None and keeper._kept
+    return keeper, said, probe
+
+
+async def test_a_held_lock_is_logged_once_and_tried_again_at_each_tick(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 8, 30)))
+    holder = try_lock(cfg / "schedule" / "orchestrator.lock")
+    assert [await keeper.tick(), await keeper.tick()] == [None, None]
+    assert _warnings(caplog) == [f"session {os.getpid()} keeps the schedule"]
+    assert said == [] and read_record(cfg, "orchestrator") is None and keeper._lock is None
+    holder.close()
+    assert await keeper.tick() is None
+    assert keeper._lock is not None and len(said) == 1 and said[0].startswith("schedule armed")
+    keeper._lock.close()
+
+
+async def test_a_killed_holder_frees_the_schedule_lock(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 8, 30)))
+    env = {k: v for k, v in os.environ.items() if k != "LOCALHARNESS_COMMIT"}
+    child = subprocess.Popen([sys.executable, "-c", HOLDER, str(cfg / "schedule" / "orchestrator.lock")],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        assert await keeper.tick() is None
+        assert _warnings(caplog) == [f"session {child.pid} keeps the schedule"] and keeper._lock is None
+    finally:
+        child.kill()
+        child.wait()
+    assert await keeper.tick() is None
+    assert keeper._lock is not None and len(said) == 1
+    keeper._lock.close()
+
+
+async def test_a_lock_that_cannot_be_taken_keeps_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 8, 30)))
+    (cfg / "schedule" / "orchestrator.lock").mkdir()
+    assert [await keeper.tick(), await keeper.tick()] == [None, None]
+    assert len(_warnings(caplog)) == 1 and said == []
+    assert keeper._lock is None and not keeper._kept and read_record(cfg, "orchestrator") is None
+
+
+async def test_down_server_leaves_record(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, probe = await _armed(cfg, clock)
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    before = (cfg / "schedule" / "orchestrator.json").read_bytes()
+    probe.up = False
+    assert [await keeper.fire(due), await keeper.fire(due)] == [None, None]
+    assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
+    assert _warnings(caplog) == [DOWN_LOG]
+    probe.up = True
+    assert await keeper.fire(due) == TASK
+    assert read_record(cfg, "orchestrator").last_due == due
+    probe.up = False
+    assert await keeper.fire(due + timedelta(days=1)) is None
+    assert _warnings(caplog) == [DOWN_LOG, DOWN_LOG]
+    keeper._lock.close()
+
+
+async def test_a_failed_probe_does_not_offer_the_same_due_at_once(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, probe = await _armed(cfg, clock)
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    probe.up = False
+    assert await keeper.fire(due) is None
+    clock.slept.clear()
+    assert await keeper.tick() == due
+    assert clock.slept == [60]
+    keeper._lock.close()
+
+
+async def test_a_record_that_cannot_be_written_fires_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, _ = await _armed(cfg, clock)
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+
+    def refuse(*_a: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(schedule, "write_record", refuse)
+    assert await keeper.fire(due) is None
+    assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["ERROR"]
+    assert read_record(cfg, "orchestrator").last_due is None
+    clock.slept.clear()
+    assert await keeper.tick() == due and clock.slept == [60]
+    keeper._lock.close()
+
+
+async def test_a_failing_say_does_not_stop_the_keeper(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+
+    async def broken(line: str) -> None:
+        raise RuntimeError("cannot send")
+
+    keeper, _, _ = _keeper(cfg, clock, say=broken)
+    assert await keeper.tick() is None
+    assert read_record(cfg, "orchestrator") is not None and keeper._kept
+    assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["ERROR"]
+    clock.t = _utc(2026, 12, 4, 9, 0, 30)
+    assert await keeper.tick() == _utc(2026, 12, 4, 9, 0)
+    keeper._lock.close()
+
+
+async def test_the_probe_asks_the_live_server_by_keywords(monkeypatch: pytest.MonkeyPatch) -> None:
+    from localharness.provider import server
+
+    calls, results = [], [[], TimeoutError("late"), ValueError("bad"), []]
+
+    async def wait_ready(*args: object, **kw: object) -> list[str]:
+        calls.append((args, kw))
+        if isinstance(result := results.pop(0), Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(server, "wait_ready", wait_ready)
+    cfg = types.SimpleNamespace(base_url="http://127.0.0.1:9/v1/", api_key="k")
+    probe = probe_for(lambda: cfg)
+    assert await probe() is True
+    assert calls == [(("http://127.0.0.1:9/v1",), {"timeout_seconds": 5, "poll_seconds": 1.0, "liveness": True, "api_key": "k"})]
+    assert [await probe(), await probe()] == [False, False]
+    cfg.base_url = "http://127.0.0.1:10/v1"
+    assert await probe() is True and calls[-1][0] == ("http://127.0.0.1:10/v1",)
+
+    async def hang(*_a: object, **_k: object) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(server, "wait_ready", hang)
+    monkeypatch.setattr(schedule, "PROBE_TIMEOUT_S", -0.99)
+    assert await probe() is False
+
+
+async def test_probe_runs_when_slot_is_free(fake, tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(datetime.now(UTC).replace(second=0, microsecond=0), manual=True)
+    ch_of, asked = types.SimpleNamespace(ch=None), []
+
+    async def say(line: str) -> None:
+        await ch_of.ch.send_to_owner(line)
+
+    async def reachable() -> bool:
+        asked.append(posts(fake, "c7"))
+        return True
+
+    keeper, _, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="* * * * *", task=TASK, timezone="UTC"), say=say, reachable=reachable)
+    async with session(fake, _recorded(keeper), held=["hello"]) as s:
+        ch_of.ch = s.ch
+        s.ch.background = True
+        s.start()
+        await until(lambda: len(posts(fake, "c10042")) == 1)
+        await s.say("hello")
+        await wait(s.begun["hello"].wait())
+        clock.advance(minutes=1)
+        await wait(asyncio.wait({s.repl._keeper.tasks[-1]}))
+        await settle()
+        assert asked == []
+        s.release["hello"].set()
+        await wait(s.done[TASK].wait())
+        assert asked == [["answered hello"]]
+        assert [o for o, _ in s.started] == ["message", "schedule"]
+        await s.say("bye")
+        await wait(s.task)
+    keeper._lock.close()
+
+
+async def test_a_bracket_opened_during_the_probe_holds_the_scheduled_turn(fake, tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(datetime.now(UTC).replace(second=0, microsecond=0), manual=True)
+    ch_of, probing, release_probe, asked = types.SimpleNamespace(ch=None), asyncio.Event(), asyncio.Event(), []
+
+    async def say(line: str) -> None:
+        await ch_of.ch.send_to_owner(line)
+
+    async def reachable() -> bool:
+        asked.append(1)
+        probing.set()
+        await release_probe.wait()
+        return True
+
+    keeper, _, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="* * * * *", task=TASK, timezone="UTC"), say=say, reachable=reachable)
+    async with session(fake, _recorded(keeper)) as s:
+        ch_of.ch = s.ch
+        s.ch.background = True
+        sentinel = s.ch._kept = object()
+        s.start()
+        await until(lambda: len(posts(fake, "c10042")) == 1)
+        clock.advance(minutes=1)
+        await wait(probing.wait())
+        token = await s.repl._open_bracket("parked")
+        turn_gate = asyncio.Event()
+        s.repl._turn_task = turn = asyncio.ensure_future(turn_gate.wait())
+        turn.add_done_callback(lambda _t: s.repl._close_bracket(token))
+        release_probe.set()
+        await until(lambda: read_record(cfg, "orchestrator").last_due is not None)
+        await settle()
+        due = read_record(cfg, "orchestrator").last_due
+        assert due == clock.now() and s.events == [] and s.repl._bracket is token and s.ch._parked is sentinel
+        assert [o for o, _ in s.started] == ["parked"]
+        turn_gate.set()
+        await wait(s.done[TASK].wait())
+        assert s.started == [("parked", None), ("schedule", due)] and s.events == [(TASK, "typed", due)]
+        assert asked == [1] and posts(fake, "c10042")[1:] == [f"answered {TASK}"]
+        await s.say("bye")
+        await wait(s.task)
+    keeper._lock.close()
+
+
+async def test_a_down_server_does_not_spin_the_session_loop(fake, tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(datetime.now(UTC).replace(second=0, microsecond=0), manual=True)
+    ch_of = types.SimpleNamespace(ch=None)
+
+    async def say(line: str) -> None:
+        await ch_of.ch.send_to_owner(line)
+
+    keeper, _, probe = _keeper(cfg, clock, schedule=ScheduleConfig(cron="* * * * *", task=TASK, timezone="UTC"), say=say)
+    probe.up = False
+    async with session(fake, _recorded(keeper)) as s:
+        ch_of.ch = s.ch
+        s.ch.background = True
+        s.start()
+        await until(lambda: len(posts(fake, "c10042")) == 1)
+        clock.advance(minutes=1)
+        await until(lambda: probe.calls == 1)
+        for _ in range(4):
+            await settle()
+        assert probe.calls == 1 and s.events == [] and clock.slept[-1] == 60
+        clock.advance(seconds=60)
+        await until(lambda: probe.calls == 2)
+        probe.up = True
+        clock.advance(seconds=60)
+        await wait(s.done[TASK].wait())
+        assert probe.calls == 3 and len(s.events) == 1
         await s.say("bye")
         await wait(s.task)
     keeper._lock.close()
