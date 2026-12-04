@@ -5,16 +5,26 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from typing import NoReturn
+
+import typer
+from rich.console import Console
 
 from localharness.cli import autostart
-from localharness.cli.workspace import visible_text
+from localharness.cli.workspace import local_operator, visible_text
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader
-from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir
+from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir, resolve_config_dir
 from localharness.core.private_files import PRIVATE_DIR_MODE
 from localharness.plugins.resolve import resolve
 from localharness.provider import units
 
+console = Console()
+err_console = Console(stderr=True)
+
+CHANNEL_LINE = "--autostart is for --channel discord only"
+ALONE_LINE = "--autostart takes only --channel, --agent and --config-dir"
+TERMINAL_LINE = "autostart is set from a terminal: localharness start --channel discord --autostart {mode}"
 STATUS_OFF_LINE = "Session: off — localharness start --channel discord --autostart on runs the discord session at login"
 STATUS_ON_LINE = "Session: on — {path} ({file_state}, {active_state}, NRestarts {restarts}, MainPID {pid})"
 STATUS_FOREIGN_LINE = "Session: foreign — {path} is not the unit localharness wrote"
@@ -227,3 +237,36 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
         err(autostart.captured_text(captured))
     out(receipt(path, name, folder) + (RESTARTED_CLAUSE if running else ""))
     return 0
+
+
+def _refuse(line: str) -> NoReturn:
+    err_console.print(line, markup=False, soft_wrap=True)
+    raise typer.Exit(2)
+
+
+def run(mode: str, channel: str, agent: str | None, config_dir: str | None, *, no_input: bool,
+        with_other_arguments: bool) -> NoReturn:
+    """`start --channel discord --autostart <mode>`: always exits, never starts a session."""
+    if channel != "discord":
+        _refuse(CHANNEL_LINE)
+    if with_other_arguments or no_input:
+        _refuse(ALONE_LINE)
+    if mode not in ("on", "off", "status"):
+        _refuse(autostart.AUTOSTART_MODE_LINE)
+    cfg = resolve_config_dir(config_dir)
+
+    def out(line: str) -> None:
+        console.print(line, markup=False, soft_wrap=True)
+
+    def err(line: str) -> None:
+        err_console.print(line, markup=False, soft_wrap=True)
+
+    if mode == "status":
+        for line in (*status_lines(), *autostart.status_lines(cfg)):
+            out(line)
+        raise typer.Exit(0)
+    if not local_operator(False):
+        _refuse(TERMINAL_LINE.format(mode=mode))
+    if mode == "off":
+        raise typer.Exit(turn_off(out=out, err=err))
+    raise typer.Exit(turn_on(cfg, agent, environ=os.environ, cwd=os.getcwd(), out=out, err=err))

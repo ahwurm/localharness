@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
-from localharness.cli import autostart, session_autostart as sa
+from localharness.cli import autostart, session_autostart as sa, start_cmd
+from localharness.cli.app import app
 from localharness.config import trust
 from localharness.plugins import resolve
 from localharness.provider import units
@@ -639,3 +641,120 @@ def test_a_dropped_path_element_is_reported(world):
     assert code == 0
     assert err == [autostart.captured_text(units.capture_shell_env(environ, str(world.home)))]
     assert "\nEnvironment=PATH=/usr/bin:/bin\n" in units.session_unit_path().read_text(encoding="utf-8")
+
+
+DISCORD = ["start", "--channel", "discord"]
+
+
+def invoke(world: World, *args: str, terminal: bool = True):
+    world.monkeypatch.setattr(sa, "local_operator", lambda no_input: terminal)
+    return CliRunner().invoke(app, [*args])
+
+
+def stdout_lines(result) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def raiser(*_a, **_k):
+    raise AssertionError("a session was started")
+
+
+def test_status_through_the_cli_prints_the_session_then_the_model_unit(world):
+    result = invoke(world, *DISCORD, "--autostart", "status", terminal=False)
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert stdout_lines(result) == [sa.STATUS_OFF_LINE, autostart.STATUS_OFF_LINE]
+
+
+@pytest.mark.parametrize("mode", ["on", "off", "status"])
+def test_autostart_starts_no_session(world, mode):
+    from localharness.cli import init_cmd
+    world.monkeypatch.setattr(start_cmd, "_start_async", raiser)
+    world.monkeypatch.setattr(start_cmd.run_folder, "begin", raiser)
+    world.monkeypatch.setattr(init_cmd, "core_setup", raiser)
+
+    result = invoke(world, *DISCORD, "--autostart", mode)
+
+    assert result.exit_code == 0, (result.output, result.exception)
+
+
+def test_status_with_no_config_sets_nothing_up(world):
+    (world.cfg / "config.yaml").unlink()
+    world.monkeypatch.setattr(start_cmd, "_start_async", raiser)
+
+    result = invoke(world, *DISCORD, "--autostart", "status")
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert not (world.cfg / "config.yaml").exists()
+
+
+@pytest.mark.parametrize("args", [["--autostart", "status"], ["--channel", "mobile", "--autostart", "status"]],
+                         ids=["no-channel", "mobile"])
+def test_another_channel_is_refused(world, args):
+    result = invoke(world, "start", *args)
+
+    assert (result.exit_code, result.stderr.strip(), result.stdout) == (2, sa.CHANNEL_LINE, "")
+
+
+@pytest.mark.parametrize("option", [
+    ["--model", "m"], ["--preset", "p"], ["--list-models"], ["--no-input"], ["--private"], ["--trust-project"],
+    ["--subagents"], ["--verbose"], ["--debug"], ["--show-reasoning"]],
+    ids=lambda o: o[0].removeprefix("--"))
+@pytest.mark.parametrize("mode", ["on", "off", "status"])
+def test_session_options_are_refused_with_autostart(world, option, mode):
+    result = invoke(world, *DISCORD, "--autostart", mode, *option)
+
+    assert (result.exit_code, result.stderr.strip()) == (2, sa.ALONE_LINE)
+    assert world.manager.calls == []
+
+
+def test_an_unknown_mode_is_refused(world):
+    result = invoke(world, *DISCORD, "--autostart", "maybe")
+
+    assert (result.exit_code, result.stderr.strip()) == (2, autostart.AUTOSTART_MODE_LINE)
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_on_and_off_need_a_terminal(world, mode):
+    result = invoke(world, *DISCORD, "--autostart", mode, terminal=False)
+
+    assert (result.exit_code, result.stderr.strip()) == (2, sa.TERMINAL_LINE.format(mode=mode))
+    assert world.manager.calls == []
+    assert not units.session_unit_path().exists()
+    assert not world.folder.exists()
+
+
+def test_on_and_off_at_a_terminal_reach_the_unit(world):
+    result = invoke(world, *DISCORD, "--autostart", "on")
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert stdout_lines(result) == [receipt_for(world)]
+    assert units.session_unit_path().exists()
+
+    result = invoke(world, *DISCORD, "--autostart", "off")
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert stdout_lines(result) == [sa.OFF_RECEIPT.format(path=shown(), folder=autostart.display_path(world.folder))]
+    assert not units.session_unit_path().exists()
+
+
+def test_agent_is_read_by_on_only(world):
+    ghost = [*DISCORD, "--agent", "ghost", "--autostart"]
+
+    result = invoke(world, *ghost, "status", terminal=False)
+
+    assert result.exit_code == 0 and stdout_lines(result) == [sa.STATUS_OFF_LINE, autostart.STATUS_OFF_LINE]
+    written(world)
+    result = invoke(world, *ghost, "off")
+    assert result.exit_code == 0 and not units.session_unit_path().exists()
+
+
+def test_the_lock_line_names_this_command(world):
+    from localharness.dispatch.channel import LOCK_HELD_LINE
+    command = "localharness start --channel discord --autostart off"
+    assert command in LOCK_HELD_LINE.format(channel="discord", pid=1)
+
+    written(world)
+    result = invoke(world, *command.split()[1:])
+
+    assert result.exit_code == 0 and not units.session_unit_path().exists()

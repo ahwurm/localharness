@@ -4000,8 +4000,17 @@ def start_app(
         help="A session that keeps no conversation, memory or logs of its own once it ends. Files "
              "written into your project and settings you change stay.",
     )] = False,
+    autostart: Annotated[str | None, typer.Option(
+        "--autostart",
+        help="on, off or status: keep this channel's session running as a user service that starts at "
+             "login and comes back when it ends",
+    )] = None,
 ) -> None:
     """Launch the agent REPL. Zero to chatting in one command."""
+    if autostart is not None:
+        from localharness.cli import session_autostart
+        session_autostart.run(autostart, channel, agent, config_dir, no_input=no_input, with_other_arguments=any((
+            verbose, debug, subagents, model, preset, scripts, list_models, show_reasoning, trust_project, private)))
     if private:
         _refuse_private_channel(channel)
     if preset is not None and scripts is not None and preset != scripts:
