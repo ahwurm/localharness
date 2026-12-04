@@ -15,9 +15,11 @@ import pytest
 
 from localharness.cli import schedule
 from localharness.cli.schedule import (
+    CHANGED_LINE,
     Keeper,
     Record,
     approval_digest,
+    keeper_for,
     latest_due,
     load_record,
     plain_name,
@@ -346,3 +348,146 @@ async def test_restart_after_fire_does_not_fire_again(tmp_path: Path) -> None:
     assert second._lock is not None and said == []
     assert read_record(cfg, "orchestrator").last_due == due
     second._lock.close()
+
+
+def _stamp(cfg: Path, cron: str, zone: str, **at: datetime | None) -> bytes:
+    fields = {"armed_at": _utc(2026, 12, 1, 8, 30), "last_due": None, "fired_at": None} | at
+    write_record(cfg, "orchestrator", Record(record_key(cron, zone), **fields))
+    return (cfg / "schedule" / "orchestrator.json").read_bytes()
+
+
+async def test_no_approved_means_no_schedule_kept(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, said, _ = _keeper(cfg, clock, approved=False)
+    assert await keeper.tick() is None
+    assert said == [CHANGED_LINE] and keeper._lock is not None
+    assert not (cfg / "schedule" / "orchestrator.json").exists()
+    clock.t += timedelta(days=3)
+    assert [await keeper.tick() for _ in range(5)] == [None] * 5
+    assert said == [CHANGED_LINE]
+    assert await keeper.fire(_utc(2026, 12, 6, 9, 0)) is None
+    assert not (cfg / "schedule" / "orchestrator.json").exists()
+
+
+async def test_changed_task_is_not_kept_until_approved(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    old, new = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC"), ScheduleConfig(cron=CRON, task="Name the largest file here", timezone="UTC")
+    write_approval(cfg, "orchestrator", approval_digest(old))
+    first, said, _ = _keeper(cfg, clock, schedule=new, approved=False)
+    assert await first.tick() is None and said == [CHANGED_LINE]
+    first._lock.close()
+    second, said, _ = _keeper(cfg, clock, schedule=new)
+    assert await second.tick() is None
+    assert second._lock is not None and CHANGED_LINE not in said and len(said) == 1
+    clock.t = _utc(2026, 12, 4, 9, 0, 30)
+    due = await second.tick()
+    assert due == _utc(2026, 12, 4, 9, 0) and await second.fire(due) == "Name the largest file here"
+    second._lock.close()
+
+
+async def test_changed_cron_rearms_and_says_so(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 0))
+    _stamp(cfg, CRON, "UTC", last_due=_utc(2026, 12, 2, 9, 0), fired_at=_utc(2026, 12, 2, 9, 0, 5))
+    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="30 7 * * *", task=TASK, timezone="UTC"))
+    assert await keeper.tick() is None
+    assert said == ["schedule armed, next 2026-12-04 07:30 UTC: Say what day it is"]
+    assert read_record(cfg, "orchestrator") == Record(record_key("30 7 * * *", "UTC"), _utc(2026, 12, 3, 8, 0), None, None)
+    keeper._lock.close()
+
+
+async def test_changed_task_does_not_rearm(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 0))
+    before = _stamp(cfg, CRON, "UTC", last_due=_utc(2026, 12, 2, 9, 0), fired_at=_utc(2026, 12, 2, 9, 0, 5))
+    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task="Name the largest file here", timezone="UTC"))
+    assert await keeper.tick() is None
+    assert said == [] and keeper._lock is not None
+    assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 3, 9, 0) and await keeper.fire(due) == "Name the largest file here"
+    keeper._lock.close()
+
+
+async def test_zone_move_rearms_without_new_approval(tmp_path: Path) -> None:
+    _z("Europe/Berlin"), _z("America/New_York")
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 0))
+    _stamp(cfg, CRON, "Europe/Berlin", last_due=_utc(2026, 12, 2, 8, 0), fired_at=_utc(2026, 12, 2, 8, 0, 5))
+    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task=TASK), zone=resolve_zone("America/New_York"))
+    assert await keeper.tick() is None
+    assert said == ["schedule armed, next 2026-12-03 09:00 America/New_York: Say what day it is"]
+    assert read_record(cfg, "orchestrator").key == record_key(CRON, "America/New_York")
+    keeper._lock.close()
+
+
+async def test_missed_time_fires_once_on_start(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 10, 0))
+    _stamp(cfg, CRON, "UTC", armed_at=_utc(2026, 12, 1, 8, 30))
+    keeper, said, _ = _keeper(cfg, clock)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 3, 9, 0) and clock.slept == [] and said == []
+    assert await keeper.fire(due) == TASK
+    assert await keeper.tick() is None
+    keeper._lock.close()
+
+
+async def test_clock_jump_fires_once(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 9, 30), jump=timedelta(days=7))
+    keeper, _, _ = _keeper(cfg, clock)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 10, 9, 0)
+    assert await keeper.fire(due) == TASK
+    clock.jump = None
+    assert await keeper.tick() is None
+    keeper._lock.close()
+
+
+def test_keeper_for_keeps_only_a_schedule_with_cron_and_task(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _z("Europe/Berlin")
+
+    def build(schedule, name: str = "orchestrator"):
+        return keeper_for(tmp_path, types.SimpleNamespace(name=name, schedule=schedule), say=None, reachable=None)
+
+    assert build(None) is None
+    assert build(ScheduleConfig()) is None
+    assert build(types.SimpleNamespace(cron=CRON, task=None, timezone=None)) is None
+    assert caplog.records == []
+    assert build(ScheduleConfig(cron=CRON, task=TASK), name="a/b") is None
+    assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["WARNING"]
+    for timezone in ("Europe/Berlin", None):
+        keeper = build(ScheduleConfig(cron=CRON, task=TASK, timezone=timezone))
+        assert isinstance(keeper, Keeper) and (keeper._zone, keeper._zone_name) == resolve_zone(timezone)
+
+
+@pytest.mark.parametrize("approved", [True, False], ids=["armed line", "changed line"])
+async def test_keeper_lines_go_to_the_owner_over_an_open_bracket(fake, tmp_path: Path, approved: bool) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(datetime.now(UTC).replace(second=0, microsecond=0), manual=True)
+    ch_of = types.SimpleNamespace(ch=None)
+
+    async def say(line: str) -> None:
+        await ch_of.ch.send_to_owner(line)
+
+    keeper, _, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="* * * * *", task=TASK, timezone="UTC"), approved=approved, say=say)
+    async with session(fake, _recorded(keeper)) as s:
+        ch_of.ch = s.ch
+        s.ch.background = True
+        s.ch._kept = fake.channel(7)
+        token = await s.repl._open_bracket("parked")
+        await s.ch.send_message("probe")
+        assert posts(fake, "c7") == ["probe"]
+        s.start()
+        await until(lambda: len(posts(fake, "c10042")) == 1)
+        (line,) = posts(fake, "c10042")
+        assert (line == CHANGED_LINE) if not approved else (line.startswith("schedule armed, next ") and TASK in line)
+        assert posts(fake, "c7") == ["probe"]
+        s.repl._close_bracket(token)
+        await s.say("bye")
+        await wait(s.task)
+    keeper._lock.close()
