@@ -344,3 +344,4 @@ def test_the_field_descriptions_say_what_is_true() -> None:
     fields = ScheduleConfig.model_fields
     assert "path to" not in fields["task"].description and "task file" not in fields["task"].description
     assert "this machine's zone" in fields["timezone"].description
+    assert "starts with *" in fields["cron"].description

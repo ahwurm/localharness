@@ -939,6 +939,7 @@ class ScheduleConfig(BaseModel):
         description=(
             "Five fields, 'minute hour day month weekday': *, numbers, a-b, lists and /n steps after * or a range; "
             "weekday 0 to 7 with 0 and 7 Sunday; no names or @ shortcuts. "
+            "Either day field may match when neither starts with *; otherwise both must (*/2 starts with *). "
             "Example: '30 5 * * 1-5' = 5:30 AM Monday through Friday."
         ),
     )
