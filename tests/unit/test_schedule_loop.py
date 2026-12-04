@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from localharness.cli import repl as repl_module
 from localharness.cli.repl import OrchestratorREPL
 from localharness.core.bus import EventBus
 from tests.dispatch_support import build_dispatch_discord, install_fake_discord, isolate_discord_env
@@ -59,6 +60,30 @@ class Keeper:
 
 async def wait(awaitable):
     return await asyncio.wait_for(awaitable, 5)
+
+
+async def settle():
+    for _ in range(25):
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+def polls(monkeypatch):
+    """The loop's bracket poll, with its sleep turned into a yield and counted; `three` is set at the third poll."""
+    real_sleep = asyncio.sleep
+    seen = types.SimpleNamespace(n=0, three=asyncio.Event())
+
+    async def sleep(delay, *args):
+        if delay == 0.05:
+            seen.n += 1
+            if seen.n >= 3:
+                seen.three.set()
+        await real_sleep(0)
+
+    shim = types.SimpleNamespace(**vars(asyncio))
+    shim.sleep = sleep
+    monkeypatch.setattr(repl_module, "asyncio", shim)
+    return seen
 
 
 @asynccontextmanager
@@ -214,3 +239,100 @@ async def test_no_schedule_leaves_loop_unchanged(fake):
         await s.say("bye")
         await wait(s.task)
         assert s.reads == 3 and all(t is s.task for t in s.read_tasks)
+
+
+async def test_a_tick_and_a_read_finishing_together_lose_neither(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        seen = []
+
+        async def fire(due):
+            seen.append((s.read_tasks[0].done(), s.reads))
+            return TASK
+
+        keeper.custom_fire = fire
+        await s.say("hello")
+        s.start()
+        await wait(s.done["hello"].wait())
+        assert seen == [(True, 1)]
+        assert [e[0] for e in s.events] == [TASK, "hello"]
+        sends = [r[1] for r in fake.log if r[0] == "send"]
+        assert sends == ["c10042", "c7"]
+        await s.say("bye")
+        await wait(s.task)
+
+
+@pytest.mark.parametrize("case", ["bracket", "bracket_and_turn", "fire_opens_it"])
+async def test_a_schedule_does_not_open_over_a_parked_bracket(fake, polls, case):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        sentinel = object()
+        s.ch._kept = sentinel
+        tokens = []
+        turn_gate = asyncio.Event()
+        if case == "bracket":
+            tokens.append(await s.repl._open_bracket("parked"))
+        elif case == "bracket_and_turn":
+            turn = asyncio.ensure_future(turn_gate.wait())
+            s.repl._turn_task = turn
+            token = await s.repl._open_bracket("parked")
+            tokens.append(token)
+            turn.add_done_callback(lambda _t: s.repl._close_bracket(token))
+        else:
+            async def fire(due):
+                tokens.append(await s.repl._open_bracket("parked"))
+                return TASK
+
+            keeper.custom_fire = fire
+        s.start()
+        if case == "bracket_and_turn":
+            await settle()
+        else:
+            await wait(polls.three.wait())
+        assert s.events == [] and s.repl._bracket is tokens[0]
+        assert not [o for o, _ in s.started if o == "schedule"]
+        assert s.ch._parked is sentinel
+        assert keeper.fired == ([DUE] if case == "fire_opens_it" else [])
+        if case == "bracket_and_turn":
+            turn_gate.set()
+        else:
+            s.repl._close_bracket(tokens[0])
+        await wait(s.done[TASK].wait())
+        assert ("schedule", DUE) in s.started and [e[2] for e in s.events] == [DUE]
+        await s.say("bye")
+        await wait(s.task)
+
+
+async def test_a_due_the_keeper_declines_runs_no_turn(fake):
+    async def decline(due):
+        return None
+
+    keeper = Keeper([DUE], fire=decline)
+    async with session(fake, keeper) as s:
+        s.start()
+        await s.say("hello")
+        await wait(s.done["hello"].wait())
+        assert keeper.fired == [DUE] and s.reads == 1
+        assert [o for o, _ in s.started] == ["message"]
+        assert [e[0] for e in s.events] == ["hello"]
+        await s.say("bye")
+        await wait(s.task)
+
+
+async def test_a_scheduled_turn_skips_the_coauthor_step(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        async def coauthor():
+            s.events.append("coauthor")
+
+        async def effort():
+            s.events.append("effort")
+
+        s.repl._settle_pending_coauthor, s.repl._announce_rejected_effort_keys = coauthor, effort
+        s.start()
+        await wait(s.done[TASK].wait())
+        await s.say("hello")
+        await wait(s.done["hello"].wait())
+        await s.say("bye")
+        await wait(s.task)
+        assert s.events == [(TASK, "typed", DUE), "effort", ("hello", "typed", None), "coauthor", "effort"]
