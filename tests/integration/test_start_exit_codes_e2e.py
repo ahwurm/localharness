@@ -5,6 +5,7 @@ import errno
 import os
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from localharness.channels.errors import ChannelStartError
@@ -136,6 +137,23 @@ def test_a_lock_that_cannot_be_taken_exits_78_and_names_the_file(tmp_path, monke
     _ended_cleanly(result)
     assert str(lock) in _flat(result.output)
     assert fake.client is None
+
+
+@pytest.mark.parametrize("reading", [True, False])
+def test_start_gives_the_gate_the_terminal_reading_when_it_attaches_the_channel(tmp_path, monkeypatch, reading):
+    from localharness.agent.gate import PermissionGate
+
+    seen = []
+
+    def spy(self, channel, *, operator=False):
+        seen.append(operator)
+        raise typer.Exit(78)
+
+    monkeypatch.setattr(PermissionGate, "attach_channel", spy)
+    monkeypatch.setattr("localharness.cli.workspace.local_operator", lambda no_input: reading)
+    _drive(tmp_path, monkeypatch)
+
+    assert seen == [reading]
 
 
 def _channel(tmp_path):
