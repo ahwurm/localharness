@@ -891,3 +891,16 @@ async def test_approved_has_one_writer(tmp_path: Path) -> None:
     assert due is not None and await keeper.fire(due) == TASK
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     keeper._lock.close()
+
+
+def test_a_due_time_is_the_wall_clock_time_across_a_clock_change() -> None:
+    berlin = _z("Europe/Berlin")
+    before, after = _utc(2026, 3, 27, 0, 0), _utc(2026, 3, 30, 12, 0)
+    assert latest_due(before, after, CRON, berlin) == _utc(2026, 3, 30, 7, 0)
+    assert latest_due(before, _utc(2026, 3, 29, 12, 0), CRON, berlin) == _utc(2026, 3, 29, 7, 0)
+    assert latest_due(_utc(2026, 3, 30, 7, 0), after, CRON, berlin) is None
+
+
+def test_a_time_already_fired_is_not_due_again() -> None:
+    due = _utc(2026, 12, 3, 8, 0)
+    assert latest_due(due, due + timedelta(minutes=30), CRON, _z("Europe/Berlin")) is None
