@@ -2079,3 +2079,9 @@ def test_the_security_notes_describe_the_discord_session_unit_and_its_folder():
                    "When the folder's trust record is gone, the session runs `guarded`, records nothing and tells the owner"):
         assert needle in security
     assert "is not started until a person approves it at a terminal" not in security
+    dispatch = _flat("docs/plugins/dispatch.md")
+    for needle in ("`localharness start --channel discord --autostart on`",
+                   "it loads no agent, skill, instruction file or MCP server from that folder",
+                   "`localharness model --autostart on`",
+                   "has not been run across a reboot"):
+        assert needle in dispatch

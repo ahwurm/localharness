@@ -13,6 +13,16 @@ localharness plugins disable dispatch
 
 On a terminal, `plugins enable dispatch` with no `--set`, or `/plugins enable dispatch` in a running session while it is not set up, asks for the bot token (nothing shows as you type, and a stored token is never shown) and your Discord user id(s); Enter on a question writes nothing. It then checks the settings, without logging in to Discord, and ends with the next step: `localharness start --channel discord`. When the check does not pass it also prints a prompt to paste into your coding agent, and that prompt never holds the token. Without the `dispatch` extra it names the install command and asks nothing. In the Discord Developer Portal, turn on your bot's Message Content intent and invite it to your server; your user id comes from Discord's Developer Mode (right-click your name, Copy User ID). `start --channel discord` refuses when the plugin is off, the extra is missing, the token is empty or the allow list is empty, and it never falls back to the terminal.
 
+To keep the session running without a terminal:
+
+```bash
+localharness start --channel discord --autostart on
+localharness start --channel discord --autostart status
+localharness start --channel discord --autostart off
+```
+
+`localharness start --channel discord --autostart on`, run at a terminal, writes a systemd user unit that starts the session at login, and at boot once `loginctl enable-linger` is on, and starts it again 30 seconds after it ends, `/quit` included; a fault only you can fix stops it, and `status` says which kind and names the command that shows its log. It needs the owner set (one allowed account, or `discord.owner`) and a machine-level agent (`--agent <id>`; without it, the one the unit already runs, else the one `start` opens), and lists everything missing at once. The session works in its own folder, `~/.local/state/localharness/background/discord/`, which the harness makes and trusts while it is empty and `off` keeps; it loads no agent, skill, instruction file or MCP server from that folder. Turn on the model unit too, `localharness model --autostart on`, so a model server is up when the session starts; `status` shows both.
+
 ## What it adds
 
 - The `discord` channel for `localharness start --channel`. No tool and no command.
@@ -42,6 +52,7 @@ The token comes only from `dispatch.discord.token`. The deprecated environment v
 ## Not there yet
 
 - **Not yet run against a live Discord server.** The plugin is tested offline against a stand-in for the Discord library: logging in, the reactions and a real file upload are unverified.
+- The background session has not been run across a reboot: its unit is tested against a stand-in for the service manager.
 - Attached pictures are tested against the stand-in only: a real Discord upload reaching the model has not been run. Other files (PDFs, text) are still not passed to the model; the turn sees their name nowhere, only the message text.
 - The token is stored as it is in your global `overrides.yaml` (owner-only, mode 600, when LocalHarness writes it); every command shows it as `**********`.
 - There is one settings section, `dispatch.discord.*`. A second chat platform added today would share Discord's token, allow list and channels.
