@@ -276,7 +276,7 @@ async def test_discord_delivers_the_base_text_and_unsubscribes_on_stop(monkeypat
     ch = DispatchChannel(bus, {"adapter": DiscordAdapter(token="t"), "allow": {"42"}})
     sent: list[str] = []
 
-    async def _send(content: str) -> None:
+    async def _send(content: str, verbatim: bool = False) -> None:
         sent.append(content)
 
     ch._send = _send  # type: ignore[assignment]
