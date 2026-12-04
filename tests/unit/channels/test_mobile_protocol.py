@@ -85,6 +85,21 @@ def test_the_reference_page_is_written_against_the_current_version():
     )
 
 
+def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page():
+    """`staged` and `whole` re-recorded the snapshot at the same version: that holds only while an
+    old page can ignore them, so a field the page starts reading, or one that becomes required,
+    must bump instead."""
+    import re
+
+    from localharness.channels.mobile.server import PACKAGED_UI_DIR
+
+    schemas = event_schemas()
+    assert "staged" not in schemas["Observation"].get("required", [])
+    assert "whole" not in schemas["PermissionStaged"]["$defs"]["PendingCall"].get("required", [])
+    html = (PACKAGED_UI_DIR / "index.html").read_text(encoding="utf-8")
+    assert not re.search(r"data\.staged\b|pending\.whole\b", html)
+
+
 def test_every_frame_is_described():
     """A frame added without a description is a frame a UI author has to guess at."""
     for frame in FRAME_TYPES:
