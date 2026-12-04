@@ -2654,12 +2654,16 @@ that the agent itself cold-started, say from "open this in Zed", passes it on, s
 later start from that Zed is capped and locked like the phone too. That errs on the safe side;
 start the editor yourself to be treated as at the machine. In a private session the marker reads `private`
 instead of `1`; it is still present, so "launched by the agent" is read as before, and a commit the harness
-makes there gets no co-author trailer. It is `true` by default. A cold launch or
-managed restart needs a question the person can answer, so a session that cannot put one — Discord,
-a `--no-input`, piped or agent-launched terminal, and a Zed session the agent launched — is refused
-it whatever the setting, at the default with one line pointing at the terminal (and at the phone app
-when it is set up); a switch to a model already served is not refused there. `localharness doctor`
-shows a row while the phone app or the Discord plugin is on and the lock is not set.
+makes there gets no co-author trailer. It is `true` by default. A session on a remote channel that no
+person at a terminal started is locked whatever this setting says: its mode can be made stricter from
+the channel and never looser, and no grant is recorded from it. Whether a person started it is read
+from the terminal and a marker the harness sets, which a command that unsets the marker under a pty
+can defeat. A cold launch or managed restart needs a question the person can answer, so a session
+that cannot put one — Discord, a `--no-input`, piped or agent-launched terminal, and a Zed session
+the agent launched — is refused it whatever the setting, at the default with one line pointing at
+the terminal (and at the phone app when it is set up); a switch to a model already served is not
+refused there. `localharness doctor` shows a row while the phone app or the Discord plugin is on and
+the lock is not set.
 
 **On the phone a launch asks first.** A cold launch or managed restart picked on the phone shows one
 question naming the model it starts and what it stops for every client, with `Launch` and `Cancel`,
@@ -2671,9 +2675,10 @@ authorization boundary — whoever holds the app token can read the confirm toke
 requests. The boundary is `channels.remote_unattended`.
 
 **What this does NOT cover.** The lock refuses `unattended`, "always" and model launches only. The
-phone and Discord can still switch the session to `auto` or `trusted`, answer every question once,
-and answer the workspace trust question, whose Yes puts a new workspace in `auto` — so a paired
-phone or an allowlisted account can still run anything `auto` allows. A switch to a model already
+phone and Discord can still switch the session to `auto` or `trusted` (except in a session no person
+at a terminal started, whose mode they can only make stricter), answer every question once, and
+answer the workspace trust question, whose Yes puts a new workspace in `auto` — so a paired phone or
+an allowlisted account can still run anything `auto` allows. A switch to a model already
 served — on the bound endpoint, or on another configured endpoint, also while the bound server's
 reply is not understood — stops nothing, so the phone makes it with one tap and no question, under
 `channels.remote_unattended: false` too; a switch to another endpoint sends the conversation, from

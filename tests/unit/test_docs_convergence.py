@@ -1775,6 +1775,28 @@ def test_phone_task_doc_bites():
     assert len(check_phone_task_doc("## Nothing\n")) == len(PHONE_TASK_NEEDLES)
 
 
+BACKGROUND_LOCK_NEEDLES = (
+    ("### A paired phone or Discord account",
+     "A session on a remote channel that no person at a terminal started is locked whatever this setting says"),)
+
+
+def check_background_lock_doc(security_text: str) -> list[str]:
+    """SECURITY.md says, in the paired-phone section, that a session no person at a terminal started is locked whatever `remote_unattended` says."""
+    bodies = {h: " ".join((section(security_text, h) or "").split()) for h, _ in BACKGROUND_LOCK_NEEDLES}
+    return [f"SECURITY.md's {h} section does not say {n}" for h, n in BACKGROUND_LOCK_NEEDLES if n not in bodies[h]]
+
+
+def test_background_lock_doc_live():
+    assert check_background_lock_doc(_read("SECURITY.md")) == []
+
+
+def test_background_lock_doc_bites():
+    text = _read("SECURITY.md")
+    for heading, needle in BACKGROUND_LOCK_NEEDLES:
+        assert check_background_lock_doc(_swap(text, needle, "x")) == [f"SECURITY.md's {heading} section does not say {needle}"]
+    assert len(check_background_lock_doc("## Nothing\n")) == len(BACKGROUND_LOCK_NEEDLES)
+
+
 STUCK_RULE_NEEDLES = (
     "A call repeats when it returns, byte for byte, a result it already returned this turn that the model still holds in its request",
     "A result it returned before returning a different one (a cycle) counts whatever writes came between",
