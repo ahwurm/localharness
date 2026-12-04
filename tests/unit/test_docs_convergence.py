@@ -312,7 +312,7 @@ def test_launch_keys_doc_bites():
 
 
 _NUMBER_WORDS = dict(zip(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-                          "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"), range(17)))
+                          "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen"), range(18)))
 
 
 PROTECTED_LIST = re.compile(r"one (\w+)-entry list protects (.*?)\. ")
@@ -341,10 +341,10 @@ def test_protected_entries_doc():
 
 def test_protected_entries_doc_bites():
     good = _read("SECURITY.md")
-    assert "sixteen-entry" in good
-    assert check_protected_entries_doc(good.replace("sixteen-entry", "fifteen-entry")) == [
-        f"SECURITY.md says fifteen protected entries, the code has {len(PROTECTED_CONFIG_DIR_ENTRIES)}"]
-    assert len(check_protected_entries_doc(good.replace("sixteen-entry", "seventeen-entry"))) == 1
+    assert "seventeen-entry" in good
+    assert check_protected_entries_doc(good.replace("seventeen-entry", "sixteen-entry")) == [
+        f"SECURITY.md says sixteen protected entries, the code has {len(PROTECTED_CONFIG_DIR_ENTRIES)}"]
+    assert len(check_protected_entries_doc(good.replace("seventeen-entry", "eighteen-entry"))) == 1
     assert check_protected_entries_doc(good.replace("`overrides.yaml.lock`", "the overlay lock")) == [
         "protected entry not named in SECURITY.md: overrides.yaml.lock"]
     assert check_protected_entries_doc(good.replace("`model-library.json`", "`grants.yaml` `model-library.json`")) == [
@@ -353,7 +353,7 @@ def test_protected_entries_doc_bites():
         "not a protected entry: grants.yml"]
     assert check_protected_entries_doc("## Nothing\n") == ["the protected config-directory list is not found"]
     assert check_protected_entries_doc(good, [*PROTECTED_CONFIG_DIR_ENTRIES, "new.yaml"]) == [
-        f"SECURITY.md says sixteen protected entries, the code has {len(PROTECTED_CONFIG_DIR_ENTRIES) + 1}",
+        f"SECURITY.md says seventeen protected entries, the code has {len(PROTECTED_CONFIG_DIR_ENTRIES) + 1}",
         "protected entry not named in SECURITY.md: new.yaml"]
 
 

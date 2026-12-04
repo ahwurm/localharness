@@ -215,6 +215,7 @@ def test_in_project_only_git_is_protected_wholesale(project):
     (".localharness/server-floor.json", Verdict.ASK),
     (".localharness/server-floor.json.bak", Verdict.ALLOW),
     (".localharness/dispatch/discord.lock", Verdict.ASK),
+    (".localharness/schedule/orchestrator.json", Verdict.ASK),
 ])
 def test_only_the_harness_files_that_decide_what_runs_are_protected(relative, expected, project):
     """The narrowing the replay forced (owner ruling 2026-09-11, "only hard blacklists… and even

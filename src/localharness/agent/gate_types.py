@@ -999,6 +999,7 @@ PROTECTED_CONFIG_DIR_ENTRIES: tuple[str, ...] = (
     "skills",
     "affordance",
     "dispatch",
+    "schedule",
 )
 """The entries inside a harness config directory — the global one and any in-project
 ``.localharness/`` — that are protected in every mode.
@@ -1022,6 +1023,8 @@ a planted copy cannot change what the engine is started with. ``skills/`` holds 
 lists for the model and the model loads and follows, so a write there would be the model giving itself standing orders.
 ``affordance/`` holds the skill cue's threshold measured on this machine, so a planted record would choose which skill
 the model is pointed at. ``dispatch/`` holds each chat channel's session lock, which decides the one session that answers it.
+``schedule/`` holds each agent's schedule record, its approval and its lock, so a planted approval would run a task
+nobody approved and a planted record would skip a due time.
 
 Everything else under a config directory is allowed: ``agents/`` and ``divisions/`` (agent
 definitions — creating one through the harness is the harness working), ``tools/`` (scripts the
