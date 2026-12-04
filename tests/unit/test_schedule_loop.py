@@ -403,3 +403,21 @@ async def test_a_scheduled_task_starting_with_a_slash_is_a_message_not_a_command
         assert not s.task.done()
         await s.say("bye")
         await wait(s.task)
+
+
+async def test_a_scheduled_turn_cancelled_by_the_user_closes_its_bracket_and_the_session_goes_on(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper, held=[TASK]) as s:
+        s.start()
+        await wait(s.begun[TASK].wait())
+        assert s.repl._bracket is not None
+        s.repl._cancelled_by_user = True
+        s.repl._turn_task.cancel()
+        await wait(asyncio.wait({s.repl._turn_task}))
+        await s.say("hello")
+        await wait(s.done["hello"].wait())
+        assert not s.task.done()
+        assert s.events == [(TASK, "typed", DUE), ("hello", "typed", None)]
+        await s.say("bye")
+        await wait(s.task)
+        assert s.repl._bracket is None
