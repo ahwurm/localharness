@@ -131,3 +131,90 @@ def test_status_writes_nothing_and_asks_only_show(world):
 
     assert (tree(world.home), tree(world.tmp)) == before
     assert world.manager.calls and set(world.manager.calls) == {SHOW}
+
+
+def on_lines(world: World, *, agent: str = "orchestrator", folder: Path | None = None, **state) -> list[str]:
+    seen = folder or world.folder
+    return [
+        sa.STATUS_ON_LINE.format(path=shown(), file_state="enabled", active_state="active", restarts=0, pid=4242),
+        sa.AGENT_LINE.format(agent=agent), sa.FOLDER_LINE.format(folder=autostart.display_path(seen)),
+        autostart.LINGER_ON_LINE if state.get("linger", True) else
+        autostart.LINGER_OFF_LINE.format(user=units.current_user()),
+        sa.LOG_LINE]
+
+
+@pytest.mark.parametrize("linger", [True, False])
+def test_status_names_the_agent_the_folder_and_linger(tmp_path, monkeypatch, fake_manager, linger):
+    world = session_world(tmp_path, monkeypatch, fake_manager, linger=linger)
+    world.folder.mkdir(parents=True)
+    written(world, agent="helper")
+    says(world)
+
+    assert sa.status_lines() == on_lines(world, agent="helper", linger=linger)
+
+
+def test_a_missing_folder_is_shown_missing(world):
+    written(world)
+    says(world)
+
+    lines = sa.status_lines()
+
+    assert lines[2] == sa.FOLDER_MISSING_LINE.format(folder=autostart.display_path(world.folder))
+
+
+def hand_edit(world: World) -> None:
+    units.write_session_unit(written(world).read_text(encoding="utf-8").replace("Restart=always", "Restart=no"))
+
+
+def older_harness(world: World) -> None:
+    units.write_session_unit(units.render_session_unit(
+        INTERPRETER, world.cfg, "orchestrator", str(world.folder), SHELL_PATH, home=str(world.home),
+        version="0.0.1"))
+
+
+@pytest.mark.parametrize("edit", [hand_edit, older_harness], ids=["hand-edit", "older-harness"])
+def test_status_says_when_the_file_is_not_what_on_writes_now(world, edit):
+    edit(world)
+    says(world)
+
+    lines = sa.status_lines()
+
+    assert lines[0].startswith("Session: on")
+    assert lines[1] == sa.UNIT_STALE_LINE
+
+
+def test_a_unit_on_wrote_is_not_called_stale(world):
+    written(world)
+    says(world)
+
+    assert sa.UNIT_STALE_LINE not in sa.status_lines()
+
+
+@pytest.mark.parametrize("code,line", [
+    (78, sa.EXIT_REFUSED_LINE), (200, sa.EXIT_NO_FOLDER_LINE), (203, sa.EXIT_NO_PROGRAM_LINE),
+    (1, sa.EXIT_OTHER_LINE.format(code=1)), (0, None)], ids=["78", "200", "203", "1", "0"])
+def test_the_last_exit_is_given_in_words(world, code, line):
+    world.folder.mkdir(parents=True)
+    written(world)
+    says(world, exit_status=code)
+
+    expected = on_lines(world)
+    if line is not None:
+        expected.insert(-1, line)
+    assert sa.status_lines() == expected
+
+
+def test_the_log_line_is_printed_never_run(world):
+    written(world)
+    says(world)
+
+    assert sa.status_lines()[-1] == sa.LOG_LINE == "log: journalctl --user -u localharness-session-discord.service"
+    assert not [c for c in world.manager.calls if c[0] == "journalctl"]
+
+
+def test_doctor_row_joins_the_session_lines(world):
+    written(world)
+    says(world, exit_status=78)
+
+    assert sa.doctor_row() == "; ".join(sa.status_lines())
+    assert sa.EXIT_REFUSED_LINE in sa.doctor_row()
