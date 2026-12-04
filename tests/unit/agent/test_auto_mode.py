@@ -216,6 +216,8 @@ def test_in_project_only_git_is_protected_wholesale(project):
     (".localharness/server-floor.json.bak", Verdict.ALLOW),
     (".localharness/dispatch/discord.lock", Verdict.ASK),
     (".localharness/schedule/orchestrator.json", Verdict.ASK),
+    (".localharness/schedule/orchestrator.approved", Verdict.ASK),
+    (".localharness/schedule/orchestrator.lock", Verdict.ASK),
 ])
 def test_only_the_harness_files_that_decide_what_runs_are_protected(relative, expected, project):
     """The narrowing the replay forced (owner ruling 2026-09-11, "only hard blacklists… and even
@@ -256,6 +258,7 @@ def test_the_global_config_dir_answers_by_the_same_list(project, tmp_path, monke
     assert _verdict("write", {"path": str(config_dir / "server-floor.json")}, ctx, WRITE) is Verdict.ASK
     assert _verdict("write", {"path": str(config_dir / "server-floor.json.bak")}, ctx, WRITE) is Verdict.ALLOW
     assert _verdict("write", {"path": str(config_dir / "dispatch" / "discord.lock")}, ctx, WRITE) is Verdict.ASK
+    assert _verdict("write", {"path": str(config_dir / "schedule" / "orchestrator.approved")}, ctx, WRITE) is Verdict.ASK
 
 
 def test_a_write_to_the_session_lock_is_an_ungrantable_protected_ask(project, tmp_path, monkeypatch):
@@ -269,12 +272,24 @@ def test_a_write_to_the_session_lock_is_an_ungrantable_protected_ask(project, tm
     assert decision.request.grantable is False
 
 
+@pytest.mark.parametrize("name", ["orchestrator.json", "orchestrator.approved", "orchestrator.lock"])
+def test_a_write_to_the_schedule_files_is_an_ungrantable_protected_ask(name, project, tmp_path, monkeypatch):
+    config_dir = tmp_path / "global"
+    config_dir.mkdir()
+    monkeypatch.setenv("LOCALHARNESS_DIR", str(config_dir))
+    decision = evaluate("write", {"path": str(config_dir / "schedule" / name)}, WRITE, _ctx(project), SETTINGS)
+
+    assert decision.verdict is Verdict.ASK and decision.request.klass == "protected-path"
+    assert decision.request.grantable is False
+
+
 @pytest.mark.parametrize("template", [
     "rm {p}", "unlink {p}", "mv {p} /tmp/moved", "mv -t /tmp {p}", "rm -- {p}", "rmdir {p}",
     "rm -f {p}", "rm -rf {p}", "shred -u {p}", "uv run rm {p}", "echo hi && rm {p}",
 ])
 @pytest.mark.parametrize("entry", ["project_records.yaml", "project_records.yaml.lock", "config.yaml",
-                                   "model-library.json", "overrides.yaml.lock", "dispatch/discord.lock"])
+                                   "model-library.json", "overrides.yaml.lock", "dispatch/discord.lock",
+                                   "schedule/orchestrator.approved"])
 def test_a_plain_delete_or_move_away_of_a_protected_config_entry_asks_in_auto(
         entry, template, project, tmp_path, monkeypatch):
     """CR-01 it2 (ruling taken on the owner's behalf by the GSD run): a write to the instructions
