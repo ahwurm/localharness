@@ -421,3 +421,14 @@ async def test_a_scheduled_turn_cancelled_by_the_user_closes_its_bracket_and_the
         await s.say("bye")
         await wait(s.task)
         assert s.repl._bracket is None
+
+
+async def test_the_due_time_is_cleared_when_a_scheduled_turn_ends(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        s.start()
+        await wait(s.done[TASK].wait())
+        await settle()
+        assert s.events == [(TASK, "typed", DUE)] and s.ch._due is None
+        await s.say("bye")
+        await wait(s.task)
