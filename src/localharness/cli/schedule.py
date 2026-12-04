@@ -229,6 +229,10 @@ class Keeper:
         except Exception:
             log.exception("the schedule keeper could not tell the owner")
 
+    def _release(self) -> None:
+        self._lock.close()
+        self._lock = None
+
     async def _take(self) -> None:
         path = self._dir / "schedule" / f"{self._agent}.lock"
         try:
@@ -238,13 +242,18 @@ class Keeper:
         except OSError as exc:
             return self._log_once("lock", f"cannot lock {path}: {exc.strerror or exc}; this session keeps no schedule")
         if read_approval(self._dir, self._agent) != approval_digest(self._schedule):
-            return await self._tell(CHANGED_LINE)
+            self._release()
+            if "changed" not in self._logged:
+                self._logged.add("changed")
+                await self._tell(CHANGED_LINE)
+            return
         record, first = load_record(self._dir, self._agent, record_key(self._schedule.cron, self._zone_name), self._now())
         if first:
             try:
                 write_record(self._dir, self._agent, record)
-            except Exception:
-                return log.exception("the schedule record could not be written; this session keeps no schedule")
+            except Exception as exc:
+                self._release()
+                return self._log_once("record", f"the schedule record could not be written: {exc}; this session keeps no schedule")
         self._record, self._kept = record, True
         if first:
             due = next_due(record.armed_at, self._schedule.cron, self._zone)

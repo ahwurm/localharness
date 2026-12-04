@@ -372,13 +372,42 @@ async def test_no_approved_means_no_schedule_kept(tmp_path: Path) -> None:
     clock = Clock(_utc(2026, 12, 3, 8, 30))
     keeper, said, _ = _keeper(cfg, clock, approved=False)
     assert await keeper.tick() is None
-    assert said == [CHANGED_LINE] and keeper._lock is not None
+    assert said == [CHANGED_LINE] and keeper._lock is None
+    try_lock(cfg / "schedule" / "orchestrator.lock").close()
     assert not (cfg / "schedule" / "orchestrator.json").exists()
     clock.t += timedelta(days=3)
     assert [await keeper.tick() for _ in range(5)] == [None] * 5
     assert said == [CHANGED_LINE]
     assert await keeper.fire(_utc(2026, 12, 6, 9, 0)) is None
     assert not (cfg / "schedule" / "orchestrator.json").exists()
+
+
+async def test_a_session_that_keeps_no_schedule_frees_the_lock_and_takes_it_once_approved(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    plan = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
+    keeper, said, _ = _keeper(cfg, clock, approved=False)
+    assert [await keeper.tick() for _ in range(3)] == [None] * 3
+    assert said == [CHANGED_LINE] and keeper._lock is None and clock.slept == [60] * 3
+    try_lock(cfg / "schedule" / "orchestrator.lock").close()
+    write_approval(cfg, "orchestrator", approval_digest(plan))
+    assert await keeper.tick() is None
+    assert keeper._kept and keeper._lock is not None and len(said) == 2 and said[1].startswith("schedule armed")
+    keeper._lock.close()
+
+
+async def test_a_record_that_cannot_be_first_written_frees_the_lock_and_says_so_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 8, 30)))
+
+    def refuse(*_args) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(schedule, "write_record", refuse)
+    assert [await keeper.tick() for _ in range(3)] == [None] * 3
+    assert len(_warnings(caplog)) == 1 and "disk full" in _warnings(caplog)[0]
+    assert keeper._lock is None and not keeper._kept and said == []
+    try_lock(cfg / "schedule" / "orchestrator.lock").close()
 
 
 async def test_changed_task_is_not_kept_until_approved(tmp_path: Path) -> None:
@@ -388,7 +417,6 @@ async def test_changed_task_is_not_kept_until_approved(tmp_path: Path) -> None:
     write_approval(cfg, "orchestrator", approval_digest(old))
     first, said, _ = _keeper(cfg, clock, schedule=new, approved=False)
     assert await first.tick() is None and said == [CHANGED_LINE]
-    first._lock.close()
     second, said, _ = _keeper(cfg, clock, schedule=new)
     assert await second.tick() is None
     assert second._lock is not None and CHANGED_LINE not in said and len(said) == 1
@@ -514,7 +542,8 @@ async def test_keeper_lines_go_to_the_owner_over_an_open_bracket(fake, tmp_path:
         s.repl._close_bracket(token)
         await s.say("bye")
         await wait(s.task)
-    keeper._lock.close()
+    if keeper._lock is not None:
+        keeper._lock.close()
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
