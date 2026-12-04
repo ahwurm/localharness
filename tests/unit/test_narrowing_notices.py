@@ -431,6 +431,7 @@ def test_without_a_reporter_the_notice_lands_on_the_loader_once(tmp_path, caplog
 
 @pytest.mark.parametrize("ws_file, subject", [
     ({"task_flow": {"flow_cap_minutes": 50}}, "task_flow"),
+    ({"schedule": {"cron": "0 9 * * *", "task": "Say what day it is"}}, "schedule"),
     ({"permissions": {"budget": {"max_actions": 99}}}, "permissions.budget.max_actions"),
     ({"permissions": {"budget": {"max_duration_minutes": 9999.0}}},
      "permissions.budget.max_duration_minutes"),

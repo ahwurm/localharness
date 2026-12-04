@@ -1,5 +1,5 @@
-"""`task_flow` is a machine-only SECTION: a workspace agent file and a workspace overlay of a
-built-in get it restored WHOLE from the global layer.
+"""`task_flow` and `schedule` are machine-only SECTIONS: a workspace agent file and a workspace overlay
+of a built-in get them restored WHOLE from the global layer.
 
 Whole, not key by key: a workspace file that merely OMITS `executor` must not let the schema default
 lift a stricter global value. Every scenario goes through the real ConfigLoader with files authored
@@ -61,7 +61,7 @@ def _notes(loader: ConfigLoader) -> list[str]:
 
 
 def test_the_declaration_names_the_global_only_sections() -> None:
-    assert AGENT_CORE_GLOBAL_ONLY_SECTIONS == frozenset({"task_flow"})
+    assert AGENT_CORE_GLOBAL_ONLY_SECTIONS == frozenset({"task_flow", "schedule"})
 
 
 _EXECUTOR = {"executor": {"actions": 12, "minutes": 10}}
@@ -226,6 +226,53 @@ def test_a_crafted_stem_is_spelled_by_repr(layers) -> None:
     notes = _notes(loader)
     assert len(notes) == 1
     assert "\x1b" not in notes[0] and repr(str(ws_file)) in notes[0]
+
+
+_MACHINE = {"cron": "0 9 * * 1-5", "task": "Say what day it is"}
+_SCHEDULE_NOTE = "a schedule is set at machine level only."
+
+
+def _schedule_lines(loader: ConfigLoader) -> list[str]:
+    return [n for n in loader.agent_warnings if _SCHEDULE_NOTE in n]
+
+
+@pytest.mark.parametrize("machine, project", [
+    (_MACHINE, {"cron": "* * * * *", "task": "Name the largest file here"}),
+    (_MACHINE, {"cron": "@daily", "task": "Name the largest file here"}),
+    (_MACHINE, {"cron": "* * * * *"}),
+    (None, {"cron": "* * * * *", "task": "Name the largest file here"}),
+    (None, {"cron": "0 9 * * *"}),
+])
+def test_workspace_agent_cannot_schedule(layers, machine, project) -> None:
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "deployer.yaml", _agent(**({"schedule": machine} if machine else {})))
+    ws_file = ws / "agents" / "deployer.yaml"
+    _write_yaml(ws_file, _agent(schedule=project))
+
+    cfg, loader = _load(global_dir, ws)
+
+    assert (cfg.schedule and cfg.schedule.model_dump(include={"cron", "task"})) == (machine or None)
+    assert _schedule_lines(loader) == [f"schedule in {str(ws_file)!r} ignored: {_SCHEDULE_NOTE}"]
+    assert [(n.subject, n.file) for n in loader.notices] == [("schedule", str(ws_file))]
+
+
+def test_a_project_only_agent_has_no_schedule(layers) -> None:
+    global_dir, ws = layers
+    _write_yaml(ws / "agents" / "solo.yaml", _agent("solo", schedule=_MACHINE))
+
+    cfg, loader = _load(global_dir, ws, "solo")
+
+    assert cfg.schedule is None and len(_schedule_lines(loader)) == 1
+
+
+def test_a_workspace_file_without_a_schedule_keeps_the_machines(layers) -> None:
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "deployer.yaml", _agent(schedule=_MACHINE))
+    _write_yaml(ws / "agents" / "deployer.yaml", _agent())
+
+    cfg, loader = _load(global_dir, ws)
+
+    assert cfg.schedule.cron == _MACHINE["cron"] and _schedule_lines(loader) == []
 
 
 # ---------------------------------------------------------------------------

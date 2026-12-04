@@ -462,6 +462,9 @@ global config, a project's whole `proposer:` section is ignored. These are all o
   floor and a ceiling fixed in code, so not even your global config can empty a panel or raise a
   ceiling. The task pipeline's children take their budgets from it, never from org.children_budget.
   A session that can write your global agent file can still hold one turn for the flow cap
+- `schedule.*`, in an agent file or a built-in agent's overlay (the whole section: the agent's cron,
+  time zone and task); it comes back whole from your global config, so a repository you clone cannot
+  give an agent a standing task
 - `<name>.enabled`, for a plugin you installed (a plugin that ships with LocalHarness can be
   switched per project)
 
@@ -478,7 +481,7 @@ settings a project may set — its name, default model, temperature, output cap,
 log level and the memory switch — choose nothing outside the project. One key is announced
 differently: a project agent file's `permissions.budget.kill_file` is ignored like the others, but
 its warning names the agent rather than the file and is logged rather than printed in the start
-summary. A project's `task_flow` section is announced in the start summary when it sits in an
+summary. A project's `task_flow` or `schedule` section is announced in the start summary when it sits in an
 agent file that shadows one of yours, and through the log when it overlays a built-in agent, as the
 `kill_file` case does for its own key.
 

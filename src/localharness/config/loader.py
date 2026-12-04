@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Collection, Literal, Mapping, NamedTuple, Optional, get_args
 
 import yaml
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 
 from localharness.agent.gate_types import DEFAULT_MODE, MODE_STRICTNESS, GateSettings
 
@@ -582,7 +582,7 @@ section (`memory.embedding_model`: the model sentence-transformers loads, and a 
 imports Python from) is re-resolved by `_narrow_agent_global_only`. Never marked GLOBAL_ONLY on the
 plugin's AgentConfigModel: the resolver refuses such a plugin (plugins/resolve.py)."""
 
-AGENT_CORE_GLOBAL_ONLY_SECTIONS: frozenset[str] = frozenset({"task_flow"})
+AGENT_CORE_GLOBAL_ONLY_SECTIONS: frozenset[str] = frozenset({"task_flow", "schedule"})
 """Core agent-file SECTIONS only the global layer may set. A workspace agent file (and a workspace
 overlay of a built-in) gets such a section restored WHOLE from the global layer: the global
 `agents/<name>.yaml` section, else the global overrides' `agent:` section, else the schema default.
@@ -693,12 +693,18 @@ def _section_tried(section: str, declared: Any, restored: Any) -> bool:
         return False
     if not isinstance(declared, dict):
         return True
-    model = AgentConfig.model_fields[section].annotation
+    model = TypeAdapter(AgentConfig.model_fields[section].annotation)
     base = restored if isinstance(restored, dict) else {}
     try:
-        return model.model_validate(deep_merge(base, declared)) != model.model_validate(base)
+        return model.validate_python(deep_merge(base, declared)) != model.validate_python(base)
     except ValidationError:
         return True
+
+
+def _global_only_section_note(section: str, file: str) -> str:
+    if section == "schedule":
+        return f"schedule in {file!r} ignored: a schedule is set at machine level only."
+    return f"ignoring {section} in {file!r}: only the global config may set it"
 
 
 def _dig(data: Any, parts: list[str]) -> Any:
@@ -1944,7 +1950,7 @@ class ConfigLoader:
                 else:
                     merged[section] = restored
                 if _section_tried(section, raw.get(section, _UNSET), restored):
-                    note = f"ignoring {section} in {str(path)!r}: only the global config may set it"
+                    note = _global_only_section_note(section, str(path))
                     self._add_notice(section, path, raw.get(section, _UNSET), note)
                     if note not in self.agent_warnings:
                         self.agent_warnings.append(note)
@@ -2882,8 +2888,7 @@ class ConfigLoader:
             # restored is "tried".
             if _section_tried(section, raw.get(section, _UNSET), restored):
                 ws_path = str(self._local_dir / "agents" / f"{name}.yaml")
-                report(section, ws_path, raw.get(section, _UNSET),
-                       f"ignoring {section} in {ws_path!r}: only the global config may set it")
+                report(section, ws_path, raw.get(section, _UNSET), _global_only_section_note(section, ws_path))
         base_perms = base.model_dump().get("permissions") or {}
         declared = raw.get("permissions") if isinstance(raw.get("permissions"), dict) else {}
         ws_file = str(self._local_dir / "agents" / f"{name}.yaml")
