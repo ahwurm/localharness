@@ -702,7 +702,10 @@ class OrchestratorREPL:
                         if tick.done():
                             done, tick = tick, None
                             if (due := done.result()) is not None:
-                                await self._run_due(due)
+                                try:
+                                    await self._run_due(due)
+                                except Exception:
+                                    log.exception("scheduled turn failed")
                         if not read.done():
                             continue
                         done, read = read, None
@@ -740,6 +743,10 @@ class OrchestratorREPL:
                 finally:
                     self._close_bracket(bracket)
         finally:
+            held = [t for t in (read, tick) if t is not None]
+            for t in held:
+                t.cancel()
+            await asyncio.gather(*held, return_exceptions=True)
             await self._channel.stop()
 
     async def _run_due(self, due: Any) -> None:

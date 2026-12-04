@@ -96,7 +96,7 @@ async def session(fake, keeper=None, *, held=(), raises=()):
         channel=ch, bus=ch.bus, **kwargs)
     s = types.SimpleNamespace(
         ch=ch, repl=repl, keeper=keeper, held=set(held), raises=set(raises), events=[], started=[],
-        dispatched=[], reads=0, read_tasks=[], stops=[], task=None,
+        dispatched=[], reads=0, read_tasks=[], stops=[], task=None, fail_read=None,
         begun=defaultdict(asyncio.Event), release=defaultdict(asyncio.Event), done=defaultdict(asyncio.Event))
 
     async def run_turn(task, on_token=None, **kw):
@@ -131,6 +131,9 @@ async def session(fake, keeper=None, *, held=(), raises=()):
     async def read_input(prompt=""):
         s.reads += 1
         s.read_tasks.append(asyncio.current_task())
+        if s.fail_read is not None:
+            await s.fail_read.wait()
+            raise RuntimeError("read failed")
         text = await real_read(prompt)
         if text == "bye":
             raise EOFError
@@ -336,3 +339,78 @@ async def test_a_scheduled_turn_skips_the_coauthor_step(fake):
         await s.say("bye")
         await wait(s.task)
         assert s.events == [(TASK, "typed", DUE), "effort", ("hello", "typed", None), "coauthor", "effort"]
+
+
+@pytest.mark.parametrize("exit_, read_cancelled, tick_cancelled", [
+    ("idle", True, [True]),
+    ("scheduled_turn", True, [False]),
+    ("tick_raises", True, [False]),
+    ("quit", False, [True]),
+])
+async def test_pending_read_and_tick_are_cancelled_before_stop(fake, exit_, read_cancelled, tick_cancelled):
+    keeper = Keeper([DUE] if exit_ == "scheduled_turn" else [RuntimeError("tick failed")] if exit_ == "tick_raises" else [])
+    async with session(fake, keeper, held=[TASK]) as s:
+        s.start()
+        if exit_ == "scheduled_turn":
+            await wait(s.begun[TASK].wait())
+        else:
+            await settle()
+        if exit_ == "quit":
+            await s.say("/quit")
+            await wait(s.task)
+        elif exit_ == "tick_raises":
+            with pytest.raises(RuntimeError, match="tick failed"):
+                await wait(s.task)
+        else:
+            s.task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await s.task
+        assert len(s.stops) == 1 and all(s.stops[0])
+        assert s.read_tasks[0].cancelled() is read_cancelled
+        assert [t.cancelled() for t in keeper.tasks] == tick_cancelled
+        if exit_ == "scheduled_turn":
+            await asyncio.wait({s.repl._turn_task})
+            assert s.repl._turn_task.cancelled() and s.repl._bracket is None
+
+
+@pytest.mark.parametrize("which", ["read", "tick"])
+async def test_an_exception_a_pending_task_ended_with_is_retrieved(fake, which):
+    keeper = Keeper([DUE] if which == "read" else [])
+    async with session(fake, keeper, held=[TASK if which == "read" else "hello"]) as s:
+        if which == "read":
+            s.fail_read = asyncio.Event()
+        s.start()
+        if which == "read":
+            await wait(s.begun[TASK].wait())
+            s.fail_read.set()
+            failed = s.read_tasks[0]
+        else:
+            await s.say("hello")
+            await wait(s.begun["hello"].wait())
+            keeper.add(RuntimeError("tick failed"))
+            failed = keeper.tasks[0]
+        await wait(asyncio.wait({failed}))
+        assert failed._log_traceback
+        s.task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await s.task
+        assert all(s.stops[0]) and not failed._log_traceback
+
+
+@pytest.mark.parametrize("failure", ["turn", "fire"])
+async def test_a_failing_scheduled_turn_leaves_the_session_running(fake, caplog, failure):
+    async def broken(due):
+        raise RuntimeError("fire failed")
+
+    keeper = Keeper([DUE], fire=broken if failure == "fire" else None)
+    async with session(fake, keeper, raises=[TASK] if failure == "turn" else []) as s:
+        s.start()
+        await s.say("hello")
+        await wait(s.done["hello"].wait())
+        errors = [r for r in caplog.records if r.name == "localharness.cli.repl" and r.levelname == "ERROR"]
+        assert len(errors) == 1 and errors[0].exc_info is not None
+        assert s.reads == 1 and not s.task.done()
+        assert posts(fake, "c7") == ["answered hello"]
+        await s.say("bye")
+        await wait(s.task)
+        assert s.repl._bracket is None
