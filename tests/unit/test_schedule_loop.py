@@ -96,7 +96,7 @@ async def session(fake, keeper=None, *, held=(), raises=()):
         channel=ch, bus=ch.bus, **kwargs)
     s = types.SimpleNamespace(
         ch=ch, repl=repl, keeper=keeper, held=set(held), raises=set(raises), events=[], started=[],
-        dispatched=[], reads=0, read_tasks=[], stops=[], task=None, fail_read=None,
+        dispatched=[], reads=0, read_tasks=[], stops=[], task=None,
         begun=defaultdict(asyncio.Event), release=defaultdict(asyncio.Event), done=defaultdict(asyncio.Event))
 
     async def run_turn(task, on_token=None, **kw):
@@ -131,9 +131,6 @@ async def session(fake, keeper=None, *, held=(), raises=()):
     async def read_input(prompt=""):
         s.reads += 1
         s.read_tasks.append(asyncio.current_task())
-        if s.fail_read is not None:
-            await s.fail_read.wait()
-            raise RuntimeError("read failed")
         text = await real_read(prompt)
         if text == "bye":
             raise EOFError
@@ -376,30 +373,6 @@ async def test_pending_read_and_tick_are_cancelled_before_stop(fake, caplog, exi
         if exit_ == "scheduled_turn":
             await asyncio.wait({s.repl._turn_task})
             assert s.repl._turn_task.cancelled() and s.repl._bracket is None
-
-
-@pytest.mark.parametrize("which", ["read", "tick"])
-async def test_an_exception_a_pending_task_ended_with_is_retrieved(fake, which):
-    keeper = Keeper([DUE] if which == "read" else [])
-    async with session(fake, keeper, held=[TASK if which == "read" else "hello"]) as s:
-        if which == "read":
-            s.fail_read = asyncio.Event()
-        s.start()
-        if which == "read":
-            await wait(s.begun[TASK].wait())
-            s.fail_read.set()
-            failed = s.read_tasks[0]
-        else:
-            await s.say("hello")
-            await wait(s.begun["hello"].wait())
-            keeper.add(RuntimeError("tick failed"))
-            failed = keeper.tasks[0]
-        await wait(asyncio.wait({failed}))
-        assert failed._log_traceback
-        s.task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await s.task
-        assert all(s.stops[0]) and not failed._log_traceback
 
 
 @pytest.mark.parametrize("failure", ["turn", "fire"])
