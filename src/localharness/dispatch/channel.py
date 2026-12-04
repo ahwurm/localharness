@@ -396,23 +396,23 @@ class DispatchChannel(ChannelAdapter):
             )
         if self._config_dir is not None:
             self._lock = _session_lock(Path(self._config_dir), self.channel_id)
-        self._handles = [
-            self.bus.subscribe(Action, self.on_action),
-            self.bus.subscribe(Observation, self.on_observation),
-            self.bus.subscribe(TaskComplete, self.on_task_complete),
-            self.bus.subscribe(TurnFailed, self.on_turn_failed),
-            self.bus.subscribe(Escalation, self.on_escalation),
-            self.bus.subscribe(ParseFailed, self.on_parse_failed),
-            self.bus.subscribe(Heartbeat, self.on_heartbeat),
-            self.bus.subscribe(ProviderLost, self.on_provider_lost),  # the base text (no Esc here)
-            self.bus.subscribe(InstructionsChanged, self.on_instructions_changed),
-            self.bus.subscribe(NarrowingNotice, self.on_narrowing_notice),
-            # The only way this channel hears about the staging queue: the loop holds no channel
-            # handle, so a parked call and its answer both travel as their own events.
-            self.bus.subscribe(PermissionStaged, self.on_permission_staged),
-            self.bus.subscribe(PermissionResolved, self.on_permission_resolved),
-        ]
         try:
+            self._handles = [
+                self.bus.subscribe(Action, self.on_action),
+                self.bus.subscribe(Observation, self.on_observation),
+                self.bus.subscribe(TaskComplete, self.on_task_complete),
+                self.bus.subscribe(TurnFailed, self.on_turn_failed),
+                self.bus.subscribe(Escalation, self.on_escalation),
+                self.bus.subscribe(ParseFailed, self.on_parse_failed),
+                self.bus.subscribe(Heartbeat, self.on_heartbeat),
+                self.bus.subscribe(ProviderLost, self.on_provider_lost),  # the base text (no Esc here)
+                self.bus.subscribe(InstructionsChanged, self.on_instructions_changed),
+                self.bus.subscribe(NarrowingNotice, self.on_narrowing_notice),
+                # The only way this channel hears about the staging queue: the loop holds no channel
+                # handle, so a parked call and its answer both travel as their own events.
+                self.bus.subscribe(PermissionStaged, self.on_permission_staged),
+                self.bus.subscribe(PermissionResolved, self.on_permission_resolved),
+            ]
             await self._adapter.connect(self._on_message, self._on_reaction)
         except BaseException:
             self._unsubscribe()

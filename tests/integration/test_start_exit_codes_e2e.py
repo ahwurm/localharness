@@ -193,3 +193,18 @@ async def test_a_failed_login_holds_no_lock(tmp_path, monkeypatch):
         await ch.start()
     again = try_lock(tmp_path / "dispatch" / "discord.lock")
     again.close()
+
+
+@pytest.mark.asyncio
+async def test_a_subscribe_that_fails_holds_no_lock(tmp_path, monkeypatch):
+    isolate_discord_env(monkeypatch, tmp_path)
+    install_fake_discord(monkeypatch)
+    ch = _channel(tmp_path)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bus closed")
+
+    monkeypatch.setattr(ch.bus, "subscribe", broken)
+    with pytest.raises(RuntimeError):
+        await ch.start()
+    try_lock(tmp_path / "dispatch" / "discord.lock").close()
