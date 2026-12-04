@@ -24,6 +24,8 @@ ARMED_LINE = "schedule armed, next {time} {zone}: {task}"
 CHANGED_LINE = ("this schedule has not been approved as it stands. "
                 "Run at the machine: localharness start --channel discord --autostart on")
 HELD_LINE = "session {pid} keeps the schedule"
+LATE_AFTER = timedelta(minutes=5)
+LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
 DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OBJECT = re.compile(r"\{.*\}", re.DOTALL)
@@ -148,6 +150,14 @@ def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> dateti
         else:
             hi = mid
     return due
+
+
+def late_line(due: datetime, now: datetime) -> str | None:
+    """What the owner is told first when a run starts more than `LATE_AFTER` after its due time."""
+    if now - due <= LATE_AFTER:
+        return None
+    return LATE_LINE.format(due=due.strftime("%Y-%m-%d %H:%M"), zone=due.tzinfo,
+                            now=now.astimezone(due.tzinfo).strftime("%Y-%m-%d %H:%M"))
 
 
 class Keeper:

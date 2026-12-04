@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from localharness.cli.schedule import (
     Record,
     approval_digest,
     keeper_for,
+    late_line,
     latest_due,
     load_record,
     plain_name,
@@ -37,6 +39,8 @@ from localharness.config.models import ScheduleConfig
 from localharness.core.cron import resolve_zone
 from localharness.core.filelock import try_lock
 from tests.unit.test_filelock import HOLDER
+from localharness.dispatch.channel import OWNER_MESSAGES
+from tests.unit.test_schedule_loop import Keeper as StandIn
 from tests.unit.test_schedule_loop import fake, posts, session, settle, wait  # noqa: F401
 
 TASK = "Say what day it is"
@@ -751,3 +755,49 @@ async def test_a_down_server_does_not_spin_the_session_loop(fake, tmp_path: Path
         await s.say("bye")
         await wait(s.task)
     keeper._lock.close()
+
+
+LATE = r"Scheduled for 2026-01-01 09:00, ran \d{4}-\d\d-\d\d \d\d:\d\d \(Europe/Berlin\)\."
+
+
+async def test_late_run_says_so(fake) -> None:
+    due = datetime(2026, 12, 3, 9, 0, tzinfo=_z("Europe/Berlin"))
+    assert late_line(due, due + timedelta(minutes=5)) is None and late_line(due, due - timedelta(hours=1)) is None
+    assert late_line(due, _utc(2026, 12, 3, 8, 5, 1)) == "Scheduled for 2026-12-03 09:00, ran 2026-12-03 09:05 (Europe/Berlin)."
+    assert late_line(datetime(2026, 12, 3, 9, 0, tzinfo=UTC), _utc(2026, 12, 3, 9, 6)) == "Scheduled for 2026-12-03 09:00, ran 2026-12-03 09:06 (UTC)."
+    due = datetime(2026, 1, 1, 9, 0, tzinfo=due.tzinfo)
+    owner, events = await _scheduled_run(fake, due)
+    assert len(owner) == 2 and re.fullmatch(LATE, owner[0]) and owner[1] == "m0"
+    assert events == [(TASK, "typed", due)]
+
+
+async def _scheduled_run(fake, due: datetime, sends: int = 1) -> tuple[list[str], list]:
+    before = len(posts(fake, "c10042"))
+    async with session(fake, StandIn([due])) as s:
+        s.ch.background = True
+
+        async def run_turn(task, on_token=None, **kw):
+            s.events.append((task, kw.get("subtype"), s.ch._due))
+            for i in range(sends):
+                await s.ch.send_message(f"m{i}")
+            s.done[task].set()
+
+        s.repl._agent.run_turn = run_turn
+        s.start()
+        await wait(s.done[TASK].wait())
+        await s.say("bye")
+        await wait(s.task)
+        return posts(fake, "c10042")[before:], s.events
+
+
+async def test_the_late_line_counts_toward_the_owners_cap(fake) -> None:
+    due = datetime(2026, 1, 1, 9, 0, tzinfo=_z("Europe/Berlin"))
+    late, _ = await _scheduled_run(fake, due, OWNER_MESSAGES + 1)
+    on_time, _ = await _scheduled_run(fake, datetime.now(due.tzinfo), OWNER_MESSAGES + 1)
+    assert late[1:OWNER_MESSAGES] == [f"m{i}" for i in range(OWNER_MESSAGES - 1)] and late[OWNER_MESSAGES].startswith("cut at")
+    assert on_time[:OWNER_MESSAGES] == [f"m{i}" for i in range(OWNER_MESSAGES)] and on_time[OWNER_MESSAGES].startswith("cut at")
+
+
+async def test_an_on_time_scheduled_run_says_nothing_first(fake) -> None:
+    owner, _ = await _scheduled_run(fake, datetime.now(_z("Europe/Berlin")))
+    assert owner == ["m0"]

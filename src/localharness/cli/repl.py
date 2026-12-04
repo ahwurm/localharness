@@ -12,6 +12,7 @@ import shlex
 import time
 from collections import deque
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,6 +27,7 @@ from localharness.cli.model_switch import (
     ModelSwitch,
     launch_holder,
 )
+from localharness.cli.schedule import late_line
 from localharness.cli.session_resume import RELOAD_ACTION
 from localharness.cli.skill_session import SkillSession, skill_row
 from localharness.cli.slash_commands import TERMINAL_ONLY_LINE, SlashCommand, add_plugin_row, find_row, help_text
@@ -768,6 +770,8 @@ class OrchestratorREPL:
                 return
         bracket = await self._open_bracket("schedule", due)
         try:
+            if (late := late_line(due, datetime.now(UTC))) is not None:
+                await self._channel.send_message(late, metadata={"style": "system.info"})
             task = await self._start_user_turn(text, "typed")
             if task is not None:
                 self._turn_task = task

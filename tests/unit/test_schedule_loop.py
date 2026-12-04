@@ -24,6 +24,11 @@ def fake(monkeypatch, tmp_path):
     return install_fake_discord(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def at_the_due_time(monkeypatch):
+    monkeypatch.setattr(repl_module, "datetime", types.SimpleNamespace(now=lambda tz=None: DUE))
+
+
 class Keeper:
     """Stands in for the schedule keeper: hands over the outcomes it is given, one per tick."""
 

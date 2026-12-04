@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -117,6 +118,8 @@ async def test_a_background_session_runs_a_missed_due_once_and_a_restart_runs_no
     (args, kwargs), = w.probes
     assert args == (_DISCARD_URL,) and (kwargs["timeout_seconds"], kwargs["poll_seconds"], kwargs["liveness"]) == (5, 1.0, True)
     assert not [r for r in w.fake.log if r[:2] == ("send", "c7")]
+    owner = _owner(w)
+    assert re.fullmatch(r"Scheduled for \d{4}-01-01 00:00, ran \d{4}-\d\d-\d\d \d\d:\d\d \(UTC\)\.", owner[owner.index(REPLY) - 1])
 
     w.keeper._lock.close()
     w.repl._channel._lock.close()
