@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from localharness.provider import units as u
+from tests.unit.units_support import FakeManager, fake_manager  # noqa: F401
 
 INTERPRETER = "/opt/lh/bin/python"
 CONFIG_DIR = "/home/u/.localharness"
@@ -151,3 +152,62 @@ def test_unreadable_files_read_as_none(tmp_path):
         t.start()
         t.join(5)
         assert not t.is_alive() and result == [None]
+
+
+SHOW_ARGV = ("systemctl", "--user", "show", "-p", u._STATE_PROPS, "--", u.SESSION_UNIT)
+
+
+def show(**over):
+    fields = {"FragmentPath": str(u.session_unit_path()), "DropInPaths": "", "ActiveState": "active",
+              "UnitFileState": "enabled", "NRestarts": "2", "ExecMainStatus": "0", "MainPID": "4242",
+              "InvocationID": "abc", "Result": "success"}
+    fields.update(over)
+    return "".join(f"{k}={v}\n" for k, v in fields.items() if v is not None)
+
+
+def test_the_state_is_the_managers_show_of_the_session_unit(fake_manager):
+    fake_manager.answer(SHOW_ARGV, show())
+    state = u.session_unit_state()
+    assert state == u.UnitRuntimeState(
+        "abc", 2, main_pid=4242, active_state="active", unit_file_state="enabled",
+        fragment_path=str(u.session_unit_path()), drop_in_paths="", exec_main_status=0, result="success")
+    assert fake_manager.calls == [SHOW_ARGV]
+
+
+@pytest.mark.parametrize("answer", [
+    {"out": None}, {"out": show(), "code": 1}, {"out": show(NRestarts="x")}, {"out": show(MainPID=None)},
+], ids=["unanswered", "code-1", "unreadable-number", "no-main-pid"])
+def test_no_answer_or_an_unreadable_number_is_none(fake_manager, answer):
+    fake_manager.answer(SHOW_ARGV, **answer)
+    assert u.session_unit_state() is None
+
+
+def test_the_fields_are_the_agent_and_the_folder():
+    assert u.session_unit_fields(GOLDEN) == ("orchestrator", FOLDER)
+    twice = GOLDEN.replace("ExecStart=", "ExecStart=/bin/true\nExecStart=", 1)
+    assert u.session_unit_fields(twice) == (None, FOLDER)
+    without = GOLDEN.replace(f"WorkingDirectory={FOLDER}\n", "")
+    assert u.session_unit_fields(without) == ("orchestrator", None)
+    in_unit = without.replace("[Unit]\n", f"[Unit]\nWorkingDirectory={FOLDER}\n")
+    assert u.session_unit_fields(in_unit) == ("orchestrator", None)
+
+
+@pytest.mark.parametrize("body, current", [
+    (render(version=None), True),
+    (render(version="0.0.1"), False),
+    (GOLDEN.replace("RestartSec=30", "RestartSec=5"), False),
+    (GOLDEN.replace("RestartSec=30\n", "RestartSec=30\nEnvironment=FOO=1\n"), False),
+    (GOLDEN.replace(f"Environment=HOME={HOME}\n", ""), False),
+], ids=["as-written-now", "older-header", "hand-edit", "extra-environment", "home-missing"])
+def test_a_unit_is_current_only_as_on_writes_it_now(body, current):
+    assert u.session_unit_current(body) is current
+
+
+def test_the_session_unit_is_not_another_launcher(fake_manager):
+    path = u.write_session_unit(GOLDEN)
+    fake_manager.answer(("systemctl", "--user", "list-unit-files", "--type=service", "--plain", "--no-legend",
+                         "--no-pager"), f"{u.SESSION_UNIT} enabled\n")
+    fake_manager.answer(("systemctl", "--user", "show", "-p", "Id,FragmentPath,UnitFileState,ActiveState", "--",
+                         u.SESSION_UNIT),
+                        f"Id={u.SESSION_UNIT}\nFragmentPath={path}\nUnitFileState=enabled\nActiveState=active\n")
+    assert u.other_launchers({8080}) == []

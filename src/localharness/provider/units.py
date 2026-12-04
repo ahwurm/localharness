@@ -66,7 +66,7 @@ __all__ = [
     "LINGER_DIR", "current_user", "linger_on", "Launcher", "other_launchers", "STOPPED_WITHHELD_LINE",
     "STOPPED_LIVE_PIDFILE_LINE", "STOPPED_START_LIMIT_LINE", "translate_exit",
     "SESSION_UNIT", "session_unit_path", "render_session_unit", "read_session_unit", "write_session_unit",
-    "remove_session_unit",
+    "remove_session_unit", "session_unit_state", "session_unit_fields", "session_unit_current",
 ]
 
 JOURNAL_LINES = 200
@@ -1049,6 +1049,48 @@ def render_session_unit(interpreter: str, config_dir, agent: str, folder: str, p
     ])
 
 
+def _service_values(body: str, key: str) -> list[str]:
+    section, found = "", []
+    for line in body.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped
+        elif section == "[Service]" and stripped.startswith(key):
+            found.append(stripped[len(key):])
+    return found
+
+
+def _the_one(values: list[str]) -> str | None:
+    return values[0] if len(values) == 1 else None
+
+
+def _flag_value(tokens: list[str] | None, flag: str) -> str | None:
+    if tokens is None or tokens.count(flag) != 1 or tokens.index(flag) + 1 == len(tokens):
+        return None
+    return tokens[tokens.index(flag) + 1]
+
+
+def session_unit_fields(body: str) -> tuple[str | None, str | None]:
+    """The agent and the folder a session unit file names; None for each that is missing or repeated."""
+    return (_flag_value(_exec_start_tokens(body), "--agent"),
+            _the_one(_service_values(body, "WorkingDirectory=")))
+
+
+def session_unit_current(body: str) -> bool:
+    """True only when `body` is what `render_session_unit` writes now for the values the file names."""
+    tokens = _exec_start_tokens(body)
+    agent, folder = session_unit_fields(body)
+    config_dir = _flag_value(tokens, "--config-dir")
+    home = _the_one(_service_values(body, "Environment=HOME="))
+    path = _the_one(_service_values(body, "Environment=PATH="))
+    if not tokens or None in (agent, folder, config_dir, home, path):
+        return False
+    try:
+        return render_session_unit(tokens[0], config_dir, agent, folder, path, home=home) == body
+    except ValueError:
+        return False
+
+
 def read_session_unit() -> str | None:
     """The session unit file's text, or None, as `read_harness_unit` reads the model unit's."""
     path = session_unit_path()
@@ -1373,6 +1415,26 @@ def harness_unit_state(config_dir, *, interpreter: str | None = None,
     """`own_unit(unit_runtime_state(), config_dir)`: the one way a state that selects `UnitStrategy`
     is made (D-13, D-19)."""
     return own_unit(unit_runtime_state(), config_dir, interpreter=interpreter, home=home)
+
+
+def session_unit_state() -> UnitRuntimeState | None:
+    """`unit_runtime_state` for the session unit."""
+    shown = _run_manager(["systemctl", "--user", "show", "-p", _STATE_PROPS, "--", SESSION_UNIT],
+                         timeout=SYSTEMCTL_TIMEOUT_S, cap=SYSTEMCTL_OUTPUT_CAP)
+    if shown is None or shown.code != 0:
+        return None
+    fields = _fields(shown.out)
+    n_restarts = _whole_number(fields.get("NRestarts"))
+    exec_status = _whole_number(fields.get("ExecMainStatus"))
+    main_pid = _whole_number(fields.get("MainPID"))
+    if n_restarts is None or exec_status is None or main_pid is None:
+        return None
+    return UnitRuntimeState(
+        invocation_id=fields.get("InvocationID") or None, n_restarts=n_restarts,
+        main_pid=main_pid or None, active_state=fields.get("ActiveState", ""),
+        unit_file_state=fields.get("UnitFileState", ""), fragment_path=fields.get("FragmentPath", ""),
+        drop_in_paths=fields.get("DropInPaths", ""), exec_main_status=exec_status,
+        result=fields.get("Result", ""))
 
 
 # -------------------------------------------------------------------------------------- the verbs
