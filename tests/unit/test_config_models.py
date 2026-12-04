@@ -40,6 +40,18 @@ def test_schedule_config_invalid_timezone_raises():
         ScheduleConfig(timezone="NotAPlace")
 
 
+def test_schedule_timezone_whose_file_cannot_be_read_is_refused_naming_the_field(monkeypatch):
+    import zoneinfo
+    from localharness.config.models import ScheduleConfig
+
+    def unreadable(key):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", unreadable)
+    with pytest.raises(ValidationError, match="timezone"):
+        ScheduleConfig(timezone="Europe/Berlin")
+
+
 def test_mcp_server_config_stdio_missing_command_raises():
     from localharness.config.models import MCPServerConfig
     with pytest.raises(ValidationError):

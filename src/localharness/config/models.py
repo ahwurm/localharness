@@ -976,7 +976,7 @@ class ScheduleConfig(BaseModel):
             return v
         try:
             zoneinfo.ZoneInfo(v)
-        except zoneinfo.ZoneInfoNotFoundError:
+        except (zoneinfo.ZoneInfoNotFoundError, OSError):
             raise ValueError(f"Unknown timezone {v!r}. Use an IANA timezone name.")
         return v
 
