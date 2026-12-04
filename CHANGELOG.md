@@ -8,6 +8,7 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Added
 - **`dispatch.discord.owner`** — the one Discord account the bot may message first; machine-level only, and refused at load unless it is one of `dispatch.discord.allow`. Unset, it is the single entry of `allow`; with several allowed accounts and none named, nothing is sent first and `doctor` says so.
+- **One Discord session per config directory** — a second `localharness start --channel discord` on the same config directory refuses with exit 1 and names the session that answers; a lock file that cannot be taken refuses with exit 78 and names the file; a session that crashed never blocks the next start, and the agent cannot write the lock.
 
 ### Changed
 - **`localharness start` says whether to start it again** — it exits 1 when the model server does not answer or Discord cannot be reached, and 78 when only a person can fix what stopped it: a rejected or missing bot token, the Message Content intent not enabled, an empty allowlist, or a channel whose plugin is off or did not start (that refusal exited 2). A Discord login failure prints one line instead of a traceback.
