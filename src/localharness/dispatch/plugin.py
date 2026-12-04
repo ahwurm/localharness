@@ -65,6 +65,7 @@ class DispatchPlugin(Plugin):
         self.startup_warnings: list[str] = []
         self._settings: DiscordSettings | None = None
         self._state_dir: Path | None = None
+        self._config_dir: Path | None = None
 
     async def configure(self, ctx: PluginContext) -> Availability:
         """Always ready: an unconfigured Discord refuses at `start --channel discord`, never here,
@@ -75,6 +76,7 @@ class DispatchPlugin(Plugin):
         """Resolve the settings once. No network."""
         self._settings = _effective(ctx)
         self._state_dir = ctx.paths.state_dir
+        self._config_dir = ctx.paths.global_config_dir
 
     def channels(self) -> dict[str, type[ChannelAdapter]]:
         from localharness.dispatch.adapters import ADAPTERS
@@ -94,7 +96,7 @@ class DispatchPlugin(Plugin):
         adapter: Any = load_adapter(name)(token=s.token.get_secret_value())
         return DispatchChannel(bus, {"adapter": adapter, "allow": set(s.allow), "channels": set(s.channels),
                                      "ack": s.ack, "owner": s.resolved_owner(),
-                                     "state_dir": self._state_dir})
+                                     "state_dir": self._state_dir, "config_dir": self._config_dir})
 
     def doctor(self, ctx: PluginContext) -> list[Check]:
         """Configured or not, from the settings (doctor runs without start()). Never the token, and

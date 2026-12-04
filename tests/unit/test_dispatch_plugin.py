@@ -181,8 +181,8 @@ async def test_make_channel_after_start(tmp_path):
     ch = p.make_channel("discord", bus)
     assert isinstance(ch, DispatchChannel) and isinstance(ch._adapter, DiscordAdapter)
     assert ch.bus is bus and ch.channel_id == "discord"
-    assert (ch._adapter._token, ch._allow, ch._channels, ch._ack, ch._state_dir) == (
-        TOKEN, {"42"}, {"7", "8"}, "👀", ctx.paths.state_dir)
+    assert (ch._adapter._token, ch._allow, ch._channels, ch._ack, ch._state_dir, ch._config_dir) == (
+        TOKEN, {"42"}, {"7", "8"}, "👀", ctx.paths.state_dir, ctx.paths.global_config_dir)
     assert ch.start_banner == "Dispatch mode: Discord — listening for allowlisted messages."
 
 

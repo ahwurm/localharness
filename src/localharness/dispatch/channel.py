@@ -14,14 +14,17 @@ pinned by tests/integration/test_dispatch_discord_golden.py against both impleme
 Config dict: `adapter` (ChatAdapter), `allow` (user ids, required to start), `channels`
 (conversation ids; empty = any), `ack` (emoji reacted at dequeue, default ✅; "" disables),
 `owner` (the user id a send with no message to answer goes to; "" = nobody),
-`state_dir` (Path | None; read by the outbound attachment path).
+`state_dir` (Path | None; read by the outbound attachment path),
+`config_dir` (Path | None; the session lock `<config_dir>/dispatch/<platform>.lock` is taken in
+start() and kept until the process ends; None takes none).
 """
 from __future__ import annotations
 
 import asyncio
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, BinaryIO, Callable, Protocol
 
 import structlog
 
@@ -46,6 +49,7 @@ from localharness.core.events import (
     TaskComplete,
     TurnFailed,
 )
+from localharness.core.filelock import LockHeld, try_lock
 
 log = structlog.get_logger(__name__)
 
@@ -58,7 +62,22 @@ OWNER_LOOKUP_TIMEOUT_S = 10.0
 """The bus cancels a handler after 30 s; looking the owner up must end well inside that."""
 OWNER_LOOKUP_BACKOFF_S = 30.0
 """A failed owner lookup is not repeated for this long, so a hung gateway costs one wait, not one per send."""
+LOCK_HELD_LINE = ("{channel} is already answered by session {pid}. If that is the background session, stop it "
+                  "with: localharness start --channel {channel} --autostart off (ending its process only brings "
+                  "it back in 30 seconds). Otherwise end that session.")
+LOCK_FAILED_LINE = "{channel}: cannot lock {path}: {why}. A session never answers {channel} without that lock."
 _UNDELIVERED = object()
+
+
+def _session_lock(config_dir: Path, channel: str) -> BinaryIO:
+    path = config_dir / "dispatch" / f"{channel}.lock"
+    try:
+        return try_lock(path)
+    except LockHeld as held:
+        raise ChannelStartError(LOCK_HELD_LINE.format(channel=channel, pid=held.pid)) from None
+    except OSError as exc:
+        raise ChannelStartError(LOCK_FAILED_LINE.format(channel=channel, path=path, why=exc.strerror or exc),
+                                permanent=True) from None
 
 
 @dataclass(frozen=True)
@@ -340,6 +359,8 @@ class DispatchChannel(ChannelAdapter):
         self._ack: str = config.get("ack", "✅")
         self._owner: str = str(config.get("owner") or "")
         self._state_dir = config.get("state_dir")
+        self._config_dir = config.get("config_dir")
+        self._lock: BinaryIO | None = None
         self._queue: asyncio.Queue = asyncio.Queue()
         self._ready: asyncio.Event = asyncio.Event()
         self._slot: InboundMessage | None = None  # read, waiting for its own turn
@@ -373,6 +394,8 @@ class DispatchChannel(ChannelAdapter):
                 f"{self._adapter.title} allowlist empty — set dispatch.{self.channel_id}.allow to "
                 f"your user id(s); refusing to listen to everyone", permanent=True
             )
+        if self._config_dir is not None:
+            self._lock = _session_lock(Path(self._config_dir), self.channel_id)
         self._handles = [
             self.bus.subscribe(Action, self.on_action),
             self.bus.subscribe(Observation, self.on_observation),
@@ -393,6 +416,9 @@ class DispatchChannel(ChannelAdapter):
             await self._adapter.connect(self._on_message, self._on_reaction)
         except BaseException:
             self._unsubscribe()
+            if self._lock is not None:
+                self._lock.close()
+                self._lock = None
             raise
         self._ready.set()
 

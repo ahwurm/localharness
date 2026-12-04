@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import errno
+import os
 
 import pytest
 from typer.testing import CliRunner
 
+from localharness.channels.errors import ChannelStartError
 from localharness.cli.app import app
+from localharness.core.bus import EventBus
+from localharness.core.filelock import LockHeld, try_lock
+from localharness.dispatch.adapters.discord import DiscordAdapter
+from localharness.dispatch.channel import LOCK_HELD_LINE, DispatchChannel
 from tests.dispatch_support import install_fake_discord, isolate_discord_env
 from tests.integration.test_workspace_cli_surface_e2e import _offline_provider
 from tests.unit.test_start_cmd import _stub_start_boundaries
@@ -106,3 +112,66 @@ def test_a_model_server_that_does_not_answer_exits_1(tmp_path, monkeypatch):
 
     assert result.exit_code == 1, result.output
     assert fake.client is None
+
+
+def test_second_session_on_token_refuses(tmp_path, monkeypatch):
+    holder = try_lock(tmp_path / "dispatch" / "discord.lock")
+    try:
+        result, fake = _drive(tmp_path, monkeypatch)
+    finally:
+        holder.close()
+
+    assert result.exit_code == 1, result.output
+    _ended_cleanly(result)
+    assert LOCK_HELD_LINE.format(channel="discord", pid=os.getpid()) in _flat(result.output)
+    assert fake.client is None
+
+
+def test_a_lock_that_cannot_be_taken_exits_78_and_names_the_file(tmp_path, monkeypatch):
+    lock = tmp_path / "dispatch" / "discord.lock"
+    lock.mkdir(parents=True)
+    result, fake = _drive(tmp_path, monkeypatch)
+
+    assert result.exit_code == 78, result.output
+    _ended_cleanly(result)
+    assert str(lock) in _flat(result.output)
+    assert fake.client is None
+
+
+def _channel(tmp_path):
+    return DispatchChannel(EventBus(), {"adapter": DiscordAdapter(token="t"), "allow": {"42"},
+                                        "config_dir": tmp_path})
+
+
+@pytest.mark.asyncio
+async def test_a_started_channel_holds_the_lock_past_stop(tmp_path, monkeypatch):
+    isolate_discord_env(monkeypatch, tmp_path)
+    install_fake_discord(monkeypatch)
+    ch = _channel(tmp_path)
+    path = tmp_path / "dispatch" / "discord.lock"
+    await ch.start()
+    try:
+        with pytest.raises(LockHeld) as held:
+            try_lock(path)
+        assert held.value.pid == str(os.getpid())
+        await ch.stop()
+        with pytest.raises(LockHeld):
+            try_lock(path)
+    finally:
+        ch._lock.close()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_login_holds_no_lock(tmp_path, monkeypatch):
+    isolate_discord_env(monkeypatch, tmp_path)
+    fake = install_fake_discord(monkeypatch)
+
+    async def refused(self, token):
+        raise RuntimeError("no gateway")
+
+    monkeypatch.setattr(fake.module.Client, "start", refused)
+    ch = _channel(tmp_path)
+    with pytest.raises(ChannelStartError):
+        await ch.start()
+    again = try_lock(tmp_path / "dispatch" / "discord.lock")
+    again.close()
