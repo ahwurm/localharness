@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from localharness.cli import autostart, session_autostart as sa
+from localharness.config import trust
 from localharness.plugins import resolve
 from localharness.provider import units
 from tests.unit.trust_support import never_asked
@@ -218,3 +219,80 @@ def test_doctor_row_joins_the_session_lines(world):
 
     assert sa.doctor_row() == "; ".join(sa.status_lines())
     assert sa.EXIT_REFUSED_LINE in sa.doctor_row()
+
+
+def off(world: World) -> tuple[int, list[str], list[str]]:
+    out, err = [], []
+    return sa.turn_off(out=out.append, err=err.append), out, err
+
+
+def test_off_with_nothing_there_says_so(world):
+    code, out, err = off(world)
+
+    assert (code, out, err) == (0, [autostart.OFF_NOTHING.format(path=shown())], [])
+    assert world.verbs == []
+
+
+def test_off_leaves_a_unit_without_the_mark(world):
+    path = units.session_unit_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[Unit]\n", encoding="utf-8")
+
+    code, out, err = off(world)
+
+    assert (code, out) == (1, [])
+    assert err == [autostart.OFF_FOREIGN.format(path=shown(), why="it has no localharness mark")]
+    assert path.read_bytes() == b"[Unit]\n"
+    assert world.verbs == []
+
+
+def test_off_stops_disables_removes_and_reloads(world):
+    path = written(world)
+    says(world)
+
+    code, out, err = off(world)
+
+    assert (code, err) == (0, [])
+    assert world.verbs == [("systemctl", "--user", "reset-failed", units.SESSION_UNIT),
+                           ("systemctl", "--user", "disable", "--now", units.SESSION_UNIT), RELOAD]
+    assert not path.exists()
+    assert out == [sa.OFF_RECEIPT.format(path=shown(), folder=autostart.display_path(world.folder))]
+
+
+def test_off_keeps_the_folder_and_its_trust_record(world):
+    world.folder.mkdir(parents=True)
+    trust.record_trust(world.folder, True)
+    trust.record_executables(world.folder, [])
+    written(world)
+    says(world)
+    store = trust.trust_store_path()
+    before = store.read_bytes()
+
+    assert off(world)[0] == 0
+
+    assert world.folder.is_dir()
+    assert trust.is_trusted(world.folder) is True
+    assert trust.recorded_executables(world.folder)["servers"] == []
+    assert store.read_bytes() == before
+
+
+def test_a_failing_disable_removes_nothing(world):
+    path = written(world)
+    says(world)
+    world.manager.answer_prefix("systemctl", "--user", "disable", out="", code=1, err="boom")
+
+    code, out, err = off(world)
+
+    assert (code, out) == (1, [])
+    assert err == [autostart._verb_error("off", "disable", units.ManagerResult(1, "", "boom"), None)]
+    assert path.exists()
+    assert RELOAD not in world.verbs
+
+
+def test_off_without_the_service_manager_says_so(world):
+    written(world)
+    world.monkeypatch.setattr(units, "systemctl_path", lambda: None)
+
+    code, out, err = off(world)
+
+    assert (code, out, err) == (1, [], [autostart.NO_MANAGER_LINE])

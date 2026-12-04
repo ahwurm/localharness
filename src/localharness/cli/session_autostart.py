@@ -25,6 +25,8 @@ EXIT_NO_FOLDER_LINE = ("stopped (exit 200): the folder is missing; "
 EXIT_NO_PROGRAM_LINE = ("could not start (exit 203): the harness was moved or upgraded since on; "
                         "run localharness start --channel discord --autostart on again")
 EXIT_OTHER_LINE = "last exit {code}; it starts again within 30 seconds"
+OFF_RECEIPT = ("autostart off: removed {path}; the discord session no longer starts at login. "
+               "Its folder {folder} and trust record stay")
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
 
 
@@ -62,3 +64,32 @@ def status_lines() -> list[str]:
 
 def doctor_row() -> str:
     return "; ".join(status_lines())
+
+
+def turn_off(*, out: autostart.Say, err: autostart.Say) -> int:
+    """Stop, disable and remove the harness's own session unit; its folder and trust record stay."""
+    if units.systemctl_path() is None:
+        err(autostart.NO_MANAGER_LINE)
+        return 1
+    path = units.session_unit_path()
+    shown = autostart.display_path(path)
+    if not os.path.lexists(path) and not getattr(units.session_unit_state(), "fragment_path", ""):
+        out(autostart.OFF_NOTHING.format(path=shown))
+        return 0
+    body = units.read_session_unit()
+    if body is None or not body.startswith(units.UNIT_HEADER_PREFIX):
+        err(autostart.OFF_FOREIGN.format(path=shown, why="it has no localharness mark"))
+        return 1
+    folder = units.session_unit_fields(body)[1]
+    units.systemctl_user("reset-failed", units.SESSION_UNIT)
+    disabled = units.systemctl_user("disable", "--now", units.SESSION_UNIT)
+    if disabled is None or disabled.code != 0:
+        err(autostart._verb_error("off", "disable", disabled, None))
+        return 1
+    units.remove_session_unit()
+    reloaded = units.systemctl_user("daemon-reload")
+    if reloaded is None or reloaded.code != 0:
+        err(autostart._verb_error("off", "daemon-reload", reloaded, None))
+        return 1
+    out(OFF_RECEIPT.format(path=shown, folder=autostart.display_path(folder) if folder else "-"))
+    return 0
