@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from dataclasses import fields as dataclass_fields
+from datetime import UTC, datetime
 from pathlib import PurePath
 from typing import Annotated, Any, Literal, Optional
 
@@ -24,6 +25,7 @@ from pydantic import (
 from localharness.agent.gate_types import DEFAULT_MODE, GateSettings, Mode
 from localharness.config.chords import ChordName
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS, MAX_CONFIGURABLE_MAX_TOKENS
+from localharness.core.cron import next_due
 
 HOSTNAME_RE = re.compile(
     r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -962,12 +964,7 @@ class ScheduleConfig(BaseModel):
     def validate_cron_expression(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return v
-        parts = v.split()
-        if len(parts) != 5:
-            raise ValueError(
-                f"Invalid cron expression {v!r}: expected 5 fields "
-                f"(minute hour day month weekday), got {len(parts)}"
-            )
+        next_due(datetime.now(UTC), v, UTC)
         return v
 
     @field_validator("timezone")
