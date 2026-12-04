@@ -10,7 +10,18 @@ import pytest
 
 import localharness.agent.gate as gate_mod
 from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import Decision, GateSettings, PermissionRequest, ToolMeta
+from localharness.agent.gate_types import (
+    CALL_NOT_SHOWN_REASON,
+    HELD_BECAUSE,
+    HELD_BECAUSE_DEFAULT,
+    NOT_SHOWN_LINE,
+    PENDING_OBSERVATION,
+    READ_OUTSIDE,
+    Decision,
+    GateSettings,
+    PermissionRequest,
+    ToolMeta,
+)
 from localharness.agent.verdict import BACKGROUND_PROTECTED_OTHER_REASON, BACKGROUND_PROTECTED_REASON, GateContext
 from localharness.config.grants import GrantStore
 from localharness.core.bus import EventBus
@@ -107,7 +118,7 @@ async def test_background_lock_ignores_remote_unattended(tmp_path):
     assert not _granted(gate, asked)
 
     auto = _gate(tmp_path, mode="auto", remote_unattended=True)
-    auto.attach_channel(_Remote("discord"))
+    auto.attach_channel(_Fits())
     staged = await _check(auto, HOME_DELETE)
     assert staged.pending is not None and not staged.allowed
     await auto.approve()
@@ -299,3 +310,126 @@ def test_background_settings_add_the_three_entries_once(tmp_path):
     person = _gate(tmp_path, settings=settings)
     person.attach_channel(_Remote("discord"), operator=True)
     assert person.settings is settings
+
+
+class _Fits(_Remote):
+    def __init__(self, answer=True) -> None:
+        super().__init__("discord")
+        self.answer = answer
+        self.asked: list[tuple] = []
+
+    def notice_fits(self, pending_id, total, text):
+        self.asked.append((pending_id, total, text))
+        return self.answer
+
+
+class _NoFits(_Remote):
+    pass
+
+
+def _held(tmp_path: Path, channel, *, operator: bool = False) -> PermissionGate:
+    gate = _gate(tmp_path, "auto")
+    gate.attach_channel(channel, operator=operator)
+    return gate
+
+
+def _request(klass="shell-destructive", params=None, tool="bash_exec", trusts_pages=False) -> PermissionRequest:
+    return PermissionRequest(tool_name=tool, tool_params=params or {"command": "rm -rf ~/old-notes"}, klass=klass,
+                             key=None, grantable=False, reason="r", display=f"{tool}: shown", trusts_pages=trusts_pages)
+
+
+async def _stage(gate: PermissionGate, request: PermissionRequest):
+    identity = gate_mod.call_identity(request.tool_name, request.tool_params) + request.klass + str(request.trusts_pages)
+    return await gate._stage(request, agent_id="main", session_id="s", call_id=None, identity=identity)
+
+
+async def test_notice_fences_the_call(tmp_path):
+    channel = _Fits()
+    gate = _held(tmp_path, channel)
+    out = await _stage(gate, _request())
+    workspace = str(gate.workspace)
+    assert out.pending.rendering.split("\n") == [
+        "Held because it deletes or overwrites something and cannot be undone.",
+        "```", "bash_exec", "command:", "  rm -rf ~/old-notes", "working_dir (default):", f"  {workspace}", "```",
+        NOT_SHOWN_LINE]
+    assert out.pending.whole is True
+    assert channel.asked == [(1, 1, out.pending.rendering)]
+    assert out.reason == PENDING_OBSERVATION.format(id=1, rendering=out.pending.rendering)
+    write = await _stage(gate, _request("edit-outside", {"path": "/tmp/x", "content": "a\nb"}, "write"))
+    assert write.pending.rendering.split("\n")[1:] == [
+        "```", "write", "path:", "  /tmp/x", "content:", "  a", "  b", "```"]
+
+
+async def test_a_given_working_dir_is_shown_as_given_and_other_values_as_json(tmp_path):
+    gate = _held(tmp_path, _Fits())
+    out = await _stage(gate, _request(params={"command": ["rm", "x"], "timeout_s": 30, "working_dir": "sub"}))
+    assert out.pending.rendering.split("\n")[2:-2] == [
+        "bash_exec", "command:", '  ["rm", "x"]', "timeout_s:", "  30", "working_dir:", "  sub"]
+
+
+def test_non_ascii_is_shown_escaped():
+    esc = gate_mod.escape_call_text
+    bs = chr(92)
+
+    def shown(code: int) -> str:
+        return bs + "u" + format(code, "04x")
+
+    assert esc(chr(0xE9)) == shown(0xE9)
+    assert esc(chr(0x1F600)) == bs + "U0001f600"
+    assert esc(bs) == bs + bs
+    typed = shown(0xE9)
+    assert esc(typed) == bs + typed and len(esc(typed)) == 7
+    for code in (0x7F, 0x1B, 0x0D, 0x200B, 0x202E, 0xD83D):
+        assert esc(chr(code)) == shown(code)
+    assert esc("a b\tc\n~!") == "a b\tc\n~!"
+    assert esc("a\nb", keep="") == "a" + shown(10) + "b"
+    assert gate_mod.call_text("bash_exec", {"a\nb": "v"}, Path("/w")).split("\n")[:3] == [
+        "bash_exec", "a" + shown(10) + "b:", "  v"]
+
+
+@pytest.mark.parametrize("klass", ["shell-destructive", "interpreter-inline", "code-exec", "tool-script-unconfirmed",
+                                   "edit-outside"])
+@pytest.mark.parametrize("outside", [False, True])
+async def test_why_is_a_fixed_sentence_per_class(tmp_path, klass, outside):
+    gate = _held(tmp_path, _Fits())
+    out = await _stage(gate, _request(klass, trusts_pages=outside))
+    clause = READ_OUTSIDE if outside and klass != "shell-destructive" else ""
+    assert out.pending.rendering.split("\n")[0] == f"Held because {HELD_BECAUSE[klass]}{clause}."
+
+
+async def test_an_unnamed_class_says_it_needs_approval(tmp_path):
+    gate = _held(tmp_path, _Fits())
+    out = await _stage(gate, _request("no-boundary", trusts_pages=True))
+    assert out.pending.rendering.split("\n")[0] == f"Held because {HELD_BECAUSE_DEFAULT}."
+
+
+@pytest.mark.parametrize("channel", [_NoFits("discord"), _Fits(False), _Fits("yes")])
+async def test_channel_without_notice_fits_parks_nothing(tmp_path, channel):
+    gate = _held(tmp_path, channel)
+    out = await _stage(gate, _request())
+    assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
+    assert gate.pending == {} and gate._pending_seq == 0
+
+
+async def test_ordinary_session_still_parks_with_the_short_rendering(tmp_path):
+    channel = _Fits()
+    gate = _held(tmp_path, channel, operator=True)
+    request = _request()
+    out = await _stage(gate, request)
+    assert out.pending.rendering == request.display and out.pending.whole is False
+    assert channel.asked == []
+    terminal = _Fits()
+    terminal.channel_id = "terminal"
+    gate = _held(tmp_path, terminal)
+    out = await _stage(gate, request)
+    assert out.pending.rendering == request.display and terminal.asked == []
+
+
+async def test_three_backticks_reject_the_call(tmp_path):
+    channel = _Fits()
+    gate = _held(tmp_path, channel)
+    out = await _stage(gate, _request(params={"command": "echo ```x```"}))
+    assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
+    assert gate.pending == {} and gate._pending_seq == 0 and channel.asked == []
+    ok = await _stage(gate, _request(params={"command": "echo ``x"}))
+    assert ok.pending is not None

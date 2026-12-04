@@ -242,9 +242,9 @@ class PendingCall:
     nothing about the call has to be re-derived to render or re-run it."""
 
     rendering: str
-    """The one-line human rendering — ``request.display`` BEFORE the subagent prefix, e.g.
-    ``bash_exec: rm -rf ~/old-notes``. Kept as its own field because every surface that shows a
-    pending call shows this string and only this string."""
+    """The human rendering — ``request.display`` BEFORE the subagent prefix, e.g.
+    ``bash_exec: rm -rf ~/old-notes``, or the whole fenced call when ``whole``. Kept as its own
+    field because every surface that shows a pending call shows this string and only this string."""
 
     agent_label: str
     """Who asked, as :data:`~localharness.agent.gate.SUBAGENT_DISPLAY_PREFIX` renders it, or ``""``
@@ -276,6 +276,20 @@ Three things it has to say, in this order, or the loop stalls anyway. That the c
 That waiting is NOT the plan — a model told only "a human was asked" will politely wait, which is
 the very stall staging exists to remove. And that the pending number belongs in the final answer,
 so the human who never looked at the channel still learns what was skipped."""
+
+HELD_BECAUSE: dict[str, str] = {
+    "shell-destructive": "it deletes or overwrites something and cannot be undone",
+    "interpreter-inline": "it runs code typed into the command",
+    "code-exec": "it runs code",
+    TOOL_SCRIPT_UNCONFIRMED: "it runs a tool script that is new or changed",
+    "edit-outside": "it writes outside the project",
+}
+HELD_BECAUSE_DEFAULT = "it needs your approval"
+READ_OUTSIDE = ", and this run has read text from outside"
+NOT_SHOWN_LINE = "Not shown: the files it runs or reads, and its environment. Approve only if you know them."
+CALL_NOT_SHOWN_REASON = (
+    "the owner cannot review this call in a notice here: leave it and say so in your answer."
+)
 
 PENDING_REPEAT_OBSERVATION = "already pending as #{id}; do not retry it, continue without it."
 """The same call, staged again. Shorter on purpose: the long instruction above was already given

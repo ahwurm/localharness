@@ -5,10 +5,12 @@ import asyncio
 
 import pytest
 
-from localharness.agent.gate_types import PendingCall, PermissionRequest
+from localharness.agent.gate import PermissionGate
+from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, PendingCall, PermissionRequest, ToolMeta
 from localharness.channels.base import ChannelAdapter
 from localharness.channels.terminal import TerminalChannel
 from localharness.agent.gate import DENIED_OBSERVATION_PREFIX
+from localharness.config.grants import GrantStore
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
 from localharness.dispatch.adapters.discord import plain_links
@@ -180,5 +182,62 @@ async def test_staged_call_keeps_its_denial_line_in_an_ordinary_session(fake):
         await ch.on_observation(_refusal(staged=True))
         assert any(r[0] == "send" and r[1] == "c7" and r[2].startswith("❌ permission denied — bash_exec:")
                    for r in fake.log)
+    finally:
+        await ch.stop()
+
+
+SHELL = ToolMeta(group="shell")
+DELETE = {"command": "rm -rf ~/old-notes", "timeout_s": 30}
+
+
+async def _held(fake, tmp_path, *, owner="42"):
+    ch = await _channel(fake, owner=owner)
+    ch.background = True
+    workspace = tmp_path / "project"
+    workspace.mkdir(exist_ok=True)
+    gate = PermissionGate(boundary=workspace, workspace=workspace, grants=GrantStore(tmp_path / "grants.yaml"),
+                          mode="auto")
+    gate.attach_channel(ch)
+    gate.bus = ch.bus
+    return ch, gate
+
+
+async def _call(gate, params):
+    return await gate.check("bash_exec", params, SHELL, agent_id="main", session_id="s")
+
+
+async def test_notice_shows_every_parameter(fake, tmp_path):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _turn(fake, ch)
+        out = await _call(gate, DELETE)
+        pending = out.pending
+        assert pending is not None and pending.whole is True
+        assert ("send", "c7", background_notice(1, 1, pending.rendering)) in fake.log
+        for line in ("command:\n  rm -rf ~/old-notes", "timeout_s:\n  30",
+                     f"working_dir (default):\n  {gate.workspace}"):
+            assert line in pending.rendering
+    finally:
+        await ch.stop()
+
+
+async def _spent(fake, ch):
+    await _turn(fake, ch)
+    ch.turn_ended()
+    await ch.turn_started("schedule")
+    for _ in range(OWNER_MESSAGES):
+        await ch.send_message("x")
+    assert len(_sends(fake, "c10042")) == OWNER_MESSAGES
+
+
+async def test_spent_owner_budget_rejects_the_held_call(fake, tmp_path):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _spent(fake, ch)
+        before = len(fake.log)
+        out = await _call(gate, {"command": "rm -rf ~/old-notes"})
+        assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
+        assert gate.pending == {} and gate._pending_seq == 0
+        assert len(fake.log) == before
     finally:
         await ch.stop()
