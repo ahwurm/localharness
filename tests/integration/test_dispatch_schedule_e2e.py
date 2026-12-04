@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import yaml
 
 from localharness.agent.loop import _ACT_GUARD_NUDGE
-from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, read_record, record_key, write_approval, write_record
+from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_record, record_key, write_approval, write_record
 from localharness.config.loader import ConfigLoader
 from tests.conftest import FakeLLMResponse
 from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
@@ -21,7 +21,8 @@ from tests.unit.test_start_cmd import _capture_start_console, _stub_start_bounda
 CRON, TASK = "0 0 1 1 *", "Say what day it is"
 REPLY = "It is Thursday."
 SCHEDULE = {"cron": CRON, "timezone": "UTC", "task": TASK}
-THIS_YEAR = datetime(datetime.now(UTC).year, 1, 1, tzinfo=UTC)
+NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+THIS_YEAR = datetime(NOW.year, 1, 1, tzinfo=UTC)
 
 
 def _agent(cfg, name, schedule=None):
@@ -33,12 +34,14 @@ def _agent(cfg, name, schedule=None):
 def _approve(cfg, name="orchestrator", *, record=False):
     write_approval(cfg, name, approval_digest(ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(name).schedule))
     if record:
-        write_record(cfg, name, Record(record_key(CRON, "UTC"), datetime.now(UTC) - timedelta(days=400), None, None))
+        write_record(cfg, name, Record(record_key(CRON, "UTC"), NOW - timedelta(days=400), None, None))
 
 
 def _arrange(tmp_path, monkeypatch, *, terminal=False, fail_on=None):
     """The stand-in, the stubbed boundaries and the model; `w.script` is what feeds each start."""
     isolate_discord_env(monkeypatch, tmp_path)
+    monkeypatch.setitem(Keeper.__init__.__kwdefaults__, "now", lambda: NOW)
+    monkeypatch.setattr("localharness.cli.repl.late_line", lambda due, now: late_line(due, NOW))
     w = types.SimpleNamespace(fake=install_fake_discord(monkeypatch), cfg=tmp_path, script=None, repl=None,
                               user=[], dues=[], probes=[])
     if terminal:
@@ -119,7 +122,7 @@ async def test_a_background_session_runs_a_missed_due_once_and_a_restart_runs_no
     assert args == (_DISCARD_URL,) and (kwargs["timeout_seconds"], kwargs["poll_seconds"], kwargs["liveness"]) == (5, 1.0, True)
     assert not [r for r in w.fake.log if r[:2] == ("send", "c7")]
     owner = _owner(w)
-    assert re.fullmatch(r"Scheduled for \d{4}-01-01 00:00, ran \d{4}-\d\d-\d\d \d\d:\d\d \(UTC\)\.", owner[owner.index(REPLY) - 1])
+    assert owner[owner.index(REPLY) - 1] == "Scheduled for 2026-01-01 00:00, ran 2026-12-03 12:00 (UTC)."
 
     w.keeper._lock.close()
     w.repl._channel._lock.close()
