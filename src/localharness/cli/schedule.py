@@ -24,6 +24,8 @@ ARMED_LINE = "schedule armed, next {time} {zone}: {task}"
 CHANGED_LINE = ("this schedule has not been approved as it stands. "
                 "Run at the machine: localharness start --channel discord --autostart on")
 HELD_LINE = "session {pid} keeps the schedule"
+NEXT_LINE = "next: {time} {zone}"
+BAD_NAME_LINE = "the agent's name is not a plain file name; its schedule is not kept"
 LATE_AFTER = timedelta(minutes=5)
 LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
 DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
@@ -38,6 +40,16 @@ class Record(NamedTuple):
     armed_at: datetime
     last_due: datetime | None
     fired_at: datetime | None
+
+
+def shown_time(t: datetime, zone: tzinfo, name: str) -> dict[str, str]:
+    return {"time": t.astimezone(zone).strftime("%Y-%m-%d %H:%M"), "zone": zone_shown(zone, name)}
+
+
+def next_line(schedule: Any, now: datetime) -> str | None:
+    zone = resolve_zone(schedule.timezone)
+    due = next_due(now, schedule.cron, zone[0])
+    return None if due is None else NEXT_LINE.format(**shown_time(due, *zone))
 
 
 def plain_name(agent: str) -> bool:
@@ -209,8 +221,7 @@ class Keeper:
             due = next_due(record.armed_at, self._schedule.cron, self._zone)
             if due is not None:
                 await self._tell(ARMED_LINE.format(
-                    time=due.astimezone(self._zone).strftime("%Y-%m-%d %H:%M"),
-                    zone=zone_shown(self._zone, self._zone_name), task=self._schedule.task.splitlines()[0]))
+                    **shown_time(due, self._zone, self._zone_name), task=self._schedule.task.splitlines()[0]))
 
     def _base(self) -> datetime:
         return max(self._record.armed_at, self._record.last_due or self._record.armed_at)
@@ -276,7 +287,7 @@ def keeper_for(
     if schedule is None or not (schedule.cron and schedule.task):
         return None
     if not plain_name(agent_config.name):
-        log.warning("the agent's name is not a plain file name; its schedule is not kept")
+        log.warning(BAD_NAME_LINE)
         return None
     return Keeper(config_dir, agent_config.name, schedule, resolve_zone(schedule.timezone), say=say, reachable=reachable)
 

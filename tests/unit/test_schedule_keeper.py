@@ -1,6 +1,7 @@
 """An agent's schedule: its record, its approval and its due times."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import inspect
 import json
@@ -801,3 +802,35 @@ async def test_the_late_line_counts_toward_the_owners_cap(fake) -> None:
 async def test_an_on_time_scheduled_run_says_nothing_first(fake) -> None:
     owner, _ = await _scheduled_run(fake, datetime.now(_z("Europe/Berlin")))
     assert owner == ["m0"]
+
+
+def _names(node: ast.AST) -> set[str]:
+    return {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))}
+
+
+async def test_approved_has_one_writer(tmp_path: Path) -> None:
+    root = Path(schedule.__file__).parents[1]
+    defined, called, spelled = set(), set(), set()
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        rel = path.relative_to(root).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "write_approval":
+                defined.add(rel)
+            if isinstance(node, ast.Call) and "write_approval" in _names(node.func):
+                called.add(rel)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith(".approved"):
+                spelled.add(rel)
+    assert (defined, called, spelled) == ({"cli/schedule.py"}, {"cli/session_autostart.py"}, {"cli/schedule.py"})
+
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, _ = _keeper(cfg, clock)
+    path = cfg / "schedule" / "orchestrator.approved"
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 4, 9, 0, 30)
+    due = await keeper.tick()
+    assert due is not None and await keeper.fire(due) == TASK
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    keeper._lock.close()

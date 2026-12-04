@@ -3,18 +3,21 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
 import typer
 from rich.console import Console
 
-from localharness.cli import autostart
+from localharness.cli import autostart, schedule
 from localharness.cli.workspace import local_operator, visible_text
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader
 from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir, resolve_config_dir
+from localharness.core.cron import resolve_zone, zone_shown
+from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import PRIVATE_DIR_MODE
 from localharness.plugins.resolve import resolve
 from localharness.provider import units
@@ -67,6 +70,14 @@ GONE_LINE = ("autostart off: {path} is gone but the manager still has the unit: 
 ON_AGAIN = "once that is fixed, run localharness start --channel discord --autostart on again"
 OFF_AGAIN = "nothing was removed; once that is fixed, run localharness start --channel discord --autostart off again"
 RELOAD_AGAIN = "the file is removed; run systemctl --user daemon-reload"
+APPROVE_QUESTION = "Approve this schedule? It will run with nobody watching. [y/N] (N starts the session without it)"
+NOT_APPROVED_LINE = ("schedule not approved; the session runs without it. "
+                     "Approve later with: localharness start --channel discord --autostart on")
+CRON_LINE = "cron: {cron}"
+ZONE_LINE = "zone: {zone}"
+TASK_LINE = "task:"
+MODE_AUTO_LINE = "Mode auto: shell commands run unasked. A risky one is held and sent to you."
+MODE_OTHER_LINE = "Mode {mode}: a call that needs an answer is refused, and the refusal is sent to you."
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
 
 
@@ -212,8 +223,50 @@ def receipt(path: Path, agent: str, folder: Path) -> str:
     return RECEIPT_LOGIN.format(user=visible_text(units.current_user()), **shown)
 
 
+def confirm(question: str) -> bool:
+    return typer.confirm(question, default=False, show_default=False, prompt_suffix=" ")
+
+
+def hand_run_holder(cfg: Path, agent: str, state: object) -> list[str]:
+    """The line naming a session started by hand that keeps the schedule; the unit's own session is not named."""
+    try:
+        try_lock(cfg / "schedule" / f"{agent}.lock").close()
+    except LockHeld as held:
+        if held.pid != str(getattr(state, "main_pid", None)):
+            return [schedule.HELD_LINE.format(pid=held.pid)]
+    except OSError:
+        pass
+    return []
+
+
+def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say,
+                     ask: Callable[[str], bool] | None) -> list[str]:
+    """Show the agent's schedule, ask once per change, write the approval on yes; the lines the receipt adds."""
+    try:
+        config = ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(agent)
+    except Exception:  # noqa: BLE001
+        return []
+    plan = config.schedule
+    if plan is None or not (plan.cron and plan.task):
+        return []
+    if not schedule.plain_name(agent):
+        return [schedule.BAD_NAME_LINE]
+    mode = config.permissions.mode
+    for line in (CRON_LINE.format(cron=plan.cron), ZONE_LINE.format(zone=zone_shown(*resolve_zone(plan.timezone))),
+                 TASK_LINE, visible_text(plan.task),
+                 MODE_AUTO_LINE if mode == "auto" else MODE_OTHER_LINE.format(mode=visible_text(mode))):
+        out(line)
+    digest = schedule.approval_digest(plan)
+    approved = schedule.read_approval(cfg, agent) == digest
+    if not approved and (ask or confirm)(APPROVE_QUESTION):
+        schedule.write_approval(cfg, agent, digest)
+        approved = True
+    outcome = schedule.next_line(plan, datetime.now(UTC)) if approved else NOT_APPROVED_LINE
+    return [*hand_run_holder(cfg, agent, state), *([outcome] if outcome else [])]
+
+
 def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], cwd: str,
-            out: autostart.Say, err: autostart.Say) -> int:
+            out: autostart.Say, err: autostart.Say, ask: Callable[[str], bool] | None = None) -> int:
     """Write and enable the session's unit for `agent`; every unmet condition is listed and nothing is written."""
     if units.systemctl_path() is None:
         err(autostart.NO_MANAGER_LINE)
@@ -242,6 +295,11 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     state = units.session_unit_state()
     running = state is not None and state.active_state in ("active", "activating", "reloading")
     try:
+        added = approve_schedule(config_dir, name, state, out=out, ask=ask)
+    except OSError as exc:
+        err(autostart.REFUSED_LINE.format(mode="on", why=visible_text(exc)))
+        return 1
+    try:
         make_folder(folder)
     except OSError as exc:
         err(autostart.REFUSED_LINE.format(mode="on", why=visible_text(exc)))
@@ -261,6 +319,8 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     if captured.dropped:
         err(autostart.captured_text(captured))
     out(receipt(path, name, folder) + (RESTARTED_CLAUSE if running else ""))
+    for line in added:
+        out(line)
     return 0
 
 

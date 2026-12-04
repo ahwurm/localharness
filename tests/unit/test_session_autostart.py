@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,9 +13,11 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from localharness.cli import autostart, session_autostart as sa, start_cmd
+from localharness.cli import autostart, schedule, session_autostart as sa, start_cmd
 from localharness.cli.app import app
 from localharness.config import trust
+from localharness.config.loader import ConfigLoader
+from localharness.core.filelock import try_lock
 from localharness.plugins import resolve
 from localharness.provider import units
 from tests.unit.trust_support import never_asked
@@ -374,10 +377,10 @@ def test_off_without_the_service_manager_says_so(world):
     assert (code, out, err) == (1, [], [autostart.NO_MANAGER_LINE])
 
 
-def on(world: World, agent: str | None = None, *, environ=None, config_dir: Path | None = None):
+def on(world: World, agent: str | None = None, *, environ=None, config_dir: Path | None = None, ask=None):
     out, err = [], []
     code = sa.turn_on(config_dir or world.cfg, agent, environ=os.environ if environ is None else environ,
-                      cwd=str(world.home), out=out.append, err=err.append)
+                      cwd=str(world.home), out=out.append, err=err.append, ask=ask)
     return code, out, err
 
 
@@ -717,6 +720,200 @@ def test_a_dropped_path_element_is_reported(world):
     assert code == 0
     assert err == [autostart.captured_text(units.capture_shell_env({"PATH": environ["PATH"]}, str(world.home)))]
     assert "\nEnvironment=PATH=/usr/bin:/bin\n" in units.session_unit_path().read_text(encoding="utf-8")
+
+TASK = "Say what day it is"
+
+
+def schedule_agent(world: World, *, task: str = TASK, cron: str = "0 9 * * *", zone: str | None = "Europe/Berlin",
+                   name: str = "orchestrator", **more) -> None:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo("Europe/Berlin")
+    except ZoneInfoNotFoundError:
+        pytest.skip("Europe/Berlin is not in the system zone database")
+    block = {"cron": cron, "task": task, **({"timezone": zone} if zone else {})}
+    (world.cfg / "agents" / f"{name}.yaml").write_text(
+        yaml.safe_dump({"name": name, "role": "keeps a diary", "schedule": block, **more}), encoding="utf-8")
+
+
+def loaded_schedule(world: World, name: str = "orchestrator"):
+    return ConfigLoader(config_dir=world.cfg, local_config_dir=None).load_agent(name).schedule
+
+
+def asking(*replies: bool):
+    asked: list[str] = []
+
+    def ask(question: str) -> bool:
+        asked.append(question)
+        return replies[min(len(asked), len(replies)) - 1]
+
+    return ask, asked
+
+
+def test_on_writes_approved(world):
+    import asyncio
+    from localharness.cli.schedule import Keeper, keeper_for
+    schedule_agent(world)
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, [])
+    assert asked == [sa.APPROVE_QUESTION] == ["Approve this schedule? It will run with nobody watching. [y/N] (N starts the session without it)"]
+    assert out[:5] == ["cron: 0 9 * * *", "zone: Europe/Berlin", "task:", TASK, sa.MODE_AUTO_LINE]
+    assert out[5] == receipt_for(world)
+    assert re.fullmatch(r"next: \d{4}-\d\d-\d\d 09:00 Europe/Berlin", out[-1]) and len(out) == 7
+    assert schedule.read_approval(world.cfg, "orchestrator") == schedule.approval_digest(loaded_schedule(world))
+    assert not (world.cfg / "schedule" / "orchestrator.json").exists()
+
+    said = []
+
+    async def tell(line: str) -> None:
+        said.append(line)
+
+    async def up() -> bool:
+        return True
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    keeper = keeper_for(world.cfg, ConfigLoader(config_dir=world.cfg, local_config_dir=None).load_agent("orchestrator"),
+                        say=tell, reachable=up)
+    assert isinstance(keeper, Keeper)
+    keeper._sleep = no_wait
+    asyncio.run(keeper.tick())
+    assert schedule.CHANGED_LINE not in said and keeper._kept
+    keeper._lock.close()
+
+
+def test_on_asks_again_only_when_the_schedule_changed(world):
+    schedule_agent(world)
+    ask, asked = asking(True)
+    assert on(world, ask=ask)[0] == 0 and len(asked) == 1
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and len(asked) == 1
+    assert out[:5] == ["cron: 0 9 * * *", "zone: Europe/Berlin", "task:", TASK, sa.MODE_AUTO_LINE]
+    assert out[-1].startswith("next: ")
+    schedule_agent(world, task="Say what time it is")
+    assert on(world, ask=ask)[0] == 0 and len(asked) == 2
+
+
+def test_on_declined_leaves_the_approval_and_says_how_to_approve_later(world):
+    schedule_agent(world)
+    ask, asked = asking(False)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and len(asked) == 1
+    assert schedule.read_approval(world.cfg, "orchestrator") is None
+    assert out[-1] == sa.NOT_APPROVED_LINE == ("schedule not approved; the session runs without it. "
+                                                "Approve later with: localharness start --channel discord --autostart on")
+    assert units.session_unit_path().exists() and world.verbs == [RELOAD, ENABLE_NOW_SESSION]
+
+    ask, asked = asking(True, False)
+    assert on(world, ask=ask)[0] == 0
+    old = (world.cfg / "schedule" / "orchestrator.approved").read_bytes()
+    schedule_agent(world, task="Say what time it is")
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and out[-1] == sa.NOT_APPROVED_LINE and len(asked) == 2
+    assert (world.cfg / "schedule" / "orchestrator.approved").read_bytes() == old
+
+
+def test_on_with_no_schedule_asks_nothing(world):
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, out, err) == (0, [receipt_for(world)], []) and asked == []
+    assert not (world.cfg / "schedule").exists()
+
+
+def test_the_default_question_has_no_as_its_default(world):
+    schedule_agent(world)
+    seen = []
+    world.monkeypatch.setattr(sa.typer, "confirm", lambda *a, **k: seen.append((a, k)) or False)
+
+    assert on(world)[0] == 0
+
+    assert seen == [((sa.APPROVE_QUESTION,), {"default": False, "show_default": False, "prompt_suffix": " "})]
+    assert schedule.read_approval(world.cfg, "orchestrator") is None
+
+
+def test_a_refused_on_asks_nothing_and_writes_no_approval(world):
+    schedule_agent(world)
+    set_dispatch(world, enabled=False)
+    ask, asked = asking(True)
+
+    assert on(world, ask=ask)[0] == 2
+
+    assert asked == [] and not (world.cfg / "schedule").exists()
+
+
+def test_an_agent_that_does_not_load_asks_nothing(world):
+    (world.cfg / "agents" / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": {"cron": "not a cron", "task": TASK}}), encoding="utf-8")
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, out, err) == (0, [receipt_for(world)], []) and asked == []
+    assert not (world.cfg / "schedule").exists()
+
+
+def test_a_name_that_is_not_a_file_name_is_not_asked_about(world):
+    (world.cfg / "agents" / "orchestrator.yaml").write_text(
+        yaml.safe_dump({"name": "orchestrator", "role": "keeps a diary", "schedule": {"cron": "0 9 * * *", "task": TASK}}),
+        encoding="utf-8")
+    world.monkeypatch.setattr(sa.schedule, "plain_name", lambda name: False)
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and asked == [] and out[-1] == schedule.BAD_NAME_LINE
+    assert not (world.cfg / "schedule").exists()
+
+
+def test_on_names_a_hand_run_session_that_keeps_the_schedule(world):
+    schedule_agent(world)
+    ask, _ = asking(True)
+    held = try_lock(world.cfg / "schedule" / "orchestrator.lock")
+    try:
+        code, out, err = on(world, ask=ask)
+        assert (code, err) == (0, []) and schedule.HELD_LINE.format(pid=os.getpid()) in out
+        assert out[-1].startswith("next: ")
+
+        written(world)
+        says(world, pid=os.getpid())
+        assert schedule.HELD_LINE.format(pid=os.getpid()) not in on(world, ask=ask)[1]
+    finally:
+        held.close()
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and not [line for line in out if line.endswith("keeps the schedule")]
+    try_lock(world.cfg / "schedule" / "orchestrator.lock").close()
+
+
+def test_a_guarded_agent_is_told_what_its_mode_does(world):
+    schedule_agent(world, permissions={"mode": "guarded"})
+    ask, _ = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and out[4] == "Mode guarded: a call that needs an answer is refused, and the refusal is sent to you."
+    assert sa.MODE_AUTO_LINE == "Mode auto: shell commands run unasked. A risky one is held and sent to you."
+
+
+def test_the_task_is_shown_as_written_through_visible_text(world):
+    schedule_agent(world, task="Say what day it is\x1b[2J")
+    ask, _ = asking(False)
+
+    code, out, err = on(world, ask=ask)
+
+    assert "\x1b" not in "".join(out) and "Say what day it is\\x1b[2J" in out
 
 
 DISCORD = ["start", "--channel", "discord"]
