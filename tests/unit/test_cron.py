@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from localharness.config.loader import ConfigLoader, ConfigValidationError
 from localharness.config.models import ScheduleConfig
@@ -270,3 +271,62 @@ def _via_a_link(etc: Path, root: Path) -> None:
 def test_chained_and_prefixed_links_name_the_zone(zone_root: Path, etc: Path, build, named: str) -> None:
     build(etc, zone_root)
     assert local_zone(etc)[1] == named
+
+
+def test_a_task_is_stripped_when_it_loads() -> None:
+    assert ScheduleConfig(cron="0 9 * * *", task="  Say what day it is\n").task == TASK
+
+
+@pytest.mark.parametrize(
+    ("task", "reason"),
+    [
+        ("", "empty"),
+        ("   \n", "empty"),
+        ("/review", "begins with `/`"),
+        ("  /home/someone/task.md", "begins with `/`"),
+        ("x" * 2001, "2,000"),
+    ],
+    ids=["empty", "blank", "command", "path", "too-long"],
+)
+def test_a_task_that_is_empty_a_command_or_too_long_is_refused_when_the_file_loads(
+    tmp_path: Path, task: str, reason: str
+) -> None:
+    with pytest.raises(ConfigValidationError) as exc:
+        _load(tmp_path, {"cron": "0 9 * * *", "task": task})
+    assert "schedule.task" in str(exc.value)
+    assert reason in str(exc.value)
+    assert "x" * 2001 not in str(exc.value)
+
+
+def test_a_task_of_2000_characters_loads_stripped(tmp_path: Path) -> None:
+    assert _load(tmp_path, {"cron": "0 9 * * *", "task": f"  {'x' * 2000}  "}).schedule.task == "x" * 2000
+
+
+@pytest.mark.parametrize(
+    ("schedule", "missing"),
+    [({"cron": "0 9 * * *"}, "task is missing"), ({"task": "Name the largest file here"}, "cron is missing")],
+)
+def test_schedule_with_only_one_of_cron_and_task_is_refused_naming_the_missing_one(
+    tmp_path: Path, schedule: dict, missing: str
+) -> None:
+    with pytest.raises(ConfigValidationError) as exc:
+        _load(tmp_path, schedule)
+    assert "schedule" in str(exc.value)
+    assert missing in str(exc.value)
+
+
+def test_the_model_refuses_a_cron_without_a_task() -> None:
+    with pytest.raises(ValidationError, match="task is missing"):
+        ScheduleConfig(cron="0 9 * * *")
+
+
+def test_a_schedule_that_sets_neither_loads(tmp_path: Path) -> None:
+    assert ScheduleConfig().cron is None
+    cfg = _load(tmp_path, {"timezone": "Europe/Berlin"})
+    assert cfg.schedule.cron is None and cfg.schedule.timezone == "Europe/Berlin"
+
+
+def test_the_field_descriptions_say_what_is_true() -> None:
+    fields = ScheduleConfig.model_fields
+    assert "path" not in fields["task"].description and "file" not in fields["task"].description
+    assert "this machine's zone" in fields["timezone"].description

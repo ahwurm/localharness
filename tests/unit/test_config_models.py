@@ -24,7 +24,7 @@ def test_agent_config_empty_model_raises():
 
 def test_schedule_config_valid_cron():
     from localharness.config.models import ScheduleConfig
-    cfg = ScheduleConfig(cron="30 5 * * 1-5")
+    cfg = ScheduleConfig(cron="30 5 * * 1-5", task="Say what day it is")
     assert cfg.cron == "30 5 * * 1-5"
 
 

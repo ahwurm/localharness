@@ -937,8 +937,8 @@ class ScheduleConfig(BaseModel):
     cron: Optional[str] = Field(
         default=None,
         description=(
-            "Cron expression for scheduled execution. "
-            "Standard 5-field cron: 'minute hour day month weekday'. "
+            "Five fields, 'minute hour day month weekday': *, numbers, a-b, lists and /n steps after * or a range; "
+            "weekday 0 to 7 with 0 and 7 Sunday; no names or @ shortcuts. "
             "Example: '30 5 * * 1-5' = 5:30 AM Monday through Friday."
         ),
     )
@@ -954,8 +954,8 @@ class ScheduleConfig(BaseModel):
     task: Optional[str] = Field(
         default=None,
         description=(
-            "Task description or path to task file to run on schedule. "
-            "If a path, must be an absolute path or relative to ~/.localharness/."
+            "The prompt's text, sent to the model on schedule: not empty, not starting with '/', "
+            "at most 2,000 characters. Surrounding whitespace is stripped."
         ),
     )
 
@@ -979,6 +979,27 @@ class ScheduleConfig(BaseModel):
         except zoneinfo.ZoneInfoNotFoundError:
             raise ValueError(f"Unknown timezone {v!r}. Use an IANA timezone name.")
         return v
+
+    @field_validator("task")
+    @classmethod
+    def validate_task(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        v = v.strip()
+        if not v:
+            raise ValueError("the task is empty")
+        if v.startswith("/"):
+            raise ValueError("the task is the prompt's text and begins with `/`; it is not a command or a file path")
+        if len(v) > 2000:
+            raise ValueError(f"the task has {len(v):,} characters; the limit is 2,000")
+        return v
+
+    @model_validator(mode="after")
+    def _cron_and_task_together(self) -> "ScheduleConfig":
+        if (self.cron is None) != (self.task is None):
+            missing = "task" if self.task is None else "cron"
+            raise ValueError(f"{missing} is missing: a schedule needs both cron and task")
+        return self
 
 
 class BatonGateConfig(BaseModel):
