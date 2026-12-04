@@ -943,11 +943,11 @@ class ScheduleConfig(BaseModel):
         ),
     )
 
-    timezone: str = Field(
-        default="UTC",
+    timezone: Optional[str] = Field(
+        default=None,
         description=(
-            "IANA timezone name for cron evaluation. "
-            "Example: 'America/New_York', 'Europe/London', 'Asia/Seoul'."
+            "IANA timezone name for cron evaluation, for example Europe/Berlin. "
+            "Unset means this machine's zone (from /etc/localtime, else /etc/timezone; UTC when neither can be read)."
         ),
     )
 
@@ -970,8 +970,10 @@ class ScheduleConfig(BaseModel):
 
     @field_validator("timezone")
     @classmethod
-    def validate_timezone(cls, v: str) -> str:
+    def validate_timezone(cls, v: Optional[str]) -> Optional[str]:
         import zoneinfo
+        if v is None:
+            return v
         try:
             zoneinfo.ZoneInfo(v)
         except zoneinfo.ZoneInfoNotFoundError:

@@ -1,7 +1,8 @@
 """An agent file's cron is parsed when it loads, and next_due answers when it comes due next."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import zoneinfo
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -10,7 +11,7 @@ import yaml
 
 from localharness.config.loader import ConfigLoader, ConfigValidationError
 from localharness.config.models import ScheduleConfig
-from localharness.core.cron import next_due
+from localharness.core.cron import local_zone, next_due, resolve_zone, zone_shown
 
 TASK = "Say what day it is"
 
@@ -170,3 +171,102 @@ def test_a_cron_that_never_comes_due_is_refused_by_the_model() -> None:
 
 def test_a_leap_day_cron_loads(tmp_path: Path) -> None:
     assert _load(tmp_path, {"cron": "0 0 29 2 *", "task": TASK}).schedule.cron == "0 0 29 2 *"
+
+
+@pytest.fixture
+def zone_root(tmp_path: Path):
+    system = {}
+    for name in ("Europe/Berlin", "Asia/Tokyo"):
+        found = next((Path(r) / name for r in zoneinfo.TZPATH if (Path(r) / name).is_file()), None)
+        if found is None:
+            pytest.skip(f"{name} is not in the system zone database")
+        system[name] = found.read_bytes()
+    root = tmp_path / "zones"
+    for rel, name in (("Europe/Berlin", "Europe/Berlin"), ("Asia/Tokyo", "Asia/Tokyo"),
+                      ("posix/Asia/Tokyo", "Asia/Tokyo"), ("right/Europe/Berlin", "Europe/Berlin")):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(system[name])
+    zoneinfo.reset_tzpath(to=[str(root)])
+    zoneinfo.ZoneInfo.clear_cache()
+    yield root
+    zoneinfo.reset_tzpath()
+    zoneinfo.ZoneInfo.clear_cache()
+
+
+@pytest.fixture
+def etc(tmp_path: Path) -> Path:
+    (tmp_path / "etc").mkdir()
+    return tmp_path / "etc"
+
+
+UNREAD = (
+    "UTC (this machine's zone could not be read; "
+    "set `timezone` under `schedule` in the agent's file, for example Europe/Berlin)"
+)
+
+
+def test_unset_zone_is_the_machines(zone_root: Path, etc: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (etc / "localtime").symlink_to(Path("..") / "zones" / "Europe" / "Berlin")
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    assert ScheduleConfig(cron="0 9 * * *", task=TASK).timezone is None
+    zone, name = resolve_zone(None, etc)
+    assert (zone.key, name, zone_shown(zone, name)) == ("Europe/Berlin", "Europe/Berlin", "Europe/Berlin")
+    assert next_due(_utc(2026, 12, 3), "0 9 * * *", zone) == _utc(2026, 12, 3, 8, 0)
+    zone, name = resolve_zone("Asia/Tokyo", etc)
+    assert (zone.key, name) == ("Asia/Tokyo", "Asia/Tokyo")
+
+
+def test_zone_from_etc_timezone_when_localtime_is_a_file(zone_root: Path, etc: Path) -> None:
+    (etc / "localtime").write_bytes((zone_root / "Europe" / "Berlin").read_bytes())
+    (etc / "timezone").write_text("Asia/Tokyo\n")
+    zone, name = local_zone(etc)
+    assert (zone.key, name) == ("Asia/Tokyo", "Asia/Tokyo")
+
+
+def _link_missing(etc: Path, root: Path) -> None:
+    (etc / "localtime").symlink_to(root / "Nowhere" / "Land")
+
+
+def _file_nowhere(etc: Path, root: Path) -> None:
+    (etc / "localtime").write_bytes((root / "Europe" / "Berlin").read_bytes())
+    (etc / "timezone").write_text("Nowhere/Land\n")
+
+
+def _nothing(etc: Path, root: Path) -> None:
+    pass
+
+
+def _no_roots(etc: Path, root: Path) -> None:
+    (etc / "localtime").symlink_to(root / "Europe" / "Berlin")
+    (etc / "timezone").write_text("Europe/Berlin\n")
+    zoneinfo.reset_tzpath(to=[])
+
+
+@pytest.mark.parametrize("build", [_link_missing, _file_nowhere, _nothing, _no_roots])
+def test_unreadable_zone_falls_back_to_utc_and_says_so(zone_root: Path, etc: Path, build) -> None:
+    build(etc, zone_root)
+    zone, name = local_zone(etc)
+    assert zone is timezone.utc and name == "UTC"
+    assert zone_shown(zone, name) == UNREAD
+
+
+def _into(target: str):
+    return lambda etc, root: (etc / "localtime").symlink_to(root / target)
+
+
+def _via_a_link(etc: Path, root: Path) -> None:
+    (etc / "hop").symlink_to(root / "right" / "Europe" / "Berlin")
+    (etc / "localtime").symlink_to(etc / "hop")
+
+
+@pytest.mark.parametrize(
+    ("build", "named"),
+    [
+        (_into("posix/Asia/Tokyo"), "Asia/Tokyo"),
+        (_via_a_link, "Europe/Berlin"),
+        (lambda etc, root: (etc / "localtime").symlink_to(Path("..") / "zones" / "Asia" / "Tokyo"), "Asia/Tokyo"),
+    ],
+)
+def test_chained_and_prefixed_links_name_the_zone(zone_root: Path, etc: Path, build, named: str) -> None:
+    build(etc, zone_root)
+    assert local_zone(etc)[1] == named
