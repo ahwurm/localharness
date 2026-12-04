@@ -964,7 +964,8 @@ class ScheduleConfig(BaseModel):
     def validate_cron_expression(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return v
-        next_due(datetime.now(UTC), v, UTC)
+        if next_due(datetime.now(UTC), v, UTC) is None:
+            raise ValueError(f"{v!r} has no due time in the next four years")
         return v
 
     @field_validator("timezone")

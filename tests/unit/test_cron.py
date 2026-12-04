@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 import yaml
 
 from localharness.config.loader import ConfigLoader, ConfigValidationError
+from localharness.config.models import ScheduleConfig
 from localharness.core.cron import next_due
 
 TASK = "Say what day it is"
@@ -42,3 +44,129 @@ def test_a_cron_that_names_a_day_is_refused_when_the_file_loads(tmp_path: Path) 
 def test_a_valid_cron_loads_as_written(tmp_path: Path) -> None:
     cfg = _load(tmp_path, {"cron": "30 5 * * 1-5", "task": TASK})
     assert cfg.schedule.cron == "30 5 * * 1-5"
+
+
+def _z(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        pytest.skip(f"{name} is not in the system zone database")
+
+
+def _utc(*args: int) -> datetime:
+    return datetime(*args, tzinfo=UTC)
+
+
+THURSDAY = _utc(2026, 12, 3, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("after", "cron", "expected"),
+    [
+        (THURSDAY, "*/15 * * * *", _utc(2026, 12, 3, 0, 15)),
+        (THURSDAY, "0-30/10 8 * * *", _utc(2026, 12, 3, 8, 0)),
+        (_utc(2026, 12, 3, 8, 0), "0-30/10 8 * * *", _utc(2026, 12, 3, 8, 10)),
+        (_utc(2026, 12, 3, 9, 0), "0 9,17 * * *", _utc(2026, 12, 3, 17, 0)),
+        (THURSDAY, "0 9 * * 7", _utc(2026, 12, 6, 9, 0)),
+        (THURSDAY, "0 9 * * 0", _utc(2026, 12, 6, 9, 0)),
+        (THURSDAY, "0 9 * * 5-7", _utc(2026, 12, 4, 9, 0)),
+        (THURSDAY, "0 9 * * 1", _utc(2026, 12, 7, 9, 0)),
+        (THURSDAY, "0 9 1 * 1", _utc(2026, 12, 7, 9, 0)),
+        (THURSDAY, "0 9 2 * 0", _utc(2026, 12, 6, 9, 0)),
+        (THURSDAY, "0 9 */2 * 1", _utc(2026, 12, 7, 9, 0)),
+        (_utc(2026, 12, 7, 9, 0), "0 9 */2 * 1", _utc(2026, 12, 21, 9, 0)),
+    ],
+)
+def test_next_due_in_utc(after: datetime, cron: str, expected: datetime) -> None:
+    assert next_due(after, cron, UTC) == expected
+
+
+@pytest.mark.parametrize(
+    ("cron", "named"),
+    [
+        ("0 9 * * MON", "day of week"),
+        ("@daily", "five fields"),
+        ("0 9 * JAN *", "month"),
+        ("5/15 * * * *", "minute"),
+        ("60 * * * *", "minute"),
+        ("0 24 * * *", "hour"),
+        ("0 0 0 * *", "day of month"),
+        ("0 0 * 13 *", "month"),
+        ("0 0 * * 8", "day of week"),
+        ("30-10 * * * *", "minute"),
+        ("*/0 * * * *", "minute"),
+        ("1,,2 * * * *", "minute"),
+        ("\uff11 * * * *", "minute"),
+        ("0 9 * *", "five fields"),
+        ("0 9 * * * *", "five fields"),
+    ],
+)
+def test_a_cron_outside_the_grammar_is_refused_naming_the_field(cron: str, named: str) -> None:
+    with pytest.raises(ValueError, match=named):
+        next_due(THURSDAY, cron, UTC)
+
+
+def test_berlin_spring_day_fires_the_missing_time_at_the_shifted_instant() -> None:
+    berlin = _z("Europe/Berlin")
+    due = next_due(_utc(2026, 3, 29, 0, 0), "30 2 * * *", berlin)
+    assert due == _utc(2026, 3, 29, 1, 30)
+    assert due.astimezone(berlin).strftime("%H:%M") == "03:30"
+    assert next_due(due, "30 2 * * *", berlin) == _utc(2026, 3, 30, 0, 30)
+
+
+def test_berlin_autumn_day_fires_the_repeated_time_at_its_first_instant_only() -> None:
+    berlin = _z("Europe/Berlin")
+    due = next_due(_utc(2026, 10, 24, 23, 0), "30 2 * * *", berlin)
+    assert due == _utc(2026, 10, 25, 0, 30)
+    assert next_due(due, "30 2 * * *", berlin) == _utc(2026, 10, 26, 1, 30)
+
+
+def test_berlin_spring_day_fires_a_shifted_and_a_real_wall_time_once() -> None:
+    berlin = _z("Europe/Berlin")
+    due = next_due(_utc(2026, 3, 29, 0, 0), "30 2,3 * * *", berlin)
+    assert due == _utc(2026, 3, 29, 1, 30)
+    assert next_due(due, "30 2,3 * * *", berlin) == _utc(2026, 3, 30, 0, 30)
+
+
+def test_after_inside_the_second_pass_of_the_repeated_hour_never_goes_back() -> None:
+    berlin = _z("Europe/Berlin")
+    after = datetime(2026, 10, 25, 2, 40, tzinfo=berlin, fold=1)
+    assert next_due(after, "45 2 * * *", berlin) == _utc(2026, 10, 26, 1, 45)
+
+
+def test_new_york_spring_day_fires_the_missing_time_at_the_shifted_instant() -> None:
+    new_york = _z("America/New_York")
+    due = next_due(_utc(2026, 3, 8, 5, 0), "30 2 * * *", new_york)
+    assert due == _utc(2026, 3, 8, 7, 30)
+    assert due.astimezone(new_york).strftime("%H:%M") == "03:30"
+
+
+def test_new_york_autumn_day_fires_the_repeated_time_at_its_first_instant_only() -> None:
+    new_york = _z("America/New_York")
+    due = next_due(_utc(2026, 11, 1, 4, 0), "30 1 * * *", new_york)
+    assert due == _utc(2026, 11, 1, 5, 30)
+    assert next_due(due, "30 1 * * *", new_york) == _utc(2026, 11, 2, 6, 30)
+
+
+def test_a_cron_with_no_due_time_in_four_years_has_no_next_due() -> None:
+    assert next_due(THURSDAY, "0 0 30 2 *", UTC) is None
+
+
+def test_a_leap_day_cron_is_due_on_the_next_leap_day() -> None:
+    assert next_due(THURSDAY, "0 0 29 2 *", UTC) == _utc(2028, 2, 29, 0, 0)
+
+
+def test_a_cron_that_never_comes_due_is_refused_when_the_file_loads(tmp_path: Path) -> None:
+    with pytest.raises(ConfigValidationError) as exc:
+        _load(tmp_path, {"cron": "0 0 30 2 *", "task": TASK})
+    assert "schedule.cron" in str(exc.value)
+    assert "four years" in str(exc.value)
+
+
+def test_a_cron_that_never_comes_due_is_refused_by_the_model() -> None:
+    with pytest.raises(ValueError, match="four years"):
+        ScheduleConfig(cron="0 0 30 2 *", task=TASK)
+
+
+def test_a_leap_day_cron_loads(tmp_path: Path) -> None:
+    assert _load(tmp_path, {"cron": "0 0 29 2 *", "task": TASK}).schedule.cron == "0 0 29 2 *"
