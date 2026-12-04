@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 from structlog.testing import capture_logs
 
 from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, PendingCall, PermissionRequest, ToolMeta
-from localharness.channels.base import ChannelAdapter
+from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, PENDING_OBSERVATION, PendingCall, PermissionRequest, ToolMeta
+from localharness.channels.base import PERMISSION_DENIED_LINE, ChannelAdapter
 from localharness.channels.terminal import TerminalChannel
 from localharness.agent.gate import DENIED_OBSERVATION_PREFIX
 from localharness.config.grants import GrantStore
@@ -251,13 +253,13 @@ SHELL = ToolMeta(group="shell")
 DELETE = {"command": "rm -rf ~/old-notes", "timeout_s": 30}
 
 
-async def _held(fake, tmp_path, *, owner="42"):
+async def _held(fake, tmp_path, *, owner="42", mode="auto"):
     ch = await _channel(fake, owner=owner)
     ch.background = True
     workspace = tmp_path / "project"
     workspace.mkdir(exist_ok=True)
     gate = PermissionGate(boundary=workspace, workspace=workspace, grants=GrantStore(tmp_path / "grants.yaml"),
-                          mode="auto")
+                          mode=mode)
     gate.attach_channel(ch)
     gate.bus = ch.bus
     return ch, gate
@@ -371,5 +373,79 @@ async def test_skipped_line_may_fall_to_the_cap(fake, tmp_path):
             await ch.on_observation(_skipped(out.reason))
         assert fake.log[before:] == [("send", "c10042", f"cut at {OWNER_MESSAGES} characters; ask for the rest.")]
         assert [e["event"] for e in logs] == ["discord_owner_cap_dropped"]
+    finally:
+        await ch.stop()
+
+
+def _due():
+    try:
+        return datetime(2026, 12, 3, 9, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+    except ZoneInfoNotFoundError:
+        pytest.skip("Europe/Berlin is not in the system zone database")
+
+
+PREFIX = "from the scheduled run of 2026-12-03 09:00 Europe/Berlin: "
+
+
+async def _held_in_a_scheduled_run(fake, tmp_path, **kw):
+    ch, gate = await _held(fake, tmp_path, **kw)
+    await _turn(fake, ch)
+    ch.turn_ended()
+    await ch.turn_started("schedule", due=_due())
+    return ch, gate
+
+
+async def test_scheduled_call_is_parked_and_owner_told_in_auto(fake, tmp_path):
+    ch, gate = await _held_in_a_scheduled_run(fake, tmp_path)
+    try:
+        out = await _call(gate, DELETE)
+        assert out.pending is not None and out.pending.whole is True and out.allowed is False
+        assert _sends(fake, "c10042") == [("send", "c10042", background_notice(1, 1, out.pending.rendering, prefix=PREFIX))]
+        assert _sends(fake, "c7") == []
+    finally:
+        await ch.stop()
+
+
+async def test_model_is_told_to_work_around_a_pending_call(fake, tmp_path):
+    ch, gate = await _held_in_a_scheduled_run(fake, tmp_path)
+    try:
+        out = await _call(gate, DELETE)
+        assert out.reason == PENDING_OBSERVATION.format(id=1, rendering=out.pending.rendering)
+        assert "Continue the task without this step, work around it" in out.reason
+    finally:
+        await ch.stop()
+
+
+async def test_scheduled_question_rejected_in_guarded(fake, tmp_path):
+    ch, gate = await _held_in_a_scheduled_run(fake, tmp_path, mode="guarded")
+    try:
+        out = await _call(gate, DELETE)
+        assert out.allowed is False and out.pending is None
+        assert _sends(fake, "c10042") == [] and _sends(fake, "c7") == []
+        await ch.on_observation(Observation(
+            agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash_exec", output="[DENIED]",
+            error=f"{DENIED_OBSERVATION_PREFIX}{out.reason}", staged=False))
+        (line,) = [r[2] for r in _sends(fake, "c10042")]
+        assert line.startswith("❌ permission denied — bash_exec:")
+        assert _sends(fake, "c7") == []
+    finally:
+        await ch.stop()
+
+
+async def test_the_scheduled_prefix_counts_toward_the_fit(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await _turn(fake, ch)
+        longest = max(len(line.format(id=1)) for line in (*PENDING_RESOLVED_LINES.values(), PENDING_NO_RESOLVER_LINE))
+        room = ch._adapter.message_limit - 1 - longest
+        ch.turn_ended()
+        await ch.turn_started("schedule", due=_due())
+        n = room - len(background_notice(1, 1, "", prefix=PREFIX))
+        assert ch.notice_fits(1, 1, "x" * n) and not ch.notice_fits(1, 1, "x" * (n + 1))
+        ch.turn_ended()
+        await ch.turn_started("parked")
+        n = room - len(background_notice(1, 1, ""))
+        assert ch.notice_fits(1, 1, "x" * n) and not ch.notice_fits(1, 1, "x" * (n + 1))
     finally:
         await ch.stop()

@@ -192,3 +192,34 @@ async def test_a_schedule_not_approved_as_it_stands_is_said_to_the_owner_at_the_
     await _start(tmp_path)
     assert w.user == [] and w.probes == [] and not [r for r in w.fake.log if r[:2] == ("send", "c7")]
     assert read_record(tmp_path, "orchestrator") is None
+
+
+async def test_a_failed_scheduled_run_reaches_the_owner_and_is_not_retried(tmp_path, monkeypatch):
+    from localharness.cli.repl import OrchestratorREPL
+
+    w = _arrange(tmp_path, monkeypatch, fail_on=TASK)
+    _agent(tmp_path, "orchestrator", SCHEDULE)
+    _approve(tmp_path, record=True)
+    started, real = [], OrchestratorREPL._start_user_turn
+
+    async def spy(self, text, *args, **kwargs):
+        started.append(text)
+        return await real(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(OrchestratorREPL, "_start_user_turn", spy)
+
+    async def script(repl):
+        w.keeper = repl._keeper
+        await _wait_for(lambda: any(line.startswith("❌") for line in _owner(w)), "the error to reach the owner")
+        await w.fake.deliver(w.fake.message(42, 7, "hello"))
+        await _wait_for(lambda: ("send", "c7", REPLY) in w.fake.log, "the reply to hello")
+        await w.fake.deliver(w.fake.message(42, 7, "/quit"))
+
+    w.script = script
+    await _start(tmp_path)
+    owner = _owner(w)
+    assert re.fullmatch(r"Scheduled for \d{4}-01-01 00:00, ran .*", owner[1]) and owner[2].startswith("❌") and len(owner) == 3
+    assert "the model server dropped the connection" in owner[2]
+    assert started == [TASK, "hello"] and w.user == [TASK, "hello"]
+    assert read_record(tmp_path, "orchestrator").last_due == THIS_YEAR
+    w.keeper._lock.close()

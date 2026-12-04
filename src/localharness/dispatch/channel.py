@@ -253,6 +253,7 @@ PENDING_NO_RESOLVER_LINE = (
 installed (the REPL owns that wiring). The alternative is exactly the D7 failure: the person
 taps, nothing happens anywhere, and the message still says a reaction is how you answer."""
 
+SCHEDULED_PREFIX = "from the scheduled run of {due} {zone}: "
 PENDING_WHOLE_HEAD = "⏸ **needs you**  #{id}   ({total} pending)"
 CALL_SKIPPED_LINE = "a call was skipped because it cannot be shown whole in one notice ({tool})."
 PENDING_WHOLE_ANSWER = "react ✅ to run it, ❌ to skip, or reply `/approve {id}` · `/deny {id}`"
@@ -514,7 +515,9 @@ class DispatchChannel(ChannelAdapter):
                     and (self.background or self._turned))
 
     def _whole_notice(self, pending_id: int, total: int, text: str) -> str:
-        return background_notice(pending_id, total, text)
+        prefix = "" if self._due is None else SCHEDULED_PREFIX.format(
+            due=self._due.strftime("%Y-%m-%d %H:%M"), zone=self._due.tzinfo)
+        return background_notice(pending_id, total, text, prefix)
 
     def notice_fits(self, pending_id: int, total: int, text: str) -> bool:
         if self._target() is None and not (
