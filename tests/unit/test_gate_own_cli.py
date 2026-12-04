@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
+from localharness.agent.gate_types import OWN_CLI_READ_ONLY_FORMS, GateSettings, Grant, ToolMeta, Verdict
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.verdict import OWN_CLI_DENY_REASON, GateContext, evaluate
 from localharness.cli import session_autostart
@@ -276,14 +276,19 @@ def test_without_the_marker_the_cli_runs_as_before(isolated, monkeypatch, capsys
 
 
 CONFIG = "version: '1'\nprovider:\n  provider_type: vllm\n  base_url: http://localhost:8000/v1\n  default_model: m\n"
-READ_ONLY_FORMS = (("--version",), ("--help",), ("plugins", "list"), ("plugins", "info", "dispatch"), ("skills",))
+READ_ONLY_FORMS = tuple(tuple("dispatch" if word == "<name>" else word for word in form)
+                        for form in OWN_CLI_READ_ONLY_FORMS)
+NO_MANAGER = ("import sys\nfrom localharness.cli.app import main\nfrom localharness.provider import units\n"
+              "units._run = lambda argv, **kw: None\nunits._run_manager = lambda argv, **kw: None\n"
+              "sys.argv[0] = 'localharness'\nmain()\n")
 DROPPED = ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME", "LOCALHARNESS_COMMIT", "XDG_CONFIG_HOME",
            "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 
 class Machine:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, launcher: Path):
         self.root = root
+        self.launcher = launcher
         config_dir = root / "home" / ".localharness"
         config_dir.mkdir(parents=True)
         (config_dir / "config.yaml").write_text(CONFIG, encoding="utf-8")
@@ -302,13 +307,15 @@ class Machine:
         }
 
     def run(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-m", "localharness", *args], cwd=self.work, env=self.env,
+        return subprocess.run([sys.executable, str(self.launcher), *args], cwd=self.work, env=self.env,
                               capture_output=True, text=True, timeout=120)
 
 
 @pytest.fixture
-def machine(tmp_path):
-    return Machine(tmp_path)
+def machine(tmp_path, tmp_path_factory):
+    launcher = tmp_path_factory.mktemp("seam") / "launch.py"
+    launcher.write_text(NO_MANAGER, encoding="utf-8")
+    return Machine(tmp_path, launcher)
 
 
 @pytest.mark.parametrize("form", READ_ONLY_FORMS)
