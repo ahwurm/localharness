@@ -344,6 +344,7 @@ class OrchestratorREPL:
     _flow: Any = None
     _stop_row = False
     _bracket: object | None = None
+    _keeper: Any = None
 
     def __init__(
         self,
@@ -366,9 +367,11 @@ class OrchestratorREPL:
         unit_state: Any = None,
         skills: SkillSession | None = None,
         task_flow: Any = None,
+        keeper: Any = None,
     ) -> None:
         from localharness.cli.workspace import MachineTrust
         self._flow = task_flow
+        self._keeper = keeper
         self._orchestrator = orchestrator
         self._agent = agent_loop
         # The session's PermissionGate (PRD §3.4) — what `/mode` switches. Defaults to the
@@ -682,10 +685,28 @@ class OrchestratorREPL:
         # unplayed stay in the queue (`queued`) for the next rebuild.
         self._fifo.extend(self._resume_queue)
         self._resume_queue = []
+        read = tick = None
         try:
             while True:
                 try:
-                    user_input = self._fifo.popleft() if self._fifo else await self._channel.read_input()
+                    if self._fifo:
+                        user_input = self._fifo.popleft()
+                    elif self._keeper is None:
+                        user_input = await self._channel.read_input()
+                    else:
+                        if read is None:
+                            read = asyncio.ensure_future(self._channel.read_input())
+                        if tick is None:
+                            tick = asyncio.ensure_future(self._keeper.tick())
+                        await asyncio.wait({read, tick}, return_when=asyncio.FIRST_COMPLETED)
+                        if tick.done():
+                            done, tick = tick, None
+                            if (due := done.result()) is not None:
+                                await self._run_due(due)
+                        if not read.done():
+                            continue
+                        done, read = read, None
+                        user_input = done.result()
                 except EOFError:
                     break
                 if not user_input:
@@ -720,6 +741,29 @@ class OrchestratorREPL:
                     self._close_bracket(bracket)
         finally:
             await self._channel.stop()
+
+    async def _run_due(self, due: Any) -> None:
+        """Run the keeper's task for `due` as a typed turn once no turn runs and no bracket is open."""
+        text = None
+        while True:
+            if self._turn_running():
+                await self._await_turn_with_sigint(self._turn_task)
+            while self._bracket is not None:
+                await asyncio.sleep(0.05)
+            if text is not None:
+                break
+            if (text := await self._keeper.fire(due)) is None:
+                return
+        bracket = await self._open_bracket("schedule", due)
+        try:
+            task = await self._start_user_turn(text, "typed")
+            if task is not None:
+                self._turn_task = task
+                self._cancelled_by_user = False
+                await self._await_turn_with_sigint(task)
+            await self._announce_rejected_effort_keys()
+        finally:
+            self._close_bracket(bracket)
 
     async def _open_bracket(self, origin: str, due: Any = None) -> object:
         """Tell the channel a turn of this origin starts; the token returned is the only thing that may end it."""

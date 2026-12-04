@@ -373,6 +373,7 @@ class DispatchChannel(ChannelAdapter):
         self._lookup_retry_at = 0.0
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
+        self._due: Any = None  # the due time of the running scheduled turn
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
         # send failed. Delivered at the next message turn. Not `_pending_notices`, which is the
@@ -478,6 +479,7 @@ class DispatchChannel(ChannelAdapter):
         self._owner_sent = self._owner_chars = 0
         self._owner_cut = False
         self._parked = self._kept if origin == "parked" else None
+        self._due = due
         msg = None
         if origin == "message":
             msg, self._slot = self._slot, None
@@ -493,7 +495,7 @@ class DispatchChannel(ChannelAdapter):
         await self._deliver_first_contact()
 
     def turn_ended(self) -> None:
-        self._current_msg = self._parked = None
+        self._current_msg = self._parked = self._due = None
 
     def _target(self) -> Any:
         """The conversation the running turn answers, and the only one a question may be posted in."""
