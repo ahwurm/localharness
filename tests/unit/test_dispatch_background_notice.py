@@ -172,6 +172,49 @@ async def test_notice_fits_is_false_while_the_owner_lookup_backs_off(fake):
         await ch.stop()
 
 
+async def test_a_verbatim_message_reaches_the_owner_unchanged_and_whole(fake):
+    ch = await _channel(fake)
+    try:
+        await _turn(fake, ch)
+        await ch.send_message(TEXT, metadata={"verbatim": True})
+        assert _sends(fake, "c7")[-1] == ("send", "c7", TEXT)
+        await ch.send_message(TEXT)
+        assert _sends(fake, "c7")[-1][2] == plain_links(TEXT) != TEXT
+    finally:
+        await ch.stop()
+
+
+class _Sink:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, content, agent_id=None, metadata=None):
+        self.sent.append((content, metadata))
+
+
+async def test_pending_list_and_answer_echo_send_a_whole_call_verbatim():
+    import types
+
+    from localharness.cli.repl import OrchestratorREPL
+
+    whole, short = _pending(TEXT, whole=True, pending_id=1), _pending("ls", whole=False, pending_id=2)
+
+    async def approve(n):
+        return whole
+
+    gate = types.SimpleNamespace(pending={1: whole, 2: short}, approve=approve)
+    sink = _Sink()
+    repl = OrchestratorREPL(orchestrator=types.SimpleNamespace(active_workflow=None), agent_loop=None,
+                            channel=sink, bus=EventBus(), gate=gate)
+    await repl._handle_pending_cmd()
+    verbatim = [text for text, meta in sink.sent if (meta or {}).get("verbatim")]
+    assert len(verbatim) == 1 and TEXT in verbatim[0] and "ls" not in verbatim[0]
+    assert any("ls" in text for text, meta in sink.sent if not (meta or {}).get("verbatim"))
+    sink.sent.clear()
+    await repl._handle_pending_answer("1", approve=True)
+    assert sink.sent[0][1].get("verbatim") is True and TEXT in sink.sent[0][0]
+
+
 def _refusal(*, staged):
     return Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash_exec",
                        output="[DENIED]", error=f"{DENIED_OBSERVATION_PREFIX}needs a human (pending #1)",
@@ -235,6 +278,19 @@ async def test_notice_shows_every_parameter(fake, tmp_path):
         for line in ("command:\n  rm -rf ~/old-notes", "timeout_s:\n  30",
                      f"working_dir (default):\n  {gate.workspace}"):
             assert line in pending.rendering
+    finally:
+        await ch.stop()
+
+
+async def test_the_staged_log_carries_the_short_form_not_the_whole_call(fake, tmp_path, caplog):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _turn(fake, ch)
+        with caplog.at_level("INFO"):
+            out = await _call(gate, DELETE)
+        assert out.pending is not None
+        assert out.pending.request.display in caplog.text
+        assert "working_dir (default)" not in caplog.text
     finally:
         await ch.stop()
 

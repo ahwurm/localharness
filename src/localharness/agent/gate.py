@@ -809,7 +809,7 @@ class PermissionGate:
         )
         self.pending[staged.id] = staged
         self._pending_by_call[identity] = staged.id
-        log.info(PENDING_STAGED_LOG, staged.id, self.channel_name, staged.rendering)
+        log.info(PENDING_STAGED_LOG, staged.id, self.channel_name, staged.request.display)
         await self._publish(
             PermissionStaged(
                 agent_id=agent_id,
@@ -879,7 +879,7 @@ class PermissionGate:
             staged.id,
             PENDING_APPROVED_VERB if approved else PENDING_DENIED_VERB,
             self.channel_name,
-            staged.rendering,
+            staged.request.display,
         )
         request = staged.request
         await self._publish(

@@ -1662,12 +1662,12 @@ class OrchestratorREPL:
         if not queue:
             await self._channel.send_message(NOTHING_PENDING, metadata={"style": "system.info"})
             return
-        lines = [PENDING_HEADER.format(total=len(queue))]
-        lines += [
-            PENDING_LINE.format(id=p.id, label=p.agent_label, rendering=p.rendering)
-            for p in queue
-        ]
+        line = lambda p: PENDING_LINE.format(id=p.id, label=p.agent_label, rendering=p.rendering)  # noqa: E731
+        lines = [PENDING_HEADER.format(total=len(queue)), *(line(p) for p in queue if not p.whole)]
         await self._channel.send_message("\n".join(lines), metadata={"style": "system.info"})
+        for p in queue:
+            if p.whole:
+                await self._channel.send_message(line(p), metadata={"style": "system.info", "verbatim": True})
 
     async def _handle_pending_answer(self, arg: str, *, approve: bool, nudge: bool = False) -> None:
         """`/approve [N]` and `/deny [N]` — answer one parked call; no argument takes the oldest.
@@ -1700,7 +1700,7 @@ class OrchestratorREPL:
             return
         await self._channel.send_message(
             PENDING_ANSWERED_LINE.format(id=answered.id, verb=verb, rendering=answered.rendering),
-            metadata={"style": "system.info"},
+            metadata={"style": "system.info", **({"verbatim": True} if answered.whole else {})},
         )
         template = PENDING_APPROVED_NUDGE if approve else PENDING_DENIED_NUDGE
         text = template.format(id=answered.id, rendering=answered.rendering)

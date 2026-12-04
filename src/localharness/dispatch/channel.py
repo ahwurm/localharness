@@ -728,17 +728,18 @@ class DispatchChannel(ChannelAdapter):
         except Exception:  # noqa: BLE001 — fall back to saying it somewhere the person will see
             await self._adapter.reply(sent, line)
 
-    async def _send(self, content: str) -> None:
+    async def _send(self, content: str, *, verbatim: bool = False) -> None:
         target = self._target()
         conversation = target if target is not None else await self._owner_conversation()
         if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
             return
         counted = self._counted(target)
-        for chunk in _chunk(content, self._adapter.message_limit):
+        for chunk in [content] if verbatim else _chunk(content, self._adapter.message_limit):
             try:
                 sent = await self._deliver(
-                    counted, conversation, lambda c=chunk: self._adapter.send(conversation, c), len(chunk))
+                    counted, conversation, lambda c=chunk: self._adapter.send(conversation, c, **_verbatim(verbatim)),
+                    len(chunk))
             except Exception as e:  # noqa: BLE001
                 log.error(f"{self.channel_id}_send_failed", error=str(e))
             else:
@@ -785,7 +786,7 @@ class DispatchChannel(ChannelAdapter):
         agent_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        await self._send(content)
+        await self._send(content, verbatim=bool((metadata or {}).get("verbatim")))
 
     async def send_streaming(
         self,
