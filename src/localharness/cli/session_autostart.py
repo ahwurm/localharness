@@ -49,6 +49,7 @@ CONFIG_ELSEWHERE_LINE = ("{source} makes the config directory {config_dir}; a ba
                          "~/.localharness only, so this layout cannot be a background session")
 CONFIG_UNREADABLE_LINE = "the config cannot be loaded: {why}"
 FOREIGN_ON_LINE = "autostart on: {path} is not the unit localharness wrote: remove it and run this again"
+RESTARTED_CLAUSE = " — session restarted"
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
 
 
@@ -182,16 +183,20 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     if units.systemctl_path() is None:
         err(autostart.NO_MANAGER_LINE)
         return 1
-    lines, name = preconditions(config_dir, agent, environ)
+    path = units.session_unit_path()
+    present = os.path.lexists(path)
+    current = units.read_session_unit() if present else None
+    marked = current is not None and current.startswith(units.UNIT_HEADER_PREFIX)
+    kept_agent, kept_folder = units.session_unit_fields(current) if marked else (None, None)
+    lines, name = preconditions(config_dir, agent or kept_agent, environ)
     if lines:
         for line in lines:
             err(line)
         return 2
-    existing = units.session_unit_path()
-    if os.path.lexists(existing) and not (units.read_session_unit() or "").startswith(units.UNIT_HEADER_PREFIX):
-        err(FOREIGN_ON_LINE.format(path=autostart.display_path(existing)))
+    if present and not marked:
+        err(FOREIGN_ON_LINE.format(path=autostart.display_path(path)))
         return 1
-    folder = state_folder()
+    folder = Path(kept_folder) if kept_folder else state_folder()
     try:
         captured = units.capture_shell_env(environ, cwd)
         body = units.render_session_unit(sys.executable, config_dir, name, str(folder), captured.env["PATH"],
@@ -199,21 +204,26 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     except ValueError as exc:
         err(autostart.REFUSED_LINE.format(mode="on", why=visible_text(exc)))
         return 2
+    state = units.session_unit_state()
+    running = state is not None and state.active_state in ("active", "activating", "reloading")
     try:
         make_folder(folder)
     except OSError as exc:
         err(autostart.REFUSED_LINE.format(mode="on", why=visible_text(exc)))
         return 1
     try:
-        path = units.write_session_unit(body)
+        units.write_session_unit(body)
     except OSError as exc:
-        err(autostart.WRITE_FAILED_LINE.format(mode="on", path=autostart.display_path(units.session_unit_path()),
-                                               why=visible_text(exc)))
+        err(autostart.WRITE_FAILED_LINE.format(mode="on", path=autostart.display_path(path), why=visible_text(exc)))
         return 1
-    for verb, args in (("daemon-reload", ()), ("enable", ("--now", units.SESSION_UNIT))):
+    steps = ([("enable", units.SESSION_UNIT), ("restart", units.SESSION_UNIT)] if running
+             else [("enable", "--now", units.SESSION_UNIT)])
+    for verb, *args in [("daemon-reload",), *steps]:
         result = units.systemctl_user(verb, *args)
         if result is None or result.code != 0:
             err(autostart._verb_error("on", verb, result, None))
             return 1
-    out(receipt(path, name, folder))
+    if any(variable == "PATH" for variable, _ in captured.dropped):
+        err(autostart.captured_text(captured))
+    out(receipt(path, name, folder) + (RESTARTED_CLAUSE if running else ""))
     return 0

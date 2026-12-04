@@ -535,3 +535,107 @@ def test_no_line_carries_the_token(world):
     seen += on(world)[2]
 
     assert code == 0 and len(seen) > 3 and not [line for line in seen if TOKEN in line]
+
+
+def test_existing_folder_is_not_trusted_again(world):
+    world.folder.mkdir(parents=True)
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, [])
+    assert trust.is_trusted(world.folder) is None
+    assert trust.recorded_executables(world.folder) is None
+    assert units.session_unit_fields(units.session_unit_path().read_text(encoding="utf-8"))[1] == str(world.folder)
+
+
+def test_the_units_folder_wins_over_the_shell(world):
+    first, second = world.home / "state-a", world.home / "state-b"
+    world.monkeypatch.setenv("XDG_STATE_HOME", str(first))
+    assert on(world)[0] == 0
+    world.monkeypatch.setenv("XDG_STATE_HOME", str(second))
+
+    code, out, err = on(world)
+
+    kept = first / "localharness" / "background" / "discord"
+    assert (code, err) == (0, [])
+    assert units.session_unit_fields(units.session_unit_path().read_text(encoding="utf-8"))[1] == str(kept)
+    assert not second.exists()
+    assert trust.is_trusted(kept) is True
+    assert out[-1] == receipt_for(world, folder=kept)
+
+
+def test_a_relative_state_home_is_ignored(world):
+    world.monkeypatch.setenv("XDG_STATE_HOME", "rel/state")
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, [])
+    assert world.folder.is_dir()
+    assert not (Path("rel") / "state").exists()
+
+
+def test_on_again_restarts_a_running_session_and_says_so(world):
+    written(world)
+    says(world)
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, [])
+    assert world.verbs == [RELOAD, ENABLE_SESSION, RESTART_SESSION]
+    assert out == [receipt_for(world) + sa.RESTARTED_CLAUSE]
+
+
+def test_on_again_starts_a_stopped_session(world):
+    written(world)
+    says(world, active="failed", exit_status=78)
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, [])
+    assert world.verbs == [RELOAD, ENABLE_NOW_SESSION]
+    assert out == [receipt_for(world)]
+
+
+def test_on_without_agent_keeps_the_agent_the_unit_names(world):
+    helper = world.cfg / "agents" / "helper.yaml"
+    helper.write_text("name: helper\n", encoding="utf-8")
+    assert on(world, "helper")[0] == 0
+
+    code, out, err = on(world)
+
+    path = units.session_unit_path()
+    assert (code, err) == (0, [])
+    assert units.session_unit_fields(path.read_text(encoding="utf-8"))[0] == "helper"
+    assert out == [receipt_for(world, agent="helper")]
+
+    helper.unlink()
+    before = path.read_bytes()
+    world.manager.calls.clear()
+    code, out, err = on(world)
+
+    assert (code, out, err) == (2, [], [sa.NOT_MACHINE_AGENT_LINE.format(
+        agent="helper", config_dir=autostart.display_path(world.cfg))])
+    assert path.read_bytes() == before and world.verbs == []
+
+
+def test_a_trust_record_that_cannot_be_written_leaves_no_folder(world):
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    world.monkeypatch.setattr(trust, "record_trust", full)
+
+    code, out, err = on(world)
+
+    assert (code, out) == (1, [])
+    assert len(err) == 1 and err[0].startswith("autostart on:")
+    assert not world.folder.exists() and not units.session_unit_path().exists() and world.verbs == []
+
+
+def test_a_dropped_path_element_is_reported(world):
+    environ = {**os.environ, "PATH": "bin:/usr/bin:/bin"}
+
+    code, out, err = on(world, environ=environ)
+
+    assert code == 0
+    assert err == [autostart.captured_text(units.capture_shell_env(environ, str(world.home)))]
+    assert "\nEnvironment=PATH=/usr/bin:/bin\n" in units.session_unit_path().read_text(encoding="utf-8")
