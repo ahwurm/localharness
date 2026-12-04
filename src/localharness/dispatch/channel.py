@@ -373,7 +373,7 @@ class DispatchChannel(ChannelAdapter):
         self._lookup_retry_at = 0.0
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
-        self._due: Any = None  # the due time of the running scheduled turn
+        self._due: Any = None
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
         # send failed. Delivered at the next message turn. Not `_pending_notices`, which is the
