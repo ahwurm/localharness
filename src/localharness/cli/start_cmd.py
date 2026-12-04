@@ -3543,8 +3543,15 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # path — every ASK denies with a reason the model can re-plan against, and the gate logs
         # the fix (`permissions.mode: unattended`) once.
         gate.attach_channel(channel, operator=local_operator(no_input))
+        keeper = None
         if hasattr(channel, "background"):
             channel.background = gate.background
+            if gate.background:
+                from localharness.cli import schedule
+
+                keeper = schedule.keeper_for(
+                    cfg_path, agent_config, say=channel.send_to_owner,
+                    reachable=schedule.probe_for(lambda: agent_loop._llm.config))
 
         # --- WEBCH-29: is anybody else driving this agent right now? ---
         # One hook for every channel, because this function is the funnel all four come through.
@@ -3851,6 +3858,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             unit_state=_unit,
             skills=SkillSession(skill_set, affordances, skill_refusal) if skill_set.skills else None,
             task_flow=flow,
+            keeper=keeper,
         )
 
         repl_cell.append(repl)  # late binding: the supplier now answers repl.server_recovery()
