@@ -214,6 +214,7 @@ def _no_box_processes(request, monkeypatch, _empty_proc_root):
 
     monkeypatch.setattr(procfs, "PROC_ROOT", _empty_proc_root)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     if request.node.get_closest_marker("real_units_seam") is None:
         monkeypatch.setattr(units, "_run", lambda argv, *, timeout, cap: None)
     if request.node.get_closest_marker("real_manager_seam") is None:
