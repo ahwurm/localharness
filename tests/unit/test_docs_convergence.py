@@ -2068,3 +2068,14 @@ def test_the_docs_say_the_agent_runs_only_the_read_only_own_commands_and_no_repl
 def test_skill_creator_asks_the_person_to_run_the_config_dir_form_the_gate_refuses():
     text = _flat("src/localharness/assets/skills/skill-creator/SKILL.md")
     assert text.count("ask the person to run `localharness skills --config-dir X`") == 2
+
+
+def test_the_security_notes_describe_the_discord_session_unit_and_its_folder():
+    security = _flat("SECURITY.md")
+    for needle in ("`localharness-session-discord.service`",
+                   "It restarts without limit, 30 seconds after any exit, except 78",
+                   "is known as the harness's own by its first line alone",
+                   "the session loads no agent file, skill, instruction file or `.mcp.json` from that folder",
+                   "When the folder's trust record is gone, the session runs `guarded`, records nothing and tells the owner"):
+        assert needle in security
+    assert "is not started until a person approves it at a terminal" not in security

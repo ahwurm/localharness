@@ -2267,6 +2267,31 @@ harness's own. `on` and `off` need a person; `status` is open to anyone and prin
 launcher on a preset's port, the boot marker of the run serving now, and the unit's last exit in
 words.
 
+**The Discord session's unit.** `localharness start --channel discord --autostart on` writes a
+second user unit beside it, `localharness-session-discord.service`. It runs the same interpreter
+with `-I`, `localharness start --channel discord --agent <id> --no-input` and `--config-dir`
+pinned, with the same `UnsetEnvironment=` and `KillSignal=SIGINT`, and `Environment=` lines for
+`HOME` and the `PATH` captured at `on`. It restarts without limit, 30 seconds after any exit,
+except 78, which `start` returns for a fault only a person can fix, and 200, systemd's status for
+a working directory that is gone. `on` and `off` need a person at a terminal; `status` is open to
+anyone and is the one form of `start` the agent may run. `on` refuses to replace a unit file
+without the harness's mark, and `off` leaves one. Unlike the model unit, this unit is known as the
+harness's own by its first line alone and its environment is not anchored in the machine record:
+`on` and `off` act on any file with that first line, `status` says when the file is not what `on`
+would write now, and a drop-in beside it is not detected; the agent cannot write there, since the
+user's systemd directory is a protected path.
+
+**The background session's folder.** The session works in a folder the harness made, outside its
+config directory (`$XDG_STATE_HOME/localharness/background/discord/`, by default under
+`~/.local/state/`), and recorded as trusted, with no approved MCP server, in the call that made it
+while it was empty; `on` never records trust for a folder it did not make. The unit passes
+`--config-dir`, so the session loads no agent file, skill, instruction file or `.mcp.json` from
+that folder; a session a person starts there by hand asks before it starts an MCP server the
+folder names. When the folder's trust record is gone, the session runs `guarded`, records nothing
+and tells the owner. The session's own agent cannot write an agent file, a skill, a plugin or a
+config file by a route the gate reads, and a call that touches a protected path is rejected there
+instead of waiting for a reaction.
+
 **What the unit is.** `ExecStart` runs the interpreter the harness itself runs under, with `-I`,
 the module `localharness serve`, and `--config-dir` pinned to the configuration directory.
 `WorkingDirectory=` is your home. `UnsetEnvironment=` removes `LOCALHARNESS_DIR`,
