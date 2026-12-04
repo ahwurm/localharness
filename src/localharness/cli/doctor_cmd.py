@@ -1174,8 +1174,8 @@ def doctor(
         for row in (*_tuning_rows(cfg_path, harness), _strata_row(cfg_path, harness)):
             if row is not None:
                 console.print(f"{_INFO}  " + escape(row), soft_wrap=True)
-        from localharness.cli import autostart
-        for row in (_sampling_row(harness, loader, root_agent, server_default),
+        from localharness.cli import autostart, session_autostart
+        for row in (_sampling_row(harness, loader, root_agent, server_default), session_autostart.doctor_row(),
                     autostart.doctor_row(cfg_path), _models_row(cfg_path)):
             console.print(f"{_INFO}  " + escape(row), soft_wrap=True)
 

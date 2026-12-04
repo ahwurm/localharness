@@ -17,7 +17,7 @@ import yaml
 from typer.testing import CliRunner
 
 from localharness.agent.context import WindowProbe
-from localharness.cli import autostart, doctor_cmd, library
+from localharness.cli import autostart, doctor_cmd, library, session_autostart
 from localharness.cli.app import app
 from localharness.provider import model_library, units
 from localharness.provider.gguf_header import FileKind
@@ -34,7 +34,7 @@ from tests.unit.test_serve_cmd import llama_peer
 from tests.unit.units_support import fake_manager  # noqa: F401 — the fixture
 
 runner = CliRunner()
-ROWS = re.compile(r"^i\s+((?:Sampling|Autostart|Models): .*)$", re.MULTILINE)
+ROWS = re.compile(r"^i\s+((?:Sampling|Session|Autostart|Models): .*)$", re.MULTILINE)
 SETUP = "localharness model --setup lists them"
 
 
@@ -97,11 +97,21 @@ def test_doctor_prints_sampling_autostart_and_models_after_the_tuning_rows(
     assert list(rows(result).values()) == [
         "Sampling: temperature 0.6 from org.default_temperature "
         "(the model's own is 1.0 — unset org.default_temperature to use it)",
+        session_autostart.STATUS_OFF_LINE,
         OFF_LINE,
         f"Models: 2 set up · 1 found, not set up · 1 declined — {SETUP}"]
     out = result.output
-    assert out.index("Tuning: ") < out.index("Sampling: ") < out.index("Autostart: ") < out.index(
-        "Models: ") < out.index("Config directory writable")
+    assert out.index("Tuning: ") < out.index("Sampling: ") < out.index("Session: ") < out.index(
+        "Autostart: ") < out.index("Models: ") < out.index("Config directory writable")
+
+
+def test_the_session_row_sits_above_the_autostart_row(world, mock_httpx):
+    world.manager_says(fragment="")
+
+    result = doctor(world)
+
+    assert rows(result)["Session"] == session_autostart.STATUS_OFF_LINE
+    assert result.output.index("Sampling: ") < result.output.index("Session: ") < result.output.index("Autostart: ")
 
 
 def test_doctor_runs_no_manager_verb_and_writes_nothing(tmp_path, monkeypatch, fake_manager, mock_httpx):
