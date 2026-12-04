@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import sys
 from dataclasses import dataclass
@@ -350,3 +351,187 @@ def test_on_names_the_agent_given(world):
     assert units.session_unit_fields(units.session_unit_path().read_text(encoding="utf-8")) == (
         "helper", str(world.folder))
     assert out == [receipt_for(world, agent="helper")]
+
+
+TOKEN = "tok-SENTINEL-session"
+
+
+def set_dispatch(world: World, **changes) -> None:
+    path = world.cfg / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    block = data["dispatch"]
+    block["enabled"] = changes.pop("enabled", True)
+    block["discord"].update(changes)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def elsewhere(world: World) -> Path:
+    other = world.tmp / "other"
+    shutil.copytree(world.cfg, other)
+    return other
+
+
+def ghost_line(world: World, name: str) -> str:
+    return sa.NOT_MACHINE_AGENT_LINE.format(agent=name, config_dir=autostart.display_path(world.cfg))
+
+
+def nothing_written(world: World) -> bool:
+    return (not units.session_unit_path().exists() and not world.folder.exists()
+            and not trust.trust_store_path().exists() and world.manager.calls == [])
+
+
+def refused(world: World, line: str, **kw) -> None:
+    code, out, err = on(world, **kw)
+    assert (code, out, err) == (2, [], [line])
+    assert nothing_written(world)
+
+
+def case_no_config(world):
+    (world.cfg / "config.yaml").unlink()
+    return {}, sa.NO_CONFIG_LINE
+
+
+def case_dispatch_off(world):
+    set_dispatch(world, enabled=False)
+    return {}, sa.DISPATCH_OFF_LINE
+
+
+def case_no_token(world):
+    set_dispatch(world, token="")
+    return {}, sa.NO_ACCOUNT_LINE
+
+
+def case_no_allow(world):
+    set_dispatch(world, allow=[])
+    return {}, sa.NO_ACCOUNT_LINE
+
+
+def case_owner_less(world):
+    set_dispatch(world, allow=["42", "43"])
+    return {}, sa.OWNER_LESS_LINE
+
+
+def case_ghost_agent(world):
+    return {"agent": "ghost"}, ghost_line(world, "ghost")
+
+
+def case_no_agents(world):
+    (world.cfg / "agents" / "orchestrator.yaml").unlink()
+    return {}, ghost_line(world, "orchestrator")
+
+
+def case_dir_variable(world):
+    other = elsewhere(world)
+    world.monkeypatch.setenv("LOCALHARNESS_DIR", str(other))
+    return {"config_dir": other}, sa.CONFIG_ELSEWHERE_LINE.format(
+        source="LOCALHARNESS_DIR", config_dir=autostart.display_path(other))
+
+
+def case_home_variable(world):
+    other = elsewhere(world)
+    world.monkeypatch.setenv("LOCALHARNESS_HOME", str(other))
+    return {"config_dir": other}, sa.CONFIG_ELSEWHERE_LINE.format(
+        source="LOCALHARNESS_HOME", config_dir=autostart.display_path(other))
+
+
+def case_config_dir_flag(world):
+    other = elsewhere(world)
+    return {"config_dir": other}, sa.CONFIG_ELSEWHERE_LINE.format(
+        source="--config-dir", config_dir=autostart.display_path(other))
+
+
+UNMET = [case_no_config, case_dispatch_off, case_no_token, case_no_allow, case_owner_less, case_ghost_agent,
+         case_no_agents, case_dir_variable, case_home_variable, case_config_dir_flag]
+
+
+@pytest.mark.parametrize("case", UNMET, ids=lambda f: f.__name__.removeprefix("case_"))
+def test_each_unmet_condition_is_one_line_and_nothing_is_written(world, case):
+    kw, line = case(world)
+
+    refused(world, line, **kw)
+    assert not trust.trust_store_path().exists()
+
+
+def test_every_unmet_condition_is_listed_in_one_run(world):
+    set_dispatch(world, enabled=False, allow=[])
+
+    code, out, err = on(world, "ghost")
+
+    assert (code, out, err) == (2, [], [sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE, ghost_line(world, "ghost")])
+    assert nothing_written(world)
+
+
+def test_the_config_directory_line_comes_first(world):
+    other = elsewhere(world)
+    data = yaml.safe_load((other / "config.yaml").read_text(encoding="utf-8"))
+    data["dispatch"].update(enabled=False, discord={"token": TOKEN, "allow": []})
+    (other / "config.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    code, out, err = on(world, "ghost", config_dir=other)
+
+    assert (code, out) == (2, [])
+    assert err == [
+        sa.CONFIG_ELSEWHERE_LINE.format(source="--config-dir", config_dir=autostart.display_path(other)),
+        sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE,
+        sa.NOT_MACHINE_AGENT_LINE.format(agent="ghost", config_dir=autostart.display_path(other))]
+
+
+def test_the_owner_less_line_is_dispatchs_own():
+    from localharness.dispatch import plugin
+
+    assert sa.OWNER_LESS_LINE == plugin.OWNER_LESS_LINE
+
+
+def test_a_dispatch_plugin_waiting_for_its_extra_is_not_on(world):
+    world.monkeypatch.setitem(resolve.resolve.__kwdefaults__, "extra_installed", lambda name: False)
+
+    code, out, err = on(world)
+
+    assert (code, out) == (2, [])
+    assert len(err) == 1 and err[0].startswith("plugin dispatch:") and sa.DISPATCH_OFF_LINE not in err
+    assert nothing_written(world)
+
+
+def plant_file(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    path.write_text("[Unit]\n", encoding="utf-8")
+
+
+def plant_fifo(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    os.mkfifo(path)
+
+
+@pytest.mark.parametrize("plant", [plant_file, plant_fifo], ids=["file", "fifo"])
+def test_on_refuses_to_replace_a_unit_without_the_mark(world, plant):
+    path = units.session_unit_path()
+    plant(path)
+
+    code, out, err = on(world)
+
+    assert (code, out, err) == (1, [], [sa.FOREIGN_ON_LINE.format(path=shown())])
+    assert path.is_fifo() if plant is plant_fifo else path.read_bytes() == b"[Unit]\n"
+    assert not world.folder.exists() and world.verbs == []
+
+
+def test_a_folder_the_unit_cannot_carry_is_refused_before_anything_is_made(world):
+    world.monkeypatch.setenv("XDG_STATE_HOME", str(world.home / "has space"))
+
+    code, out, err = on(world)
+
+    assert (code, out) == (2, [])
+    assert len(err) == 1 and err[0].startswith("autostart on:")
+    assert not (world.home / "has space").exists() and not units.session_unit_path().exists()
+    assert world.verbs == []
+
+
+def test_no_line_carries_the_token(world):
+    seen = []
+    code, out, err = on(world)
+    seen += out + err
+    set_dispatch(world, enabled=False, allow=[])
+    seen += on(world, "ghost")[2]
+    set_dispatch(world, allow=["42", "43"])
+    seen += on(world)[2]
+
+    assert code == 0 and len(seen) > 3 and not [line for line in seen if TOKEN in line]

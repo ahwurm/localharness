@@ -10,7 +10,9 @@ from localharness.cli import autostart
 from localharness.cli.workspace import visible_text
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader
+from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir
 from localharness.core.private_files import PRIVATE_DIR_MODE
+from localharness.plugins.resolve import resolve
 from localharness.provider import units
 
 STATUS_OFF_LINE = "Session: off — localharness start --channel discord --autostart on runs the discord session at login"
@@ -36,6 +38,17 @@ OFF_RECEIPT = ("autostart off: removed {path}; the discord session no longer sta
 RECEIPT_BOOT = "autostart on: {path} runs {agent} on discord at login and boot (linger on); folder {folder}"
 RECEIPT_LOGIN = ("autostart on: {path} runs {agent} on discord at login "
                  "(at boot too after: loginctl enable-linger {user}); folder {folder}")
+NO_CONFIG_LINE = "no config yet: run localharness start once at a terminal"
+DISPATCH_OFF_LINE = "dispatch is not on: localharness plugins enable dispatch"
+NO_ACCOUNT_LINE = ("discord has no token or no allowed account: "
+                   "localharness plugins enable dispatch --set discord.token=… --set discord.allow=<your id>")
+OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner, so nothing is sent first: "
+                   "localharness plugins enable dispatch --set discord.owner=<id>")
+NOT_MACHINE_AGENT_LINE = "{agent} is not a machine-level agent: put its file in {config_dir}/agents/"
+CONFIG_ELSEWHERE_LINE = ("{source} makes the config directory {config_dir}; a background session reads "
+                         "~/.localharness only, so this layout cannot be a background session")
+CONFIG_UNREADABLE_LINE = "the config cannot be loaded: {why}"
+FOREIGN_ON_LINE = "autostart on: {path} is not the unit localharness wrote: remove it and run this again"
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
 
 
@@ -110,12 +123,35 @@ def state_folder() -> Path:
     return base / "localharness" / "background" / "discord"
 
 
-def preconditions(cfg: Path, agent: str | None) -> tuple[list[str], str]:
-    """The unmet conditions of turning the session on, and the agent it would run."""
+def preconditions(cfg: Path, agent: str | None, environ: Mapping[str, str]) -> tuple[list[str], str]:
+    """Every unmet condition of turning the session on, in a fixed order, and the agent it would run."""
     from localharness.cli.start_cmd import default_root_agent
-    agents = ConfigLoader(config_dir=cfg, local_config_dir=None).discover_agents()
+    lines: list[str] = []
+    home_config = os.path.realpath(Path.home() / WORKSPACE_DIR_NAME)
+    off = next((p for p in (cfg, global_config_dir()) if os.path.realpath(p) != home_config), None)
+    if off is not None:
+        source = next((n for n in ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME") if environ.get(n)), "--config-dir")
+        lines.append(CONFIG_ELSEWHERE_LINE.format(source=source, config_dir=autostart.display_path(off)))
+    if not (cfg / "config.yaml").exists():
+        return [*lines, NO_CONFIG_LINE], agent or ""
+    try:
+        loader = ConfigLoader(config_dir=cfg, local_config_dir=None)
+        resolution = resolve(loader)
+        agents = loader.discover_agents()
+    except Exception as exc:  # noqa: BLE001
+        return [*lines, CONFIG_UNREADABLE_LINE.format(why=visible_text(exc))], agent or ""
+    entry = resolution.plan.entry("dispatch")
+    if entry is None or entry.state != "on":
+        lines += resolution.problems(include=lambda e: e.name == "dispatch") or [DISPATCH_OFF_LINE]
+    discord = getattr(getattr(resolution.settings.get("dispatch"), "config", None), "discord", None)
+    if discord is not None and not (discord.token.get_secret_value() and discord.allow):
+        lines.append(NO_ACCOUNT_LINE)
+    elif discord is not None and not discord.resolved_owner():
+        lines.append(OWNER_LESS_LINE)
     name = agent or (default_root_agent(agents)["name"] if agents else "orchestrator")
-    return [], name
+    if name not in {a.get("name") for a in agents}:
+        lines.append(NOT_MACHINE_AGENT_LINE.format(agent=visible_text(name), config_dir=autostart.display_path(cfg)))
+    return lines, name
 
 
 def make_folder(folder: Path) -> None:
@@ -146,11 +182,15 @@ def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], 
     if units.systemctl_path() is None:
         err(autostart.NO_MANAGER_LINE)
         return 1
-    lines, name = preconditions(config_dir, agent)
+    lines, name = preconditions(config_dir, agent, environ)
     if lines:
         for line in lines:
             err(line)
         return 2
+    existing = units.session_unit_path()
+    if os.path.lexists(existing) and not (units.read_session_unit() or "").startswith(units.UNIT_HEADER_PREFIX):
+        err(FOREIGN_ON_LINE.format(path=autostart.display_path(existing)))
+        return 1
     folder = state_folder()
     try:
         captured = units.capture_shell_env(environ, cwd)
