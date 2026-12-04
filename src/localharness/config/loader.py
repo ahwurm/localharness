@@ -2876,8 +2876,7 @@ class ConfigLoader:
         base's own dump and is none of the repo's doing.
         """
         # The core sections only the global layer may set come back whole (the global
-        # agents/<name>.yaml section, else the built-in's own): `task_flow` is restored whole
-        # here, as at `load_agent_file`. The overrides' `agent:` section never reaches a built-in.
+        # agents/<name>.yaml section, else the built-in's own), as at `load_agent_file`. The overrides' `agent:` section never reaches a built-in.
         # Before the permissions narrowing and its early return.
         for section in sorted(AGENT_CORE_GLOBAL_ONLY_SECTIONS):
             restored = self._global_agent_section(name, section, overlay=False)
