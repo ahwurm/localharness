@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from structlog.testing import capture_logs
 
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, PendingCall, PermissionRequest, ToolMeta
@@ -239,5 +240,63 @@ async def test_spent_owner_budget_rejects_the_held_call(fake, tmp_path):
         assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
         assert gate.pending == {} and gate._pending_seq == 0
         assert len(fake.log) == before
+    finally:
+        await ch.stop()
+
+
+def _skipped(reason=CALL_NOT_SHOWN_REASON):
+    return Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash_exec",
+                       output="[DENIED]", error=DENIED_OBSERVATION_PREFIX + reason, staged=False)
+
+
+async def _scheduled(fake, ch):
+    await _turn(fake, ch)
+    ch.turn_ended()
+    await ch.turn_started("schedule")
+
+
+async def test_long_call_is_rejected_and_owner_told(fake, tmp_path):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _scheduled(fake, ch)
+        before = len(fake.log)
+        out = await _call(gate, {"command": "rm -rf ~/" + "a" * 2500})
+        assert out.reason == CALL_NOT_SHOWN_REASON and gate.pending == {}
+        assert len(fake.log) == before
+        await ch.on_observation(_skipped(out.reason))
+        assert fake.log[before:] == [
+            ("send", "c10042", "a call was skipped because it cannot be shown whole in one notice (bash_exec).")]
+    finally:
+        await ch.stop()
+
+
+async def test_file_write_content_counts_toward_the_fit(fake, tmp_path):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _turn(fake, ch)
+
+        async def write(content):
+            request = PermissionRequest(tool_name="write", tool_params={"path": "/tmp/out.txt", "content": content},
+                                        klass="edit-outside", key=None, grantable=False, reason="r", display="d")
+            return await gate._stage(request, agent_id="main", session_id="s", call_id=None, identity=content[:3] + str(len(content)))
+
+        short = await write("a" * 100)
+        assert short.pending is not None and short.pending.whole
+        assert "a" * 100 in _sends(fake, "c7")[-1][2]
+        assert (await write("a" * 1950)).reason == CALL_NOT_SHOWN_REASON
+    finally:
+        await ch.stop()
+
+
+async def test_skipped_line_may_fall_to_the_cap(fake, tmp_path):
+    ch, gate = await _held(fake, tmp_path)
+    try:
+        await _spent(fake, ch)
+        out = await _call(gate, {"command": "rm -rf ~/old-notes"})
+        before = len(fake.log)
+        with capture_logs() as logs:
+            await ch.on_observation(_skipped(out.reason))
+        assert fake.log[before:] == [("send", "c10042", f"cut at {OWNER_MESSAGES} characters; ask for the rest.")]
+        assert [e["event"] for e in logs] == ["discord_owner_cap_dropped"]
     finally:
         await ch.stop()

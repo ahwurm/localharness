@@ -25,6 +25,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 import structlog
 
+from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON
 from localharness.channels.base import ChannelAdapter, _call_receipt, sanitize_for_display
 from localharness.channels.errors import ChannelStartError
 from localharness.core.artifacts import artifact_root
@@ -234,6 +235,7 @@ installed (the REPL owns that wiring). The alternative is exactly the D7 failure
 taps, nothing happens anywhere, and the message still says a reaction is how you answer."""
 
 PENDING_WHOLE_HEAD = "⏸ **needs you**  #{id}   ({total} pending)"
+CALL_SKIPPED_LINE = "a call was skipped because it cannot be shown whole in one notice ({tool})."
 PENDING_WHOLE_ANSWER = "react ✅ to run it, ❌ to skip, or reply `/approve {id}` · `/deny {id}`"
 
 PENDING_RAN_DECISIONS: frozenset[str] = frozenset({"allow_once", "allow_always"})
@@ -817,6 +819,9 @@ class DispatchChannel(ChannelAdapter):
         return
 
     async def send_permission_denied(self, tool_name: str, reason: str, agent_id: str | None = None) -> None:
+        if reason == CALL_NOT_SHOWN_REASON:
+            await self._send(CALL_SKIPPED_LINE.format(tool=sanitize_for_display(tool_name)))
+            return
         await super().send_permission_denied(sanitize_for_display(tool_name), sanitize_for_display(reason), agent_id)
 
     async def send_error(
