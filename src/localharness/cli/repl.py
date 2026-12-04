@@ -771,7 +771,10 @@ class OrchestratorREPL:
         bracket = await self._open_bracket("schedule", due)
         try:
             if (late := late_line(due, datetime.now(UTC))) is not None:
-                await self._channel.send_message(late, metadata={"style": "system.info"})
+                try:
+                    await self._channel.send_message(late, metadata={"style": "system.info"})
+                except Exception:
+                    log.exception("the late line could not be sent")
             task = await self._start_user_turn(text, "typed", scheduled=True)
             if task is not None:
                 self._turn_task = task

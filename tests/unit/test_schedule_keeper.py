@@ -814,10 +814,25 @@ async def test_late_run_says_so(fake) -> None:
     assert events == [(TASK, "typed", due)]
 
 
-async def _scheduled_run(fake, due: datetime, sends: int = 1) -> tuple[list[str], list]:
+async def test_a_late_line_that_cannot_be_sent_does_not_cost_the_run(fake, caplog: pytest.LogCaptureFixture) -> None:
+    due = datetime(2026, 1, 1, 9, 0, tzinfo=_z("Europe/Berlin"))
+    owner, events = await _scheduled_run(fake, due, late_fails=True)
+    assert owner == ["m0"] and events == [(TASK, "typed", due)]
+    assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR"] == ["the late line could not be sent"]
+
+
+async def _scheduled_run(fake, due: datetime, sends: int = 1, late_fails: bool = False) -> tuple[list[str], list]:
     before = len(posts(fake, "c10042"))
     async with session(fake, StandIn([due])) as s:
         s.ch.background = True
+        send = s.ch.send_message
+
+        async def send_message(text, *args, **kw):
+            if late_fails and text.startswith("Scheduled for"):
+                raise OSError("the channel is gone")
+            return await send(text, *args, **kw)
+
+        s.ch.send_message = send_message
 
         async def run_turn(task, on_token=None, **kw):
             s.events.append((task, kw.get("subtype"), s.ch._due))
