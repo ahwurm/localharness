@@ -904,8 +904,21 @@ def test_a_guarded_agent_is_told_what_its_mode_does(world):
 
     code, out, err = on(world, ask=ask)
 
-    assert (code, err) == (0, []) and out[4] == "Mode guarded: a call that needs an answer is refused, and the refusal is sent to you."
+    assert (code, err) == (0, []) and out[4] == "Mode guarded: a call that needs an answer is put to you, and refused if you do not answer."
     assert sa.MODE_AUTO_LINE == "Mode auto: shell commands run unasked. A risky one is held and sent to you."
+
+
+@pytest.mark.parametrize("mode, line", [
+    ("unattended", "Mode unattended: every call runs unasked, except one after a saved page was read, which is held and sent to you."),
+    ("read-only", "Mode read-only: writes, non-read-only shell and code execution are refused."),
+])
+def test_an_agent_that_never_asks_is_told_what_its_mode_does(world, mode, line):
+    schedule_agent(world, permissions={"mode": mode})
+    ask, _ = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and out[4] == line
 
 
 def test_the_task_is_shown_as_written_through_visible_text(world):

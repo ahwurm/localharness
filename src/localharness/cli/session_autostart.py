@@ -77,7 +77,12 @@ CRON_LINE = "cron: {cron}"
 ZONE_LINE = "zone: {zone}"
 TASK_LINE = "task:"
 MODE_AUTO_LINE = "Mode auto: shell commands run unasked. A risky one is held and sent to you."
-MODE_OTHER_LINE = "Mode {mode}: a call that needs an answer is refused, and the refusal is sent to you."
+MODE_OTHER_LINE = "Mode {mode}: a call that needs an answer is put to you, and refused if you do not answer."
+MODE_LINES = {
+    "auto": MODE_AUTO_LINE,
+    "unattended": "Mode unattended: every call runs unasked, except one after a saved page was read, which is held and sent to you.",
+    "read-only": "Mode read-only: writes, non-read-only shell and code execution are refused.",
+}
 EXIT_LINES = {78: EXIT_REFUSED_LINE, 200: EXIT_NO_FOLDER_LINE, 203: EXIT_NO_PROGRAM_LINE}
 
 
@@ -276,7 +281,7 @@ def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say
     mode = config.permissions.mode
     for line in (CRON_LINE.format(cron=plan.cron), ZONE_LINE.format(zone=zone_shown(*resolve_zone(plan.timezone))),
                  TASK_LINE, visible_text(plan.task),
-                 MODE_AUTO_LINE if mode == "auto" else MODE_OTHER_LINE.format(mode=visible_text(mode))):
+                 MODE_LINES.get(mode) or MODE_OTHER_LINE.format(mode=visible_text(mode))):
         out(line)
     digest = schedule.approval_digest(plan)
     approved = schedule.read_approval(cfg, agent) == digest
