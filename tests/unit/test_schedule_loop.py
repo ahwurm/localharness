@@ -140,7 +140,7 @@ async def session(fake, keeper=None, *, held=(), raises=()):
         return text
 
     async def stop():
-        s.stops.append([t.done() for t in s.read_tasks + (keeper.tasks if keeper else [])])
+        s.stops.append([t.done() for t in s.read_tasks + (keeper.tasks if keeper else []) if t is not asyncio.current_task()])
 
     repl._establish_workspace_trust = no_trust
     repl._dispatch_input = dispatch
@@ -344,10 +344,10 @@ async def test_a_scheduled_turn_skips_the_coauthor_step(fake):
 @pytest.mark.parametrize("exit_, read_cancelled, tick_cancelled", [
     ("idle", True, [True]),
     ("scheduled_turn", True, [False]),
-    ("tick_raises", True, [False]),
+    ("tick_raises", False, [False]),
     ("quit", False, [True]),
 ])
-async def test_pending_read_and_tick_are_cancelled_before_stop(fake, exit_, read_cancelled, tick_cancelled):
+async def test_pending_read_and_tick_are_cancelled_before_stop(fake, caplog, exit_, read_cancelled, tick_cancelled):
     keeper = Keeper([DUE] if exit_ == "scheduled_turn" else [RuntimeError("tick failed")] if exit_ == "tick_raises" else [])
     async with session(fake, keeper, held=[TASK]) as s:
         s.start()
@@ -359,8 +359,13 @@ async def test_pending_read_and_tick_are_cancelled_before_stop(fake, exit_, read
             await s.say("/quit")
             await wait(s.task)
         elif exit_ == "tick_raises":
-            with pytest.raises(RuntimeError, match="tick failed"):
-                await wait(s.task)
+            assert not s.task.done() and s.stops == []
+            await s.say("hello")
+            await wait(s.done["hello"].wait())
+            assert s.reads == 1
+            assert [r.levelname for r in caplog.records if r.name == "localharness.cli.repl"] == ["ERROR"]
+            await s.say("bye")
+            await wait(s.task)
         else:
             s.task.cancel()
             with pytest.raises(asyncio.CancelledError):

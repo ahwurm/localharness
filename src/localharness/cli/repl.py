@@ -691,17 +691,22 @@ class OrchestratorREPL:
                 try:
                     if self._fifo:
                         user_input = self._fifo.popleft()
-                    elif self._keeper is None:
+                    elif read is None and self._keeper is None:
                         user_input = await self._channel.read_input()
                     else:
                         if read is None:
                             read = asyncio.ensure_future(self._channel.read_input())
-                        if tick is None:
+                        if tick is None and self._keeper is not None:
                             tick = asyncio.ensure_future(self._keeper.tick())
-                        await asyncio.wait({read, tick}, return_when=asyncio.FIRST_COMPLETED)
-                        if tick.done():
+                        await asyncio.wait({t for t in (read, tick) if t is not None}, return_when=asyncio.FIRST_COMPLETED)
+                        if tick is not None and tick.done():
                             done, tick = tick, None
-                            if (due := done.result()) is not None:
+                            try:
+                                due = done.result()
+                            except Exception:
+                                log.exception("schedule tick failed; the schedule is off for this session")
+                                due, self._keeper = None, None
+                            if due is not None:
                                 try:
                                     await self._run_due(due)
                                 except Exception:
