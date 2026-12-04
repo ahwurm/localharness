@@ -1,10 +1,12 @@
 """An agent's schedule: its record, its approval and its due times."""
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import os
 import stat
+import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,6 +15,7 @@ import pytest
 
 from localharness.cli import schedule
 from localharness.cli.schedule import (
+    Keeper,
     Record,
     approval_digest,
     latest_due,
@@ -25,6 +28,8 @@ from localharness.cli.schedule import (
     write_record,
 )
 from localharness.config.models import ScheduleConfig
+from localharness.core.cron import resolve_zone
+from tests.unit.test_schedule_loop import fake, posts, session, wait  # noqa: F401
 
 TASK = "Say what day it is"
 CRON = "0 9 * * *"
@@ -213,3 +218,131 @@ def test_the_due_search_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert latest_due(_utc(2025, 12, 3, 9, 0, 30), _utc(2026, 12, 3, 9, 0, 30), "* * * * *", UTC) == _utc(2026, 12, 3, 9, 0)
     assert len(calls) <= 40
     assert latest_due(_utc(2024, 3, 1), _utc(2028, 3, 1), "0 0 29 2 *", UTC) == _utc(2028, 2, 29)
+
+
+class Clock:
+    """A clock the test moves: `sleep` moves it by what was asked (or by `jump`), or, when manual, waits for `advance`."""
+
+    def __init__(self, start: datetime, *, manual: bool = False, jump: timedelta | None = None) -> None:
+        self.t, self.manual, self.jump, self.slept = start, manual, jump, []
+        self._moved = asyncio.Event()
+
+    def now(self) -> datetime:
+        return self.t
+
+    def advance(self, **delta: int) -> None:
+        self.t += timedelta(**delta)
+        self._moved.set()
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        if not self.manual:
+            self.t += self.jump or timedelta(seconds=seconds)
+            return
+        deadline = self.t + timedelta(seconds=seconds)
+        while self.t < deadline:
+            self._moved.clear()
+            await self._moved.wait()
+
+
+def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool = True, say=None):
+    schedule = schedule or ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
+    if approved:
+        write_approval(cfg, "orchestrator", approval_digest(schedule))
+    said, probe = [], types.SimpleNamespace(up=True, calls=0)
+
+    async def tell(line: str) -> None:
+        said.append(line)
+
+    async def reachable() -> bool:
+        probe.calls += 1
+        return probe.up
+
+    keeper = Keeper(cfg, "orchestrator", schedule, zone or resolve_zone(schedule.timezone),
+                    say=say or tell, reachable=reachable, now=clock.now, sleep=clock.sleep)
+    return keeper, said, probe
+
+
+def _recorded(keeper: Keeper) -> Keeper:
+    """The keeper with the tasks its ticks ran in kept, as the session helper reads them."""
+    real, keeper.tasks = keeper.tick, []
+
+    async def tick():
+        keeper.tasks.append(asyncio.current_task())
+        return await real()
+
+    keeper.tick = tick
+    return keeper
+
+
+async def until(predicate) -> None:
+    async def spin() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await wait(spin())
+
+
+async def test_first_seen_schedule_is_armed_not_fired(tmp_path: Path) -> None:
+    _z("Europe/Berlin")
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task=TASK, timezone="Europe/Berlin"))
+    assert await keeper.tick() is None
+    assert said == ["schedule armed, next 2026-12-04 09:00 Europe/Berlin: Say what day it is"]
+    assert read_record(cfg, "orchestrator") == Record(record_key(CRON, "Europe/Berlin"), _utc(2026, 12, 3, 8, 30), None, None)
+    assert len(clock.slept) == 1 and clock.slept[0] <= 60
+    clock.t = _utc(2026, 12, 4, 8, 0, 30)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 4, 8, 0) and due.tzinfo.key == "Europe/Berlin"
+    assert len(clock.slept) == 1 and len(said) == 1
+
+
+async def test_record_written_before_turn(fake, tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(datetime.now(UTC).replace(second=0, microsecond=0), manual=True)
+    ch_of = types.SimpleNamespace(ch=None)
+
+    async def say(line: str) -> None:
+        await ch_of.ch.send_to_owner(line)
+
+    keeper, _, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="* * * * *", task=TASK, timezone="UTC"), say=say)
+    async with session(fake, _recorded(keeper)) as s:
+        ch_of.ch = s.ch
+        s.ch.background = True
+        seen = []
+        inner = s.repl._agent.run_turn
+
+        async def run_turn(task, **kw):
+            seen.append((read_record(cfg, "orchestrator"), clock.now()))
+            await inner(task, **kw)
+
+        s.repl._agent.run_turn = run_turn
+        s.start()
+        await until(lambda: len(posts(fake, "c10042")) == 1)
+        assert posts(fake, "c10042")[0].startswith("schedule armed, next ")
+        clock.advance(minutes=1)
+        await wait(s.done[TASK].wait())
+        (record, at), = seen
+        assert record.last_due == at == record.fired_at
+        assert s.events == [(TASK, "typed", at)] and s.started == [("schedule", at)]
+        assert posts(fake, "c10042")[1:] == [f"answered {TASK}"]
+        await s.say("bye")
+        await wait(s.task)
+    keeper._lock.close()
+
+
+async def test_restart_after_fire_does_not_fire_again(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    first, said, _ = _keeper(cfg, clock)
+    assert await first.tick() is None
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await first.tick()
+    assert due == _utc(2026, 12, 3, 9, 0) and await first.fire(due) == TASK
+    first._lock.close()
+    second, said, _ = _keeper(cfg, clock)
+    assert await second.tick() is None
+    assert second._lock is not None and said == []
+    assert read_record(cfg, "orchestrator").last_due == due
+    second._lock.close()

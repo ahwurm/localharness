@@ -1,17 +1,30 @@
 """An agent's schedule: its approval, its record and the due times that fire it."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from localharness.core.cron import next_due
+from localharness.core.cron import next_due, resolve_zone, zone_shown
+from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text, open_private_dir, read_private_text
 
+log = logging.getLogger(__name__)
+
+TICK_CAP_S = 60
+PROBE_TIMEOUT_S = 5
+ARMED_LINE = "schedule armed, next {time} {zone}: {task}"
+CHANGED_LINE = ("this schedule has not been approved as it stands. "
+                "Run at the machine: localharness start --channel discord --autostart on")
+HELD_LINE = "session {pid} keeps the schedule"
+DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OBJECT = re.compile(r"\{.*\}", re.DOTALL)
 _RECORD_CAP = 1024
@@ -135,3 +148,141 @@ def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> dateti
         else:
             hi = mid
     return due
+
+
+class Keeper:
+    def __init__(
+        self, config_dir: Path, agent: str, schedule: Any, zone: tuple[tzinfo, str], *,
+        say: Callable[[str], Awaitable[None]], reachable: Callable[[], Awaitable[bool]],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._dir, self._agent, self._schedule = config_dir, agent, schedule
+        self._zone, self._zone_name = zone
+        self._say, self._reachable, self._now, self._sleep = say, reachable, now, sleep
+        self._lock: Any = None
+        self._kept = False
+        self._down = False
+        self._record: Record | None = None
+        self._retry_at: datetime | None = None
+        self._logged: set[str] = set()
+
+    def _log_once(self, key: str, line: str) -> None:
+        if key not in self._logged:
+            self._logged.add(key)
+            log.warning(line)
+
+    async def _tell(self, line: str) -> None:
+        try:
+            await self._say(line)
+        except Exception:
+            log.exception("the schedule keeper could not tell the owner")
+
+    async def _take(self) -> None:
+        path = self._dir / "schedule" / f"{self._agent}.lock"
+        try:
+            self._lock = try_lock(path)
+        except LockHeld as held:
+            return self._log_once("held", HELD_LINE.format(pid=held.pid))
+        except OSError as exc:
+            return self._log_once("lock", f"cannot lock {path}: {exc.strerror or exc}; this session keeps no schedule")
+        if read_approval(self._dir, self._agent) != approval_digest(self._schedule):
+            return await self._tell(CHANGED_LINE)
+        record, first = load_record(self._dir, self._agent, record_key(self._schedule.cron, self._zone_name), self._now())
+        if first:
+            try:
+                write_record(self._dir, self._agent, record)
+            except Exception:
+                return log.exception("the schedule record could not be written; this session keeps no schedule")
+        self._record, self._kept = record, True
+        if first:
+            due = next_due(record.armed_at, self._schedule.cron, self._zone)
+            if due is not None:
+                await self._tell(ARMED_LINE.format(
+                    time=due.astimezone(self._zone).strftime("%Y-%m-%d %H:%M"),
+                    zone=zone_shown(self._zone, self._zone_name), task=self._schedule.task.splitlines()[0]))
+
+    def _base(self) -> datetime:
+        return max(self._record.armed_at, self._record.last_due or self._record.armed_at)
+
+    def _held_back(self) -> bool:
+        return self._retry_at is not None and self._now() < self._retry_at
+
+    def _due(self) -> datetime | None:
+        if not self._kept or self._held_back():
+            return None
+        return latest_due(self._base(), self._now(), self._schedule.cron, self._zone)
+
+    def _wait(self) -> float:
+        if not self._kept:
+            return TICK_CAP_S
+        now = self._now()
+        if self._held_back():
+            ahead = self._retry_at
+        else:
+            ahead = next_due(max(self._base(), now), self._schedule.cron, self._zone)
+        return TICK_CAP_S if ahead is None else max(0.0, min(TICK_CAP_S, (ahead - now).total_seconds()))
+
+    async def tick(self) -> datetime | None:
+        try:
+            if self._lock is None:
+                await self._take()
+            due = self._due()
+            if due is None:
+                await self._sleep(self._wait())
+                due = self._due()
+            return None if due is None else due.astimezone(self._zone)
+        except Exception:
+            log.exception("the schedule keeper's tick failed")
+            await self._sleep(TICK_CAP_S)
+            return None
+
+    async def fire(self, due: datetime) -> str | None:
+        if not self._kept:
+            return None
+        try:
+            if not await self._reachable():
+                if not self._down:
+                    self._down = True
+                    log.warning(DOWN_LOG)
+                self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
+                return None
+            self._down = False
+            record = self._record._replace(last_due=due.astimezone(UTC), fired_at=self._now().astimezone(UTC))
+            write_record(self._dir, self._agent, record)
+            self._record = record
+            return self._schedule.task
+        except Exception:
+            log.exception("the scheduled run was not started")
+            self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
+            return None
+
+
+def keeper_for(
+    config_dir: Path, agent_config: Any, *, say: Callable[[str], Awaitable[None]], reachable: Callable[[], Awaitable[bool]],
+) -> Keeper | None:
+    """A keeper for an agent whose schedule has both a cron and a task."""
+    schedule = agent_config.schedule
+    if schedule is None or not (schedule.cron and schedule.task):
+        return None
+    if not plain_name(agent_config.name):
+        log.warning("the agent's name is not a plain file name; its schedule is not kept")
+        return None
+    return Keeper(config_dir, agent_config.name, schedule, resolve_zone(schedule.timezone), say=say, reachable=reachable)
+
+
+def probe_for(config: Callable[[], Any]) -> Callable[[], Awaitable[bool]]:
+    """Whether the model server answers, asked afresh each time with a client of its own."""
+    async def reachable() -> bool:
+        from localharness.provider import server
+
+        try:
+            cfg = config()
+            await asyncio.wait_for(
+                server.wait_ready(cfg.base_url.rstrip("/"), timeout_seconds=PROBE_TIMEOUT_S, poll_seconds=1.0,
+                                  liveness=True, api_key=cfg.api_key),
+                PROBE_TIMEOUT_S + 1)
+            return True
+        except Exception:
+            return False
+    return reachable

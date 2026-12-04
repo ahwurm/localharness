@@ -756,8 +756,8 @@ class DispatchChannel(ChannelAdapter):
         except Exception:  # noqa: BLE001 — fall back to saying it somewhere the person will see
             await self._adapter.reply(sent, line)
 
-    async def _send(self, content: str, *, verbatim: bool = False) -> None:
-        target = self._target()
+    async def _send(self, content: str, *, verbatim: bool = False, to_owner: bool = False) -> None:
+        target = None if to_owner else self._target()
         conversation = target if target is not None else await self._owner_conversation()
         if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
@@ -807,6 +807,9 @@ class DispatchChannel(ChannelAdapter):
         pending, self._first_contact_pending = self._first_contact_pending, []
         for text, on_delivered in pending:
             await self.notice_on_first_contact(text, on_delivered)
+
+    async def send_to_owner(self, content: str) -> None:
+        await self._send(content, to_owner=True)
 
     async def send_message(
         self,
