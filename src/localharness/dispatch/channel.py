@@ -489,7 +489,8 @@ class DispatchChannel(ChannelAdapter):
         return background_notice(pending_id, total, text)
 
     def notice_fits(self, pending_id: int, total: int, text: str) -> bool:
-        if self._target() is None and not (self._owner_reachable() and self._owner_room()):
+        if self._target() is None and not (
+                self._owner_reachable() and self._owner_room() and time.monotonic() >= self._lookup_retry_at):
             return False
         longest = max(len(line.format(id=pending_id))
                       for line in (*PENDING_RESOLVED_LINES.values(), PENDING_NO_RESOLVER_LINE))

@@ -155,6 +155,23 @@ async def test_notice_fits_is_false_when_the_notice_has_no_destination(fake):
         await ch.stop()
 
 
+async def test_notice_fits_is_false_while_the_owner_lookup_backs_off(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await _turn(fake, ch)
+        ch.turn_ended()
+        await ch.turn_started("schedule")
+        fake.fail_owner_lookup = True
+        await ch.send_message("y")
+        fake.fail_owner_lookup = False
+        assert not ch.notice_fits(1, 1, "x")
+        ch._lookup_retry_at = 0.0
+        assert ch.notice_fits(1, 1, "x")
+    finally:
+        await ch.stop()
+
+
 def _refusal(*, staged):
     return Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_name="bash_exec",
                        output="[DENIED]", error=f"{DENIED_OBSERVATION_PREFIX}needs a human (pending #1)",
