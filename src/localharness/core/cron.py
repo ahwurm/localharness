@@ -60,7 +60,7 @@ def next_due(after: datetime, cron: str, tz: tzinfo) -> datetime | None:
     (minutes, hours, doms, months, dows), either_day = _parse(cron)
     after = after.astimezone(UTC)
     first = after.astimezone(tz).date()
-    for offset in range(_FOUR_YEARS_IN_DAYS):
+    for offset in range(_FOUR_YEARS_IN_DAYS + 1):
         day = first + timedelta(days=offset)
         in_dom, in_dow = day.day in doms, (day.weekday() + 1) % 7 in dows
         if day.month not in months or not (in_dom or in_dow if either_day else in_dom and in_dow):

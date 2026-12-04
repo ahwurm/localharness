@@ -158,6 +158,20 @@ def test_a_leap_day_cron_is_due_on_the_next_leap_day() -> None:
     assert next_due(THURSDAY, "0 0 29 2 *", UTC) == _utc(2028, 2, 29, 0, 0)
 
 
+def test_a_leap_day_cron_is_due_on_the_same_date_four_years_on() -> None:
+    assert next_due(_utc(2024, 2, 29, 0, 0, 1), "0 0 29 2 *", UTC) == _utc(2028, 2, 29, 0, 0)
+
+
+def test_a_leap_day_cron_loads_whatever_day_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    class LeapDay(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2024, 2, 29, 0, 0, 1, tzinfo=tz)
+
+    monkeypatch.setattr("localharness.config.models.datetime", LeapDay)
+    assert ScheduleConfig(cron="0 0 29 2 *", task=TASK).cron == "0 0 29 2 *"
+
+
 def test_a_cron_that_never_comes_due_is_refused_when_the_file_loads(tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError) as exc:
         _load(tmp_path, {"cron": "0 0 30 2 *", "task": TASK})
