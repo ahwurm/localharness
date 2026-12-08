@@ -44,6 +44,9 @@ from localharness.agent.gate_types import (
     DOTTED_VARIANT_SEPARATOR,
     HARNESS_CONFIG_FILES,
     OWN_CLI_READ_ONLY_FORMS,
+    PROTECTED_KIND_FALLBACK,
+    PROTECTED_KINDS,
+    SYSTEM_FILE_KIND,
     TOOL_SCRIPT_UNCONFIRMED,
     UNCONFIRMED_TOOL_SCRIPT_REASON,
     UNGRANTABLE_CLASSES,
@@ -668,8 +671,12 @@ def _home_protected_bases(raw: str) -> list[Path]:
 AGENTS_SKILLS = (".agents", "skills")
 
 
-def _protected(path: Path, ctx: GateContext, settings: GateSettings) -> bool:
-    """Does this resolved target land on a protected path? (PRD §3.1 ``protected-path``.)
+def _protected_kind(entry: str) -> str:
+    return PROTECTED_KINDS.get(entry, PROTECTED_KIND_FALLBACK)
+
+
+def _protected(path: Path, ctx: GateContext, settings: GateSettings) -> Optional[str]:
+    """The kind of protected path this resolved target lands on, or None. (PRD §3.1 ``protected-path``.)
 
     Four sets, in order:
 
@@ -692,14 +699,15 @@ def _protected(path: Path, ctx: GateContext, settings: GateSettings) -> bool:
     minimal").
     """
     if _protected_system(path, settings):
-        return True
+        return SYSTEM_FILE_KIND
     for raw in settings.protected_paths_home:
         for base in _home_protected_bases(raw):
             if path == base or _within(base, path):
-                return True
+                return _protected_kind(raw)
     for config_dir in _config_dirs(ctx):
         if _within(config_dir, path):
-            return bool(_config_dir_verdict(path.relative_to(config_dir).parts, settings))
+            parts = path.relative_to(config_dir).parts
+            return _protected_kind(parts[0]) if _config_dir_verdict(parts, settings) else None
     # `auto` keeps only the in-project name whose CONTENTS decide what runs next (owner ruling
     # 2026-09-11): `.git` — hooks and config. Writing your own project's `.env` is ordinary work,
     # and the key material the other patterns guard lives under the home set, which applies in
@@ -716,16 +724,16 @@ def _protected(path: Path, ctx: GateContext, settings: GateSettings) -> bool:
             continue
         relative = path.relative_to(container).parts
         if relative[:2] == AGENTS_SKILLS:
-            return True
+            return _protected_kind(".agents/skills")
         if WORKSPACE_DIR_NAME in relative:
             # An in-project `.localharness/` is the same kind of thing as the global config dir
             # and answers by the same list, at whatever depth it appears.
-            index = relative.index(WORKSPACE_DIR_NAME)
-            return bool(_config_dir_verdict(relative[index + 1:], settings))
-        for part in relative:
-            if any(fnmatch.fnmatch(part, pattern) for pattern in patterns):
-                return True
-    return False
+            below = relative[relative.index(WORKSPACE_DIR_NAME) + 1:]
+            return _protected_kind(below[0]) if _config_dir_verdict(below, settings) else None
+        for index, part in enumerate(relative):
+            if (pattern := next((p for p in patterns if fnmatch.fnmatch(part, p)), None)) is not None:
+                return _protected_kind(".git/hooks" if pattern == ".git" and relative[index + 1:index + 2] == ("hooks",) else pattern)
+    return None
 
 
 def _below_config_folder(path: Path, ctx: GateContext) -> Optional[tuple[str, ...]]:
@@ -842,17 +850,20 @@ def _removal_asks(
     """
     asks: list[_Ask] = []
 
-    def _add(raw: str, lost: bool) -> None:
+    def _add(raw: str, lost: bool, verb: str = "deletes") -> None:
         hit = _removal_hit(raw, lost, anchor, ctx, settings)
         if hit is not None:
+            resolved = None if lost else _resolve(raw, anchor)
+            kind = (resolved is not None and _protected(resolved, ctx, settings)) or "the harness's config"
             asks.append(_ask_record(
                 "protected-path", raw,
-                f"deletes or moves a protected config entry {hit}", harness_entry=True,
+                f"deletes or moves a protected config entry {hit}", harness_entry=True, touched=(verb, kind),
             ))
 
     for segment in segments:
+        verb = "moves" if "mv" in map(_basename, segment.argv[:3]) else "deletes"
         for raw in segment.removal_targets:
-            _add(raw, segment.unresolvable_removal)
+            _add(raw, segment.unresolvable_removal, verb)
     if any(segment.argv[:1] == ("xargs",) for segment in siblings):
         from localharness.agent.shell_classify import xargs_runs_a_removal
 
@@ -928,12 +939,15 @@ class _Ask:
     list can be curated from evidence (:func:`_auto_blacklisted`)."""
     harness_entry: bool = False
     """The target is an entry of a harness config folder."""
+    touched: Optional[tuple[str, str]] = None
+    """``(verb, kind)`` of the protected path a protected-path ask is about."""
 
 
 def _ask_record(
     klass: str, key: Optional[str], reason: str, *, grantable: Optional[bool] = None,
     detail: Optional[str] = None, allowed_in_auto: Optional[bool] = None,
     auto_entry: Optional[str] = None, harness_entry: bool = False,
+    touched: Optional[tuple[str, str]] = None,
 ) -> _Ask:
     """One ask, with ``grantable`` defaulting to the class's tier (``UNGRANTABLE_CLASSES``).
 
@@ -966,6 +980,7 @@ def _ask_record(
         ),
         auto_entry=auto_entry,
         harness_entry=harness_entry,
+        touched=touched,
     )
 
 
@@ -1096,6 +1111,8 @@ def _decide(
             display=display,
             grant_keys=keys,
             auto_entry=next((a.auto_entry for a in ordered if a.auto_entry), None),
+            asks=tuple(groups),
+            touched=next((a.touched for a in ordered if a.klass == "protected-path" and a.touched), None),
             trusts_pages=trusts_pages,
             options_legend=SCRATCH_OPTIONS_LEGEND if scratch_only or (grantable and ctx.leaves_no_trace) else None,
         ),
@@ -1156,6 +1173,7 @@ def _target_asks(
     ctx: GateContext,
     settings: GateSettings,
     targets: tuple[tuple[str, Optional[Path]], ...],
+    verb: str,
 ) -> list[_Ask]:
     """The write-shaped checks of PRD §3.1, run over EVERY target of one call.
 
@@ -1166,10 +1184,10 @@ def _target_asks(
     """
     asks: list[_Ask] = []
     for raw, resolved in targets:
-        if resolved is not None and _protected(resolved, ctx, settings):
+        if resolved is not None and (kind := _protected(resolved, ctx, settings)):
             asks.append(_ask_record(
                 "protected-path", str(resolved), f"writes a protected path ({resolved})",
-                harness_entry=_protected_config_entry(resolved, ctx, settings),
+                harness_entry=_protected_config_entry(resolved, ctx, settings), touched=(verb, kind),
             ))
             continue
         if ctx.boundary is None:
@@ -1486,7 +1504,7 @@ def _evaluate_write(
             return denied
     target = ((raw, _resolve(raw, ctx.workspace)),) if raw else ((MISSING_TARGET_DISPLAY, None),)
     salient = raw or ""
-    asks = _target_asks(ctx, settings, target)
+    asks = _target_asks(ctx, settings, target, "edits")
     if not asks and not ctx.has_review_surface:
         key = str(Path(ctx.workspace).expanduser().resolve())
         if not _granted(ctx, "edit-unreviewed", key) or _refused(ctx, "edit-unreviewed", key):
@@ -1680,7 +1698,7 @@ def _evaluate_shell(
          or (None if segment.unresolvable_write else _resolve(target, anchor)))
         for segment in classified.segments
         for target in segment.write_targets
-    ))
+    ), "runs a command that changes")
 
     asks += _removal_asks(non_read_only, anchor, ctx, settings, classified.segments)
     asks += _move_asks(non_read_only, anchor, ctx, command, held)

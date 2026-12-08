@@ -184,6 +184,15 @@ class PermissionRequest:
     which one — the last call it saw — which is wrong the moment a model emits two tool calls in
     one response. Optional for the same reason as ``agent_id``."""
 
+    asks: tuple[tuple[str, str], ...] = ()
+    """The ``(class, reason phrase)`` groups the request was merged from, most severe first."""
+
+    touched: tuple[str, str] | None = None
+    """``(verb, kind)`` of the protected path the call changes, when a protected-path ask raised it."""
+
+    card: "Card | None" = None
+    """What the person is shown; the gate builds it once the call is attributed."""
+
 
 @dataclass(frozen=True)
 class VerdictResult:
@@ -211,6 +220,33 @@ class Decision:
 
 Asker = Callable[[PermissionRequest], Awaitable[Decision]]
 """A channel's rendering of an ASK: awaitable so the loop pauses until a human answers."""
+
+
+@dataclass(frozen=True)
+class Card:
+    """What a held call says about itself, built once by the gate and rendered by ``agent/card``."""
+
+    says: str | None
+    read_outside: bool
+    held: str
+    held_long: str
+    label: str
+    tool: str
+    target: str
+    change: str
+    limit: int
+    yes_means: str
+    call: str
+    pending_id: int | None = None
+
+    @property
+    def cut(self) -> int:
+        return max(0, len(self.target) - self.limit)
+
+    @property
+    def call_line(self) -> str:
+        target = f"{self.target[:self.limit]}… cut, {self.cut} more characters" if self.cut else self.target
+        return f"{self.label}{self.tool}  {target}" + (f"  {self.change}" if self.change else "")
 
 
 # ------------------------------------------------------------------- staging
@@ -1049,6 +1085,36 @@ inside ``agents/`` is not either."""
 
 BACKGROUND_PROTECTED_ENTRIES: tuple[str, ...] = ("agents", "divisions", "org.yaml")
 """Protected as well, in a session no person at a terminal started."""
+
+PROTECTED_KINDS: dict[str, str] = {
+    **dict.fromkeys(("skills", ".agents/skills"), "a skill"),
+    **dict.fromkeys(BACKGROUND_PROTECTED_ENTRIES, "an agent file"),
+    **dict.fromkeys((
+        "config.yaml", "overrides.yaml", "overrides.yaml.lock", "model-library.json", "server-floor.json",
+        "strata", "affordance", "dispatch", "schedule", "project_records.yaml", "project_records.yaml.lock",
+    ), "the harness's config"),
+    **dict.fromkeys(("plugins", "external-plugins"), "a plugin"),
+    **dict.fromkeys(("grants.yaml", "trusted_workspaces.yaml", "declined_workspace_offers.yaml"), "your saved permissions"),
+    **dict.fromkeys((
+        "~/.bashrc", "~/.zshrc", "~/.profile", "~/.bash_profile", "~/.zprofile",
+        "~/Documents/PowerShell", "~/Documents/WindowsPowerShell",
+    ), "a shell startup file"),
+    **dict.fromkeys((
+        "~/.config/systemd", "~/.local/share/systemd/user", "~/.config/environment.d", "~/.config/autostart",
+    ), "a startup entry"),
+    **dict.fromkeys((
+        "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.kube", "~/.docker", "~/.git-credentials", "~/.netrc",
+        "~/.npmrc", "~/.pypirc", "~/.config/gcloud", "~/.azure", "~/AppData/Roaming/GitHub CLI",
+        "~/AppData/Local/Microsoft/Credentials", ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
+    ), "a credentials file"),
+    ".git": "git's own files",
+    ".git/hooks": "a git hook",
+}
+"""Protected entry, as the lists spell it, to what a person calls it. An entry with no row (a layer added one) is
+:data:`PROTECTED_KIND_FALLBACK`."""
+
+PROTECTED_KIND_FALLBACK = "a file the harness protects"
+SYSTEM_FILE_KIND = "a system file"
 
 OWN_CLI_READ_ONLY_FORMS: tuple[tuple[str, ...], ...] = (
     ("--version",),

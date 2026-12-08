@@ -132,3 +132,4 @@ class ToolCall:
     arguments: dict[str, Any]
     id: str = ""
     foreground: bool = False
+    purpose: str | None = None

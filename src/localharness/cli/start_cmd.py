@@ -3274,6 +3274,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             state_dirs=(state_dir,),
             run=run,
             scratch=scratch,
+            mask=tool_registry.mask,
         )
         from localharness.agent.verdict import call_paths as _call_paths
         from localharness.config.redact import secret_values

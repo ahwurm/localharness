@@ -1674,6 +1674,28 @@ class AgentLoop:
             self._warn_unknown_tool_meta(tool_call.name)
             return UNKNOWN_TOOL_META, None
 
+    def _declares_purpose(self, name: str) -> bool:
+        try:
+            tool = self._tools.lookup_tool(name, self._config.name, self._config.division or "", self._config.tools)
+            return tool is not None and "purpose" in (tool.info().parameters.get("properties") or {})
+        except Exception:  # noqa: BLE001 — an unreadable schema declares nothing
+            return False
+
+    def _strip_purpose(self, calls: list) -> list:
+        """Take the `purpose` the harness added off each call's arguments and keep it on the call; only the `agent` tool keeps its own."""
+        out = []
+        for call in calls:
+            args = call.arguments
+            if not isinstance(args, dict) or "purpose" not in args:
+                out.append(call)
+                continue
+            said = args["purpose"] if isinstance(args["purpose"], str) else None
+            if not self._declares_purpose(call.name):
+                out.append(replace(call, arguments={k: v for k, v in args.items() if k != "purpose"}, purpose=said))
+            else:
+                out.append(replace(call, purpose=said) if call.name == "agent" else call)
+        return out
+
     async def _gate_check(self, session: Session, tool_call: Any) -> GateOutcome:
         """The gate, called the one way, with a crash counted as a DENIAL.
 
@@ -1699,6 +1721,7 @@ class AgentLoop:
                 call_id=getattr(tool_call, "id", None),
                 tool_timeout_s=tool_timeout_s,
                 deny=self._deny_fn,
+                purpose=getattr(tool_call, "purpose", None),
             )
         except Exception:  # noqa: BLE001 — see the docstring: a gate that raises denies
             log.exception(
@@ -2556,6 +2579,7 @@ class AgentLoop:
                             session.messages[i].get("content") or ""
                         )
                         break
+            tool_calls = self._strip_purpose(tool_calls)
 
             # 8c. Output-ceiling truncation guard (#77). A completion cut at the token limit
             # (finish_reason="length") mid-tool-call yields a call that MUST NOT run: arg-repair
@@ -3764,6 +3788,7 @@ class AgentLoop:
                 if session.messages[i].get("role") == "assistant":
                     session.messages[i]["tool_calls"] = tc_dicts
                     break
+        tool_calls = self._strip_purpose(tool_calls)
 
         # Output-ceiling truncation guard (#77) — same seam as _execute_loop's step 8c.
         if finish_reason == "length" and tool_calls:
