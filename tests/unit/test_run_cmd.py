@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
 import re
+import signal
 import sys
 
 import pytest
@@ -423,3 +425,38 @@ def test_run_refuses_itself_when_the_marker_is_set(isolated, monkeypatch, marker
         main()
 
     assert exc.value.code == OWN_CLI_DENY_REASON
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals and the guard are POSIX")
+def test_sigterm_during_a_turn_tears_down_and_dies_by_sigterm(tmp_path):
+    from tests.unit.run_support import run_child_until_signalled
+
+    code, out, err = run_child_until_signalled(tmp_path, signal.SIGTERM)
+
+    assert code == -signal.SIGTERM
+    assert out == ""
+    assert "TEARDOWN-REACHED-THE-CLIENT" in err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals and the guard are POSIX")
+def test_ctrl_c_ends_the_run(tmp_path):
+    from tests.unit.run_support import run_child_until_signalled
+
+    code, out, err = run_child_until_signalled(tmp_path, signal.SIGINT)
+
+    assert code == -signal.SIGINT
+    assert out == ""
+    assert "TEARDOWN-REACHED-THE-CLIENT" in err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals and the guard are POSIX")
+def test_a_run_leaves_the_signal_handlers_as_it_found_them(tmp_path, monkeypatch):
+    from tests.unit.run_support import invoke_run
+
+    names = ("SIGINT", "SIGTERM", "SIGHUP")
+    before = [signal.getsignal(getattr(signal, n)) for n in names]
+
+    result = invoke_run(tmp_path, monkeypatch, ["say hi"], ("hi",))
+
+    assert result.exit_code == 0
+    assert [signal.getsignal(getattr(signal, n)) for n in names] == before

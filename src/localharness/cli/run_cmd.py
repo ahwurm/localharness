@@ -118,6 +118,7 @@ def run_app(
     """Do one task and exit."""
     from localharness.cli.repl import Once
     from localharness.config.paths import resolve_config_dir
+    from localharness.core.interrupt import install
 
     text = read_task(task, sys.stdin)
     run = run_folder.begin(resolve_config_dir(config_dir), private=False, home=run_home(config_dir))
@@ -127,6 +128,7 @@ def run_app(
     undo = protect_stdout()
     pin_logging_to_stderr()
     status = [EXIT_SOFTWARE]
+    guard = install(("SIGINT", "SIGTERM", "SIGHUP"), lambda: run_folder.end(run, say=say))
 
     def on_end(event: Any, reply: str) -> None:
         status[0] = exit_status(event)
@@ -137,9 +139,13 @@ def run_app(
         err_console.print(line, style="dim", markup=False, soft_wrap=True)
 
     try:
-        asyncio.run(_start_async(
-            agent, False, False, config_dir, channel_mode="terminal", subagents=False, model_override=model,
-            list_models=False, no_input=True, trust_project=trust_project, run=run, once=Once(text, on_end)))
+        try:
+            asyncio.run(_start_async(
+                agent, False, False, config_dir, channel_mode="terminal", subagents=False, model_override=model,
+                list_models=False, no_input=True, trust_project=trust_project, run=run, guard=guard,
+                once=Once(text, on_end)))
+        finally:
+            guard.idle()
     except ChannelStartError as exc:
         raise channel_start_exit(exc) from None
     except asyncio.CancelledError:
@@ -149,5 +155,6 @@ def run_app(
         undo()
         sys.stdin.close()
         sys.stdin = real_stdin
+        guard.restore()
     if status[0]:
         raise typer.Exit(status[0])
