@@ -1878,7 +1878,7 @@ class AgentLoop:
             ),
         ))
 
-        from localharness.provider.client import ProviderError
+        from localharness.provider.client import ProviderError, server_unavailable
 
         root_turn = _TURN_DEPTH.get() == 0
         if root_turn:
@@ -1920,17 +1920,20 @@ class AgentLoop:
             # A provider failure escaping _execute_loop — e.g. the TokenCounter hitting a dead
             # endpoint in build_messages after the server was killed mid-session. A KNOWN
             # operational condition, not a harness bug: one calm line, NO traceback, and the
-            # same llm_error surface _execute_loop's own completion failures use — an
-            # internal_error + stack dump here read as failing harness behavior when the only
-            # fact was "your model server went away" (live 2026-08-10).
+            # same surface _execute_loop's own completion failures use (server_unavailable for an
+            # unavailable server, else llm_error) — an internal_error + stack dump here read as
+            # failing harness behavior when the only fact was "your model server went away"
+            # (live 2026-08-10).
             log.warning("Provider failure ended the turn for %s: %s", self._config.name, exc)
-            session.terminated_reason = "error"
-            self.last_terminated_reason = "error"
+            unavailable = server_unavailable(exc)
+            session.terminated_reason = self.last_terminated_reason = (
+                "server_unavailable" if unavailable else "error"
+            )
             summary = str(exc)
             await self._bus.publish(TurnFailed(
                 agent_id=session.agent_id,
                 session_id=session.session_id,
-                reason="llm_error",
+                reason="server_unavailable" if unavailable else "llm_error",
                 detail=str(exc),
                 iterations=session.iteration,
                 duration_seconds=session.elapsed_seconds(),
@@ -2012,11 +2015,11 @@ class AgentLoop:
                 output_tokens=session.output_tokens,
                 tokens_estimated=session.tokens_estimated,
             ))
-        elif reason in {"error", "active_step_blocked"}:
+        elif reason in {"error", "active_step_blocked", "server_unavailable"}:
             await self._bus.publish(TurnFailed(
                 agent_id=session.agent_id,
                 session_id=session.session_id,
-                reason="internal_error" if reason == "active_step_blocked" else "llm_error",
+                reason={"active_step_blocked": "internal_error", "server_unavailable": "server_unavailable"}.get(reason, "llm_error"),
                 detail=summary,
                 iterations=session.iteration,
                 duration_seconds=session.elapsed_seconds(),
@@ -2049,6 +2052,7 @@ class AgentLoop:
             ProviderAPIError,
             context_overflow_limit,
             is_context_overflow,
+            server_unavailable,
         )
         from localharness.core.events import DELEGATION_WORDS, Action, AffordanceCued, ArtifactRef, DelegationStatus, Observation, Escalation, Heartbeat, TaskComplete, ParseFailed, StuckRecovered
         from pydantic import ValidationError
@@ -2388,7 +2392,7 @@ class AgentLoop:
                 retry, note = await self._reconnect(session, exc)
                 if retry:
                     continue
-                session.terminated_reason = "error"
+                session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
                 return _format_error_summary(session, exc) + (f" {note}" if note else "")
             except ProviderTimeoutError as exc:
                 log.error(
@@ -2422,7 +2426,7 @@ class AgentLoop:
                         str(exc)[:300],
                         json.dumps(redact_images(request_messages), default=str),
                     )
-                session.terminated_reason = "error"
+                session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
                 return _format_error_summary(session, exc)
 
             session.connection_retry_used = False  # a call went through: the next outage retries again

@@ -199,7 +199,7 @@ async def test_with_reconnect_off_a_drop_takes_exactly_one_fallback_retry(bus, s
 # ---------------------------------------------------------------------------
 
 
-async def test_a_server_that_never_returns_ends_the_turn_at_the_bound_with_llm_error(
+async def test_a_server_that_never_returns_ends_the_turn_at_the_bound_with_server_unavailable(
         bus, sessions, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     chat, models = DroppingChat(down=lambda: True), ModelsEndpoint(down=lambda: True)
@@ -210,7 +210,7 @@ async def test_a_server_that_never_returns_ends_the_turn_at_the_bound_with_llm_e
         summary = await _loop(llm, bus, server_recovery=supplier).run_turn("go")
 
     (failed,) = _failed(bus)
-    assert failed.reason == "llm_error"
+    assert failed.reason == "server_unavailable"
     assert "did not come back within 1s" in failed.detail
     assert "did not come back within 1s" in summary
     assert not [f for f in _failed(bus) if f.reason == "internal_error"]
@@ -405,7 +405,7 @@ async def test_a_relaunch_that_dies_ends_the_turn_with_the_restart_sentence_and_
         await r.aclose()
 
     (failed,) = _failed(r.bus)
-    assert failed.reason == "llm_error"
+    assert failed.reason == "server_unavailable"
     assert "it was restarted once and the restart failed" in failed.detail
     assert "cuda oom tail" in failed.detail
     assert "cuda oom tail" in summary
@@ -413,7 +413,7 @@ async def test_a_relaunch_that_dies_ends_the_turn_with_the_restart_sentence_and_
     assert not [rec for rec in caplog.records if rec.levelno >= logging.ERROR]
 
 
-async def test_a_bound_that_passes_during_a_relaunch_ends_the_turn_with_one_llm_error(
+async def test_a_bound_that_passes_during_a_relaunch_ends_the_turn_with_one_server_unavailable(
         sessions, rig, caplog):
     caplog.set_level(logging.DEBUG)
     r = rig(wait=1.0)
@@ -430,7 +430,7 @@ async def test_a_bound_that_passes_during_a_relaunch_ends_the_turn_with_one_llm_
     elapsed = time.monotonic() - started
 
     (failed,) = _failed(r.bus)
-    assert failed.reason == "llm_error"
+    assert failed.reason == "server_unavailable"
     # the bound ran out inside the relaunch's own readiness wait: the relaunch is held to the flight's
     # bound, so the turn ends at the bound with the bound's sentence, not at activate's later clock
     assert "The model server did not come back within 1s" in failed.detail
@@ -459,7 +459,7 @@ async def test_a_gpu_false_managed_primary_that_dies_ends_the_turn_at_once_with_
 
     assert time.monotonic() - started < 5.0  # at once, not the 30 s bound (loose enough for a busy CI box)
     (failed,) = _failed(r.bus)
-    assert failed.reason == "llm_error"
+    assert failed.reason == "server_unavailable"
     assert "The model server exited. Log tail:" in failed.detail and "segfault tail" in failed.detail
     assert "segfault tail" in summary
     assert r.starts == []
@@ -541,7 +541,7 @@ async def test_a_root_after_its_child_spent_the_bound_waits_no_second_bound(sess
     assert elapsed < 1.6  # one bound (1 s) and one short look, not a second bound
     assert "did not come back within 1s" in delegating.child_summaries[0]
     assert "did not come back within 1s" in summary
-    assert [f.reason for f in _failed(r.bus)] == ["llm_error", "llm_error"]  # the child, then the root
+    assert [f.reason for f in _failed(r.bus)] == ["server_unavailable", "server_unavailable"]  # the child, then the root
     assert not [rec for rec in caplog.records if rec.levelno >= logging.ERROR]
 
 
@@ -679,7 +679,7 @@ async def test_a_child_whose_budget_ends_before_the_relaunch_starts_leaves_it_to
     # child's 0.3 s (WR-23)
     assert [e.wait_seconds for e in _lost(r.bus)] == [30.0]
     assert summary == "done"
-    assert [f.reason for f in _failed(r.bus)] == ["llm_error"]  # the child only
+    assert [f.reason for f in _failed(r.bus)] == ["server_unavailable"]  # the child only
 
 
 def _foreign_lock(r: Rig) -> list[int]:

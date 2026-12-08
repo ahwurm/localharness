@@ -19,7 +19,16 @@ import pytest
 from localharness.agent.loop import AgentLoop
 from localharness.core.events import TurnFailed
 from localharness.provider import client as client_mod
-from localharness.provider.client import ProviderConnectionError
+import httpx
+import openai
+
+from localharness.provider.client import (
+    ProviderAPIError,
+    ProviderConnectionError,
+    ProviderDegenerateError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+)
 from tests.unit.test_loop_effort import _answer, _Scripted, _loop, sessions  # noqa: F401
 
 URL = "http://127.0.0.1:8080/v1"
@@ -161,7 +170,7 @@ async def test_row_three_the_retry_after_a_wait_failing_again_ends_the_turn(bus,
 
     assert summary.startswith("Agent encountered an error: ProviderConnectionError: two")
     assert len(pair.calls) == 1
-    assert sessions[0].terminated_reason == "error"
+    assert sessions[0].terminated_reason == "server_unavailable"
 
 
 async def test_reconnect_off_takes_the_fallback_retry(bus, sessions, sleeps):
@@ -230,7 +239,7 @@ async def test_build_seam_waits_absorbs_the_commit_and_rebuilds(bus, sessions, s
     assert _failed(bus) == []
 
 
-async def test_build_seam_failure_is_one_llm_error_with_the_note(bus, sessions, sleeps):
+async def test_build_seam_failure_is_one_server_unavailable_with_the_note(bus, sessions, sleeps):
     pair = FakePair(error=TimeoutError("the model server did not come back within 30s"))
     llm = _scripted([_answer("never reached")])
     loop = _loop(llm, bus, server_recovery=lambda: pair)
@@ -239,7 +248,7 @@ async def test_build_seam_failure_is_one_llm_error_with_the_note(bus, sessions, 
     summary = await loop.run_turn("go")
 
     failed = _failed(bus)
-    assert len(failed) == 1 and failed[0].reason == "llm_error"
+    assert len(failed) == 1 and failed[0].reason == "server_unavailable"
     assert "unreachable" in failed[0].detail and "did not come back within 30s" in failed[0].detail
     assert "unreachable" in summary
     assert sessions[0].turn_start_idx == 1  # the commit was absorbed even though the turn ended
@@ -278,8 +287,8 @@ async def test_stream_seam_failure_carries_the_flights_sentence(bus, sessions, s
 
     assert summary.startswith("Agent encountered an error: ProviderConnectionError: refused")
     assert "Log tail:\nboom" in summary
-    assert sessions[0].terminated_reason == "error"
-    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert sessions[0].terminated_reason == "server_unavailable"
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
 
 
 async def test_a_failure_that_is_not_one_of_the_flights_own_is_named(bus, sessions, sleeps):
@@ -287,7 +296,7 @@ async def test_a_failure_that_is_not_one_of_the_flights_own_is_named(bus, sessio
     llm = _scripted([_pce("refused")])
     summary = await _loop(llm, bus, server_recovery=lambda: pair).run_turn("go")
     assert "ValueError: odd" in summary
-    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
 
 
 def test_the_fakes_name_the_real_keywords():
@@ -659,7 +668,7 @@ async def test_a_pair_built_for_another_address_is_refused_for_the_key(bus, mode
     assert set(endpoint.urls) == {URL + "/models"}
 
 
-async def test_the_bound_passing_ends_as_llm_error_with_the_sentence(bus, models, caplog):
+async def test_the_bound_passing_ends_as_server_unavailable_with_the_sentence(bus, models, caplog):
     models(ModelsEndpoint(down=lambda: True))
     llm = _scripted([_pce("refused"), _answer("never reached")], wait=0.2)
 
@@ -667,7 +676,7 @@ async def test_the_bound_passing_ends_as_llm_error_with_the_sentence(bus, models
         summary = await _real(llm, bus).run_turn("go")
 
     failed = _failed(bus)
-    assert [f.reason for f in failed] == ["llm_error"]
+    assert [f.reason for f in failed] == ["server_unavailable"]
     assert "did not come back within 1s" in failed[0].detail  # 0.2 s, rounded up (IN-61)
     assert "did not come back within 1s" in summary
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
@@ -685,7 +694,7 @@ async def test_a_dead_server_with_no_relaunch_ends_at_once_with_its_log_tail(bus
     summary = await asyncio.wait_for(_real(llm, bus, pair=pair).run_turn("go"), timeout=10)
 
     failed = _failed(bus)
-    assert [f.reason for f in failed] == ["llm_error"]
+    assert [f.reason for f in failed] == ["server_unavailable"]
     assert "The model server exited. Log tail:" in failed[0].detail
     assert "boom-tail" in summary
     assert not [f for f in failed if f.reason == "internal_error"]
@@ -793,11 +802,11 @@ def test_the_knob_says_a_hang_before_headers_costs_the_timeout_twice():
     assert "response headers" in desc and "timeout_seconds twice" in desc
 
 
-async def test_one_failed_reconnect_publishes_exactly_one_llm_error(bus, sessions, sleeps):
+async def test_one_failed_reconnect_publishes_exactly_one_server_unavailable(bus, sessions, sleeps):
     pair = FakePair(error=TimeoutError("the model server did not come back within 30s"))
     llm = _scripted([_pce("refused")])
     await _loop(llm, bus, server_recovery=lambda: pair).run_turn("go")
-    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
 
 
 async def test_cancelling_the_turn_during_the_wait_propagates_and_stops_the_flight(bus, models):
@@ -881,3 +890,81 @@ async def test_a_child_loop_publishes_a_stamped_provider_lost(bus, models):
 
     lost = _lost(bus)
     assert len(lost) == 1 and lost[0].parent_id == "parent-1"
+
+
+# ---------------------------------------------------------------------------
+# What ends as server_unavailable and what stays llm_error
+# ---------------------------------------------------------------------------
+
+
+def _wrapping_read_timeout() -> ProviderConnectionError:
+    err = openai.APITimeoutError(request=httpx.Request("POST", URL))
+    err.__cause__ = httpx.ReadTimeout("slow")
+    return ProviderConnectionError("Request timed out.", cause=err)
+
+
+async def test_a_refused_connection_ends_the_turn_as_server_unavailable(bus, sessions, sleeps):
+    llm = _scripted([_pce("refused"), _pce("refused again")], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
+    assert sessions[0].terminated_reason == "server_unavailable"
+    assert loop.last_terminated_reason == "server_unavailable"
+
+
+@pytest.mark.parametrize("first, second", [
+    (ProviderTimeoutError("slow"), None),
+    (_wrapping_read_timeout(), _wrapping_read_timeout()),
+])
+async def test_a_response_timeout_stays_llm_error(bus, sessions, sleeps, first, second):
+    llm = _scripted([e for e in (first, second) if e is not None], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert sessions[0].terminated_reason == "error"
+    assert loop.last_terminated_reason == "error"
+
+
+async def test_an_unusable_reply_stays_llm_error(bus, sessions, sleeps):
+    degenerate = lambda: ProviderDegenerateError("loop", unit="ab", repeats=9)  # noqa: E731
+    llm = _scripted([degenerate(), degenerate()], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert sessions[0].terminated_reason == "error"
+    assert loop.last_terminated_reason == "error"
+
+
+@pytest.mark.parametrize("error", [
+    ProviderRateLimitError("429"),
+    ProviderAPIError("bad gateway", status_code=502),
+    ProviderAPIError("unavailable", status_code=503),
+    ProviderAPIError("gateway timeout", status_code=504),
+])
+async def test_a_rate_limit_and_a_gateway_error_end_the_turn_as_server_unavailable(bus, sessions, sleeps, error):
+    llm = _scripted([error], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
+    assert sessions[0].terminated_reason == "server_unavailable"
+    assert loop.last_terminated_reason == "server_unavailable"
+
+
+@pytest.mark.parametrize("status", [500, 401])
+async def test_a_500_and_a_401_stay_llm_error(bus, sessions, sleeps, status):
+    llm = _scripted([ProviderAPIError("no", status_code=status)], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+    assert sessions[0].terminated_reason == "error"
+    assert loop.last_terminated_reason == "error"

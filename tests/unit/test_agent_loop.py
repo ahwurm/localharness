@@ -258,11 +258,11 @@ async def test_run_turn_publishes_turn_completed(mock_llm_client, bus):
 
 
 @pytest.mark.asyncio
-async def test_run_turn_dead_provider_is_llm_error_not_traceback(mock_llm_client, bus, caplog, monkeypatch):
+async def test_run_turn_dead_provider_is_server_unavailable_not_traceback(mock_llm_client, bus, caplog, monkeypatch):
     """The model server dying mid-session (killed/restarted underneath the REPL — live
     2026-08-10) is a KNOWN operational condition: a ProviderError escaping _execute_loop
     (e.g. the TokenCounter's dead-endpoint raise in build_messages) must surface as the
-    calm llm_error TurnFailed — one WARNING line, NO internal_error, NO stack-trace spew
+    calm server_unavailable TurnFailed — one WARNING line, NO internal_error, NO stack-trace spew
     that reads as failing harness behavior."""
     import logging
     from localharness.agent.loop import Session
@@ -299,7 +299,7 @@ async def test_run_turn_dead_provider_is_llm_error_not_traceback(mock_llm_client
     assert "unreachable" in summary
     failed = bus.history(event_types=[TurnFailed])
     assert len(failed) == 1
-    assert failed[0].reason == "llm_error"
+    assert failed[0].reason == "server_unavailable"
     assert "unreachable" in failed[0].detail
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR], \
         "a dead provider must not log an ERROR/traceback — it is not an internal error"

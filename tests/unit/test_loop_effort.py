@@ -560,7 +560,7 @@ async def test_two_connection_errors_in_a_row_still_end_the_turn(bus, sessions, 
 
     assert "refused again" in summary
     assert len(llm.calls) == 2
-    assert sessions[0].terminated_reason == "error"
+    assert sessions[0].terminated_reason == "server_unavailable"
     assert sessions[0].reconnect_used is False
 
 
