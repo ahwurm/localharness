@@ -4,7 +4,7 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.32.0] — 2026-12-08
 
 **You can run one task with nobody to ask and read from the exit status how it ended.** `localharness run` does the task, writes the reply to standard output only when the turn ended with one, and says everything else on standard error.
 
@@ -25,7 +25,13 @@ All notable changes to LocalHarness are documented here. The format follows
 - **It is not a sandbox** — the network the machine sits on, a real key in its config or environment, and a Docker socket or host directory mounted into it stay reachable, and a page the agent reads can steer what it runs.
 
 ### Known limitations
-- **`run` has not been checked against a real model server** — its statuses, signals and the unavailable-server case are tested against stand-ins only.
+- **`--disposable-machine` has not been run on a real machine** — the gate, the waiver and the first line are tested against stand-ins only. The other statuses were checked against a real model server: 0, 3, 4 and 69.
+- **a server that accepts a request and never answers is waited for** — for `provider.timeout_seconds`, which a local endpoint may not set below 300, and twice when no response headers came; the run then exits 4.
+- **a model server that is down before the turn exits 1, not 69** — nothing was attempted; 69 is for a server lost during the turn.
+- **a run stops at `channels.unattended_max_actions`** — 100 unless the machine's config changed it, and one run cannot raise it. Tool calls the model sends together all run before the bound is checked.
+- **standard error is a plain log** — no colour and no spinner, and it still carries the start banner and lines that name slash commands a one-shot cannot take.
+- **a first Ctrl-C while plugin start-up hooks run stops the hooks and the run goes on** — the guard that ends the run is bound after them.
+- **on Windows a signal ends `run` with no teardown** — the guard is POSIX.
 
 ## [0.31.0] — 2026-12-08
 
