@@ -123,8 +123,7 @@ def write_reply(stream: Any, reply: str, *, stdout_tty: bool, stderr_tty: bool) 
 
 def run_app(
     task: Annotated[str | None, typer.Argument(
-        metavar="[TASK]", show_default=False,
-        help="What to do. Without it, standard input is the task.")] = None,
+        show_default=False, help="What to do. Without it, standard input is the task.")] = None,
     agent: Annotated[str | None, typer.Option("--agent", "-a", help="Run this agent")] = None,
     model: Annotated[str | None, typer.Option(
         "--model", "-m",

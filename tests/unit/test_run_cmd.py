@@ -458,6 +458,16 @@ def test_a_refused_call_shows_on_stderr(tmp_path, monkeypatch):
     assert not (tmp_path / "project" / "refused-file").exists()
 
 
+def test_the_usage_line_names_the_task_once():
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+
+    result = CliRunner().invoke(app, ["run", "--help"], env={"COLUMNS": "120"})
+
+    assert "[OPTIONS] [TASK]" in result.output and "[[TASK]]" not in result.output
+
+
 def test_run_help_carries_the_contract():
     from typer.testing import CliRunner
 
