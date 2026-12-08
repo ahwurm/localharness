@@ -255,3 +255,9 @@ def test_a_note_about_always_being_off_ends_the_brief_card():
     lines = brief(_card(note="(always is off here)")).splitlines()
     assert len(lines) == 4 and lines[-1] == "(always is off here)"
     assert brief(_card()).splitlines()[-1].startswith("bash_exec")
+
+
+def test_a_fitted_call_line_cuts_the_target_and_keeps_the_size_of_the_change(tmp_path):
+    made = build(_write_request(tmp_path / ("d" * 70) / "f.txt", "b\n"), None, parked=True, stat="+1 −0 lines", workspace=tmp_path)
+    assert made.fitted(200) == made.call_line
+    assert len(made.fitted(60)) == 60 and made.fitted(60).endswith("…  +1 −0 lines")

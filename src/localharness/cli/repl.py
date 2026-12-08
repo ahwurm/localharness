@@ -1751,7 +1751,7 @@ class OrchestratorREPL:
             says = PENDING_SAYS_OUTSIDE_LINE.format(says=cut(card.says, PENDING_SAYS_OUTSIDE_WIDTH))
         else:
             says = PENDING_SAYS_LINE.format(says=cut(card.says, PENDING_SAYS_WIDTH))
-        return [PENDING_CARD_LINE.format(id=p.id, age=age, call=cut(card.call_line, PENDING_CALL_WIDTH)), says]
+        return [PENDING_CARD_LINE.format(id=p.id, age=age, call=card.fitted(PENDING_CALL_WIDTH)), says]
 
     async def _handle_pending_cmd(self, arg: str = "") -> None:
         """`/pending` lists the calls `auto` parked for a human; `/pending N` shows all of one and answers none."""

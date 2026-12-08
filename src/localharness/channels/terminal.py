@@ -2056,9 +2056,13 @@ class TerminalChannel(ChannelAdapter):
         card = oldest.request.card
         row = lambda rendering: "  " + BOX_PENDING_ROW.format(  # noqa: E731
             count=len(self._pending), noun=BOX_PENDING_NOUNS[len(self._pending) != 1], id=oldest.id, rendering=rendering)
-        call = " ".join((oldest.rendering if card is None else card.call_line).split())
         room = self._columns() - len(row(""))
-        line = row(cut(call, room) if room > 0 else call)
+        if card is None:
+            call = " ".join(oldest.rendering.split())
+            call = cut(call, room) if room > 0 else call
+        else:
+            call = card.fitted(room if room > 0 else len(card.call_line))
+        line = row(call)
         return [("class:hint", line)]
 
     @staticmethod

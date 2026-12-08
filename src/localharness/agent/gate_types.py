@@ -250,6 +250,11 @@ class Card:
         target = f"{self.target[:self.limit]}… cut, {self.cut} more characters" if self.cut else self.target
         return f"{self.label}{self.tool}  {target}" + (f"  {self.change}" if self.change else "")
 
+    def fitted(self, width: int) -> str:
+        """The call line in `width` characters: the target gives way, the size of the change stays."""
+        line, tail = self.call_line, f"  {self.change}" if self.change else ""
+        return line if len(line) <= width else line[:max(0, width - len(tail) - 1)] + "…" + tail
+
 
 # ------------------------------------------------------------------- staging
 
