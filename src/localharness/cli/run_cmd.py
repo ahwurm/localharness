@@ -1,11 +1,26 @@
 """`localharness run`: do one task, write only the reply to standard output, exit by how the turn ended."""
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import os
+import sys
+from typing import Annotated, Any
 
 import typer
 
-from localharness.cli.start_cmd import EXIT_FAILED, EXIT_LIMIT, EXIT_SOFTWARE, EXIT_UNAVAILABLE
+from localharness.channels.errors import ChannelStartError
+from localharness.cli.acp_cmd import pin_logging_to_stderr, protect_stdout
+from localharness.cli.start_cmd import (
+    EXIT_FAILED,
+    EXIT_LIMIT,
+    EXIT_SOFTWARE,
+    EXIT_UNAVAILABLE,
+    _start_async,
+    channel_start_exit,
+    err_console,
+)
+from localharness.cli.workspace import run_home
+from localharness.core import run_folder
 from localharness.core.events import TurnCompleted
 from localharness.core.sanitize import sanitize_for_display
 
@@ -55,3 +70,58 @@ def write_reply(stream: Any, reply: str, *, stdout_tty: bool, stderr_tty: bool) 
         stream.buffer.flush()
     except BrokenPipeError:
         pass
+
+
+def run_app(
+    task: Annotated[str | None, typer.Argument(
+        metavar="[TASK]", show_default=False,
+        help="What to do. Without it, standard input is the task.")] = None,
+    agent: Annotated[str | None, typer.Option("--agent", "-a", help="Run this agent")] = None,
+    model: Annotated[str | None, typer.Option(
+        "--model", "-m",
+        help="Use this model for THIS run only (never persisted). Must already be served.")] = None,
+    config_dir: Annotated[str | None, typer.Option(
+        "--config-dir", envvar="LOCALHARNESS_DIR", show_default=False,
+        help="Config directory. Default: $LOCALHARNESS_DIR, else $LOCALHARNESS_HOME, else ~/.localharness.",
+    )] = None,
+    trust_project: Annotated[bool, typer.Option(
+        "--trust-project",
+        help="Trust this project for this run: its MCP servers start. A project nobody has opened "
+             "runs guarded and refuses most commands.")] = False,
+) -> None:
+    """Do one task and exit."""
+    from localharness.cli.repl import Once
+    from localharness.config.paths import resolve_config_dir
+
+    text = read_task(task, sys.stdin)
+    run = run_folder.begin(resolve_config_dir(config_dir), private=False, home=run_home(config_dir))
+    real_stdout = sys.stdout
+    stdout_tty, stderr_tty = _is_tty(sys.stdout), _is_tty(sys.stderr)
+    real_stdin, sys.stdin = sys.stdin, open(os.devnull)
+    undo = protect_stdout()
+    pin_logging_to_stderr()
+    status = [EXIT_SOFTWARE]
+
+    def on_end(event: Any, reply: str) -> None:
+        status[0] = exit_status(event)
+        if status[0] == 0:
+            write_reply(real_stdout, reply, stdout_tty=stdout_tty, stderr_tty=stderr_tty)
+
+    def say(line: str) -> None:
+        err_console.print(line, style="dim", markup=False, soft_wrap=True)
+
+    try:
+        asyncio.run(_start_async(
+            agent, False, False, config_dir, channel_mode="terminal", subagents=False, model_override=model,
+            list_models=False, no_input=True, trust_project=trust_project, run=run, once=Once(text, on_end)))
+    except ChannelStartError as exc:
+        raise channel_start_exit(exc) from None
+    except asyncio.CancelledError:
+        pass
+    finally:
+        run_folder.end(run, say=say)
+        undo()
+        sys.stdin.close()
+        sys.stdin = real_stdin
+    if status[0]:
+        raise typer.Exit(status[0])

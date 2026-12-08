@@ -183,3 +183,157 @@ def test_a_reply_written_to_a_terminal_is_sanitised_and_to_a_pipe_is_not():
             raise BrokenPipeError
 
     write_reply(Broken(), "x", stdout_tty=False, stderr_tty=False)
+
+
+def _isolated(tmp_path, monkeypatch):
+    (tmp_path / "project").mkdir(exist_ok=True)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LOCALHARNESS_DIR", str(tmp_path))
+    monkeypatch.chdir(tmp_path / "project")
+
+
+def _run_stand_in(monkeypatch, reply="ok"):
+    from localharness.core.events import TurnCompleted
+
+    seen = []
+
+    async def stand_in(*args, **kw):
+        seen.append(kw["once"])
+        kw["once"].on_end(TurnCompleted(
+            agent_id="a", session_id="s", iterations=1, duration_seconds=0.0, elapsed_tokens=0, summary=""), reply)
+
+    monkeypatch.setattr("localharness.cli.run_cmd._start_async", stand_in)
+    return seen
+
+
+def test_run_reads_the_task_from_stdin(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+
+    _isolated(tmp_path, monkeypatch)
+    (tmp_path / "config.yaml").write_text("version: '1'\n")
+    seen = _run_stand_in(monkeypatch)
+
+    result = CliRunner().invoke(app, ["run", "--config-dir", str(tmp_path)], input="do the thing\n")
+
+    assert result.exit_code == 0
+    assert [o.task for o in seen] == ["do the thing\n"]
+    assert result.stdout == "ok\n"
+
+
+def test_run_exits_2_for_an_empty_or_oversized_task(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+    from localharness.cli.run_cmd import MAX_TASK_BYTES
+
+    _isolated(tmp_path, monkeypatch)
+    seen = _run_stand_in(monkeypatch)
+    cases = [([], ""), ([""], ""), (["   "], ""), ([], "x" * (MAX_TASK_BYTES + 1)), ([], "  \n")]
+
+    codes = [CliRunner().invoke(app, ["run", *argv, "--config-dir", str(tmp_path)], input=data).exit_code
+             for argv, data in cases]
+
+    assert codes == [2] * len(cases)
+    assert seen == []
+
+
+def test_run_never_asks_at_a_terminal(tmp_path, monkeypatch):
+    from localharness.cli.repl import OrchestratorREPL
+    from localharness.cli.run_cmd import run_app
+    from tests.unit.run_support import offline_session
+
+    class Terminal:
+        def isatty(self):
+            return True
+
+        def read(self, *a):
+            raise AssertionError("a run read the terminal")
+
+        close = flush = lambda self: None
+
+    offline_session(tmp_path, monkeypatch)
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdin", terminal)
+    during = {}
+    run_once = OrchestratorREPL._run_once
+
+    async def watched(self, once):
+        gate = self._session_gate()
+        during.update(tty=sys.stdin.isatty(), text=sys.stdin.read(), can_ask=self._channel.can_ask,
+                      asker=gate.asker, operator=gate.local_operator)
+        await run_once(self, once)
+
+    monkeypatch.setattr(OrchestratorREPL, "_run_once", watched)
+
+    run_app("go", config_dir=str(tmp_path))
+
+    assert during == {"tty": False, "text": "", "can_ask": False, "asker": None, "operator": False}
+    assert sys.stdin is terminal
+
+
+def test_run_without_a_config_exits_78(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+
+    _isolated(tmp_path, monkeypatch)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr("localharness.cli.run_cmd.pin_logging_to_stderr", lambda: None)
+
+    result = CliRunner().invoke(app, ["run", "x", "--config-dir", str(empty)])
+
+    assert result.exit_code == 78
+    assert result.stdout == ""
+    assert f"No config.yaml in {empty}" in result.stderr.replace("\n", "")
+    assert "Welcome to LocalHarness" in result.stderr
+
+
+def test_the_harness_writes_only_the_reply_to_stdout(tmp_path, monkeypatch):
+    from tests.unit.run_support import invoke_run
+
+    result = invoke_run(tmp_path, monkeypatch, ["say hi"], ("the reply",))
+
+    assert result.exit_code == 0
+    assert result.stdout == "the reply\n"
+    assert result.stderr.strip()
+
+
+def test_the_reply_is_not_repeated_at_a_terminal(tmp_path, monkeypatch):
+    from localharness.cli.run_cmd import run_app
+    from tests.unit.run_support import offline_session
+
+    class Terminal(_Stream):
+        def write(self, text):
+            return len(text)
+
+        def flush(self):
+            pass
+
+    offline_session(tmp_path, monkeypatch, ("the reply",))
+    out, err = Terminal(True), Terminal(True)
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    run_app("say hi", config_dir=str(tmp_path))
+
+    assert out.buffer.getvalue() == b""
+    assert sys.stdout is out
+
+
+def test_a_refused_call_shows_on_stderr(tmp_path, monkeypatch):
+    from tests.conftest import FakeLLMResponse, FakeToolCall
+    from tests.unit.run_support import invoke_run
+
+    call = FakeLLMResponse(
+        content=None, tool_calls=[FakeToolCall(id="c1", name="bash_exec", arguments={"command": "touch refused-file"})])
+
+    result = invoke_run(tmp_path, monkeypatch, ["make a file"], (call, "could not"))
+
+    assert result.exit_code == 0
+    assert result.stdout == "could not\n"
+    assert "permission denied" in result.stderr and "bash_exec" in result.stderr
+    assert not (tmp_path / "project" / "refused-file").exists()

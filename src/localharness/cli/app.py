@@ -17,6 +17,7 @@ from localharness.cli.init_cmd import init_app
 from localharness.cli.model_cmd import model
 from localharness.cli.plugin_mount import PluginCommandGroup
 from localharness.cli.plugins_cmd import plugins_app
+from localharness.cli.run_cmd import run_app
 from localharness.cli.serve_cmd import serve
 from localharness.cli.skills_cmd import skills
 from localharness.cli.start_cmd import start_app
@@ -37,6 +38,7 @@ app = typer.Typer(
 
 app.command("init")(init_app)
 app.command("start")(start_app)
+app.command("run")(run_app)
 app.command("doctor")(doctor)
 app.command("skills")(skills)
 app.command("validate")(validate)

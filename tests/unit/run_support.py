@@ -26,10 +26,9 @@ class Drive:
         return self.buses[0]
 
 
-async def drive_once(tmp_path, monkeypatch, task: str, script: tuple = ("done",), *, config: str = "",
-                     start: dict | None = None) -> Drive:
-    """Run `_start_async(once=Once(task, ...))` over the stub boundaries; `script` items are a reply string, a
-    FakeLLMResponse, an exception to raise, or an async function called with the Drive and returning one of those or None."""
+def offline_session(tmp_path, monkeypatch, script: tuple = ("done",), *, config: str = "") -> Drive:
+    """Stub every boundary of `_start_async` under `tmp_path`; `script` items are a reply string, a FakeLLMResponse,
+    an exception to raise, or an async function called with the Drive and returning one of those or None."""
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir(exist_ok=True)
@@ -71,9 +70,25 @@ async def drive_once(tmp_path, monkeypatch, task: str, script: tuple = ("done",)
         return await real_publish(self, event)
 
     monkeypatch.setattr(EventBus, "publish", publish)
+    monkeypatch.setattr("localharness.cli.run_cmd.pin_logging_to_stderr", lambda: None)
+    return out
 
+
+async def drive_once(tmp_path, monkeypatch, task: str, script: tuple = ("done",), *, config: str = "",
+                     start: dict | None = None) -> Drive:
+    """Run `_start_async(once=Once(task, ...))` over `offline_session`."""
+    out = offline_session(tmp_path, monkeypatch, script, config=config)
     from localharness.cli.start_cmd import _start_async
     once = Once(task=task, on_end=lambda event, reply: out.ends.append((event, reply)))
     await asyncio.wait_for(
         _start_async(None, False, False, str(tmp_path), once=once, no_input=True, **(start or {})), 60)
     return out
+
+
+def invoke_run(tmp_path, monkeypatch, argv: list[str], script: tuple = ("done",), *, config: str = "", **invoke):
+    """`localharness run <argv> --config-dir <tmp_path>` through the CLI over `offline_session`."""
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+    offline_session(tmp_path, monkeypatch, script, config=config)
+    return CliRunner().invoke(app, ["run", *argv, "--config-dir", str(tmp_path)], **invoke)
