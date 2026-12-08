@@ -16,7 +16,7 @@ import asyncio
 import logging
 import signal
 import sys
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Callable, Optional
 
 import typer
 
@@ -74,10 +74,19 @@ class _ProtocolStdout:
         return getattr(self._err, name)
 
 
-def _protect_stdout() -> None:
-    """Make stdout unwritable by accident (see :class:`_ProtocolStdout`) and pin logging to
-    stderr, overriding any handler an earlier import installed (`force=True`)."""
-    sys.stdout = _ProtocolStdout(sys.stdout, sys.stderr)  # type: ignore[assignment]
+def protect_stdout() -> Callable[[], None]:
+    """Make stdout unwritable by accident (see :class:`_ProtocolStdout`); the result puts it back."""
+    real = sys.stdout
+    sys.stdout = _ProtocolStdout(real, sys.stderr)  # type: ignore[assignment]
+
+    def undo() -> None:
+        sys.stdout = real
+
+    return undo
+
+
+def pin_logging_to_stderr() -> None:
+    """Send logging to stderr, overriding any handler an earlier import installed (`force=True`)."""
     logging.basicConfig(
         stream=sys.stderr,
         level=logging.WARNING,
@@ -141,7 +150,8 @@ def acp_cmd(
     ] = None,
 ) -> None:
     """Run as an ACP agent server for Zed (see docs/zed.md)."""
-    _protect_stdout()
+    protect_stdout()
+    pin_logging_to_stderr()
 
     from localharness.channels.acp import LocalHarnessAcpAgent
 

@@ -56,6 +56,13 @@ log = logging.getLogger(__name__)
 EXIT_REFUSED = 78  # sysexits EX_CONFIG: what the session unit's RestartPreventExitStatus stops on
 NO_CONFIG_LINE = "No config.yaml in {directory}."
 
+
+def channel_start_exit(exc: ChannelStartError) -> typer.Exit:
+    """Print why a channel would not start; the exit is 78 for a permanent refusal, else 1."""
+    err_console.print(str(exc), markup=False, soft_wrap=True)
+    return typer.Exit(EXIT_REFUSED if exc.permanent else 1)
+
+
 def _wire_reply_panel(channel: Any, llm: Any, panel: Any) -> None:
     """Hand a reply panel the channel's stop word and one-line sink, and compose the channel's progress source with its text."""
     if panel is None:
@@ -4096,8 +4103,7 @@ def start_app(
                 restart.resume, failed_check=outcome.failed_check,
                 skipped_check=outcome.skipped_check, step_stopped=outcome.stopped)
     except ChannelStartError as exc:
-        err_console.print(str(exc), markup=False, soft_wrap=True)
-        raise typer.Exit(EXIT_REFUSED if exc.permanent else 1) from None
+        raise channel_start_exit(exc) from None
     except KeyboardInterrupt:
         console.print("\nGoodbye.")
     except asyncio.CancelledError:
