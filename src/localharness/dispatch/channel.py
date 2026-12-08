@@ -28,7 +28,9 @@ from typing import Any, AsyncIterator, Awaitable, BinaryIO, Callable, Protocol
 
 import structlog
 
-from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON
+from localharness.agent.card import SEE_REACT, brief
+from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, NOT_SHOWN_LINE
+from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
 from localharness.channels.base import ChannelAdapter, _call_receipt, sanitize_for_display
 from localharness.channels.errors import ChannelStartError
 from localharness.core.artifacts import artifact_root
@@ -55,6 +57,8 @@ log = structlog.get_logger(__name__)
 
 OWNER_MESSAGES = 4
 """Messages one turn may send the owner with no message to answer, a file counting as one."""
+CARD_ARTIFACT_FOLDER = "approval-card"
+"""The folder under core's artifact root where a full card too long for one message waits while it is sent."""
 OWNER_CUT_LINE = "cut at {n} characters; ask for the rest."
 OWNER_UNREACHABLE_LINE = ("{channel_id}: cannot message the owner. Share a server with the bot and "
                           "allow direct messages from its members.")
@@ -114,15 +118,11 @@ class ChatAdapter(Protocol):
 
     async def connect(self, on_message: OnMessage, on_reaction: OnReaction) -> None: ...
     async def close(self) -> None: ...
-    async def send(self, conversation: Any, text: str, *, verbatim: bool = False) -> Any: ...
+    async def send(self, conversation: Any, text: str) -> Any: ...
     async def react(self, message: Any, emoji: str) -> None: ...
-    async def edit(self, handle: Any, text: str, *, verbatim: bool = False) -> None: ...
+    async def edit(self, handle: Any, text: str) -> None: ...
     async def reply(self, handle: Any, text: str) -> Any: ...
     async def send_file(self, conversation: Any, path: Any, mime: str) -> Any: ...
-
-
-def _verbatim(whole: bool) -> dict[str, bool]:
-    return {"verbatim": True} if whole else {}
 
 
 def _chunk(text: str, limit: int) -> list[str]:
@@ -148,10 +148,16 @@ def _chunk(text: str, limit: int) -> list[str]:
 
 
 
+EXPAND_REACTION = "🔎"
+EXPAND = "expand"
+"""🔎 asks for the whole call. It maps to a verb that is neither a decision nor a resolver action, so
+no code reading these tables for an answer ever sees it."""
+
 PERMISSION_REACTIONS: dict[str, str] = {
     "✅": "allow_once",
     "♾️": "allow_always",
     "❌": "reject_once",
+    EXPAND_REACTION: EXPAND,
 }
 """PRD §3.5: "message with the reactions from the allowlisted user".
 
@@ -165,6 +171,7 @@ the one answer that cannot be undone from a prompt.
 PERMISSION_REACTIONS_UNGRANTABLE: dict[str, str] = {
     "✅": "allow_once",
     "❌": "reject_once",
+    EXPAND_REACTION: EXPAND,
 }
 """PRD §3.5: an ungrantable request offers only the `_once` pair — it asks every time by
 construction, so an "always" reaction would be a lie."""
@@ -201,7 +208,11 @@ It is posted while the gate is already cancelling this coroutine, so it must not
 hold the turn open: a wedged gateway costs the annotation, never the session. Ten seconds is
 Discord's own REST timeout order — long enough that an ordinary edit always lands."""
 
-PERMISSION_MESSAGE = "🛑 **Permission needed**\n`{display}`\n{legend}"
+HOW_TO_ANSWER = "React ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message."
+PERMISSION_ALWAYS_LINE = "♾️ always in this workspace"
+PERMISSION_ASKS_EVERY_TIME_LINE = "This one asks every time; it cannot be remembered."
+PERMISSION_HEAD = "🛑 **Permission needed**"
+PERMISSION_MESSAGE = PERMISSION_HEAD + "\n`{display}`\n{legend}"
 PERMISSION_LEGEND_GRANTABLE = "✅ allow once  ·  ♾️ always in this workspace  ·  ❌ no"
 PERMISSION_LEGEND_UNGRANTABLE = (
     "✅ allow once  ·  ❌ no    (this one asks every time — it cannot be remembered)"
@@ -210,8 +221,8 @@ PERMISSION_LEGEND_UNGRANTABLE = (
 sentence someone reads on a phone, and the wording is the design."""
 
 
-PENDING_REACTIONS: dict[str, str] = {"✅": "approve", "❌": "deny"}
-"""The two answers a PARKED call takes (owner ruling 2026-09-12, the staging queue).
+PENDING_REACTIONS: dict[str, str] = {"✅": "approve", "❌": "deny", EXPAND_REACTION: EXPAND}
+"""The two answers a PARKED call takes, and 🔎 to see all of it (owner ruling 2026-09-12, the staging queue).
 
 The same ✅/❌ pair a blocking ask offers, and deliberately NOT :data:`PERMISSION_REACTIONS`'
 ♾️: ``auto`` stages only the ungrantable tier, an approval there buys exactly one re-run of the
@@ -222,17 +233,7 @@ The values are the verbs :attr:`DispatchChannel._pending_resolver` is called wit
 map and the resolver contract cannot drift apart.
 """
 
-PENDING_NOTICE_MESSAGE = (
-    "⏸ **needs you**  #{id}  `{rendering}`   ({total} pending) — "
-    "react ✅ to run it, ❌ to skip, or reply `/approve {id}` · `/deny {id}`"
-)
-"""One line, the Discord shape of :data:`~localharness.channels.base.PENDING_NOTICE_LINE`.
-
-Both ways to answer are spelled out in the line itself. A reaction is the fast one on a phone,
-but a reaction is lost the moment the bot cannot see the message (a reconnect that misses the
-raw event, a channel the bot loses reaction permission in), and the text commands go through the
-REPL's own slash router — so the notice never rests on the reaction path having worked.
-"""
+PENDING_NOTICE_HEAD = "⏸ **needs you**  #{id}  ({total} pending)"
 
 PENDING_RESOLVED_LINES: dict[str, str] = {
     "approve": "✅ ran #{id} — approved; the model re-issues the call.",
@@ -254,9 +255,7 @@ installed (the REPL owns that wiring). The alternative is exactly the D7 failure
 taps, nothing happens anywhere, and the message still says a reaction is how you answer."""
 
 SCHEDULED_PREFIX = "from the scheduled run of {due} {zone}: "
-PENDING_WHOLE_HEAD = "⏸ **needs you**  #{id}   ({total} pending)"
-CALL_SKIPPED_LINE = "a call was skipped because it cannot be shown whole in one notice ({tool})."
-PENDING_WHOLE_ANSWER = "react ✅ to run it, ❌ to skip, or reply `/approve {id}` · `/deny {id}`"
+CALL_SKIPPED_LINE = "a call was skipped because the owner cannot be sent a notice about it now ({tool})."
 
 PENDING_RAN_DECISIONS: frozenset[str] = frozenset({"allow_once", "allow_always"})
 """The ``PermissionResolved.decision`` values that mean the call may run.
@@ -265,33 +264,6 @@ Everything else the event can carry — ``reject_once``, ``reject_always``,
 ``CANCELLED_RESOLUTION`` — reads as "skipped": from this message's point of view they are one
 outcome, the command did not run.
 """
-
-PENDING_TRUNCATION_SUFFIX = "…"
-"""Marks a rendering cut down to fit the adapter's ``message_limit``; see :func:`pending_notice_body`."""
-
-
-def pending_notice_body(pending: Any, total: int, limit: int) -> str:
-    """Render the notice, with the command truncated so the whole line fits ONE message.
-
-    The budget is derived, not chosen: whatever ``limit`` (the adapter's ``message_limit``) allows, minus what the
-    template costs at these numbers. Chunking is the wrong answer here even though
-    :func:`_chunk` exists — a split notice leaves the reactions on a message whose text no longer
-    shows the command they answer, and the whole point of the line is that the number a person
-    taps is the number they read.
-    """
-    frame = PENDING_NOTICE_MESSAGE.format(id=pending.id, rendering="", total=total)
-    room = limit - len(frame)
-    rendering = sanitize_for_display(pending.rendering)
-    if len(rendering) > room:
-        rendering = rendering[: room - len(PENDING_TRUNCATION_SUFFIX)] + PENDING_TRUNCATION_SUFFIX
-    return PENDING_NOTICE_MESSAGE.format(id=pending.id, rendering=rendering, total=total)
-
-
-def background_notice(pending_id: int, total: int, text: str, prefix: str = "") -> str:
-    """The notice for a call held whole: the prefix, the pending line, the gate's stored text, how to answer."""
-    return "\n".join([*([prefix] if prefix else []), PENDING_WHOLE_HEAD.format(id=pending_id, total=total), text,
-                      PENDING_WHOLE_ANSWER.format(id=pending_id)])
-
 
 class _ConfirmTaps:
     """The always-confirm message's reaction waiter: it hands each tap to the question's own queue,
@@ -314,7 +286,6 @@ class _PendingNotice:
     waiter: asyncio.Queue
     task: asyncio.Task | None = None
     conversation: Any = None
-    whole: bool = False
 
 
 
@@ -345,6 +316,9 @@ class DispatchChannel(ChannelAdapter):
 
     bare_mode_command = True
     """PRD §3.4: no slash convention in chat, so a bare `mode <name>` is the mode command."""
+
+    _full_card = None
+    """Set by the REPL to the gate's `full_card`: what 🔎 sends."""
 
     background = False
     """True for a session nobody is at: a send with no message to answer goes to the owner from the
@@ -514,18 +488,54 @@ class DispatchChannel(ChannelAdapter):
         return bool(self._owner and getattr(self._adapter, "owner_conversation", None)
                     and (self.background or self._turned))
 
-    def _whole_notice(self, pending_id: int, total: int, text: str) -> str:
-        prefix = "" if self._due is None else SCHEDULED_PREFIX.format(
-            due=self._due.strftime("%Y-%m-%d %H:%M"), zone=self._due.tzinfo)
-        return background_notice(pending_id, total, text, prefix)
+    def can_notify(self) -> bool:
+        return self._target() is not None or (
+            self._owner_reachable() and self._owner_room() and time.monotonic() >= self._lookup_retry_at)
 
-    def notice_fits(self, pending_id: int, total: int, text: str) -> bool:
-        if self._target() is None and not (
-                self._owner_reachable() and self._owner_room() and time.monotonic() >= self._lookup_retry_at):
-            return False
-        longest = max(len(line.format(id=pending_id))
-                      for line in (*PENDING_RESOLVED_LINES.values(), PENDING_NO_RESOLVER_LINE))
-        return len(self._whole_notice(pending_id, total, text)) + 1 + longest <= self._adapter.message_limit
+    def _pending_body(self, pending: Any, total: int) -> str:
+        """The scheduled-run prefix, the head, the brief card, what a shell or code call hides, and how to answer."""
+        request = pending.request
+        shown = (f"`{sanitize_for_display(pending.rendering)}`" if request.card is None
+                 else brief(request.card, SEE_REACT, code=True))
+        runs_code = request.tool_name in SHELL_COMMAND_PARAMS or request.tool_name in CODE_EXEC_TOOLS
+        return "\n".join([
+            *([SCHEDULED_PREFIX.format(due=self._due.strftime("%Y-%m-%d %H:%M"), zone=self._due.tzinfo)]
+              if self._due is not None else []),
+            PENDING_NOTICE_HEAD.format(id=pending.id, total=total), shown,
+            *([NOT_SHOWN_LINE] if self.background and runs_code else []), HOW_TO_ANSWER])
+
+    async def send_full_card(self, text: str, name: str = "call", conversation: Any = None) -> None:
+        """The whole card where the person asked: one fenced message when it fits and holds no fence, else one text file."""
+        conversation = conversation or self._target() or await self._owner_conversation()
+        if conversation is None:
+            return
+        fenced = f"```\n{text}\n```"
+        try:
+            if "```" not in text and len(fenced) <= self._adapter.message_limit:
+                await self._adapter.send(conversation, fenced)
+            elif self._state_dir is None:
+                for chunk in _chunk(text, self._adapter.message_limit):
+                    await self._adapter.send(conversation, chunk)
+            else:
+                path = artifact_root(self._state_dir, CARD_ARTIFACT_FOLDER) / f"{name}.txt"
+                await asyncio.to_thread(self._write_card, path, text)
+                try:
+                    await self._adapter.send_file(conversation, path, "text/plain")
+                finally:
+                    path.unlink(missing_ok=True)
+        except Exception as e:  # noqa: BLE001 — a failed expand must never end the turn or the wait
+            log.warning(f"{self.channel_id}_full_card_failed", error=repr(e))
+
+    @staticmethod
+    def _write_card(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    async def _expand(self, which: Any, card: Any, fallback: str, name: str, conversation: Any) -> None:
+        """🔎: the gate's whole card for a request or a parked number, or the brief card when no handle is installed."""
+        text = await self._full_card(which) if self._full_card is not None else (
+            brief(card) if card is not None else fallback)
+        await self.send_full_card(text, name, conversation)
 
     def _owner_unreachable(self, error: BaseException) -> None:
         kind = type(error).__name__
@@ -589,19 +599,21 @@ class DispatchChannel(ChannelAdapter):
             return Decision(kind=PERMISSION_DEFAULT_DECISION)
 
         options = PERMISSION_REACTIONS if request.grantable else PERMISSION_REACTIONS_UNGRANTABLE
-        legend = (
-            PERMISSION_LEGEND_GRANTABLE if request.grantable else PERMISSION_LEGEND_UNGRANTABLE
-        )
-        body = PERMISSION_MESSAGE.format(
-            display=sanitize_for_display(request.display), legend=legend
-        )
+        card = getattr(request, "card", None)
+        if card is None:
+            legend = PERMISSION_LEGEND_GRANTABLE if request.grantable else PERMISSION_LEGEND_UNGRANTABLE
+            body = PERMISSION_MESSAGE.format(display=sanitize_for_display(request.display), legend=legend)
+        else:
+            body = "\n".join([
+                PERMISSION_HEAD, brief(card, SEE_REACT, code=True), HOW_TO_ANSWER,
+                *([PERMISSION_ALWAYS_LINE] if request.grantable else [] if card.note else [PERMISSION_ASKS_EVERY_TIME_LINE])])
         sent = await self._adapter.send(target, body)
         waiter: asyncio.Queue = asyncio.Queue()
         self._reaction_waiters[int(sent.id)] = waiter
         confirm: Any = None  # the always-confirm message, once ♾️ was tapped
         asked_at = time.monotonic()
         try:
-            for emoji in options:
+            for emoji in (e for e in options if card is not None or e != EXPAND_REACTION):
                 try:
                     await self._adapter.react(sent, emoji)
                 except Exception:  # noqa: BLE001 — a failed reaction must not drop the question
@@ -613,6 +625,9 @@ class DispatchChannel(ChannelAdapter):
                         return Decision(kind="allow_always")
                     continue
                 kind = options.get(tap)
+                if kind == EXPAND:
+                    await self._expand(request, card, request.display, "call", target)
+                    continue
                 if kind == "allow_always":
                     if confirm is None:
                         confirm = await self._send_always_confirm(target)
@@ -667,11 +682,9 @@ class DispatchChannel(ChannelAdapter):
         if conversation is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_pending_no_target", pending_id=getattr(pending, "id", None))
             return
-        whole = getattr(pending, "whole", False)
-        body = (self._whole_notice(pending.id, total, pending.rendering) if whole
-                else pending_notice_body(pending, total, self._adapter.message_limit))
+        body = self._pending_body(pending, total)
         sent = await self._deliver(self._counted(target), conversation,
-                                   lambda: self._adapter.send(conversation, body, **_verbatim(whole)), len(body))
+                                   lambda: self._adapter.send(conversation, body), len(body))
         if sent is _UNDELIVERED:
             return
         waiter: asyncio.Queue = asyncio.Queue()
@@ -681,8 +694,7 @@ class DispatchChannel(ChannelAdapter):
                 await self._adapter.react(sent, emoji)
             except Exception:  # noqa: BLE001 — a failed reaction must not drop the notice
                 log.warning(f"{self.channel_id}_pending_reaction_failed", emoji=emoji)
-        notice = _PendingNotice(pending=pending, message=sent, body=body, waiter=waiter,
-                                conversation=conversation, whole=whole)
+        notice = _PendingNotice(pending=pending, message=sent, body=body, waiter=waiter, conversation=conversation)
         self._pending_notices[int(pending.id)] = notice
         notice.task = asyncio.create_task(self._await_pending_reaction(notice))
 
@@ -693,7 +705,11 @@ class DispatchChannel(ChannelAdapter):
         try:
             while True:
                 action = PENDING_REACTIONS.get(await notice.waiter.get())
-                if action is not None:
+                if action == EXPAND:
+                    await self._expand(
+                        notice.pending.id, notice.pending.request.card, notice.pending.rendering,
+                        f"call-{notice.pending.id}", notice.conversation)
+                elif action is not None:
                     break
         finally:
             self._reaction_waiters.pop(int(notice.message.id), None)
@@ -703,10 +719,7 @@ class DispatchChannel(ChannelAdapter):
                         action=action)
             # The notice stays registered: the human still has the text commands, and when they
             # use them the resolution event edits this same message.
-            await self._edit_or_reply(
-                notice.message, notice.body, PENDING_NO_RESOLVER_LINE.format(id=notice.pending.id),
-                verbatim=notice.whole,
-            )
+            await self._edit_or_reply(notice.message, notice.body, PENDING_NO_RESOLVER_LINE.format(id=notice.pending.id))
             return
         self._pending_notices.pop(int(notice.pending.id), None)
         self._kept = notice.conversation
@@ -748,28 +761,28 @@ class DispatchChannel(ChannelAdapter):
         logged and dropped — the call is already resolved in the gate."""
         line = PENDING_RESOLVED_LINES[action].format(id=notice.pending.id)
         try:
-            await self._edit_or_reply(notice.message, notice.body, line, verbatim=notice.whole)
+            await self._edit_or_reply(notice.message, notice.body, line)
         except Exception:  # noqa: BLE001 — the answer is recorded; the annotation is cosmetic
             log.warning(f"{self.channel_id}_pending_note_failed",
                         message_id=getattr(notice.message, "id", None))
 
-    async def _edit_or_reply(self, sent: Any, body: str, line: str, *, verbatim: bool = False) -> None:
+    async def _edit_or_reply(self, sent: Any, body: str, line: str) -> None:
         try:
-            await self._adapter.edit(sent, f"{body}\n{line}", **_verbatim(verbatim))
+            await self._adapter.edit(sent, f"{body}\n{line}")
         except Exception:  # noqa: BLE001 — fall back to saying it somewhere the person will see
             await self._adapter.reply(sent, line)
 
-    async def _send(self, content: str, *, verbatim: bool = False, to_owner: bool = False) -> None:
+    async def _send(self, content: str, *, to_owner: bool = False) -> None:
         target = None if to_owner else self._target()
         conversation = target if target is not None else await self._owner_conversation()
         if conversation is None:
             log.warning(f"{self.channel_id}_send_no_target", preview=(content or "")[:80])
             return
         counted = self._counted(target)
-        for chunk in [content] if verbatim else _chunk(content, self._adapter.message_limit):
+        for chunk in _chunk(content, self._adapter.message_limit):
             try:
                 sent = await self._deliver(
-                    counted, conversation, lambda c=chunk: self._adapter.send(conversation, c, **_verbatim(verbatim)),
+                    counted, conversation, lambda c=chunk: self._adapter.send(conversation, c),
                     len(chunk))
             except Exception as e:  # noqa: BLE001
                 log.error(f"{self.channel_id}_send_failed", error=str(e))
@@ -820,7 +833,7 @@ class DispatchChannel(ChannelAdapter):
         agent_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        await self._send(content, verbatim=bool((metadata or {}).get("verbatim")))
+        await self._send(content)
 
     async def send_streaming(
         self,

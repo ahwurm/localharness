@@ -84,7 +84,7 @@ async def test_a_saved_page_runs_only_after_a_person_answers(proj, tmp_path, mon
     command = {"command": f"bash {SAVED}/fetched.sh"}
     first = await check(g, "bash_exec", command)
     assert not first.allowed and first.pending is not None
-    assert "runs a file saved from the web" in first.pending.rendering
+    assert "runs a file saved from the web" in first.pending.request.display
     assert not asker.calls
     await g.approve()
     assert (await check(g, "bash_exec", command)).allowed

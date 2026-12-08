@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import asyncio
 import types
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from localharness.agent.card import build
 from localharness.agent.gate_types import PendingCall, PermissionRequest
 from localharness.core.bus import EventBus
 from localharness.core.events import PermissionResolved, PermissionStaged
 from localharness.dispatch.adapters.discord import DiscordAdapter
-from localharness.dispatch.channel import PENDING_REACTIONS, DispatchChannel, pending_notice_body
+from localharness.dispatch.channel import EXPAND, HOW_TO_ANSWER, PENDING_REACTIONS, DispatchChannel
 from tests.dispatch_support import build_dispatch_discord, discord_events, install_fake_discord
 
 SESSION = "sess-1"
@@ -80,19 +83,21 @@ def _react(ch: DispatchChannel, message_id: int, emoji: str) -> None:
 
 # ------------------------------------------------------------------ the parked call
 
-def _pending(pending_id: int = 3, rendering: str = "bash_exec: rm -rf ~/old-notes") -> PendingCall:
+def _pending(pending_id: int = 3, command: str = "rm -rf ~/old-notes", purpose: str | None = "clear the notes") -> PendingCall:
+    request = PermissionRequest(
+        tool_name="bash_exec",
+        tool_params={"command": command},
+        klass="shell-destructive",
+        key=None,
+        grantable=False,
+        reason="destructive command outside the project",
+        display=f"bash_exec: {command}",
+    )
+    card = build(request, purpose, parked=True, stat="", workspace=Path("/w"), pending_id=pending_id)
     return PendingCall(
         id=pending_id,
-        request=PermissionRequest(
-            tool_name="bash_exec",
-            tool_params={"command": "rm -rf ~/old-notes"},
-            klass="shell-destructive",
-            key=None,
-            grantable=False,
-            reason="destructive command outside the project",
-            display=rendering,
-        ),
-        rendering=rendering,
+        request=replace(request, card=card),
+        rendering=card.call_line,
         agent_label="",
         session_id=SESSION,
         created_at=0.0,
@@ -149,10 +154,13 @@ async def test_a_staged_call_posts_one_notice_with_both_answers():
     try:
         assert len(ch._current_msg.channel.messages) == 1
         sent = ch._current_msg.channel.messages[0]
-        assert sent.reactions == list(PENDING_REACTIONS) == ["✅", "❌"]
-        assert "#3" in sent.content and "rm -rf ~/old-notes" in sent.content
-        assert "/approve 3" in sent.content and "/deny 3" in sent.content
-        assert "1 pending" in sent.content
+        assert sent.reactions == list(PENDING_REACTIONS) == ["✅", "❌", "🔎"]
+        lines = sent.content.splitlines()
+        assert lines[0] == "⏸ **needs you**  #3  (1 pending)"
+        assert lines[1] == "Agent says: `clear the notes`"
+        assert lines[2].startswith("Held because: it deletes or overwrites")
+        assert lines[3] == "`bash_exec  rm -rf ~/old-notes`"
+        assert lines[-1] == HOW_TO_ANSWER
     finally:
         await _close(ch)
 
@@ -170,7 +178,7 @@ async def test_the_notice_returns_without_waiting_for_an_answer():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("emoji,action", list(PENDING_REACTIONS.items()))
+@pytest.mark.parametrize("emoji,action", [(e, a) for e, a in PENDING_REACTIONS.items() if a != EXPAND])
 async def test_a_reaction_resolves_the_call_and_closes_the_message(emoji, action):
     ch = _discord_channel()
     resolver = _Resolver()
@@ -202,9 +210,12 @@ async def test_a_reaction_from_outside_the_allowlist_never_reaches_the_notice(mo
         sent = ch._current_msg.channel.messages[0]
         handler = discord_events(ch)["on_raw_reaction_add"]
 
+        ch._full_card = _full_card
         await handler(types.SimpleNamespace(user_id=99, message_id=sent.id, emoji="✅"))
+        await handler(types.SimpleNamespace(user_id=99, message_id=sent.id, emoji="🔎"))
         await _settle(ch)
         assert resolver.calls == [], "a stranger's reaction answered a parked call"
+        assert len(ch._current_msg.channel.messages) == 1, "a stranger's 🔎 sent the whole call"
 
         await handler(types.SimpleNamespace(user_id=42, message_id=sent.id, emoji="✅"))
         await _settle(ch)
@@ -284,15 +295,48 @@ async def test_without_a_resolver_the_tap_is_logged_and_said_out_loud(capsys):
     await _close(ch)
 
 
-def test_a_long_command_is_truncated_into_one_message():
-    """One message, never a chunked notice: the reactions have to stay on the line that shows
-    the command they answer."""
-    from localharness.dispatch.channel import PENDING_TRUNCATION_SUFFIX
+def test_a_notice_with_every_field_at_its_bound_fits_one_message():
+    ch = _discord_channel()
+    ch.background = True
+    pending = _pending(command="x" * 5000, purpose="p" * 5000)
+    assert len(ch._pending_body(pending, 99)) <= DiscordAdapter.message_limit
 
-    limit = DiscordAdapter.message_limit
-    body = pending_notice_body(_pending(rendering="bash_exec: " + "x" * (limit * 2)), 1, limit)
-    assert len(body) <= limit
-    assert body.endswith(PENDING_TRUNCATION_SUFFIX) or PENDING_TRUNCATION_SUFFIX in body
+
+async def _full_card(which) -> str:
+    return f"All of #{which}\nthe whole call"
+
+
+@pytest.mark.asyncio
+async def test_a_magnifier_sends_the_whole_call_inline_and_leaves_the_call_unanswered():
+    ch = _discord_channel()
+    resolver = _Resolver()
+    ch._pending_resolver, ch._full_card = resolver, _full_card
+    await ch.send_pending_notice(_pending(), 1)
+    messages = ch._current_msg.channel.messages
+    notice = messages[0]
+
+    _react(ch, notice.id, "🔎")
+    await _settle(ch)
+
+    assert [m.content for m in messages[1:]] == ["```\nAll of #3\nthe whole call\n```"]
+    assert resolver.calls == [] and 3 in ch._pending_notices and notice.id in ch._reaction_waiters
+    assert messages[1].id not in ch._reaction_waiters, "a reaction on the full card must answer nothing"
+    _react(ch, notice.id, "✅")
+    await _settle(ch)
+    assert resolver.calls == [("approve", 3)]
+    await _close(ch)
+
+
+@pytest.mark.asyncio
+async def test_a_magnifier_with_no_handle_installed_sends_the_brief_card():
+    ch = _discord_channel()
+    ch._pending_resolver = _Resolver()
+    await ch.send_pending_notice(_pending(), 1)
+    messages = ch._current_msg.channel.messages
+    _react(ch, messages[0].id, "🔎")
+    await _settle(ch)
+    assert messages[1].content.startswith("```\nAgent says: clear the notes\nHeld because:")
+    await _close(ch)
 
 
 @pytest.mark.asyncio

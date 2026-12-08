@@ -107,8 +107,14 @@ REVIEW_UNAVAILABLE_LINE = "review is unavailable: this session has no reply revi
 REVIEW_PICKER_PROMPT = "How many times a reply is checked and fixed (/review). This question holds no tool call."
 
 NOTHING_PENDING = "Nothing pending."
-PENDING_HEADER = "{total} waiting on you — /approve N or /deny N:"
+PENDING_HEADER = "{total} waiting on you. /approve N, /deny N; /pending N shows all:"
 PENDING_LINE = "  #{id}  {label}{rendering}"
+PENDING_CARD_LINE = "  #{id}  {age}  {call}"
+PENDING_SAYS_LINE = "      says: {says}"
+PENDING_SAYS_OUTSIDE_LINE = "      says (after web or MCP text): {says}"
+PENDING_CALL_WIDTH = 60
+PENDING_SAYS_WIDTH = 60
+PENDING_SAYS_OUTSIDE_WIDTH = 40
 """`/pending`: the queue of calls `auto` parked instead of asking about (owner ruling
 2026-09-12). One line per call, the same one-line rendering every other surface shows, so the
 number a person types is the number they read."""
@@ -130,7 +136,7 @@ call gets approved quietly."""
 
 
 PENDING_HOTKEYS: dict[str, bool] = {"approve_pending": True, "deny_pending": False}
-"""The box's two hotkey control events (ctrl+y / ctrl+n), mapped to "is this an approval".
+"""The box's two hotkey control events (ctrl+y / ctrl+g), mapped to "is this an approval".
 
 They travel the CONTROL queue, not the slash path, and that is the whole reason they exist: a
 slash command typed while a turn runs is queued and replayed after it (`_route_during_turn`), so
@@ -600,6 +606,8 @@ class OrchestratorREPL:
         # path the hotkeys take, so the gate records it and the model hears it as words.
         if getattr(self._channel, "_pending_resolver", "absent") is None:
             self._channel._pending_resolver = self._resolve_pending_from_channel
+        if getattr(self._channel, "_full_card", "absent") is None:
+            self._channel._full_card = self._full_card_of
         # The same handshake for the two things a channel with its own out-of-band surface (the
         # mobile channel's POST verbs) needs and cannot reach on its own: steering the RUNNING turn,
         # and cancelling it. Both live on the REPL because the REPL owns the loop handle and the
@@ -1142,7 +1150,7 @@ class OrchestratorREPL:
         return True
 
     async def _answer_pending(self, arg: str, *, approve: bool) -> None:
-        """ctrl+y / ctrl+n from the box (``arg`` empty: the OLDEST parked call) and a Discord
+        """ctrl+y / ctrl+g from the box (``arg`` empty: the OLDEST parked call) and a Discord
         reaction (``arg`` = the notice's pending id): answer one parked call, right now.
 
         The same two steps `/approve` takes — the gate records the answer, the model hears it as
@@ -1184,6 +1192,10 @@ class OrchestratorREPL:
             return
         if not forced and clean.lower().split() == ["/task", "stop"]:
             await self._slash_task(" stop", " stop")
+            return
+        words = clean.lower().split()
+        if not forced and len(words) == 2 and words[0] == "/pending" and words[1].isdecimal():
+            await self._handle_pending_cmd(words[1])
             return
         # Slash commands mid-turn are session-level actions — queue them deterministically
         # (run between turns), never spend an LLM classification call on a command.
@@ -1761,19 +1773,52 @@ class OrchestratorREPL:
         """
         return self._turn_task is not None and not self._turn_task.done()
 
-    async def _handle_pending_cmd(self) -> None:
-        """`/pending` — the calls `auto` parked for a human instead of asking about."""
+    async def _full_card_of(self, which: Any) -> str:
+        gate = self._session_gate()
+        return await gate.full_card(which) if gate is not None else NOTHING_PENDING
+
+    def _pending_rows(self, p: Any) -> list[str]:
+        """One parked call as `/pending` lists it: two lines when it has a card, else the one line."""
+        from localharness.agent.card import cut
+
+        card = p.request.card
+        if card is None:
+            return [PENDING_LINE.format(id=p.id, label=p.agent_label, rendering=p.rendering)]
+        seconds = int(max(0, time.time() - p.created_at))
+        age = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m" if seconds < 3600 else f"{seconds // 3600}h"
+        if card.says is None:
+            says = PENDING_SAYS_LINE.format(says="(gave no reason)")
+        elif card.read_outside:
+            says = PENDING_SAYS_OUTSIDE_LINE.format(says=cut(card.says, PENDING_SAYS_OUTSIDE_WIDTH))
+        else:
+            says = PENDING_SAYS_LINE.format(says=cut(card.says, PENDING_SAYS_WIDTH))
+        return [PENDING_CARD_LINE.format(id=p.id, age=age, call=card.fitted(PENDING_CALL_WIDTH)), says]
+
+    async def _handle_pending_cmd(self, arg: str = "") -> None:
+        """`/pending` lists the calls `auto` parked for a human; `/pending N` shows all of one and answers none."""
         gate = self._session_gate()
         queue = list(getattr(gate, "pending", {}).values()) if gate is not None else []
+        arg = arg.strip()
+        if arg and not arg.isdecimal():
+            await self._channel.send_message(
+                PENDING_NEEDS_A_NUMBER.format(verb="pending"), metadata={"style": "system.error"})
+            return
+        if arg:
+            if gate is None or int(arg) not in gate.pending:
+                await self._channel.send_message(
+                    PENDING_NO_SUCH.format(id=f"#{arg}"), metadata={"style": "system.error"})
+                return
+            text = await gate.full_card(int(arg))
+            if (send_card := getattr(self._channel, "send_full_card", None)) is not None:
+                await send_card(text, f"call-{int(arg)}")
+            else:
+                await self._channel.send_message(text, metadata={"style": "system.info"})
+            return
         if not queue:
             await self._channel.send_message(NOTHING_PENDING, metadata={"style": "system.info"})
             return
-        line = lambda p: PENDING_LINE.format(id=p.id, label=p.agent_label, rendering=p.rendering)  # noqa: E731
-        lines = [PENDING_HEADER.format(total=len(queue)), *(line(p) for p in queue if not p.whole)]
+        lines = [PENDING_HEADER.format(total=len(queue)), *(row for p in queue for row in self._pending_rows(p))]
         await self._channel.send_message("\n".join(lines), metadata={"style": "system.info"})
-        for p in queue:
-            if p.whole:
-                await self._channel.send_message(line(p), metadata={"style": "system.info", "verbatim": True})
 
     async def _handle_pending_answer(self, arg: str, *, approve: bool, nudge: bool = False) -> None:
         """`/approve [N]` and `/deny [N]` — answer one parked call; no argument takes the oldest.
@@ -1789,7 +1834,7 @@ class OrchestratorREPL:
             await self._channel.send_message(NOTHING_PENDING, metadata={"style": "system.info"})
             return
         arg = (arg or "").strip()
-        if arg and not arg.isdigit():
+        if arg and not arg.isdecimal():
             await self._channel.send_message(
                 PENDING_NEEDS_A_NUMBER.format(verb=command),
                 metadata={"style": "system.error"},
@@ -1806,7 +1851,7 @@ class OrchestratorREPL:
             return
         await self._channel.send_message(
             PENDING_ANSWERED_LINE.format(id=answered.id, verb=verb, rendering=answered.rendering),
-            metadata={"style": "system.info", **({"verbatim": True} if answered.whole else {})},
+            metadata={"style": "system.info"},
         )
         template = PENDING_APPROVED_NUDGE if approve else PENDING_DENIED_NUDGE
         text = template.format(id=answered.id, rendering=answered.rendering)
@@ -2005,7 +2050,7 @@ class OrchestratorREPL:
         raise EOFError()  # ends the REPL as /quit does; start_cmd runs the step and resumes
 
     async def _slash_pending(self, args: str, args_lower: str) -> None:
-        await self._handle_pending_cmd()
+        await self._handle_pending_cmd(args_lower)
 
     async def _slash_approve(self, args: str, args_lower: str) -> None:
         await self._handle_pending_answer(args_lower, approve=True)

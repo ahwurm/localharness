@@ -22,3 +22,7 @@ localharness components set terminal.keys.newline ctrl-o
 ```
 
 If you would rather have Alt+Enter break the line, `localharness components set terminal.keys.newline alt-enter` does that in one command too. A list you set wins over one left at its default ([0.18.1](../CHANGELOG.md#0181--2026-10-15)), so it takes Alt+Enter from the nudge (the `!` prefix remains), and `localharness components set terminal.keys.nudge ctrl-o` gives the nudge a chord again. A change applies at the next `localharness start`.
+
+## Answering a held call
+
+A held call shows the agent's reason, why it was held and the call itself. Ctrl+Y runs the oldest parked call and Ctrl+G skips it. At a question, `e` prints all of it, with a diff for an edit or a write, and asks again; Enter, Esc and Ctrl+C still mean no. `/pending N` prints the same for a parked call, also while a turn is running, and answers nothing. There is no Ctrl+E for this: VS Code's terminal keeps it for quick open.

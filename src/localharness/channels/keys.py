@@ -1,6 +1,6 @@
 """The terminal box's chords, in code (spec 21 §7).
 
-`config/chords.py` spells the four names a person may configure; this module realises them for
+`config/chords.py` spells the three names a person may configure; this module realises them for
 prompt_toolkit: the `KEYS` table the box binds from, the one borrowed key Shift+Enter rides on, the
 guarded install of its two wire sequences, and the renderers the box legend and `/help` use. It
 imports the vocabulary from `config/chords.py` and prompt_toolkit, nothing from the REPL or the
@@ -53,7 +53,6 @@ SHIFT_ENTER_SEQUENCES: tuple[str, str] = (
 KEYS: dict[ChordName, tuple[Keys | str, ...]] = {
     "alt-enter": ("escape", "enter"),
     "shift-enter": (SHIFT_ENTER_KEY,),
-    "ctrl-g": ("c-g",),
     "ctrl-o": ("c-o",),
 }
 """Each chord name as the prompt_toolkit key tuple a binding takes. The one place the escape/enter
@@ -70,13 +69,13 @@ def install_wire_sequences() -> bool:
     The table is process-wide, so later prompts in the process (the picker included) see the install
     too; the app builders call this only when `shift-enter` is in one of the two lists. The cache is
     private to prompt_toolkit: when a release renames it nothing is installed, one info line says so
-    and the result is False, while `\\` then Enter and the other three chords keep working.
+    and the result is False, while `\\` then Enter and the other two chords keep working.
     """
     cache = getattr(vt100_parser, "_IS_PREFIX_OF_LONGER_MATCH_CACHE", None)
     if cache is None:
         logger.info(
             "shift+enter is unavailable: this prompt_toolkit has no prefix cache to reset "
-            "(backslash then enter, alt-enter, ctrl-g and ctrl-o still work)"
+            "(backslash then enter, alt-enter and ctrl-o still work)"
         )
         return False
     for sequence in SHIFT_ENTER_SEQUENCES:
@@ -161,11 +160,11 @@ def detect_terminal(env: Mapping[str, str]) -> tuple[str, str] | None:
     return name, _SETUP[name]
 
 
-_EVERY_TERMINAL: tuple[ChordName, ...] = ("ctrl-o", "ctrl-g", "alt-enter")
+_EVERY_TERMINAL: tuple[ChordName, ...] = ("ctrl-o", "alt-enter")
 """Chords every terminal sends: one of them as a newline chord is a working line break."""
 
-_ROUTE_CHORDS: tuple[ChordName, ...] = ("ctrl-o", "ctrl-g")
-"""The two chords the route may name, in the order it tries them; Alt+Enter is never the route."""
+_ROUTE_CHORDS: tuple[ChordName, ...] = ("ctrl-o",)
+"""The chord the route may name; Alt+Enter is never the route."""
 
 _MIN_LABEL_WIDTH = 19
 """The width of the spec's default rows: `\\ then enter` and `!text, alt+enter` padded to it."""
@@ -180,8 +179,8 @@ def help_block(
     `shift-enter` is a newline chord and has arrived this session (`line break — shift+enter too`);
     it is a newline chord, has not arrived and the terminal is named (the honest sentence and that
     terminal's setup line); or otherwise `line break` plus, when it would help, one route that works
-    on every terminal. The route names the first of ctrl-o, ctrl-g that neither list uses; it is
-    omitted when both are taken, and when a chord every terminal sends is already a newline chord,
+    on every terminal. The route names ctrl-o when neither list uses it; it is
+    omitted when it is taken, and when a chord every terminal sends is already a newline chord,
     because the person then has a working line break and the route would only replace it. Never a
     README pointer, never Alt+Enter as the route. Row 2 is the nudge.
     """

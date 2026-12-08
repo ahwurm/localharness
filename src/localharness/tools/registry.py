@@ -90,6 +90,18 @@ def _bare_name(entry: str) -> str:
         return entry
 
 
+PURPOSE_DESCRIPTION = "One short sentence: what this call is for. Shown to the person if the call needs their approval."
+
+
+def with_purpose(schema: ToolSchema) -> ToolSchema:
+    """A copy of a gated tool's schema with the optional `purpose` argument, unless the tool declares its own."""
+    properties = schema.parameters.get("properties") or {}
+    if schema.gate_family == "allow" or "purpose" in properties:
+        return schema
+    return schema.model_copy(update={"parameters": {"type": "object", **schema.parameters, "properties": {
+        **properties, "purpose": {"type": "string", "description": PURPOSE_DESCRIPTION}}}})
+
+
 def allowed_by_config(agent_tools: Any, name: str, scope: str) -> bool:
     """Whether `agent_tools` inherits or adds the global- or division-scope tool `name` and does not deny it."""
     inherit = agent_tools.inherit if agent_tools.inherit is not None else ["global", "division"]
@@ -369,7 +381,7 @@ class ToolRegistry:
                     "Context window degradation likely on models with <32K context.",
                 )
 
-        schemas = {name: tool.info() for name, tool in resolved.items()}
+        schemas = {name: with_purpose(tool.info()) for name, tool in resolved.items()}
         if floor_enabled():
             # Judged by what each resolved tool DECLARES, whatever scope or name it arrived under:
             # an MCP tool declares ingest in the wrapper's code, a plugin tool inherited through

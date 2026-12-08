@@ -15,6 +15,8 @@ import pytest
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import PermissionRequest
 from localharness.dispatch.channel import (
+    EXPAND,
+    HOW_TO_ANSWER,
     PENDING_RESOLVED_LINES,
     PERMISSION_REACTIONS,
     PERMISSION_REACTIONS_UNGRANTABLE,
@@ -109,13 +111,13 @@ def _react(ch: DispatchChannel, message_id: int, emoji: str) -> None:
 # ------------------------------------------------------------------ the reactions
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("emoji,kind", list(PERMISSION_REACTIONS.items()))
+@pytest.mark.parametrize("emoji,kind", [(e, k) for e, k in PERMISSION_REACTIONS.items() if k != EXPAND])
 async def test_each_reaction_maps_to_its_decision(emoji, kind):
     ch = _discord_channel()
     task = asyncio.ensure_future(ch.ask_permission(_request()))
     await asyncio.sleep(0)
     sent = ch._current_msg.channel.messages[0]
-    assert sent.reactions == list(PERMISSION_REACTIONS)
+    assert sent.reactions == [e for e, k in PERMISSION_REACTIONS.items() if k != EXPAND]
     _react(ch, sent.id, emoji)
     if kind == "allow_always":  # the permanent answer takes a second tap, on the confirm message
         for _ in range(3):
@@ -136,13 +138,62 @@ async def test_the_question_text_carries_the_request():
     await asyncio.wait_for(task, timeout=5.0)
 
 
+def _carded(grantable: bool = True) -> PermissionRequest:
+    from dataclasses import replace
+    from pathlib import Path
+
+    from localharness.agent.card import build
+
+    request = _request(grantable)
+    return replace(request, card=build(request, "ship the crate", parked=False, stat="", workspace=Path("/w")))
+
+
+@pytest.mark.asyncio
+async def test_a_question_with_a_card_is_the_brief_card_and_offers_a_magnifier():
+    ch = _discord_channel()
+    task = asyncio.ensure_future(ch.ask_permission(_carded()))
+    await asyncio.sleep(0)
+    sent = ch._current_msg.channel.messages[0]
+    lines = sent.content.splitlines()
+    assert lines[:2] == ["🛑 **Permission needed**", "Agent says: `ship the crate`"]
+    assert lines[3] == "`bash_exec  cargo publish`" and lines[4:] == [HOW_TO_ANSWER, "♾️ always in this workspace"]
+    assert sent.reactions == ["✅", "♾️", "❌", "🔎"]
+    _react(ch, sent.id, "❌")
+    await asyncio.wait_for(task, timeout=5.0)
+
+
+@pytest.mark.asyncio
+async def test_a_magnifier_on_a_question_sends_the_whole_call_and_answers_nothing():
+    ch = _discord_channel()
+    seen = []
+
+    async def full_card(request):
+        seen.append(request)
+        return "All of this call\nthe whole thing"
+
+    ch._full_card = full_card
+    request = _carded(grantable=False)
+    task = asyncio.ensure_future(ch.ask_permission(request))
+    await asyncio.sleep(0)
+    messages = ch._current_msg.channel.messages
+    assert messages[0].content.splitlines()[-1] == "This one asks every time; it cannot be remembered."
+    _react(ch, messages[0].id, "🔎")
+    for _ in range(4):
+        await asyncio.sleep(0)
+    assert seen == [request] and not task.done()
+    assert messages[1].content == "```\nAll of this call\nthe whole thing\n```"
+    assert messages[1].id not in ch._reaction_waiters
+    _react(ch, messages[0].id, "✅")
+    assert (await asyncio.wait_for(task, timeout=5.0)).kind == "allow_once"
+
+
 @pytest.mark.asyncio
 async def test_an_ungrantable_request_offers_only_two_reactions():
     ch = _discord_channel()
     task = asyncio.ensure_future(ch.ask_permission(_request(grantable=False)))
     await asyncio.sleep(0)
     sent = ch._current_msg.channel.messages[0]
-    assert sent.reactions == list(PERMISSION_REACTIONS_UNGRANTABLE)
+    assert sent.reactions == [e for e, k in PERMISSION_REACTIONS_UNGRANTABLE.items() if k != EXPAND]
     assert "♾️" not in sent.reactions
     _react(ch, sent.id, "✅")
     assert (await asyncio.wait_for(task, timeout=5.0)).kind == "allow_once"
@@ -563,7 +614,7 @@ def test_the_three_commands_are_in_the_one_table():
     assert {"/pending", "/approve", "/deny"} <= set(names)
 
 
-# ------------------------------------- ctrl+y / ctrl+n and the staged/resolved bus wiring
+# ------------------------------------- ctrl+y / ctrl+g and the staged/resolved bus wiring
 
 class _BoxChannel(_RecordingChannel):
     """`_RecordingChannel` plus the three box seams the staging surface touches."""
@@ -760,3 +811,82 @@ async def test_classic_loop_marks_its_turn_as_running(tmp_path):
 
 async def _noop(*_a, **_k):
     return None
+
+
+# -------------------------------------------------- /pending N: all of one call, answering none
+
+async def _stage_as(gate: PermissionGate, agent_id: str, command: str, purpose: str | None):
+    return await gate.check("bash_exec", {"command": command}, ToolMeta(group="shell"),
+                            agent_id=agent_id, session_id="s", purpose=purpose)
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_lists_two_lines_per_call_and_names_the_subagent(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    gate.set_mode("auto")
+    gate.asker = _noop_asker
+    await _stage_as(gate, "main", "rm -rf ~/old-notes", "clear the old notes")
+    await _stage_as(gate, "helper", "rm -rf ~/older " + "z" * 100, None)
+    await repl._handle_slash("/pending")
+    header, first, says_first, second, says_second = channel.sent[-1].splitlines()
+    assert header == "2 waiting on you. /approve N, /deny N; /pending N shows all:"
+    assert first.startswith("  #1  0s  bash_exec  rm -rf ~/old-notes") and says_first == "      says: clear the old notes"
+    assert second.startswith("  #2  0s  [helper] bash_exec  rm -rf ~/older zzz") and second.endswith("…")
+    assert len(second.split("  ", 3)[3]) <= 60 and says_second == "      says: (gave no reason)"
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_n_prints_the_whole_card_and_changes_nothing(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    await _stage_one(gate)
+    before = dict(gate.pending)
+    assert await repl._handle_slash("/pending 1") is True
+    text = channel.sent[-1]
+    assert text.startswith("All of #1\n") and "Yes means: this exact call, once" in text and "rm -rf ~/old-notes" in text
+    assert dict(gate.pending) == before and gate._approved_once == {}
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_n_typed_mid_turn_prints_at_once_and_queues_nothing(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    repl._box_ctrl_q = asyncio.Queue()
+    repl._turn_task = asyncio.ensure_future(asyncio.sleep(5))
+    try:
+        await _stage_one(gate)
+        before = dict(gate.pending)
+        await repl._route_during_turn("/pending 1", False)
+        assert channel.sent[-1].startswith("All of #1\n")
+        assert repl._box_ctrl_q.empty() and dict(gate.pending) == before
+        await repl._route_during_turn("/pending 9", False)
+        assert channel.sent[-1] == "No pending call #9. /pending lists what is waiting."
+    finally:
+        repl._turn_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_with_something_that_is_not_a_number_says_so(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    await _stage_one(gate)
+    await repl._handle_slash("/pending ²")
+    assert channel.sent[-1].startswith("/pending takes a pending number")
+    await repl._handle_slash("/pending now")
+    assert channel.sent[-1].startswith("/pending takes a pending number")
+    assert len(gate.pending) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_repl_gives_a_channel_the_gates_full_card(tmp_path):
+    channel, gate = _BoxChannel(), _gate(tmp_path)
+    channel._full_card = None  # the shape a card-showing channel ships with
+    repl = _repl(channel, gate)
+    repl._subscribe_pending()
+    try:
+        await _stage_one(gate)
+        assert (await channel._full_card(1)).startswith("All of #1\n")
+        assert await channel._full_card(9) == "no such call"
+    finally:
+        repl._unsubscribe_pending()

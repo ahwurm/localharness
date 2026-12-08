@@ -455,7 +455,6 @@ class TestBoxLineBreak:
 _KITTY_SHIFT_ENTER = "\x1b[13;2u"
 _XTERM_SHIFT_ENTER = "\x1b[27;2;13~"
 _CTRL_O = "\x0f"
-_CTRL_G = "\x07"
 _ALT_ENTER = "\x1b\r"
 
 
@@ -475,11 +474,6 @@ class TestBoxChords:
         keys = TerminalKeysConfig(nudge=["ctrl-o"])
         subs, _i, _e = await _drive_box(f"go{_CTRL_O}go{_ALT_ENTER}\x04", keys=keys)
         assert subs == ["!go", "go"]
-
-    async def test_ctrl_g_nudge_chord_forces(self):
-        keys = TerminalKeysConfig(nudge=["ctrl-g"])
-        subs, _i, _e = await _drive_box(f"go{_CTRL_G}\x04", keys=keys)
-        assert subs == ["!go"]
 
     async def test_alt_enter_as_newline_breaks_and_with_menu_open_submits(self):
         keys = TerminalKeysConfig(newline=["alt-enter"])
@@ -838,18 +832,25 @@ class TestWorkingTallies:
 
 # --------------------------------------------------- the parked-call row + hotkeys + presence
 
-def _pending(pid: int, rendering: str = "bash_exec: rm -rf ~/old-notes"):
-    """One PendingCall, built the way the gate builds it (id + one-line rendering are all the
-    box ever reads)."""
+def _pending(pid: int, rendering: str = "bash_exec: rm -rf ~/old-notes", command: str | None = None, label: str = ""):
+    """One PendingCall, built the way the gate builds it; with a `command` it carries its card."""
+    from dataclasses import replace
+    from pathlib import Path
+
+    from localharness.agent.card import build
     from localharness.agent.gate_types import PendingCall, PermissionRequest
 
+    request = PermissionRequest(
+        tool_name="bash_exec", tool_params={"command": command or "rm -rf ~/old-notes"},
+        klass="shell-destructive", key=None, grantable=False,
+        reason="destructive", display=rendering,
+    )
+    if command is not None:
+        request = replace(request, card=build(
+            request, "clear out the notes", parked=True, stat="", workspace=Path("/w"), label=label, pending_id=pid))
     return PendingCall(
         id=pid,
-        request=PermissionRequest(
-            tool_name="bash_exec", tool_params={"command": "rm -rf ~/old-notes"},
-            klass="shell-destructive", key=None, grantable=False,
-            reason="destructive", display=rendering,
-        ),
+        request=request,
         rendering=rendering,
         agent_label="",
         session_id="s",
@@ -889,12 +890,23 @@ class TestPendingRow:
     def test_row_names_the_oldest_and_counts_the_rest(self):
         ch = _channel()
         ch._box_active = True
-        ch.box_set_pending([_pending(3), _pending(4, "bash_exec: sudo apt install x")])
+        ch._columns = lambda: 200
+        ch.box_set_pending([_pending(3), _pending(4, "bash_exec: apt install x")])
         text = self._text(ch._box_pending_frags())
         assert "2 decisions pending" in text
         assert "#3" in text and "rm -rf ~/old-notes" in text, "the OLDEST is the one shown"
-        assert "sudo apt" not in text, "the rest are a count, not a list"
-        assert "ctrl+y run · ctrl+n skip · /pending" in text
+        assert "apt install" not in text, "the rest are a count, not a list"
+        assert text.endswith("ctrl+y run · ctrl+g skip · /pending 3")
+
+    def test_a_row_too_wide_for_the_pane_cuts_the_call_and_keeps_the_legend_on_one_line(self):
+        ch = _channel()
+        ch._box_active = True
+        ch._columns = lambda: 90
+        ch.box_set_pending([_pending(3, command="cargo build --release --target x86_64-unknown-linux-gnu", label="[sub] ")])
+        text = self._text(ch._box_pending_frags())
+        assert "\n" not in text and len(text) <= 90
+        assert text.endswith("…   ctrl+y run · ctrl+g skip · /pending 3")
+        assert "#3  [sub] bash_exec" in text
 
     def test_one_parked_call_reads_as_one_decision(self):
         ch = _channel()
@@ -948,6 +960,18 @@ class TestPendingRow:
 
 class TestStagedNotice:
     """PermissionStaged → one inline transcript line, and a bell only for somebody who is there."""
+
+    async def test_a_parked_call_with_a_card_prints_the_brief_card_and_where_to_see_all(self):
+        ch = _channel()
+        ch._console.width = 500
+        await ch.on_permission_staged(_staged_event(_pending(2, command="make " + "x" * 400, label="[sub] ")))
+        lines = [line.strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", ch._console.file.getvalue()).splitlines()]
+        assert lines[0] == "⏸ needs you  #2"
+        assert lines[1] == "Agent says: clear out the notes"
+        assert lines[2].startswith("Held because: it deletes or overwrites")
+        assert lines[3].startswith("[sub] bash_exec  make xxx") and "… cut, " in lines[3]
+        assert lines[4] == "Part of this call is not shown. Run /pending 2 to see all of it before you answer."
+        assert lines[5] == "/pending 2 shows all"
 
     async def test_staged_prints_the_inline_notice(self):
         ch = _channel()
@@ -1025,7 +1049,7 @@ class TestPresence:
 
 
 class TestPendingHotkeys:
-    """ctrl+y / ctrl+n on the live box: a control event NOW, never a queued slash command."""
+    """ctrl+y / ctrl+g on the live box: a control event NOW, never a queued slash command."""
 
     async def _drive_app(self, feed: str):
         answers: list[bool] = []
@@ -1047,8 +1071,8 @@ class TestPendingHotkeys:
             await asyncio.wait_for(app.run_async(), timeout=10.0)
         return answers
 
-    async def test_ctrl_y_approves_and_ctrl_n_denies(self):
-        assert await self._drive_app("\x19\x0e\x04") == [True, False]
+    async def test_ctrl_y_approves_and_ctrl_g_denies_and_ctrl_n_does_nothing(self):
+        assert await self._drive_app("\x19\x07\x0e\x04") == [True, False]
 
     async def test_the_hotkeys_never_reach_the_line(self):
         subs: list[str] = []
@@ -1079,7 +1103,7 @@ class TestPendingHotkeys:
                 ch.box_set_pending([_pending(1)])
                 inp.send_text("\x19")
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("approve_pending", None)
-                inp.send_text("\x0e")
+                inp.send_text("\x07")
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("deny_pending", None)
             finally:
                 await ch.stop_input_box()
@@ -1091,7 +1115,7 @@ class TestPendingHotkeys:
         with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
             await ch.start_input_box(q, on_interrupt=lambda: None)
             try:
-                inp.send_text("\x19\x0ehello\r")
+                inp.send_text("\x19\x07hello\r")
                 # The submit that FOLLOWS them is the first event on the queue: neither key
                 # produced one of its own.
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("submit", "hello")
@@ -1165,7 +1189,7 @@ class TestKeysOnTheChannel:
 
     def test_note_newline_chord_counts_only_shift_enter(self):
         ch = _channel()
-        for other in ("alt-enter", "ctrl-g", "ctrl-o"):
+        for other in ("alt-enter", "ctrl-o"):
             ch._note_newline_chord(other)
         assert ch.shift_enter_seen is False
         ch._note_newline_chord("shift-enter")

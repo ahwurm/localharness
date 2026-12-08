@@ -1050,6 +1050,10 @@ class AcpChannel(ChannelAdapter):
         params = dict(getattr(request, "tool_params", {}) or {})
         tool_name = getattr(request, "tool_name", "")
         title, body = split_display(sanitize_for_display(request.display))
+        if (card := getattr(request, "card", None)) is not None:
+            from localharness.agent.card import brief
+
+            body = sanitize_for_display(brief(card))
         response = await self._conn.request_permission(
             self._session_id,
             ToolCallUpdate(

@@ -9,14 +9,12 @@ from pathlib import Path
 import pytest
 
 import localharness.agent.gate as gate_mod
+from localharness.agent.card import CLASS_REASONS, HELD_FALLBACK
 from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import (
     CALL_NOT_SHOWN_REASON,
-    HELD_BECAUSE,
-    HELD_BECAUSE_DEFAULT,
     NOT_SHOWN_LINE,
     PENDING_OBSERVATION,
-    READ_OUTSIDE,
     Decision,
     GateSettings,
     PermissionRequest,
@@ -118,7 +116,7 @@ async def test_background_lock_ignores_remote_unattended(tmp_path):
     assert not _granted(gate, asked)
 
     auto = _gate(tmp_path, mode="auto", remote_unattended=True)
-    auto.attach_channel(_Fits())
+    auto.attach_channel(_Reachable())
     staged = await _check(auto, HOME_DELETE)
     assert staged.pending is not None and not staged.allowed
     await auto.approve()
@@ -337,18 +335,16 @@ def test_background_settings_add_the_three_entries_once(tmp_path):
     assert person.settings is settings
 
 
-class _Fits(_Remote):
+class _Reachable(_Remote):
     def __init__(self, answer=True) -> None:
         super().__init__("discord")
         self.answer = answer
-        self.asked: list[tuple] = []
 
-    def notice_fits(self, pending_id, total, text):
-        self.asked.append((pending_id, total, text))
+    def can_notify(self):
         return self.answer
 
 
-class _NoFits(_Remote):
+class _Unreachable(_Remote):
     pass
 
 
@@ -363,32 +359,29 @@ def _request(klass="shell-destructive", params=None, tool="bash_exec", trusts_pa
                              key=None, grantable=False, reason="r", display=f"{tool}: shown", trusts_pages=trusts_pages)
 
 
-async def _stage(gate: PermissionGate, request: PermissionRequest):
+async def _stage(gate: PermissionGate, request: PermissionRequest, purpose=None):
     identity = gate_mod.call_identity(request.tool_name, request.tool_params) + request.klass + str(request.trusts_pages)
-    return await gate._stage(request, agent_id="main", session_id="s", call_id=None, identity=identity)
+    return await gate._stage(request, agent_id="main", session_id="s", call_id=None, identity=identity, purpose=purpose)
 
 
-async def test_notice_fences_the_call(tmp_path):
-    channel = _Fits()
-    gate = _held(tmp_path, channel)
-    out = await _stage(gate, _request())
-    workspace = str(gate.workspace)
-    assert out.pending.rendering.split("\n") == [
-        "Held because it deletes or overwrites something and cannot be undone.",
-        "```", "bash_exec", "command:", "  rm -rf ~/old-notes", "working_dir (default):", f"  {workspace}", "```",
-        NOT_SHOWN_LINE]
-    assert out.pending.whole is True
-    assert channel.asked == [(1, 1, out.pending.rendering)]
+async def test_a_background_call_is_parked_with_its_call_line_and_its_card(tmp_path):
+    gate = _held(tmp_path, _Reachable())
+    out = await _stage(gate, _request(), purpose="clear the old notes")
+    card = out.pending.request.card
+    assert out.pending.rendering == "bash_exec  rm -rf ~/old-notes"
+    assert card.says == "clear the old notes" and card.held == CLASS_REASONS["shell-destructive"][0]
+    assert card.call.split("\n") == [
+        "bash_exec", "command:", "  rm -rf ~/old-notes", "working_dir (default):", f"  {gate.workspace}", NOT_SHOWN_LINE]
     assert out.reason == PENDING_OBSERVATION.format(id=1, rendering=out.pending.rendering)
+    assert "clear the old notes" not in out.reason
     write = await _stage(gate, _request("edit-outside", {"path": "/tmp/x", "content": "a\nb"}, "write"))
-    assert write.pending.rendering.split("\n")[1:] == [
-        "```", "write", "path:", "  /tmp/x", "content:", "  a", "  b", "```"]
+    assert write.pending.request.card.call.split("\n") == ["write", "path:", "  /tmp/x"]
 
 
 async def test_a_given_working_dir_is_shown_as_given_and_other_values_as_json(tmp_path):
-    gate = _held(tmp_path, _Fits())
+    gate = _held(tmp_path, _Reachable())
     out = await _stage(gate, _request(params={"command": ["rm", "x"], "timeout_s": 30, "working_dir": "sub"}))
-    assert out.pending.rendering.split("\n")[2:-2] == [
+    assert out.pending.request.card.call.split("\n")[:-1] == [
         "bash_exec", "command:", '  ["rm", "x"]', "timeout_s:", "  30", "working_dir:", "  sub"]
 
 
@@ -416,45 +409,39 @@ def test_non_ascii_is_shown_escaped():
                                    "edit-outside"])
 @pytest.mark.parametrize("outside", [False, True])
 async def test_why_is_a_fixed_sentence_per_class(tmp_path, klass, outside):
-    gate = _held(tmp_path, _Fits())
-    out = await _stage(gate, _request(klass, trusts_pages=outside))
-    clause = READ_OUTSIDE if outside and klass != "shell-destructive" else ""
-    assert out.pending.rendering.split("\n")[0] == f"Held because {HELD_BECAUSE[klass]}{clause}."
+    gate = _held(tmp_path, _Reachable())
+    card = (await _stage(gate, _request(klass, trusts_pages=outside))).pending.request.card
+    assert card.held == CLASS_REASONS[klass][0] and card.read_outside is outside
+    assert ("This run has read text from the web or an MCP server" in card.held_long) is outside
 
 
 async def test_an_unnamed_class_says_it_needs_approval(tmp_path):
-    gate = _held(tmp_path, _Fits())
-    out = await _stage(gate, _request("no-boundary", trusts_pages=True))
-    assert out.pending.rendering.split("\n")[0] == f"Held because {HELD_BECAUSE_DEFAULT}."
+    gate = _held(tmp_path, _Reachable())
+    out = await _stage(gate, _request("made-up-class"))
+    assert out.pending.request.card.held == HELD_FALLBACK
 
 
-@pytest.mark.parametrize("channel", [_NoFits("discord"), _Fits(False), _Fits("yes")])
-async def test_channel_without_notice_fits_parks_nothing(tmp_path, channel):
+@pytest.mark.parametrize("channel", [_Unreachable("discord"), _Reachable(False), _Reachable("yes")])
+async def test_a_channel_that_cannot_notify_the_owner_parks_nothing(tmp_path, channel):
     gate = _held(tmp_path, channel)
     out = await _stage(gate, _request())
     assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
     assert gate.pending == {} and gate._pending_seq == 0
 
 
-async def test_ordinary_session_still_parks_with_the_short_rendering(tmp_path):
-    channel = _Fits()
+async def test_ordinary_session_parks_with_the_same_call_line(tmp_path):
+    channel = _Reachable(False)
     gate = _held(tmp_path, channel, operator=True)
-    request = _request()
-    out = await _stage(gate, request)
-    assert out.pending.rendering == request.display and out.pending.whole is False
-    assert channel.asked == []
-    terminal = _Fits()
+    out = await _stage(gate, _request())
+    assert out.pending.rendering == "bash_exec  rm -rf ~/old-notes"
+    terminal = _Reachable(False)
     terminal.channel_id = "terminal"
     gate = _held(tmp_path, terminal)
-    out = await _stage(gate, request)
-    assert out.pending.rendering == request.display and terminal.asked == []
+    assert (await _stage(gate, _request())).pending.rendering == "bash_exec  rm -rf ~/old-notes"
 
 
-async def test_three_backticks_reject_the_call(tmp_path):
-    channel = _Fits()
-    gate = _held(tmp_path, channel)
-    out = await _stage(gate, _request(params={"command": "echo ```x```"}))
-    assert out.allowed is False and out.pending is None and out.reason == CALL_NOT_SHOWN_REASON
-    assert gate.pending == {} and gate._pending_seq == 0 and channel.asked == []
-    ok = await _stage(gate, _request(params={"command": "echo ``x"}))
-    assert ok.pending is not None
+@pytest.mark.parametrize("command", ["echo ```x```", "echo " + "y" * 5000])
+async def test_a_call_with_a_code_fence_or_a_long_text_is_parked_not_refused(tmp_path, command):
+    gate = _held(tmp_path, _Reachable())
+    out = await _stage(gate, _request(params={"command": command}))
+    assert out.pending is not None and out.pending.request.card.call.count(command) == 1

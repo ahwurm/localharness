@@ -184,6 +184,15 @@ class PermissionRequest:
     which one — the last call it saw — which is wrong the moment a model emits two tool calls in
     one response. Optional for the same reason as ``agent_id``."""
 
+    asks: tuple[tuple[str, str], ...] = ()
+    """The ``(class, reason phrase)`` groups the request was merged from, most severe first."""
+
+    touched: tuple[str, str] | None = None
+    """``(verb, kind)`` of the protected path the call changes, when a protected-path ask raised it."""
+
+    card: "Card | None" = None
+    """What the person is shown; the gate builds it once the call is attributed."""
+
 
 @dataclass(frozen=True)
 class VerdictResult:
@@ -211,6 +220,40 @@ class Decision:
 
 Asker = Callable[[PermissionRequest], Awaitable[Decision]]
 """A channel's rendering of an ASK: awaitable so the loop pauses until a human answers."""
+
+
+@dataclass(frozen=True)
+class Card:
+    """What a held call says about itself, built once by the gate and rendered by ``agent/card``."""
+
+    says: str | None
+    read_outside: bool
+    held: str
+    held_long: str
+    label: str
+    tool: str
+    target: str
+    change: str
+    limit: int
+    yes_means: str
+    call: str
+    pending_id: int | None = None
+    note: str = ""
+    """Why an answer cannot be remembered here, when the machine keeps "always" to the people at it."""
+
+    @property
+    def cut(self) -> int:
+        return max(0, len(self.target) - self.limit)
+
+    @property
+    def call_line(self) -> str:
+        target = f"{self.target[:self.limit]}… cut, {self.cut} more characters" if self.cut else self.target
+        return f"{self.label}{self.tool}  {target}" + (f"  {self.change}" if self.change else "")
+
+    def fitted(self, width: int) -> str:
+        """The call line in `width` characters: the target gives way, the size of the change stays."""
+        line, tail = self.call_line, f"  {self.change}" if self.change else ""
+        return line if len(line) <= width else line[:max(0, width - len(tail) - 1)] + "…" + tail
 
 
 # ------------------------------------------------------------------- staging
@@ -242,9 +285,8 @@ class PendingCall:
     nothing about the call has to be re-derived to render or re-run it."""
 
     rendering: str
-    """The human rendering — ``request.display`` BEFORE the subagent prefix, e.g.
-    ``bash_exec: rm -rf ~/old-notes``, or the whole fenced call when ``whole``. Kept as its own
-    field because every surface that shows a pending call shows this string and only this string."""
+    """The call line without the subagent prefix, e.g. ``bash_exec  rm -rf ~/old-notes``. Kept as its
+    own field because the model's observation, the answered lines and the nudge show this string."""
 
     agent_label: str
     """Who asked, as :data:`~localharness.agent.gate.SUBAGENT_DISPLAY_PREFIX` renders it, or ``""``
@@ -261,9 +303,6 @@ class PendingCall:
     read by a human deciding whether a queued call is still worth running, and "queued at 14:02"
     only means something on a clock they share."""
 
-    whole: bool = False
-    """The rendering is the whole call, fenced, built for a session no person at a terminal started."""
-
 
 PENDING_OBSERVATION = (
     "needs a human (pending #{id}: {rendering}). The human is not required to answer now. "
@@ -277,18 +316,9 @@ That waiting is NOT the plan — a model told only "a human was asked" will poli
 the very stall staging exists to remove. And that the pending number belongs in the final answer,
 so the human who never looked at the channel still learns what was skipped."""
 
-HELD_BECAUSE: dict[str, str] = {
-    "shell-destructive": "it deletes or overwrites something and cannot be undone",
-    "interpreter-inline": "it runs code typed into the command",
-    "code-exec": "it runs code",
-    TOOL_SCRIPT_UNCONFIRMED: "it runs a tool script that is new or changed",
-    "edit-outside": "it writes outside the project",
-}
-HELD_BECAUSE_DEFAULT = "it needs your approval"
-READ_OUTSIDE = ", and this run has read text from outside"
 NOT_SHOWN_LINE = "Not shown: the files it runs or reads, and its environment. Approve only if you know them."
 CALL_NOT_SHOWN_REASON = (
-    "the owner cannot review this call in a notice here: leave it and say so in your answer."
+    "the owner cannot be sent a notice about this call now: leave it and say so in your answer."
 )
 
 PENDING_REPEAT_OBSERVATION = "already pending as #{id}; do not retry it, continue without it."
@@ -1049,6 +1079,36 @@ inside ``agents/`` is not either."""
 
 BACKGROUND_PROTECTED_ENTRIES: tuple[str, ...] = ("agents", "divisions", "org.yaml")
 """Protected as well, in a session no person at a terminal started."""
+
+PROTECTED_KINDS: dict[str, str] = {
+    **dict.fromkeys(("skills", ".agents/skills"), "a skill"),
+    **dict.fromkeys(BACKGROUND_PROTECTED_ENTRIES, "an agent file"),
+    **dict.fromkeys((
+        "config.yaml", "overrides.yaml", "overrides.yaml.lock", "model-library.json", "server-floor.json",
+        "strata", "affordance", "dispatch", "schedule", "project_records.yaml", "project_records.yaml.lock",
+    ), "the harness's config"),
+    **dict.fromkeys(("plugins", "external-plugins"), "a plugin"),
+    **dict.fromkeys(("grants.yaml", "trusted_workspaces.yaml", "declined_workspace_offers.yaml"), "your saved permissions"),
+    **dict.fromkeys((
+        "~/.bashrc", "~/.zshrc", "~/.profile", "~/.bash_profile", "~/.zprofile",
+        "~/Documents/PowerShell", "~/Documents/WindowsPowerShell",
+    ), "a shell startup file"),
+    **dict.fromkeys((
+        "~/.config/systemd", "~/.local/share/systemd/user", "~/.config/environment.d", "~/.config/autostart",
+    ), "a startup entry"),
+    **dict.fromkeys((
+        "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.kube", "~/.docker", "~/.git-credentials", "~/.netrc",
+        "~/.npmrc", "~/.pypirc", "~/.config/gcloud", "~/.azure", "~/AppData/Roaming/GitHub CLI",
+        "~/AppData/Local/Microsoft/Credentials", ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
+    ), "a credentials file"),
+    ".git": "git's own files",
+    ".git/hooks": "a git hook",
+}
+"""Protected entry, as the lists spell it, to what a person calls it. An entry with no row (a layer added one) is
+:data:`PROTECTED_KIND_FALLBACK`."""
+
+PROTECTED_KIND_FALLBACK = "a file the harness protects"
+SYSTEM_FILE_KIND = "a system file"
 
 OWN_CLI_READ_ONLY_FORMS: tuple[tuple[str, ...], ...] = (
     ("--version",),

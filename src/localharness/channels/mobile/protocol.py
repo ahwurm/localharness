@@ -59,7 +59,7 @@ existing event that the page does not read re-record the snapshot without a bump
 the same frames either way; an old client ignores a key it never reads). Taken for
 `Action.finish_reason="reasoning_cut"` (cb96515), for `Action.model`/`prompt_tokens`/
 `completion_tokens`/`latency_ms` (499c6df), for `Observation.delegation_status`, for
-`PermissionRequest.trusts_pages`, for `Observation.staged`, for `PendingCall.whole`, for `TurnFailed.reason` gaining `server_unavailable` and for `TurnStarted.disposable`. A field the page DOES read, or a changed
+`PermissionRequest.trusts_pages`, for `Observation.staged`, for `PermissionRequest.asks`, `touched` and `card`, for `TurnFailed.reason` gaining `server_unavailable` and for `TurnStarted.disposable`. A field the page DOES read, or a changed
 meaning, is a bump.
 
 Enforced rather than remembered: `tests/unit/channels/test_mobile_protocol.py` snapshots every

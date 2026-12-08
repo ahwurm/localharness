@@ -324,7 +324,7 @@ async def test_a_locked_discord_question_carries_no_infinity(tmp_path, monkeypat
         question = fake.last_sent
         assert gate_mod.REMOTE_ALWAYS_NOTE in question.content
         reactions = [r[2] for r in fake.log if r[0] == "react" and r[1] == f"m{question.id}"]
-        assert reactions == ["✅", "❌"]
+        assert reactions == ["✅", "❌", "🔎"]
         await fake.react(question.id, 42, "✅")
         assert (await asyncio.wait_for(check, 1.0)).allowed
         assert not gate.grants.path.exists(), "nothing durable may be written from a locked remote"

@@ -179,7 +179,7 @@ async def test_rm_rf_build_runs_in_auto_until_the_agent_reads_a_saved_page(make)
     await r.run(sh("rm -r out"))
     assert r.shell.ran == ["rm -r build"] and len(r.gate.pending) == 1
     (parked,) = r.gate.pending.values()
-    assert parked.rendering.endswith(f" — {NOTE} (a.md).") and not asker.calls
+    assert parked.request.display.endswith(f" — {NOTE} (a.md).") and not asker.calls
 
 
 async def test_always_on_a_saved_page_ask_trusts_saved_pages_for_the_rest_of_the_session(make):
@@ -227,7 +227,7 @@ async def test_a_script_written_before_the_mark_runs_silently_and_one_written_af
 
     await r.run(sh("bash run.sh"), sh("./run.sh"))
     assert r.shell.ran == ["bash old.sh", "ls"] and len(r.gate.pending) == 2
-    assert all(WRITTEN_FILE_REASON.format(path=r.ws / "run.sh") in p.rendering for p in r.gate.pending.values())
+    assert all(WRITTEN_FILE_REASON.format(path=r.ws / "run.sh") in p.request.display for p in r.gate.pending.values())
 
 
 async def test_python_exec_asks_in_trusted_when_marked(make):
@@ -260,7 +260,7 @@ async def test_unattended_parks_the_severe_call_and_approve_lets_the_same_call_r
     await r.run(("python_exec", {"code": "print(1)"}))
     assert r.py.ran == ["print(0)"] and len(r.gate.pending) == 1 and not asker.calls
     (n, parked), = r.gate.pending.items()
-    assert NOTE in parked.rendering
+    assert NOTE in parked.request.display
 
     await r.gate.approve(n)
     await r.run(("python_exec", {"code": "print(1)"}))
@@ -550,7 +550,7 @@ async def test_reading_a_saved_mcp_result_marks_the_reader(make):
     await r.run(sh("rm -r out"))
     assert r.shell.ran == [] and len(r.gate.pending) == 1
     (parked,) = r.gate.pending.values()
-    assert parked.rendering.endswith(f" — {NOTE} (1-docs).")
+    assert parked.request.display.endswith(f" — {NOTE} (1-docs).")
 
 
 async def test_the_ask_after_a_server_agents_reply_names_it(make):
@@ -560,7 +560,7 @@ async def test_the_ask_after_a_server_agents_reply_names_it(make):
     await r.run(ask_server())
     await r.run(sh("rm -r out"))
     (parked,) = r.gate.pending.values()
-    assert parked.rendering.endswith(f" — {NOTE} (mcp-ctx's reply).")
+    assert parked.request.display.endswith(f" — {NOTE} (mcp-ctx's reply).")
     r.gate.set_mode("guarded")
     await r.run(sh("python -c 'print(1)'"))
     assert asker.calls[0].display.endswith(f" — {NOTE} (mcp-ctx's reply).{SAVED_PAGES_ALWAYS}")

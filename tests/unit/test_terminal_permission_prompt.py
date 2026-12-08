@@ -741,3 +741,100 @@ def test_an_external_sigint_mid_legend_reaches_the_turns_handler():
         return turn.cancelled(), stopped, signal.getsignal(signal.SIGINT) is before
 
     assert asyncio.run(scenario()) == (True, True, True)
+
+
+# ------------------------------------------------------------ the card, and e to see all of it
+
+def _carded(command: str = "cargo publish") -> PermissionRequest:
+    from dataclasses import replace
+    from pathlib import Path
+
+    from localharness.agent.card import build
+
+    request = _request()
+    request = replace(request, tool_params={"command": command})
+    return replace(request, card=build(request, "ship the crate", parked=False, stat="", workspace=Path("/w")))
+
+
+def _plain(ch: TerminalChannel) -> str:
+    import re
+
+    return re.sub(r"\x1b\[[0-9;]*m", "", ch._console.file.getvalue())
+
+
+async def _ask(ch: TerminalChannel, request: PermissionRequest, keys: str, spy: list | None = None) -> str:
+    import localharness.channels.terminal as terminal
+
+    real = terminal._build_permission_app
+
+    def _spy(options, grantable, output=None, expandable=False):
+        if spy is not None:
+            spy.append((options, expandable))
+        return real(options, grantable, output, expandable)
+
+    terminal._build_permission_app = _spy
+    try:
+        with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+            inp.send_text(keys)
+            return (await asyncio.wait_for(ch.ask_permission(request), timeout=10.0)).kind
+    finally:
+        terminal._build_permission_app = real
+
+
+@pytest.mark.asyncio
+async def test_a_question_with_a_card_prints_the_brief_card_and_offers_show_all():
+    ch, spy = _channel(), []
+    assert await _ask(ch, _carded(), "n", spy) == "reject_once"
+    lines = _plain(ch).splitlines()
+    assert lines[0] == "Permission needed"
+    assert lines[1:3] == ["Agent says: ship the crate", "Held because: it runs a command not seen in this workspace before"]
+    assert lines[3] == "bash_exec  cargo publish"
+    assert "Press e" not in _plain(ch)
+    assert spy[0][0].endswith("[e] show all") and spy[0][1] is True
+
+
+@pytest.mark.asyncio
+async def test_a_cut_call_says_how_to_see_the_rest_before_answering():
+    ch = _channel()
+    ch._console.width = 500
+    await _ask(ch, _carded("make " + "x" * 400), "n")
+    assert "Part of this call is not shown. Press e to see all of it before you answer." in _plain(ch)
+
+
+@pytest.mark.asyncio
+async def test_e_prints_the_full_card_and_asks_again_without_answering():
+    ch, asked = _channel(), []
+
+    async def full_card(request):
+        asked.append(request)
+        return "All of this call\nthe whole thing"
+
+    ch._full_card = full_card
+    request = _carded()
+    assert await _ask(ch, request, "eey") == "allow_once"
+    assert asked == [request, request]
+    assert _plain(ch).count("the whole thing") == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keys", ["e\r", "e\x03"])
+async def test_a_question_left_open_after_e_still_means_no_once(keys):
+    ch = _channel()
+    ch._full_card = lambda request: asyncio.sleep(0, "shown")
+    assert await _ask(ch, _carded(), keys) == "reject_once"
+
+
+@pytest.mark.asyncio
+async def test_without_a_full_card_handle_e_prints_the_brief_card_again():
+    ch = _channel()
+    assert await _ask(ch, _carded(), "en") == "reject_once"
+    assert _plain(ch).count("Held because:") == 2
+
+
+@pytest.mark.asyncio
+async def test_a_question_without_a_card_has_no_e_key():
+    ch, spy = _channel(), []
+    ch._full_card = lambda request: asyncio.sleep(0, "never shown")
+    assert await _ask(ch, _request(), "ey", spy) == "allow_once"
+    assert spy[0][1] is False and "[e]" not in spy[0][0]
+    assert "never shown" not in _plain(ch) and "Permission needed:" in _plain(ch)

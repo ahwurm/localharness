@@ -26,6 +26,25 @@ All notable changes to LocalHarness are documented here. The format follows
 ### Known limitations
 - **`run` has not been checked against a real model server** — its statuses, signals and the unavailable-server case are tested against stand-ins only.
 
+## [0.31.0] — 2026-12-08
+
+**A call held for your approval now says what the agent says it is for, why the harness held it, and shows the whole change when you ask.** The agent's sentence is its own claim; every other line is written by the harness from the call itself.
+
+### Added
+- **A held call shows what the agent says it is for, why it was held, and the size of the change** — the terminal and Discord show three lines in place of one cut command: `Agent says:` (or `(gave no reason)`), `Held because:` naming what is touched (`it edits a skill: instructions every later session follows`), and the call with `+12 −3 lines` for an edit or a write. The agent's line is an optional `purpose` argument the harness adds to every tool that can be held and removes before anything runs; it never changes what is asked or what a yes covers. At a question, `e` shows all of it, with a diff for an edit or a write; `/pending N` does the same, also while a turn runs, and `/pending` lists two lines a call. On Discord, 🔎 sends the whole call in one message or as a text file. Seeing it never answers the call.
+
+### Changed
+- **A background session parks a held call however long it is** — it used to refuse a call that did not fit one notice or held a code fence. The notice is the brief card, 🔎 sends the whole call as a file when it is long, and a call is still refused only when the owner cannot be sent a notice.
+- **Ctrl+G skips a pending call; Ctrl+N no longer does** — editors' terminals keep Ctrl+N for themselves (in Zed it opens a new file), so the key never reached the harness there. Ctrl+Y still runs the call. `ctrl-g` is no longer a chord `terminal.keys.nudge` or `terminal.keys.newline` may name: a config that lists it is refused with one line that says to use `ctrl-o`.
+
+### Known limitations
+- **the agent's line is the model's claim** — it can be wrong, and a run that has read web or MCP text is marked on the line and nothing more; a small model may leave it empty, and the card then says `(gave no reason)`.
+- **a yes given from the three lines has not seen the whole call** — a cut call says how much is cut and how to see it; nothing makes you look.
+- **the phone app and Zed show the three lines as plain text** — they have no "show all" control yet.
+- **the live Discord checks have not been run** — the card, 🔎 and the file it sends are tested against stand-ins only.
+- **the diff of a protected file that is not a secret file is shown, on Discord too** — a token written into `config.yaml` that the harness has not registered as a secret is not masked.
+- **after you skip a pending call the agent may still mention it** — the skip reaches it as words on its next step.
+
 ## [0.30.0] — 2026-12-04
 
 **A Discord session can stay running in the background, message its owner first, and be prompted by its own schedule once you approve it at a terminal.** It starts as a systemd user unit, and nothing in the channel can loosen what it may do.

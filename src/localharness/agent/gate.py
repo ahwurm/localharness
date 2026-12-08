@@ -26,7 +26,7 @@ from contextlib import suppress
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from localharness.agent.gate_types import (
     BACKGROUND_PROTECTED_ENTRIES,
@@ -35,13 +35,9 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILE_REASON,
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDER_REASON,
-    HELD_BECAUSE,
-    HELD_BECAUSE_DEFAULT,
     MODE_STRICTNESS,
-    NOT_SHOWN_LINE,
     PENDING_OBSERVATION,
     PENDING_REPEAT_OBSERVATION,
-    READ_OUTSIDE,
     UNGRANTABLE_OBSERVATION_SUFFIX,
     Asker,
     Decision,
@@ -56,8 +52,6 @@ from localharness.agent.gate_types import (
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.taint import TAINTED_ASK_CLASSES, Taint
 from localharness.agent.verdict import (
-    CODE_EXEC_TOOLS,
-    SHELL_COMMAND_PARAMS,
     SHELL_WORKING_DIR_PARAMS,
     DenyFn,
     GateContext,
@@ -151,6 +145,8 @@ PENDING_UNKNOWN_ERROR = "no pending call #{id}"
 """The two ``KeyError`` payloads of :meth:`PermissionGate.approve` / :meth:`PermissionGate.deny`.
 A channel catches the KeyError and renders its own one-liner; these exist so a caller that
 prints the exception still prints a sentence."""
+
+NO_SUCH_CALL = "no such call"
 
 MODE_SET_FROM_CHANNEL_LOG = "permission mode %s -> %s, set by a human on the %s channel"
 """Logged at INFO every time :meth:`PermissionGate.set_mode` is driven from a channel.
@@ -275,13 +271,14 @@ def call_identity(tool_name: str, params: dict) -> str:
     return CALL_IDENTITY.format(tool_name=tool_name, params=rendered)
 
 
-def escape_call_text(text: str, keep: str = "\t\n") -> str:
-    """Printable ASCII, and the characters in `keep`, as they are; a backslash doubled; anything else as an escape."""
-    return "".join(
+def escape_call_text(text: str, keep: str = "\t\n", *, one_line: bool = False) -> str:
+    """Printable ASCII and `keep` as they are, a backslash doubled, the rest escaped; `one_line` also drops backticks and joins lines."""
+    out = "".join(
         c if c in keep or (" " <= c <= "~" and c != "\\")
         else "\\\\" if c == "\\"
         else f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
         for c in text)
+    return " ".join(out.replace("`", "").split()) if one_line else out
 
 
 def call_text(tool_name: str, params: dict, workspace: Path) -> str:
@@ -300,15 +297,6 @@ def call_text(tool_name: str, params: dict, workspace: Path) -> str:
     if working_dir and working_dir not in params:
         lines += [f"{working_dir} (default):", f"  {escape_call_text(str(workspace))}"]
     return "\n".join(lines)
-
-
-def whole_rendering(request: PermissionRequest, call: str) -> str:
-    """The stored text of a call held in a session nobody started at a terminal: why, the fenced call, what is unseen."""
-    why = HELD_BECAUSE.get(request.klass, HELD_BECAUSE_DEFAULT)
-    if request.klass in HELD_BECAUSE and request.klass != "shell-destructive" and request.trusts_pages:
-        why += READ_OUTSIDE
-    tail = [NOT_SHOWN_LINE] if request.tool_name in SHELL_COMMAND_PARAMS or request.tool_name in CODE_EXEC_TOOLS else []
-    return "\n".join([f"Held because {why}.", "```", call, "```", *tail])
 
 
 def derive_session_boundary(
@@ -447,6 +435,7 @@ class PermissionGate:
         run: Any = None,
         scratch: Optional[Path] = None,
         disposable: bool = False,
+        mask: Optional[Callable[[str], str]] = None,
     ) -> None:
         self.boundary = boundary
         self.workspace = Path(workspace)
@@ -484,7 +473,7 @@ class PermissionGate:
         :meth:`attach_channel` (``ChannelAdapter.local_operator``); False until one is attached."""
         self._background = False
         """No person at a terminal started this session: read once by :meth:`attach_channel`."""
-        self._notice_fits = None
+        self._can_notify = None
         self.trusted_for_run = trusted_for_run
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
         the project counts as trusted for this run only and nothing is recorded. Read by
@@ -497,6 +486,7 @@ class PermissionGate:
         self.run = run
         self.scratch = scratch
         self.disposable = disposable
+        self._mask = mask or (lambda text: text)
 
         self._config_deny = deny
         self._warned_cannot_ask = False
@@ -548,7 +538,7 @@ class PermissionGate:
         if self._background or self.disposable:
             self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
                 (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))
-        self._notice_fits = getattr(channel, "notice_fits", None)
+        self._can_notify = getattr(channel, "can_notify", None)
         self.asker = channel.ask_permission if getattr(channel, "can_ask", False) else None
 
     @property
@@ -690,6 +680,7 @@ class PermissionGate:
         call_id: Optional[str] = None,
         tool_timeout_s: Optional[float] = None,
         deny: Optional[DenyFn] = None,
+        purpose: Optional[str] = None,
     ) -> GateOutcome:
         """Decide one tool call, asking a human when the verdict says to (PRD §3.1, §3.5).
 
@@ -750,11 +741,11 @@ class PermissionGate:
         if self.mode in STAGING_MODES:
             return await self._stage(
                 request, agent_id=agent_id, session_id=session_id, call_id=call_id,
-                identity=identity,
+                identity=identity, purpose=purpose,
             )
         return await self._ask(
             request, agent_id=agent_id, session_id=session_id, call_id=call_id,
-            tool_timeout_s=tool_timeout_s,
+            tool_timeout_s=tool_timeout_s, purpose=purpose,
         )
 
     # -------------------------------------------------------------- staging
@@ -767,6 +758,7 @@ class PermissionGate:
         session_id: str,
         call_id: Optional[str],
         identity: str,
+        purpose: Optional[str] = None,
     ) -> GateOutcome:
         """Park a blocked call for a human and let the turn carry on (owner ruling 2026-09-12).
 
@@ -791,24 +783,20 @@ class PermissionGate:
                 reason=PENDING_REPEAT_OBSERVATION.format(id=staged.id),
                 pending=staged,
             )
-        rendering, whole = request.display, False
-        if self._background:
-            call = call_text(request.tool_name, request.tool_params, self.workspace)
-            rendering, whole = whole_rendering(request, call), True
-            if "```" in call or not (
-                self._notice_fits is not None
-                and self._notice_fits(self._pending_seq + 1, len(self.pending) + 1, rendering) is True
-            ):
-                return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
+        if self._background and not (self._can_notify is not None and self._can_notify() is True):
+            return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
         self._pending_seq += 1
+        pending_id = self._pending_seq
+        attributed = await self._card(
+            self._attributed(request, agent_id=agent_id, call_id=call_id), purpose, parked=True,
+            pending_id=pending_id)
         staged = PendingCall(
-            id=self._pending_seq,
-            request=self._attributed(request, agent_id=agent_id, call_id=call_id),
-            rendering=rendering,
+            id=pending_id,
+            request=attributed,
+            rendering=attributed.card.call_line.removeprefix(attributed.card.label),
             agent_label=self._agent_label(agent_id),
             session_id=session_id,
             created_at=time.time(),
-            whole=whole,
         )
         self.pending[staged.id] = staged
         self._pending_by_call[identity] = staged.id
@@ -938,6 +926,7 @@ class PermissionGate:
         session_id: str,
         call_id: Optional[str] = None,
         tool_timeout_s: Optional[float],
+        purpose: Optional[str] = None,
     ) -> GateOutcome:
         # Imported here, not at module scope: `core/events` imports `agent/gate_types`, which
         # pulls in the `agent` package, which imports the loop, which imports this module. A
@@ -945,13 +934,14 @@ class PermissionGate:
         from localharness.core.events import CANCELLED_RESOLUTION, PermissionAsked
 
         request = self._attributed(request, agent_id=agent_id, call_id=call_id)
+        note = ""
         if request.grantable and self._remote_locked():
             # The machine keeps "always" to the people at it: the remote channel renders an
             # ungrantable question (no always offered) and `_remember` writes nothing durable
             # even if an always comes back anyway.
-            request = replace(request, grantable=False,
-                              display=f"{request.display}\n"
-                              f"{BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE}")
+            note = BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE
+            request = replace(request, grantable=False, display=f"{request.display}\n{note}")
+        request = await self._card(request, purpose, parked=False, note=note)
         await self._publish(
             PermissionAsked(
                 agent_id=agent_id,
@@ -1014,6 +1004,41 @@ class PermissionGate:
             call_id=call_id,
             display=self._agent_label(agent_id) + request.display,
         )
+
+    async def _card(
+        self, request: PermissionRequest, purpose: Optional[str], *, parked: bool, pending_id: Optional[int] = None,
+        note: str = "",
+    ) -> PermissionRequest:
+        """The request with its card, the edit's size read off the file away from the event loop."""
+        from localharness.agent import card
+        from localharness.tools.secret_files import is_secret
+
+        stat = ""
+        if request.tool_name in ("edit", "write"):
+            stat, _ = await asyncio.to_thread(
+                card.change_text, request, self.workspace, self._mask,
+                partial(is_secret, settings=self.settings, workspace=self.workspace))
+        return replace(request, card=card.build(
+            request, purpose, parked=parked, stat=stat, workspace=self.workspace,
+            label=self._agent_label(request.agent_id or ""), source=self.taint.source(request.agent_id or ""),
+            pending_id=pending_id, note=note))
+
+    async def full_card(self, which: "PermissionRequest | int") -> str:
+        """The whole card of a request, or of a parked call by number."""
+        from localharness.agent import card
+        from localharness.tools.secret_files import is_secret
+
+        if isinstance(which, int):
+            if which not in self.pending:
+                return NO_SUCH_CALL
+            which = self.pending[which].request
+        request = which
+        if request.card is None:
+            return request.display
+        _, diff = await asyncio.to_thread(
+            card.change_text, request, self.workspace, self._mask,
+            partial(is_secret, settings=self.settings, workspace=self.workspace))
+        return card.full(request.card, diff)
 
     def _agent_label(self, agent_id: str) -> str:
         """:data:`SUBAGENT_DISPLAY_PREFIX` for a subagent's call, ``""`` for the session's own.
