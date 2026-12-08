@@ -235,6 +235,8 @@ def _instructions_call(instructions: Any, method: str, *args: Any) -> None:
 
 
 def _decline(gate: Any, notice: Any, template: str) -> str:
+    if getattr(gate, "disposable", False) is True:
+        return gate.mode
     gate.set_mode(UNTRUSTED_MODE)
     _say(notice, template.format(mode=UNTRUSTED_MODE))
     return gate.mode

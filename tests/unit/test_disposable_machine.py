@@ -18,6 +18,8 @@ from localharness.agent.verdict import (
     GateContext,
     evaluate,
 )
+from localharness.cli.session_trust import establish_session_trust
+from localharness.config import trust
 from localharness.config.grants import GrantStore, new_refusal
 
 SETTINGS = GateSettings()
@@ -206,3 +208,18 @@ def test_the_shell_denials_for_downloads_run_folders_and_agent_state_stay_on_a_d
         assert result.verdict is Verdict.DENY and result.reason == kept.reason, command
     assert DOWNLOADS_WRITE_REASON == run(
         "bash_exec", {"command": commands[0]}, SHELL, ctx(world, mode)).reason
+
+
+@pytest.mark.parametrize("recorded", (None, False))
+async def test_no_guarded_line_on_a_disposable_machine(world, recorded):
+    if recorded is not None:
+        trust.record_trust(world.ws, recorded)
+    before = trust.is_trusted_tree(world.ws)
+    for disposable in (True, False):
+        g = gate(world, "auto", disposable=disposable)
+        g.asker = None
+        notices: list[str] = []
+        mode = await establish_session_trust(g, notices.append)
+        assert (mode, notices == []) == (("auto", True) if disposable else ("guarded", False))
+        assert g.mode == mode
+    assert trust.is_trusted_tree(world.ws) is before
