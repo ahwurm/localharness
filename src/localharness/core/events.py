@@ -126,6 +126,7 @@ class TurnStarted(BaseEvent):
     session_id: SessionID
     task_summary: str
     budget: BudgetSpec
+    disposable: bool = False
 
 
 class TurnCompleted(BaseEvent):

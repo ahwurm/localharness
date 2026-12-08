@@ -297,3 +297,25 @@ def test_every_child_loop_gets_the_parents_gate_and_evaluator():
     for call in loops:
         assert {"permission_evaluator", "gate"} <= {k.arg for k in call.keywords}, call.lineno
     assert not [n for n in calls if n.func.id == "PermissionEvaluator"]
+
+
+@pytest.mark.parametrize("kind, expected", (("disposable", True), ("ordinary", False), ("none", False), ("mock", False)))
+async def test_turn_started_says_whether_the_machine_was_declared_disposable(world, mock_llm_client, bus, kind, expected):
+    from unittest.mock import MagicMock
+
+    from localharness.agent.context import ContextManager
+    from localharness.agent.loop import AgentLoop
+    from localharness.config.models import AgentConfig
+    from localharness.core.events import TurnStarted
+
+    gates = {"disposable": gate(world, "unattended"), "ordinary": gate(world, "unattended", disposable=False),
+             "mock": MagicMock()}
+    extra = {} if kind == "none" else {"gate": gates[kind]}
+    loop = AgentLoop(
+        config=AgentConfig(name="a", role="r", permissions=PermissionConfig(mode="unattended")),
+        llm=mock_llm_client([mock_llm_client.Response(content="Done.")]), bus=bus,
+        context_manager=ContextManager(), tool_registry=None, permission_evaluator=PermissionEvaluator(), **extra,
+    )
+    await loop.run_turn("go")
+    started = bus.history(event_types=[TurnStarted])
+    assert [e.disposable for e in started] == [expected]

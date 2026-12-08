@@ -1876,6 +1876,7 @@ class AgentLoop:
                 max_duration_minutes=self._resolve_max_minutes()[0],  # 0.0 = unbounded
                 max_context_tokens=self._config.context.max_context_tokens,
             ),
+            disposable=getattr(self._gate, "disposable", False) is True,
         ))
 
         from localharness.provider.client import ProviderError, server_unavailable

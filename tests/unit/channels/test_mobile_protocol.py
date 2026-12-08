@@ -96,8 +96,9 @@ def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page(
     schemas = event_schemas()
     assert "staged" not in schemas["Observation"].get("required", [])
     assert "whole" not in schemas["PermissionStaged"]["$defs"]["PendingCall"].get("required", [])
+    assert "disposable" not in schemas["TurnStarted"].get("required", [])
     html = (PACKAGED_UI_DIR / "index.html").read_text(encoding="utf-8")
-    assert not re.search(r"data\.staged\b|pending\.whole\b", html)
+    assert not re.search(r"data\.staged\b|pending\.whole\b|data\.disposable\b", html)
 
 
 def test_every_frame_is_described():

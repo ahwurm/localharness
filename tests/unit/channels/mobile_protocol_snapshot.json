@@ -1,5 +1,5 @@
 {
-  "_note": "Regenerate ONLY together with a PROTOCOL_VERSION bump, or for a prose-only correction to a description — which moves a digest without moving the wire, and is said so in the commit. One more exception: additive OPTIONAL fields the phone page does not read re-record without a bump (cb96515 reasoning_cut; 499c6df Action gained model, prompt_tokens, completion_tokens, latency_ms; PermissionRequest gained trusts_pages; Observation gained staged; PendingCall, inside PermissionStaged, gained whole; TurnFailed.reason gained server_unavailable). See test_mobile_protocol.py and the PROTOCOL_VERSION log in channels/mobile/protocol.py.",
+  "_note": "Regenerate ONLY together with a PROTOCOL_VERSION bump, or for a prose-only correction to a description — which moves a digest without moving the wire, and is said so in the commit. One more exception: additive OPTIONAL fields the phone page does not read re-record without a bump (cb96515 reasoning_cut; 499c6df Action gained model, prompt_tokens, completion_tokens, latency_ms; PermissionRequest gained trusts_pages; Observation gained staged; PendingCall, inside PermissionStaged, gained whole; TurnFailed.reason gained server_unavailable; TurnStarted gained disposable). See test_mobile_protocol.py and the PROTOCOL_VERSION log in channels/mobile/protocol.py.",
   "protocol_version": 13,
   "types": {
     "Action": "e048a7657afae88e",
@@ -53,7 +53,7 @@
     "TurnCompleted": "f958fb0d94128546",
     "TurnEndMicroPassCompleted": "4388e501f6620b23",
     "TurnFailed": "4efe6bcc16e5b3b4",
-    "TurnStarted": "eee1131df8dfe4c7",
+    "TurnStarted": "47f6024dff120883",
     "UserMessage": "38c7d894b72e87c4"
   }
 }
