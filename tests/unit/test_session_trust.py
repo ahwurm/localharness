@@ -546,3 +546,22 @@ def test_a_declined_outside_workspace_is_not_loaded_by_the_back_door(tmp_path, m
     assert resolve_workspace_layer(asker=lambda _q: False) is None, "declined, so no layer"
     assert workspace.is_dir(), "the workspace is still there; it is simply not loaded"
     assert settle_startup_trust() is None, "a declined workspace must not come back this way"
+
+
+GUARDED_LINE = (
+    "no trust record for this project and nobody can be asked: running guarded, which refuses what it "
+    "would ask about. Pass --trust-project (it also starts the MCP servers the project names) or run "
+    "localharness start here once.")
+
+
+@pytest.mark.asyncio
+async def test_the_guarded_line_names_trust_project(tmp_path):
+    assert CANNOT_ASK_NOTICE.format(mode=UNTRUSTED_MODE) == GUARDED_LINE
+    project = tmp_path / "unit-folder"
+    project.mkdir()
+    gate = _gate(tmp_path, project)
+    gate.attach_channel(_Remote("discord"))
+    notices: list[str] = []
+
+    assert await establish_session_trust(gate, notices.append) == UNTRUSTED_MODE
+    assert notices == [GUARDED_LINE]

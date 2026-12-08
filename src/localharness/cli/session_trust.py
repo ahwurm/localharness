@@ -97,8 +97,9 @@ DECLINED_NOTICE = (
 )
 
 CANNOT_ASK_NOTICE = (
-    "this workspace has no trust record and this channel cannot ask, so the session runs in "
-    "{mode} mode. Run localharness here interactively once to decide."
+    "no trust record for this project and nobody can be asked: running guarded, which refuses what it "
+    "would ask about. Pass --trust-project (it also starts the MCP servers the project names) or run "
+    "localharness start here once."
 )
 
 TRUST_TOOL_NAME = "workspace"

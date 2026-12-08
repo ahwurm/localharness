@@ -33,6 +33,7 @@ from localharness.cli.workspace import (
     primary_server_port,
     raw_settings,
     run_home,
+    shown_path,
     uncovered,
     visible_text,
     write_overlay_validated,
@@ -53,6 +54,7 @@ console = Console()
 err_console = Console(stderr=True)
 log = logging.getLogger(__name__)
 EXIT_REFUSED = 78  # sysexits EX_CONFIG: what the session unit's RestartPreventExitStatus stops on
+NO_CONFIG_LINE = "No config.yaml in {directory}."
 
 def _wire_reply_panel(channel: Any, llm: Any, panel: Any) -> None:
     """Hand a reply panel the channel's stop word and one-line sink, and compose the channel's progress source with its text."""
@@ -1843,6 +1845,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     # No config → welcome message + exit
     if not config_file.exists():
         from localharness.orchestrator.router import AgentCreationFlow
+        console.print(NO_CONFIG_LINE.format(directory=shown_path(cfg_path)), markup=False, soft_wrap=True)
         console.print(AgentCreationFlow.no_config_message())
         raise typer.Exit(EXIT_REFUSED if no_input and not list_models else 0)
 

@@ -202,6 +202,8 @@ async def settle_coauthor_startup(gate: Any, workspace: Optional[str | Path], no
     after the turn). Best-effort: a failure here costs a log line, never the session."""
     if workspace is None or is_private():
         return
+    if getattr(gate, "asker", None) is None:
+        return  # the hook only leads to a question this session cannot put, and installing it overwrites a hook the project may depend on
     repo_root = git_repo_root(workspace)
     if repo_root is None:
         return  # not a git repo: no commits to credit

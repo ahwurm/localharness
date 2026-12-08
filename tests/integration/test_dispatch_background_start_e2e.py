@@ -15,8 +15,9 @@ SETTINGS = "dispatch:\n  enabled: true\n  discord:\n    token: tkn\n    allow: [
 REPLY = "pong from the model"
 START_MODE = "guarded"
 CANNOT_ASK_LINE = (
-    "this workspace has no trust record and this channel cannot ask, so the session runs in "
-    "guarded mode. Run localharness here interactively once to decide.")
+    "no trust record for this project and nobody can be asked: running guarded, which refuses what it "
+    "would ask about. Pass --trust-project (it also starts the MCP servers the project names) or run "
+    "localharness start here once.")
 START_LINES_TO_OWNER = [("send", "c10042", CANNOT_ASK_LINE)]
 
 

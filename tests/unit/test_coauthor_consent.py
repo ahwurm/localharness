@@ -353,3 +353,26 @@ def test_settle_pending_fail_closed_no_asker(tmp_path):
     assert gate.requests == []
     assert consent(root) is None  # nothing recorded — the question is still owed
     assert not _expected_pending().exists()  # marker cleared
+
+
+async def test_a_session_that_cannot_ask_installs_no_hook(tmp_path):
+    """No asker means the hook could only lead to a question nobody can answer; an existing hook stays as it is."""
+    from localharness.cli.coauthor import settle_coauthor_startup
+    from tests.unit.git_support import make_repo
+
+    repo = make_repo(tmp_path / "bench")
+    hook = repo / ".git" / "hooks" / "prepare-commit-msg"
+    await settle_coauthor_startup(SimpleNamespace(asker=None), repo)
+    assert not hook.exists()
+
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_bytes(b"#!/bin/sh\nexit 0\n")
+    await settle_coauthor_startup(SimpleNamespace(asker=None), repo)
+    assert hook.read_bytes() == b"#!/bin/sh\nexit 0\n"
+
+    async def asker(request):
+        return None
+
+    hook.unlink()
+    await settle_coauthor_startup(SimpleNamespace(asker=asker), repo)
+    assert hook.exists()

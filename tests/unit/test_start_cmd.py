@@ -3805,3 +3805,24 @@ async def test_the_restart_constructor_carries_the_flows_record_and_the_loops_tu
     restart = await _start_async(None, False, False, str(tmp_path))
     flow = seen["repl"][0]["task_flow"]
     assert restart.resume.task is flow.record and flow.record.id == 1 and restart.resume.turn == 7
+
+
+@pytest.mark.parametrize("no_input, code", [(True, 78), (False, 0)])
+async def test_the_no_config_message_names_the_directory(tmp_path, capsys, no_input, code):
+    import typer
+    from localharness.cli.start_cmd import _start_async
+
+    missing = tmp_path / "x[bold]y\x07"
+    missing.mkdir()
+
+    with pytest.raises(typer.Exit) as exit_info:
+        await _start_async(None, False, False, str(missing), no_input=no_input)
+
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    named = [ln for ln in lines if ln.startswith("No config.yaml in ")]
+    assert exit_info.value.exit_code == code
+    assert len(named) == 1
+    assert named[0].endswith("x[bold]y\\x07.")
+    assert "\x07" not in out
+    assert lines.index(named[0]) < next(i for i, ln in enumerate(lines) if "To begin, run: localharness start" in ln)
