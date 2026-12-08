@@ -392,6 +392,24 @@ def test_run_help_carries_the_contract():
     assert leading == {str(n) for n in (0, EXIT_LIMIT, EXIT_FAILED, EXIT_UNAVAILABLE, EXIT_SOFTWARE, EXIT_REFUSED, 1, 2, 130)}
 
 
+def test_run_help_shows_the_disposable_machine_option_and_what_it_does_not_protect():
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+
+    result = CliRunner().invoke(app, ["run", "--help"], env={"COLUMNS": "120"})
+
+    flat = " ".join(result.stdout.replace("│", " ").split())
+    assert result.exit_code == 0
+    assert "--disposable-machine" in flat
+    assert (
+        "Declare this machine disposable: nothing is asked and the shipped deny list is off, for this run only. "
+        "Patterns you added beyond the shipped list, and recorded refusals, stay. NOT protected: the network, "
+        "a key in the config or environment, a mounted Docker socket or directory. For a container or a VM; "
+        "what other tools call --yolo."
+    ) in flat
+
+
 RUN_SHAPES = (
     'localharness run "fix it"',
     'localharness run --trust-project "fix it"',

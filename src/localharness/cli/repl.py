@@ -342,6 +342,7 @@ class Once:
     """One task to run as a typed turn; `on_end(event, reply)` gets the root turn's end event (None if none) and the reply."""
     task: str
     on_end: Callable[[Any, str], None]
+    disposable: bool = False
 
 
 class OrchestratorREPL:

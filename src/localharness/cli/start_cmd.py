@@ -1830,6 +1830,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     )
     from localharness.agent.loop import AgentLoop, render_index
     from localharness.agent.permissions import PermissionEvaluator
+    from localharness.config.models import SHIPPED_DENY_PATTERNS
     from localharness.channels.terminal import TerminalChannel
     from localharness.cli import model_ops, start_serving
     from localharness.cli.agent_cmd import _build_agent_yaml
@@ -3254,7 +3255,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.tools.builtin.agent_tool import AgentTool
         from localharness.agent.subagent import make_explore_agent_runner
 
-        perm_eval = PermissionEvaluator()
+        disposable = once is not None and once.disposable
+        perm_eval = PermissionEvaluator(waived=SHIPPED_DENY_PATTERNS if disposable else ())
 
         # --- the human-approval gate (PRD §3.1, §3.5) ------------------------------------
         # The boundary is DERIVED from where you stand, never read from config: the workspace
@@ -3292,6 +3294,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             state_dirs=(state_dir,),
             run=run,
             scratch=scratch,
+            disposable=disposable,
         )
         from localharness.agent.verdict import call_paths as _call_paths
         from localharness.config.redact import secret_values

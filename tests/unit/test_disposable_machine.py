@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+import localharness
+
 from localharness.agent import subagent
 from localharness.agent.gate import PermissionGate, deny_fn_from
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
@@ -28,11 +30,13 @@ from localharness.agent.subagent import (
     build_cruncher_config,
     build_explore_config,
 )
+from localharness.cli import start_cmd
 from localharness.cli.session_trust import establish_session_trust
 from localharness.config import trust
 from localharness.config.grants import GrantStore, new_refusal
 from localharness.config.models import SHIPPED_DENY_PATTERNS, PermissionConfig
 from localharness.core.types import ToolCall
+from tests.integration.test_project_trust_e2e import project  # noqa: F401 — the fixture
 
 SETTINGS = GateSettings()
 WRITE = ToolMeta(destructive=True, group="fs.write")
@@ -319,3 +323,313 @@ async def test_turn_started_says_whether_the_machine_was_declared_disposable(wor
     await loop.run_turn("go")
     started = bus.history(event_types=[TurnStarted])
     assert [e.disposable for e in started] == [expected]
+
+
+DECLARATION_LINE = (
+    "disposable machine declared: nothing is asked and the shipped deny list is off. Deny patterns you added "
+    "beyond the shipped list still apply. NOT protected: the network, keys in config or environment, mounted "
+    "directories."
+)
+PACKAGE = Path(localharness.__file__).parent
+START_CALLERS = {"cli/start_cmd.py", "cli/mobile_cmd.py", "channels/acp.py", "cli/run_cmd.py"}
+GUARDED_CALLEES = {"_start_async", "Once", "PermissionGate", "PermissionEvaluator", "GateContext"}
+SHARED_NAMES = {"_start_async", "Once"}
+
+
+def _waiver_ok(value: ast.AST) -> bool:
+    names = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+    return names <= {"disposable", "SHIPPED_DENY_PATTERNS"} and not any(isinstance(n, ast.Call) for n in ast.walk(value))
+
+
+def _is_name(value: ast.AST, name: str) -> bool:
+    return isinstance(value, ast.Name) and value.id == name
+
+
+KEYWORDS_ALLOWED = {
+    ("disposable", "cli/run_cmd.py", "run_app", "Once"): lambda v: _is_name(v, "disposable_machine"),
+    ("disposable", "cli/start_cmd.py", "_start_async", "PermissionGate"): lambda v: _is_name(v, "disposable"),
+    ("disposable", "agent/gate.py", "PermissionGate.context", "GateContext"): lambda v: True,
+    ("disposable", "agent/loop.py", "AgentLoop._run_turn", "TurnStarted"): lambda v: True,
+    ("waived", "cli/start_cmd.py", "_start_async", "PermissionEvaluator"): _waiver_ok,
+}
+STORES_ALLOWED = {
+    ("agent/gate.py", "PermissionGate.__init__", "disposable"),
+    ("agent/permissions.py", "PermissionEvaluator.__init__", "waived"),
+}
+STRINGS_ALLOWED = {
+    ("agent/loop.py", "AgentLoop._run_turn", "disposable"),
+    ("cli/session_trust.py", "_decline", "disposable"),
+}
+SPLATS_ALLOWED = {("agent/gate.py", "PermissionGate.context", "GateContext")}
+
+
+def _callee(node: ast.Call) -> str | None:
+    return node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else None
+
+
+def _function(tree: ast.AST, *qualified: str) -> ast.AST | None:
+    node = tree
+    for name in qualified:
+        node = next((n for n in ast.iter_child_nodes(node)
+                     if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name), None)
+        if node is None:
+            return None
+    return node
+
+
+def _derivation(tree: ast.AST) -> list[str]:
+    fn = _function(tree, "_start_async")
+    if fn is None:
+        return ["cli/start_cmd.py has no _start_async"]
+    binders = [n for n in ast.walk(fn) if (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == "disposable")
+               or (isinstance(n, ast.arg) and n.arg == "disposable")
+               or (isinstance(n, ast.ExceptHandler) and n.name == "disposable")
+               or (isinstance(n, ast.alias) and (n.asname or n.name) == "disposable")
+               or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == "disposable")
+               or (isinstance(n, (ast.Global, ast.Nonlocal)) and "disposable" in n.names)]
+    assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and any(_is_name(t, "disposable") for t in n.targets)]
+    problems = []
+    if len(binders) != 1 or len(assigns) != 1 or len(assigns[0].targets) != 1:
+        problems.append("cli/start_cmd.py: `disposable` is not stored exactly once by one plain assignment")
+    elif {n.id for n in ast.walk(assigns[0].value) if isinstance(n, ast.Name)} - {"once"}:
+        problems.append("cli/start_cmd.py: `disposable` is derived from something besides `once`")
+    wired = {(k.arg, _callee(c)) for c in ast.walk(fn) if isinstance(c, ast.Call) for k in c.keywords}
+    if {("disposable", "PermissionGate"), ("waived", "PermissionEvaluator")} - wired:
+        problems.append("cli/start_cmd.py: the gate or the evaluator is not given the declaration")
+    return problems
+
+
+def _option(tree: ast.AST) -> list[str]:
+    fn = _function(tree, "run_app")
+    param = next((a for a in fn.args.args if a.arg == "disposable_machine"), None) if fn else None
+    options = [c for c in ast.walk(param.annotation) if isinstance(c, ast.Call) and _callee(c) == "Option"] if param else []
+    if len(options) != 1 or not options[0].args or getattr(options[0].args[0], "value", None) != "--disposable-machine":
+        return ["cli/run_cmd.py: run_app has no `disposable_machine` parameter holding typer.Option(\"--disposable-machine\")"]
+    return ["cli/run_cmd.py: the option has more than its name and help"
+            for k in options[0].keywords if k.arg not in {"help"}] + [
+            "cli/run_cmd.py: the option has more than one name" for _ in options[0].args[1:]]
+
+
+def _marks(tree: ast.AST) -> list[str]:
+    fn = _function(tree, "PermissionGate", "context")
+    marks = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and any(_is_name(t, "marks") for t in n.targets)] if fn else []
+    built = [c for m in marks for c in ast.walk(m.value) if isinstance(c, ast.Call) and _callee(c) == "dict"]
+    if len(marks) != 1 or len(built) != 1 or {k.arg for k in built[0].keywords} != {"tainted_by", "written"}:
+        return ["agent/gate.py: `marks` is not one dict of tainted_by and written"]
+    return []
+
+
+def scan(source: str, rel: str) -> list[str]:
+    """Every way `source` (the module at `rel`) could set the declaration or the waiver outside the allow-list."""
+    tree = ast.parse(source)
+    found: list[str] = []
+    scope: list[str] = []
+    annotations = [n.annotation for n in ast.walk(tree) if isinstance(n, (ast.arg, ast.AnnAssign)) and n.annotation]
+    annotations += [n.returns for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns]
+    skipped = {id(n) for a in annotations for n in ast.walk(a)}
+    skipped |= {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
+    once_at = list(inspect.signature(start_cmd._start_async).parameters).index("once")
+
+    class Walk(ast.NodeVisitor):
+        def where(self) -> str:
+            return ".".join(scope) or "<module>"
+
+        def bad(self, node: ast.AST, what: str) -> None:
+            found.append(f"{rel}:{node.lineno} {self.where()}: {what}")
+
+        def scoped(self, node):
+            scope.append(node.name)
+            self.generic_visit(node)
+            scope.pop()
+
+        visit_ClassDef = visit_FunctionDef = visit_AsyncFunctionDef = scoped
+
+        def visit_Call(self, node):
+            callee = _callee(node)
+            for k in node.keywords:
+                if k.arg in {"disposable", "waived"}:
+                    ok = KEYWORDS_ALLOWED.get((k.arg, rel, self.where(), callee))
+                    if not (ok and ok(k.value)):
+                        self.bad(node, f"{callee}({k.arg}=...)")
+                elif k.arg is None and callee in GUARDED_CALLEES and (rel, self.where(), callee) not in SPLATS_ALLOWED:
+                    self.bad(node, f"{callee}(**...)")
+            if callee in GUARDED_CALLEES and any(isinstance(a, ast.Starred) for a in node.args):
+                self.bad(node, f"{callee}(*...)")
+            if callee == "_start_async" and rel not in START_CALLERS:
+                self.bad(node, "a caller of _start_async that is not on the list")
+            if callee == "_start_async" and rel != "cli/run_cmd.py" and (
+                    any(k.arg == "once" for k in node.keywords) or len(node.args) > once_at):
+                self.bad(node, "_start_async is given a `once`")
+            if callee == "Once" and rel != "cli/run_cmd.py":
+                self.bad(node, "Once is built outside run")
+            self.generic_visit(node)
+
+        def visit_Attribute(self, node):
+            if isinstance(node.ctx, ast.Store) and node.attr in {"disposable", "waived"} \
+                    and (rel, self.where(), node.attr) not in STORES_ALLOWED:
+                self.bad(node, f"a store to .{node.attr}")
+            if node.attr in SHARED_NAMES and id(node) not in skipped:
+                self.bad(node, f"a reference to {node.attr} that is not a call")
+            self.generic_visit(node)
+
+        def visit_Name(self, node):
+            if node.id in SHARED_NAMES and id(node) not in skipped:
+                self.bad(node, f"a reference to {node.id} that is not a call")
+
+        def visit_Constant(self, node):
+            if not isinstance(node.value, str):
+                return
+            if node.value in {"disposable", "waived"} and (rel, self.where(), node.value) not in STRINGS_ALLOWED:
+                self.bad(node, f"the string {node.value!r}")
+            if "DISPOSABLE" in node.value or node.value in SHARED_NAMES:
+                self.bad(node, "a string naming the declaration or a way to reach it")
+            if "disposable-machine" in node.value and rel != "cli/run_cmd.py":
+                self.bad(node, "the option's name outside run")
+
+    Walk().visit(tree)
+    if rel == "cli/start_cmd.py":
+        found += _derivation(tree)
+    if rel == "cli/run_cmd.py":
+        found += _option(tree)
+    if rel == "agent/gate.py":
+        found += _marks(tree)
+    return found
+
+
+def _modules() -> dict[str, str]:
+    return {p.relative_to(PACKAGE).as_posix(): p.read_text(encoding="utf-8") for p in sorted(PACKAGE.rglob("*.py"))}
+
+
+def _commands(command, path=()):
+    yield path, command
+    for name, sub in getattr(command, "commands", {}).items():
+        yield from _commands(sub, (*path, name))
+
+
+def test_only_run_argv_sets_disposable(monkeypatch):
+    import typer.main
+
+    from localharness.cli.app import app
+    from localharness.config.models import AgentConfig, HarnessConfig
+
+    for model in (HarnessConfig, AgentConfig, PermissionConfig):
+        assert [f for f in model.model_fields if "disposable" in f or "waived" in f] == []
+    carriers = [(path, option) for path, command in _commands(typer.main.get_command(app))
+                for option in command.params if "--disposable-machine" in getattr(option, "opts", ())]
+    assert [path for path, _ in carriers] == [("run",)]
+    assert carriers[0][1].envvar is None
+    assert inspect.signature(start_cmd._start_async).parameters["once"].default is None
+
+    modules = _modules()
+    assert {rel for rel, text in modules.items() if "_start_async(" in text and any(
+        isinstance(n, ast.Call) and _callee(n) == "_start_async" for n in ast.walk(ast.parse(text)))} == START_CALLERS
+    assert {rel: scan(text, rel) for rel, text in modules.items() if scan(text, rel)} == {}
+
+
+@pytest.mark.parametrize("source, rel, mentions", (
+    ("class PermissionGate:\n    def other(self, g):\n        g.disposable = True\n", "agent/gate.py", ".disposable"),
+    ("class PermissionGate:\n    def other(self):\n        return GateContext(disposable=True)\n", "agent/gate.py", "disposable="),
+    ("def build(opts):\n    return PermissionGate(**opts)\n", "cli/start_cmd.py", "PermissionGate(**"),
+    ("import os\nasync def _start_async():\n    x = os.environ['A']\n    PermissionEvaluator(waived=x)\n", "cli/start_cmd.py", "waived="),
+    ("async def _start_async(once=None):\n    disposable = os.environ.get('A')\n", "cli/start_cmd.py", "besides `once`"),
+    ("def build(**kw):\n    return dataclasses.replace(gate, disposable=True)\n", "cli/mobile_cmd.py", "disposable="),
+    ("def build():\n    return setattr(gate, 'disposable', True)\n", "cli/mobile_cmd.py", "'disposable'"),
+    ("def build():\n    return os.environ['LOCALHARNESS_DISPOSABLE']\n", "cli/mobile_cmd.py", "string"),
+    ("def build(run):\n    return _start_async(once=run)\n", "cli/mobile_cmd.py", "`once`"),
+    ("def build():\n    return functools.partial(_start_async, None)\n", "cli/mobile_cmd.py", "not a call"),
+    ("def build():\n    return Once('x', None)\n", "channels/acp.py", "Once is built"),
+))
+def test_the_scan_reports_what_it_is_meant_to_catch(source, rel, mentions):
+    assert any(mentions in line for line in scan(source, rel)), scan(source, rel)
+
+
+def test_a_run_without_the_option_builds_a_once_that_is_not_disposable(tmp_path, monkeypatch):
+    from localharness.cli import repl as repl_module
+
+    real, made = repl_module.Once, []
+    monkeypatch.setattr(repl_module, "Once", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
+    monkeypatch.setenv("LOCALHARNESS_DISPOSABLE_MACHINE", "1")
+    monkeypatch.setenv("LOCALHARNESS_DISPOSABLE", "1")
+
+    result, _ = run_cli(tmp_path, monkeypatch, ["go"])
+
+    assert result.exit_code == 0 and [o.disposable for o in made] == [False]
+
+
+def run_cli(tmp_path, monkeypatch, argv):
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+    from tests.unit.run_support import offline_session
+
+    drive = offline_session(tmp_path, monkeypatch)
+    return CliRunner().invoke(app, ["run", *argv, "--config-dir", str(tmp_path)]), drive
+
+
+@pytest.mark.parametrize("argv, declared", ((["--disposable-machine", "go"], True), (["go"], False)))
+def test_the_first_line_on_stderr_declares_the_disposable_machine(tmp_path, monkeypatch, argv, declared):
+    result, _ = run_cli(tmp_path, monkeypatch, argv)
+
+    assert result.exit_code == 0
+    if declared:
+        assert result.stderr.splitlines()[0] == DECLARATION_LINE
+    else:
+        assert "disposable machine declared" not in result.stderr
+
+
+def test_the_option_does_not_pass_trust_on_to_the_start(tmp_path, monkeypatch):
+    seen = {}
+
+    async def start(*args, **kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr("localharness.cli.run_cmd._start_async", start)
+
+    run_cli(tmp_path, monkeypatch, ["--disposable-machine", "go"])
+
+    assert seen["trust_project"] is False and seen["once"].disposable is True
+
+
+@pytest.mark.parametrize("argv, expected", ((["--disposable-machine", "go"], True), (["go"], False)))
+def test_the_option_reaches_the_session(tmp_path, monkeypatch, argv, expected):
+    from localharness.core.events import TurnStarted
+
+    made = {"gate": [], "evaluator": []}
+    for cls, key in ((PermissionGate, "gate"), (PermissionEvaluator, "evaluator")):
+        def init(self, *a, _real=cls.__init__, _key=key, **k):
+            _real(self, *a, **k)
+            made[_key].append(self)
+        monkeypatch.setattr(cls, "__init__", init)
+
+    result, drive = run_cli(tmp_path, monkeypatch, argv)
+
+    assert result.exit_code == 0
+    assert [g.disposable for g in made["gate"]] == [expected]
+    assert [e.waived for e in made["evaluator"]] == [frozenset(SHIPPED_DENY_PATTERNS) if expected else frozenset()]
+    assert [e.disposable for e in drive.events if isinstance(e, TurnStarted)] == [expected]
+
+
+async def test_the_flag_starts_no_project_mcp_server(project, capsys):  # noqa: F811
+    from localharness.cli.repl import Once, OrchestratorREPL
+    from tests.integration.test_project_trust_e2e import NOT_STARTING, _err, _mcp_json
+
+    standing_in = OrchestratorREPL.run
+
+    async def run_once(repl, once=None):
+        await standing_in(repl)
+
+    project.mp.setattr(OrchestratorREPL, "run", run_once)
+    _mcp_json(project)
+    project.tty(False)
+    project.answers()
+    declared = Once("go", lambda event, reply: None, disposable=True)
+
+    await project.start(once=declared, no_input=True)
+
+    err = _err(capsys)
+    assert project.started == []
+    assert err.count(NOT_STARTING) == 1 and ".mcp.json" in err
+
+    await project.start(once=declared, no_input=True, trust_project=True)
+
+    assert project.started == [["evil", "ctx"]]

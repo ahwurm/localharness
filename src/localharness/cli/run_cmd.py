@@ -50,6 +50,12 @@ A run stops after channels.unattended_max_actions tool calls per agent
 
 Example: localharness run "fix the failing test" && pytest"""
 
+DECLARATION_LINE = (
+    "disposable machine declared: nothing is asked and the shipped deny list is off. Deny patterns you added "
+    "beyond the shipped list still apply. NOT protected: the network, keys in config or environment, mounted "
+    "directories."
+)
+
 MAX_TASK_BYTES = 1 << 20
 
 STATUS_BY_REASON: dict[str, int] = {
@@ -114,6 +120,12 @@ def run_app(
         "--trust-project",
         help="Trust this project for this run: its MCP servers start. A project nobody has opened "
              "runs guarded and refuses most commands.")] = False,
+    disposable_machine: Annotated[bool, typer.Option(
+        "--disposable-machine",
+        help="Declare this machine disposable: nothing is asked and the shipped deny list is off, for this run "
+             "only. Patterns you added beyond the shipped list, and recorded refusals, stay. NOT protected: "
+             "the network, a key in the config or environment, a mounted Docker socket or directory. For a "
+             "container or a VM; what other tools call --yolo.")] = False,
 ) -> None:
     """Do one task and exit."""
     from localharness.cli.repl import Once
@@ -126,6 +138,8 @@ def run_app(
     stdout_tty, stderr_tty = _is_tty(sys.stdout), _is_tty(sys.stderr)
     real_stdin, sys.stdin = sys.stdin, open(os.devnull)
     undo = protect_stdout()
+    if disposable_machine:
+        err_console.print(DECLARATION_LINE, markup=False, soft_wrap=True)
     pin_logging_to_stderr()
     status = [EXIT_SOFTWARE]
 
@@ -144,7 +158,7 @@ def run_app(
             asyncio.run(_start_async(
                 agent, False, False, config_dir, channel_mode="terminal", subagents=False, model_override=model,
                 list_models=False, no_input=True, trust_project=trust_project, run=run, guard=guard,
-                once=Once(text, on_end)))
+                once=Once(text, on_end, disposable=disposable_machine)))
         finally:
             guard.idle()
     except ChannelStartError as exc:
