@@ -86,7 +86,7 @@ def test_the_reference_page_is_written_against_the_current_version():
 
 
 def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page():
-    """`staged`, the request's `asks`, `touched` and `card`, `TurnStarted.disposable` and the widened `TurnFailed.reason` re-recorded the snapshot at the same version: that holds only while an
+    """`staged`, the request's `asks`, `touched` and `card` re-recorded the snapshot at the same version: that holds only while an
     old page can ignore them, so a field the page starts reading, or one that becomes required,
     must bump instead."""
     import re

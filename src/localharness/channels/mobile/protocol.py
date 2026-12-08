@@ -30,7 +30,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 """Bumped on any breaking change to the wire.
 
 v2: Observation gained an optional generated-image id field (never released; replaced by v4's artifact).
@@ -53,14 +53,15 @@ v10: AffordanceCued: a new event; additive, older pages ignore it at `default: b
 v11: TaskComplete gained verdict, stage, step and finding, and StatusTick gained text; additive, older pages ignore them.
 v12: TaskComplete gained blockers and notes; additive, older pages ignore them.
 v13: TaskComplete gained scratch_files and kept; Hello gained private, asleep_session_id and kept; BringUpStage gained private; LineDropped is a new frame; additive, older pages ignore them.
+v14: TurnFailed.reason gained server_unavailable (a turn the model server's absence ended; such a turn said llm_error before), and TurnStarted gained disposable; the page reads TurnFailed.reason.
 
 One recorded exception to "a moved schema bumps the version": additive OPTIONAL fields on an
 existing event that the page does not read re-record the snapshot without a bump (the page renders
 the same frames either way; an old client ignores a key it never reads). Taken for
 `Action.finish_reason="reasoning_cut"` (cb96515), for `Action.model`/`prompt_tokens`/
 `completion_tokens`/`latency_ms` (499c6df), for `Observation.delegation_status`, for
-`PermissionRequest.trusts_pages`, for `Observation.staged`, for `PermissionRequest.asks`, `touched` and `card`, for `TurnFailed.reason` gaining `server_unavailable` and for `TurnStarted.disposable`. A field the page DOES read, or a changed
-meaning, is a bump.
+`PermissionRequest.trusts_pages`, for `Observation.staged`, for `PermissionRequest.asks`, `touched` and `card`.
+A field the page DOES read, or a changed meaning, is a bump.
 
 Enforced rather than remembered: `tests/unit/channels/test_mobile_protocol.py` snapshots every
 event and frame schema into a checked-in fixture and fails if a schema moves without this

@@ -45,7 +45,7 @@ def test_tool_names_is_preserved_on_both_turn_events():
 
 
 def test_the_protocol_moved_once_per_phase_on_top_of_v3():
-    assert protocol.PROTOCOL_VERSION == 13
+    assert protocol.PROTOCOL_VERSION == 14
     tree = ast.parse(Path(protocol.__file__).read_text(encoding="utf-8"))
     body = tree.body
     i = next(n for n, node in enumerate(body) if isinstance(node, ast.Assign)

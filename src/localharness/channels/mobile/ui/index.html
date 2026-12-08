@@ -988,7 +988,7 @@ function onFrame(name, d) {
       if (d.synthetic) add(el("div", "row sys",
         "REPLAY: the streaming and instrument frames on this connection are SYNTHESIZED from a " +
         "persisted log — plausible, not measured. A blocking ask has no persisted analog at all."));
-      if (d.protocol_version !== 13) {
+      if (d.protocol_version !== 14) {
         // A newer server serves a newer page: one reload per version picks it up, and a page that
         // still mismatches after that says so instead of looping.
         let tried = true;
@@ -999,7 +999,7 @@ function onFrame(name, d) {
         } catch (e) { /* no sessionStorage: say it, don't reload */ }
         if (!tried && location.reload) { location.reload(); return; }
         add(el("div", "row err",
-          "protocol_version " + d.protocol_version + " — this page was written against 13. Something " +
+          "protocol_version " + d.protocol_version + " — this page was written against 14. Something " +
           "will render as a blank cell; go read /api/protocol."));
       }
       // REPLAY keeps its label: paint() maps a healthy state to the quiet wordmark otherwise.

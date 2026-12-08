@@ -15,6 +15,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`TurnStarted.disposable`** — true for a turn that began under `--disposable-machine`.
 
 ### Changed
+- **Mobile protocol 14** — a failed turn can say `server_unavailable` (it said `llm_error` before), and `TurnStarted` gains `disposable`. A phone with the old page open reloads once to take the new page; one that still shows the old page prints a red `protocol_version 14 — this page was written against 13` line.
 - **A session that cannot ask installs no co-author hook** — a piped `start`, for one.
 - **The line that says a project runs guarded names `--trust-project`** — the flag that trusts it for one run.
 - **A missing config names the directory first** — the message starts `No config.yaml in <dir>.`
