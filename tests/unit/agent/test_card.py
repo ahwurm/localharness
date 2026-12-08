@@ -233,6 +233,7 @@ def test_a_fifo_and_a_large_file_are_not_read(tmp_path):
     stat, diff = _text(_write_request(tmp_path / "big", "x\n"), tmp_path)
     assert stat == "size unknown" and diff.startswith("diff not shown: larger than 256 KB\n+x")
     assert _text(_write_request("bad\0path", "x\n"), tmp_path)[1].startswith("diff not shown")
+    assert _text(_write_request("~no-such-user-here/x", "x\n"), tmp_path)[0] == "new file, 1 lines"
 
 
 def test_a_registered_secret_is_masked_on_both_sides_and_is_not_a_change(tmp_path):

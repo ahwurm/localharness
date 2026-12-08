@@ -782,12 +782,13 @@ class PermissionGate:
             )
         if self._background and not (self._can_notify is not None and self._can_notify() is True):
             return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
+        self._pending_seq += 1
+        pending_id = self._pending_seq
         attributed = await self._card(
             self._attributed(request, agent_id=agent_id, call_id=call_id), purpose, parked=True,
-            pending_id=self._pending_seq + 1)
-        self._pending_seq += 1
+            pending_id=pending_id)
         staged = PendingCall(
-            id=self._pending_seq,
+            id=pending_id,
             request=attributed,
             rendering=attributed.card.call_line.removeprefix(attributed.card.label),
             agent_label=self._agent_label(agent_id),

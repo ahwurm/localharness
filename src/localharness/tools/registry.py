@@ -98,7 +98,7 @@ def with_purpose(schema: ToolSchema) -> ToolSchema:
     properties = schema.parameters.get("properties") or {}
     if schema.gate_family == "allow" or "purpose" in properties:
         return schema
-    return schema.model_copy(update={"parameters": {**schema.parameters, "properties": {
+    return schema.model_copy(update={"parameters": {"type": "object", **schema.parameters, "properties": {
         **properties, "purpose": {"type": "string", "description": PURPOSE_DESCRIPTION}}}})
 
 

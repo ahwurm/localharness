@@ -246,7 +246,10 @@ def change_text(
     old_string = params.get("old_string")
     if request.tool_name == "edit" and not isinstance(old_string, str):
         return "", ""
-    target = Path(path).expanduser()
+    try:
+        target = Path(path).expanduser()
+    except RuntimeError:
+        target = Path(path)
     text, refusal = _read(target if target.is_absolute() else Path(workspace) / target, secret)
     if request.tool_name == "edit":
         stat_text = _counts(old_string, new)

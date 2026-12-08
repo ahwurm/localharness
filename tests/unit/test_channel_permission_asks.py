@@ -871,6 +871,8 @@ async def test_slash_pending_with_something_that_is_not_a_number_says_so(tmp_pat
     channel, gate = _RecordingChannel(), _gate(tmp_path)
     repl = _repl(channel, gate)
     await _stage_one(gate)
+    await repl._handle_slash("/pending ²")
+    assert channel.sent[-1].startswith("/pending takes a pending number")
     await repl._handle_slash("/pending now")
     assert channel.sent[-1].startswith("/pending takes a pending number")
     assert len(gate.pending) == 1

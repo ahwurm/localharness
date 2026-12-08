@@ -76,6 +76,7 @@ async def test_a_gated_tool_gets_a_purpose_property_and_its_own_schema_is_untouc
     assert schemas["mine"].parameters["properties"]["purpose"]["description"] == "the tool's own"
     assert "purpose" not in shell.info().parameters["properties"]
     assert "purpose" not in schemas["bash_exec"].model_dump().get("required", [])
+    assert schemas["bash_exec"].parameters["type"] == "object"
 
 
 @pytest.mark.asyncio

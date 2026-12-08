@@ -1153,7 +1153,7 @@ class OrchestratorREPL:
             await self._slash_task(" stop", " stop")
             return
         words = clean.lower().split()
-        if not forced and len(words) == 2 and words[0] == "/pending" and words[1].isdigit():
+        if not forced and len(words) == 2 and words[0] == "/pending" and words[1].isdecimal():
             await self._handle_pending_cmd(words[1])
             return
         # Slash commands mid-turn are session-level actions — queue them deterministically
@@ -1758,7 +1758,7 @@ class OrchestratorREPL:
         gate = self._session_gate()
         queue = list(getattr(gate, "pending", {}).values()) if gate is not None else []
         arg = arg.strip()
-        if arg and not arg.isdigit():
+        if arg and not arg.isdecimal():
             await self._channel.send_message(
                 PENDING_NEEDS_A_NUMBER.format(verb="pending"), metadata={"style": "system.error"})
             return
@@ -1793,7 +1793,7 @@ class OrchestratorREPL:
             await self._channel.send_message(NOTHING_PENDING, metadata={"style": "system.info"})
             return
         arg = (arg or "").strip()
-        if arg and not arg.isdigit():
+        if arg and not arg.isdecimal():
             await self._channel.send_message(
                 PENDING_NEEDS_A_NUMBER.format(verb=command),
                 metadata={"style": "system.error"},
