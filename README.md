@@ -99,7 +99,7 @@ Early stage (v0.30.0, pre-1.0). Interfaces and config schema may change without 
 - [src/localharness/](src/localharness/): the source, one package per component; the CLI is [`cli/`](src/localharness/cli/)
 - [docs/metaharness.md](docs/metaharness.md): the critics that read a reply after a turn that used a tool, and the task pipeline `/task` drives
 - [docs/reference-architectures/](docs/reference-architectures/README.md): tested hardware and setup notes
-- [docs/run.md](docs/run.md): one task with nobody to ask, the config file it needs, and what the flag for a disposable machine does and does not protect
+- [docs/run.md](docs/run.md): one task with nobody to ask, the config files it needs, and what the flag for a disposable machine does and does not protect
 - [docs/running-agents-locally.md](docs/running-agents-locally.md): where LocalHarness fits among local agent tools, and where it is behind
 - [LocalShift](https://github.com/ahwurm/localshift): the companion project that moves a headless Claude Code job onto LocalHarness once a local model proves good enough
 - [localharness.dev](https://localharness.dev)
