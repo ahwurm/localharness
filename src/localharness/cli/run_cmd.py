@@ -158,12 +158,14 @@ def run_app(
     real_stdin, real_stdout = sys.stdin, sys.stdout
     stdout_tty, stderr_tty = _is_tty(sys.stdout), _is_tty(sys.stderr)
     status = [EXIT_SOFTWARE]
+    ended = []
     devnull = undo = guard = None
 
     def say(line: str) -> None:
         err_console.print(line, style="dim", markup=False, soft_wrap=True)
 
     def on_end(event: Any, reply: str) -> None:
+        ended.append(True)
         status[0] = exit_status(event)
         if status[0] == 0:
             write_reply(real_stdout, reply, stdout_tty=stdout_tty, stderr_tty=stderr_tty)
@@ -187,6 +189,8 @@ def run_app(
         raise
     except Exception:
         traceback.print_exc()
+        if not ended:
+            status[0] = 1
     finally:
         run_folder.end(run, say=say)
         if undo:

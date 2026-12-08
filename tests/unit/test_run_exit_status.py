@@ -90,3 +90,64 @@ def test_a_model_server_down_before_the_turn_exits_1(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "model endpoint unreachable" in " ".join(result.stderr.split())
+
+
+def test_a_start_up_error_exits_1_with_nothing_on_stdout(tmp_path, monkeypatch):
+    offline_session(tmp_path, monkeypatch)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(cfg.read_text().replace("provider:\n", "provider:\n  timeout_seconds: 5\n", 1))
+
+    result = CliRunner().invoke(app, ["run", "go", "--config-dir", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "timeout >= 300" in " ".join(result.stderr.split())
+
+
+async def _run_once_with(turn):
+    import asyncio
+    from types import SimpleNamespace
+
+    from localharness.cli.repl import Once, OrchestratorREPL
+
+    async def nothing(*_):
+        pass
+
+    async def start_turn(*_):
+        return asyncio.ensure_future(turn())
+
+    repl = object.__new__(OrchestratorREPL)
+    repl._channel = SimpleNamespace(start=nothing, stop=nothing)
+    repl._bus = SimpleNamespace(subscribe=lambda *a, **k: object(), unsubscribe=lambda s: None)
+    repl._agent = SimpleNamespace(current_session_id="s")
+    repl._establish_workspace_trust = nothing
+    repl._start_user_turn = start_turn
+    repl._announce_rejected_effort_keys = nothing
+    ends = []
+    try:
+        await repl._run_once(Once("go", lambda event, reply: ends.append((event, reply))))
+    except BaseException as exc:  # noqa: BLE001
+        return ends, exc
+    return ends, None
+
+
+async def test_a_turn_that_raises_reports_its_end_once_and_reraises():
+    async def turn():
+        raise RuntimeError("turn boom")
+
+    ends, exc = await _run_once_with(turn)
+
+    assert ends == [(None, "")]
+    assert isinstance(exc, RuntimeError)
+
+
+async def test_a_cancelled_turn_reports_no_end():
+    import asyncio
+
+    async def turn():
+        raise asyncio.CancelledError
+
+    ends, exc = await _run_once_with(turn)
+
+    assert ends == []
+    assert isinstance(exc, asyncio.CancelledError)

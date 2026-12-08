@@ -247,7 +247,9 @@ def _run_stand_in(monkeypatch, reply="ok", *, ends=True, raises=None):
 
     async def stand_in(*args, **kw):
         seen.append(kw["once"])
-        if ends:
+        if ends is None:
+            kw["once"].on_end(None, "")
+        elif ends:
             kw["once"].on_end(TurnCompleted(
                 agent_id="a", session_id="s", iterations=1, duration_seconds=0.0, elapsed_tokens=0, summary=""), reply)
         if raises:
@@ -303,8 +305,15 @@ def test_a_failure_after_the_reply_keeps_the_reply_and_exits_0(tmp_path, monkeyp
     assert "teardown boom" in err
 
 
-def test_a_turn_that_raises_exits_70_with_nothing_on_stdout(tmp_path, monkeypatch, capsys):
-    code, out, err = _run_in_process(tmp_path, monkeypatch, capsys, ends=False, raises=RuntimeError("turn boom"))
+def test_an_error_before_the_turn_exits_1_with_nothing_on_stdout(tmp_path, monkeypatch, capsys):
+    code, out, err = _run_in_process(tmp_path, monkeypatch, capsys, ends=False, raises=ValueError("start boom"))
+
+    assert (code, out) == (1, "")
+    assert "start boom" in err
+
+
+def test_a_turn_that_raises_exits_70_because_the_end_was_reported(tmp_path, monkeypatch, capsys):
+    code, out, err = _run_in_process(tmp_path, monkeypatch, capsys, ends=None, raises=RuntimeError("turn boom"))
 
     assert (code, out) == (70, "")
     assert "turn boom" in err

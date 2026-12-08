@@ -797,7 +797,11 @@ class OrchestratorREPL:
             if task is not None:
                 self._turn_task = task
                 self._cancelled_by_user = False
-                reply = await task
+                try:
+                    reply = await task
+                except Exception:
+                    once.on_end(None, "")
+                    raise
             once.on_end(end[0] if end else None, reply)
             await self._announce_rejected_effort_keys()
         finally:
