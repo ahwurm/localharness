@@ -128,15 +128,16 @@ def run_app(
     undo = protect_stdout()
     pin_logging_to_stderr()
     status = [EXIT_SOFTWARE]
+
+    def say(line: str) -> None:
+        err_console.print(line, style="dim", markup=False, soft_wrap=True)
+
     guard = install(("SIGINT", "SIGTERM", "SIGHUP"), lambda: run_folder.end(run, say=say))
 
     def on_end(event: Any, reply: str) -> None:
         status[0] = exit_status(event)
         if status[0] == 0:
             write_reply(real_stdout, reply, stdout_tty=stdout_tty, stderr_tty=stderr_tty)
-
-    def say(line: str) -> None:
-        err_console.print(line, style="dim", markup=False, soft_wrap=True)
 
     try:
         try:
