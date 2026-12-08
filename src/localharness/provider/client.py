@@ -194,6 +194,24 @@ class ProviderAPIError(ProviderError):
         self.status_code = status_code
 
 
+def server_unavailable(exc: BaseException) -> bool:
+    """True when `exc` shows the model server plainly unavailable; a response timeout, a 500, a 4xx and unusable output are the model's to grade."""
+    if isinstance(exc, ProviderRateLimitError):
+        return True
+    if isinstance(exc, ProviderAPIError):
+        return exc.status_code in (502, 503, 504)
+    if not isinstance(exc, ProviderConnectionError):
+        return False
+    link: BaseException | None = exc
+    for _ in range(8):
+        link = getattr(link, "cause", None) or link.__cause__
+        if link is None:
+            return True
+        if isinstance(link, httpx.TimeoutException) and not isinstance(link, httpx.ConnectTimeout):
+            return False
+    return True
+
+
 class ProviderDegenerateError(ProviderError):
     """The stream degenerated into back-to-back repetition and was aborted client-side (the
     disconnect ends engine-side generation). Carries what was seen so the loop can say why."""

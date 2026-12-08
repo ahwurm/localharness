@@ -18,10 +18,13 @@ from localharness.provider import client as client_mod
 from localharness.provider.client import (
     LLMClient,
     LLMConfig,
+    ProviderAPIError,
     ProviderConnectionError,
     ProviderDegenerateError,
     ProviderError,
+    ProviderRateLimitError,
     ProviderTimeoutError,
+    server_unavailable,
 )
 
 _DROP = "peer closed connection without sending complete message body: incomplete chunked read"
@@ -163,3 +166,39 @@ async def test_the_drop_is_not_sticky(monkeypatch):
         await client.aclose()
     assert msg.content == "ok"
     assert len(calls) == 2
+
+
+def _wrapping(inner: BaseException) -> openai.APITimeoutError:
+    err = openai.APITimeoutError(request=_req())
+    err.__cause__ = inner
+    return err
+
+
+_BUILD_SEAM = ProviderConnectionError("x", cause=ProviderConnectionError("x", cause=_wrapping(httpx.ReadTimeout("slow"))))
+
+
+@pytest.mark.parametrize("exc, expected", [
+    (ProviderConnectionError("refused"), True),
+    (ProviderConnectionError("x", cause=openai.APIConnectionError(request=_req())), True),
+    (ProviderConnectionError("x", cause=_wrapping(httpx.ConnectTimeout("t"))), True),
+    (ProviderConnectionError("x", cause=ProviderConnectionError("x", cause=_wrapping(httpx.ConnectTimeout("t")))), True),
+    (ProviderRateLimitError("429"), True),
+    (ProviderAPIError("x", status_code=502), True),
+    (ProviderAPIError("x", status_code=503), True),
+    (ProviderAPIError("x", status_code=504), True),
+    (ProviderConnectionError("x", cause=_wrapping(httpx.ReadTimeout("slow"))), False),
+    (ProviderConnectionError("x", cause=_wrapping(httpx.WriteTimeout("slow"))), False),
+    (ProviderConnectionError("x", cause=_wrapping(httpx.PoolTimeout("slow"))), False),
+    (ProviderConnectionError("x", cause=httpx.ReadTimeout("slow")), False),
+    (_BUILD_SEAM, False),
+    (ProviderTimeoutError("slow"), False),
+    (ProviderAPIError("x", status_code=500), False),
+    (ProviderAPIError("x", status_code=400), False),
+    (ProviderAPIError("x", status_code=401), False),
+    (ProviderAPIError("x", status_code=404), False),
+    (ProviderDegenerateError("d"), False),
+    (ProviderError("e"), False),
+    (ValueError("v"), False),
+])
+def test_server_unavailable_by_exception(exc, expected):
+    assert server_unavailable(exc) is expected

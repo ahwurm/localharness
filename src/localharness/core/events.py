@@ -148,13 +148,18 @@ class TurnCompleted(BaseEvent):
     tool_names: Optional[list[str]] = None
 
 
+TurnFailReason = Literal[
+    "budget_exceeded", "stuck_detected", "kill_file", "llm_error", "server_unavailable", "internal_error"
+]
+
+
 class TurnFailed(BaseEvent):
     """Published when run_turn() exits due to an error or limit."""
 
     event_type: str = "TurnFailed"
     agent_id: AgentID
     session_id: SessionID
-    reason: Literal["budget_exceeded", "stuck_detected", "kill_file", "llm_error", "internal_error"]
+    reason: TurnFailReason
     detail: str
     iterations: int
     duration_seconds: float
