@@ -315,6 +315,14 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
         tc.count("fresh text the probe never cached")
     assert "unreachable" in str(ei.value)
     assert "Connection refused" in str(ei.value)
+    assert isinstance(ei.value.cause, urllib.error.URLError)
+
+    def silent(req, timeout=0):
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(urllib.request, "urlopen", silent)
+    with pytest.raises(ProviderConnectionError) as ei3:
+        tc.count("fresh text, the server never answers")
+    assert isinstance(ei3.value.cause, TimeoutError)
 
     def erroring(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)

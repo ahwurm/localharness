@@ -9,6 +9,9 @@ flock out of the way."""
 from __future__ import annotations
 
 import json
+import socket
+import urllib.error
+import urllib.request
 
 import httpx
 import openai
@@ -191,6 +194,11 @@ _BUILD_SEAM = ProviderConnectionError("x", cause=ProviderConnectionError("x", ca
     (ProviderConnectionError("x", cause=_wrapping(httpx.PoolTimeout("slow"))), False),
     (ProviderConnectionError("x", cause=httpx.ReadTimeout("slow")), False),
     (_BUILD_SEAM, False),
+    (ProviderConnectionError("x", cause=TimeoutError("timed out")), False),
+    (ProviderConnectionError("x", cause=socket.timeout("timed out")), False),
+    (ProviderConnectionError("x", cause=urllib.error.URLError(TimeoutError("timed out"))), True),
+    (ProviderConnectionError("x", cause=urllib.error.URLError(ConnectionRefusedError(111, "refused"))), True),
+    (ProviderConnectionError("x", cause=ConnectionResetError(104, "reset")), True),
     (ProviderTimeoutError("slow"), False),
     (ProviderAPIError("x", status_code=500), False),
     (ProviderAPIError("x", status_code=400), False),
@@ -202,3 +210,16 @@ _BUILD_SEAM = ProviderConnectionError("x", cause=ProviderConnectionError("x", ca
 ])
 def test_server_unavailable_by_exception(exc, expected):
     assert server_unavailable(exc) is expected
+
+
+def test_urlopen_lets_a_response_timeout_out_bare_and_wraps_a_refused_connect():
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        url = f"http://127.0.0.1:{srv.getsockname()[1]}/tokenize"
+        with pytest.raises(TimeoutError) as silent:
+            urllib.request.urlopen(urllib.request.Request(url, data=b"{}"), timeout=0.5)
+    assert not isinstance(silent.value, urllib.error.URLError)
+    with pytest.raises(urllib.error.URLError) as closed:
+        urllib.request.urlopen(urllib.request.Request(url, data=b"{}"), timeout=0.5)
+    assert isinstance(closed.value.reason, ConnectionRefusedError)

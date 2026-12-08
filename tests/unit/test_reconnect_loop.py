@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import urllib.error
 from types import SimpleNamespace
 from typing import Any
 
@@ -927,6 +928,33 @@ async def test_a_response_timeout_stays_llm_error(bus, sessions, sleeps, first, 
     assert [f.reason for f in _failed(bus)] == ["llm_error"]
     assert sessions[0].terminated_reason == "error"
     assert loop.last_terminated_reason == "error"
+
+
+def _tokenize_failure(exc: Exception) -> ProviderConnectionError:
+    from localharness.agent.context import TokenCounter
+    tc = TokenCounter(offline=True)
+    tc._tokenize_url = "http://127.0.0.1:9/tokenize"
+    tc._last_post_error, tc._last_post_exc = f"{type(exc).__name__}: {exc}", exc
+    return tc._tokenize_failure("count")
+
+
+async def test_a_token_count_response_timeout_stays_llm_error(bus, sessions, sleeps):
+    llm = _scripted([_tokenize_failure(TimeoutError("timed out")) for _ in range(2)], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["llm_error"]
+
+
+async def test_a_token_count_refused_connection_ends_the_turn_as_server_unavailable(bus, sessions, sleeps):
+    refused = lambda: _tokenize_failure(urllib.error.URLError(ConnectionRefusedError(111, "refused")))  # noqa: E731
+    llm = _scripted([refused(), refused()], wait=None)
+    loop = _loop(llm, bus)
+
+    await loop.run_turn("go")
+
+    assert [f.reason for f in _failed(bus)] == ["server_unavailable"]
 
 
 async def test_an_unusable_reply_stays_llm_error(bus, sessions, sleeps):

@@ -207,7 +207,10 @@ def server_unavailable(exc: BaseException) -> bool:
         link = getattr(link, "cause", None) or link.__cause__
         if link is None:
             return True
-        if isinstance(link, httpx.TimeoutException) and not isinstance(link, httpx.ConnectTimeout):
+        # urlopen wraps connect failures in URLError and lets a response timeout out as a bare TimeoutError
+        if isinstance(link, TimeoutError) or (
+            isinstance(link, httpx.TimeoutException) and not isinstance(link, httpx.ConnectTimeout)
+        ):
             return False
     return True
 

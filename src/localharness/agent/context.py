@@ -1104,7 +1104,8 @@ class TokenCounter:
             return ProviderConnectionError(
                 f"model server unreachable at {self._tokenize_url} ({cause}) — it may have "
                 f"been stopped; restart it and the session will resume. Exact token counting "
-                f"refuses approximate substitutes."
+                f"refuses approximate substitutes.",
+                cause=self._last_post_exc,
             )
         return RuntimeError(
             f"TokenCounter: {what} failed mid-session at {self._tokenize_url} ({cause}); "
