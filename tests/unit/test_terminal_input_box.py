@@ -455,7 +455,6 @@ class TestBoxLineBreak:
 _KITTY_SHIFT_ENTER = "\x1b[13;2u"
 _XTERM_SHIFT_ENTER = "\x1b[27;2;13~"
 _CTRL_O = "\x0f"
-_CTRL_G = "\x07"
 _ALT_ENTER = "\x1b\r"
 
 
@@ -475,11 +474,6 @@ class TestBoxChords:
         keys = TerminalKeysConfig(nudge=["ctrl-o"])
         subs, _i, _e = await _drive_box(f"go{_CTRL_O}go{_ALT_ENTER}\x04", keys=keys)
         assert subs == ["!go", "go"]
-
-    async def test_ctrl_g_nudge_chord_forces(self):
-        keys = TerminalKeysConfig(nudge=["ctrl-g"])
-        subs, _i, _e = await _drive_box(f"go{_CTRL_G}\x04", keys=keys)
-        assert subs == ["!go"]
 
     async def test_alt_enter_as_newline_breaks_and_with_menu_open_submits(self):
         keys = TerminalKeysConfig(newline=["alt-enter"])
@@ -894,7 +888,7 @@ class TestPendingRow:
         assert "2 decisions pending" in text
         assert "#3" in text and "rm -rf ~/old-notes" in text, "the OLDEST is the one shown"
         assert "sudo apt" not in text, "the rest are a count, not a list"
-        assert "ctrl+y run · ctrl+n skip · /pending" in text
+        assert "ctrl+y run · ctrl+g skip · /pending" in text
 
     def test_one_parked_call_reads_as_one_decision(self):
         ch = _channel()
@@ -1025,7 +1019,7 @@ class TestPresence:
 
 
 class TestPendingHotkeys:
-    """ctrl+y / ctrl+n on the live box: a control event NOW, never a queued slash command."""
+    """ctrl+y / ctrl+g on the live box: a control event NOW, never a queued slash command."""
 
     async def _drive_app(self, feed: str):
         answers: list[bool] = []
@@ -1047,8 +1041,8 @@ class TestPendingHotkeys:
             await asyncio.wait_for(app.run_async(), timeout=10.0)
         return answers
 
-    async def test_ctrl_y_approves_and_ctrl_n_denies(self):
-        assert await self._drive_app("\x19\x0e\x04") == [True, False]
+    async def test_ctrl_y_approves_and_ctrl_g_denies_and_ctrl_n_does_nothing(self):
+        assert await self._drive_app("\x19\x07\x0e\x04") == [True, False]
 
     async def test_the_hotkeys_never_reach_the_line(self):
         subs: list[str] = []
@@ -1079,7 +1073,7 @@ class TestPendingHotkeys:
                 ch.box_set_pending([_pending(1)])
                 inp.send_text("\x19")
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("approve_pending", None)
-                inp.send_text("\x0e")
+                inp.send_text("\x07")
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("deny_pending", None)
             finally:
                 await ch.stop_input_box()
@@ -1091,7 +1085,7 @@ class TestPendingHotkeys:
         with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
             await ch.start_input_box(q, on_interrupt=lambda: None)
             try:
-                inp.send_text("\x19\x0ehello\r")
+                inp.send_text("\x19\x07hello\r")
                 # The submit that FOLLOWS them is the first event on the queue: neither key
                 # produced one of its own.
                 assert await asyncio.wait_for(q.get(), timeout=10.0) == ("submit", "hello")
@@ -1165,7 +1159,7 @@ class TestKeysOnTheChannel:
 
     def test_note_newline_chord_counts_only_shift_enter(self):
         ch = _channel()
-        for other in ("alt-enter", "ctrl-g", "ctrl-o"):
+        for other in ("alt-enter", "ctrl-o"):
             ch._note_newline_chord(other)
         assert ch.shift_enter_seen is False
         ch._note_newline_chord("shift-enter")

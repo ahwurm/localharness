@@ -2370,15 +2370,21 @@ class ManagedServerConfig(BaseModel):
         return self
 
 
+CTRL_G_TAKEN_LINE = (
+    "terminal.keys: ctrl-g skips a pending call and cannot be a nudge or line-break chord — "
+    "use ctrl-o"
+)
+
+
 def _keys_collision_line(chord: str, nudge: list[str], newline: list[str]) -> str:
     """The one refusal line for a chord that two set lists share (spec 21 §5).
 
-    It offers the first of `ctrl-o`, `ctrl-g` that neither list uses, as the list the colliding
+    It offers `ctrl-o` when neither list uses it, as the list the colliding
     chord calls home (`newline` for `shift-enter`, `nudge` for every other chord), so following
-    the example and then retrying the person's own change succeeds. With neither free the example
+    the example and then retrying the person's own change succeeds. When it is taken the example
     is left out. Only vocabulary names and constants go into the line."""
     head = f"terminal.keys: {chord} is in both nudge and newline — set one list without it first"
-    free = next((c for c in ("ctrl-o", "ctrl-g") if c not in nudge and c not in newline), None)
+    free = None if "ctrl-o" in (*nudge, *newline) else "ctrl-o"
     if free is None:
         return f"{head}, then retry"
     home = "newline" if chord == "shift-enter" else "nudge"
@@ -2394,7 +2400,7 @@ class TerminalKeysConfig(BaseModel):
         default_factory=lambda: ["alt-enter"],
         description=(
             "Chords that send the typed line into the running turn now (a nudge): alt-enter, "
-            "shift-enter, ctrl-g or ctrl-o. A list or a comma-separated string is read. An empty "
+            "shift-enter or ctrl-o. A list or a comma-separated string is read. An empty "
             "list leaves the typed `!` prefix as the only way to nudge. A list you set away from "
             "its default takes its chords from the newline list when that one is at its default. Applies at the next "
             "start. Mutable via `localharness components set terminal.keys.nudge <chords>`. "
@@ -2404,7 +2410,7 @@ class TerminalKeysConfig(BaseModel):
     newline: list[ChordName] = Field(
         default_factory=lambda: ["shift-enter"],
         description=(
-            "Chords that insert a line break in the box: alt-enter, shift-enter, ctrl-g or "
+            "Chords that insert a line break in the box: alt-enter, shift-enter or "
             "ctrl-o. A list or a comma-separated string is read. An empty list leaves "
             "backslash-then-Enter as the only way to break a line. A list you set away from "
             "its default takes its chords from the nudge list when that one is at its default. Applies at the next "
@@ -2419,7 +2425,9 @@ class TerminalKeysConfig(BaseModel):
         """A string reads as a comma-separated list; blank pieces are dropped, so a blank string
         is the empty list. Anything else goes to pydantic unchanged."""
         if isinstance(v, str):
-            return [piece.strip() for piece in v.split(",") if piece.strip()]
+            v = [piece.strip() for piece in v.split(",") if piece.strip()]
+        if isinstance(v, list) and "ctrl-g" in v:
+            raise ValueError(CTRL_G_TAKEN_LINE)
         return v
 
     @field_validator("nudge", "newline", mode="after")

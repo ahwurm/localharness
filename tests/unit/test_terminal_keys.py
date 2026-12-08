@@ -41,7 +41,7 @@ from localharness.config.loader import (
     ConfigValidationError,
     is_harness_global_only,
 )
-from localharness.config.models import HarnessConfig, TerminalKeysConfig
+from localharness.config.models import CTRL_G_TAKEN_LINE, HarnessConfig, TerminalKeysConfig
 from tests.unit.test_docs_convergence import _read, check_machine_only_list
 from tests.unit.test_floor_machine_level import _layers, _warnings
 
@@ -105,6 +105,13 @@ def test_a_comma_string_reads_as_the_list(text, expected):
     assert TerminalKeysConfig(newline=text).newline == expected
 
 
+def test_ctrl_g_is_refused_in_either_list_with_the_skip_line():
+    for kwargs in ({"nudge": ["ctrl-g"]}, {"newline": "ctrl-o, ctrl-g"}):
+        with pytest.raises(ValidationError) as exc:
+            TerminalKeysConfig(**kwargs)
+        assert CTRL_G_TAKEN_LINE in str(exc.value)
+
+
 def test_a_comma_string_with_an_unknown_name_is_refused():
     with pytest.raises(ValidationError):
         TerminalKeysConfig(nudge="ctrl-o, ctrl-x")
@@ -112,7 +119,7 @@ def test_a_comma_string_with_an_unknown_name_is_refused():
 
 def test_a_repeated_chord_is_kept_once():
     assert TerminalKeysConfig(nudge=["ctrl-o", "ctrl-o"]).nudge == ["ctrl-o"]
-    assert TerminalKeysConfig(nudge=["ctrl-o", "ctrl-g", "ctrl-o"]).nudge == ["ctrl-o", "ctrl-g"]
+    assert TerminalKeysConfig(nudge=["ctrl-o", "alt-enter", "ctrl-o"]).nudge == ["ctrl-o", "alt-enter"]
 
 
 def test_a_non_hashable_element_is_a_validation_error_not_a_type_error():
@@ -130,11 +137,11 @@ def test_a_set_nudge_list_takes_its_chord_from_the_defaulted_newline():
 
 
 def test_each_list_keeps_the_order_it_was_written_in():
-    kept = TerminalKeysConfig(newline=["ctrl-g", "alt-enter"])
-    assert kept.newline == ["ctrl-g", "alt-enter"]
+    kept = TerminalKeysConfig(newline=["ctrl-o", "alt-enter"])
+    assert kept.newline == ["ctrl-o", "alt-enter"]
     assert kept.nudge == []
-    both = TerminalKeysConfig(nudge=["ctrl-o", "alt-enter"], newline=["ctrl-g", "shift-enter"])
-    assert (both.nudge, both.newline) == (["ctrl-o", "alt-enter"], ["ctrl-g", "shift-enter"])
+    both = TerminalKeysConfig(nudge=["alt-enter"], newline=["ctrl-o", "shift-enter"])
+    assert (both.nudge, both.newline) == (["alt-enter"], ["ctrl-o", "shift-enter"])
 
 
 def test_a_set_empty_list_trims_nothing():
@@ -152,28 +159,28 @@ def test_the_chord_a_set_list_names_leaves_the_defaulted_list_silently(recwarn):
 
 @pytest.mark.parametrize("kwargs, line", [
     pytest.param(
-        {"nudge": ["alt-enter", "ctrl-g"], "newline": ["alt-enter"]}, SPEC_REFUSAL,
+        {"nudge": ["alt-enter", "shift-enter"], "newline": ["alt-enter"]}, SPEC_REFUSAL,
         id="spec-alt-enter"),
     pytest.param(
-        {"nudge": ["shift-enter"], "newline": ["shift-enter", "ctrl-g"]},
+        {"nudge": ["shift-enter"], "newline": ["shift-enter", "alt-enter"]},
         "terminal.keys: shift-enter is in both nudge and newline — set one list without it first "
         "(e.g. localharness components set terminal.keys.newline ctrl-o), then retry",
         id="shift-enter-names-newline"),
     pytest.param(
-        {"nudge": ["alt-enter", "ctrl-o"], "newline": ["alt-enter", "ctrl-g"]},
+        {"nudge": ["alt-enter", "ctrl-o"], "newline": ["alt-enter"]},
         "terminal.keys: alt-enter is in both nudge and newline — set one list without it first, "
         "then retry",
         id="no-free-chord"),
     pytest.param(
-        {"nudge": ["ctrl-g", "alt-enter"], "newline": ["alt-enter", "ctrl-g"]},
-        "terminal.keys: ctrl-g is in both nudge and newline — set one list without it first "
-        "(e.g. localharness components set terminal.keys.nudge ctrl-o), then retry",
+        {"nudge": ["shift-enter", "alt-enter"], "newline": ["alt-enter", "shift-enter"]},
+        "terminal.keys: shift-enter is in both nudge and newline — set one list without it first "
+        "(e.g. localharness components set terminal.keys.newline ctrl-o), then retry",
         id="two-shared-first-in-nudge-order"),
     pytest.param(
         {"nudge": ["ctrl-o"], "newline": ["ctrl-o"]},
-        "terminal.keys: ctrl-o is in both nudge and newline — set one list without it first "
-        "(e.g. localharness components set terminal.keys.nudge ctrl-g), then retry",
-        id="free-chord-skips-ctrl-o-when-used"),
+        "terminal.keys: ctrl-o is in both nudge and newline — set one list without it first, "
+        "then retry",
+        id="no-example-when-ctrl-o-used"),
 ])
 def test_two_set_lists_sharing_a_chord_are_refused_with_the_fix(kwargs, line):
     with pytest.raises(ValidationError) as exc:
@@ -183,7 +190,7 @@ def test_two_set_lists_sharing_a_chord_are_refused_with_the_fix(kwargs, line):
 
 def test_the_spec_refusal_is_the_whole_message():
     with pytest.raises(ValidationError) as exc:
-        TerminalKeysConfig(nudge=["alt-enter", "ctrl-g"], newline=["alt-enter"])
+        TerminalKeysConfig(nudge=["alt-enter", "shift-enter"], newline=["alt-enter"])
     messages = [e["msg"] for e in exc.value.errors()]
     assert messages == [f"Value error, {SPEC_REFUSAL}"]
 
@@ -254,7 +261,7 @@ def test_resolution_leaves_model_fields_set_as_written(kwargs, written):
     {"nudge": ["ctrl-o"]},
     {"nudge": ["shift-enter"]},
     {"newline": ["alt-enter"]},
-    {"newline": ["ctrl-g", "alt-enter"]},
+    {"newline": ["ctrl-o", "alt-enter"]},
     {"nudge": []},
     {"newline": []},
     {"nudge": [], "newline": []},
@@ -301,7 +308,7 @@ def test_a_workspace_terminal_keys_is_dropped_and_the_machine_wins(tmp_path):
     loader, ws = _layers(
         tmp_path,
         g_cfg={"terminal": {"keys": {"nudge": ["ctrl-o"]}}},
-        ws_cfg={"terminal": {"keys": {"nudge": ["ctrl-g"]}}},
+        ws_cfg={"terminal": {"keys": {"nudge": ["alt-enter"]}}},
     )
     h = loader.load_harness()
     assert h.terminal.keys.nudge == ["ctrl-o"]
@@ -381,11 +388,10 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "localharness"
 def test_keys_table_covers_the_vocabulary_and_every_name_has_a_label():
     assert KEYS.keys() == set(CHORD_NAMES)
     assert set(LABELS) == set(CHORD_NAMES)
-    assert CHORD_NAMES == ("alt-enter", "shift-enter", "ctrl-g", "ctrl-o")
-    assert len(set(KEYS.values())) == 4
+    assert CHORD_NAMES == ("alt-enter", "shift-enter", "ctrl-o")
+    assert len(set(KEYS.values())) == 3
     assert KEYS["alt-enter"] == ("escape", "enter")
     assert KEYS["shift-enter"] == (SHIFT_ENTER_KEY,)
-    assert KEYS["ctrl-g"] == ("c-g",)
     assert KEYS["ctrl-o"] == ("c-o",)
     assert SHIFT_ENTER_KEY is Keys.ControlF3
 
@@ -514,8 +520,8 @@ def test_nudge_legend_for_one_two_and_zero_names():
     assert keys_mod.nudge_legend(["alt-enter"]) == "!text or alt+enter nudge"
     assert keys_mod.nudge_legend(["shift-enter", "ctrl-o"]) == "!text, shift+enter or ctrl+o nudge"
     assert keys_mod.nudge_legend([]) == "!text nudge"
-    assert keys_mod.nudge_legend(["alt-enter", "ctrl-g", "ctrl-o"]) == (
-        "!text, alt+enter, ctrl+g or ctrl+o nudge"
+    assert keys_mod.nudge_legend(["alt-enter", "shift-enter", "ctrl-o"]) == (
+        "!text, alt+enter, shift+enter or ctrl+o nudge"
     )
 
 
@@ -599,24 +605,13 @@ def test_help_block_seen_form():
     [
         ({}, r"\ then enter       line break (or give ctrl+o to it: "
              r"localharness components set terminal.keys.newline ctrl-o)"),
-        ({"nudge": ["ctrl-o"]}, r"\ then enter       line break (or give ctrl+g to it: "
-                                r"localharness components set terminal.keys.newline ctrl-g)"),
+        ({"nudge": ["ctrl-o"]}, r"\ then enter       line break"),
         ({"newline": ["shift-enter", "ctrl-o"]}, r"\ then enter, ctrl+o   line break"),
-        ({"newline": ["ctrl-g"]}, r"\ then enter, ctrl+g   line break"),
         ({"newline": ["alt-enter"]}, r"\ then enter, alt+enter   line break"),
     ],
 )
 def test_help_block_route_form(kw, row1):
     assert _rows(keys_mod.help_block(_keys(**kw), terminal=None, shift_enter_seen=False))[0] == row1
-
-
-def test_help_block_route_form_with_both_route_chords_taken():
-    # both columns widen to the longer left label (`!text, ctrl+o, ctrl+g` + 3), so row 1 pads more
-    rows = _rows(keys_mod.help_block(_keys(nudge=["ctrl-o", "ctrl-g"]), terminal=None,
-                                     shift_enter_seen=False))
-    assert rows[0] == "\\ then enter" + " " * 12 + "line break"
-    assert "(or give" not in rows[0]
-    assert rows[1] == "!text, ctrl+o, ctrl+g   " + COUNT
 
 
 def test_help_block_route_form_second_row_follows_the_nudge_list():
@@ -643,10 +638,10 @@ def test_help_block_shift_enter_as_nudge_only():
 
 
 def test_help_block_names_other_newline_chords():
-    rows = _rows(keys_mod.help_block(_keys(newline=["shift-enter", "ctrl-g", "alt-enter"],
-                                           nudge=["ctrl-o"]),
+    rows = _rows(keys_mod.help_block(_keys(newline=["shift-enter", "ctrl-o", "alt-enter"],
+                                           nudge=[]),
                                      terminal=None, shift_enter_seen=True))
-    assert rows[0].startswith(r"\ then enter, ctrl+g, alt+enter ")
+    assert rows[0].startswith(r"\ then enter, ctrl+o, alt+enter ")
     assert rows[0].endswith("line break — shift+enter too")
     # both columns share the one width
     assert rows[0].index("line break") == rows[1].index("send the line")
@@ -657,7 +652,7 @@ def test_help_block_never_points_to_the_readme_or_alt_enter():
 
     kitty = keys_mod.detect_terminal({"KITTY_WINDOW_ID": "1"})
     cases = 0
-    for assignment in itertools.product(("nudge", "newline", None), repeat=4):
+    for assignment in itertools.product(("nudge", "newline", None), repeat=3):
         nudge = [n for n, a in zip(CHORD_NAMES, assignment) if a == "nudge"]
         newline = [n for n, a in zip(CHORD_NAMES, assignment) if a == "newline"]
         for terminal in (None, kitty):
@@ -671,11 +666,11 @@ def test_help_block_never_points_to_the_readme_or_alt_enter():
                 row1 = _rows(block)[0]
                 routes = re.findall(r"\(or give (\S+) to it: .*? terminal\.keys\.newline (\S+)\)", row1)
                 for label, name in routes:
-                    assert name in ("ctrl-o", "ctrl-g") and label == LABELS[name]
+                    assert name == "ctrl-o" and label == LABELS[name]
                     assert name not in nudge and name not in newline
-                if set(newline) & {"ctrl-o", "ctrl-g", "alt-enter"}:
+                if set(newline) & {"ctrl-o", "alt-enter"}:
                     assert "(or give" not in block
-    assert cases == 324
+    assert cases == 108
 
 
 async def test_input_routed_preview_collapses_whitespace():

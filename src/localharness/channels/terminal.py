@@ -139,7 +139,7 @@ PENDING_NOTICE_LINE_TERMINAL = "⏸ needs you  #{id}  {rendering}"
 the box (:data:`BOX_PENDING_ROW`) carries it for exactly as long as it applies, and the shared
 :data:`PENDING_NOTICE_LINE` wrapped its legend to column 0 on a real pane (dogfood 2026-09-12)."""
 
-BOX_PENDING_ROW = "⏸ {count} {noun} pending  #{id}  {rendering}   ctrl+y run · ctrl+n skip · /pending"
+BOX_PENDING_ROW = "⏸ {count} {noun} pending  #{id}  {rendering}   ctrl+y run · ctrl+g skip · /pending"
 BOX_PENDING_ROW_LEGEND_SEP = "   "
 """The three spaces before the legend in :data:`BOX_PENDING_ROW` — where a too-wide row breaks."""
 """The one line a staged call gets at the input, in the owner's own words for it: "ignore or
@@ -871,7 +871,7 @@ def _build_persistent_input_app(
          / on_eof) rather than raising out of run_async — the box owns raw mode for the whole
          session, so these are the only path a signal-suppressed terminal has to interrupt/exit.
       5. A PENDING ROW sits under the footer (pending_fn), collapsing to zero height the same
-         way the status row does, and Ctrl+Y / Ctrl+N answer the call it names through
+         way the status row does, and Ctrl+Y / Ctrl+G answer the call it names through
          on_pending_answer. Every key press also stamps on_keystroke, which is how the channel
          knows whether anybody is still at the keyboard.
     """
@@ -947,16 +947,15 @@ def _build_persistent_input_app(
 
     @kb.add("c-y")
     def _approve_pending(event) -> None:
-        # Ctrl+Y / Ctrl+N answer the call named on the pending row — NOW. A slash command typed
+        # Ctrl+Y / Ctrl+G answer the call named on the pending row — NOW. A slash command typed
         # while a turn runs is queued and replayed after it (`_route_during_turn`), which is the
         # exact wait staging exists to remove: a person sitting there watching the turn should be
-        # able to unblock the step it skipped without waiting for the turn to end. Both keys are
-        # free here — this app loads only the bindings above (no emacs/vi defaults, where they
-        # would be yank and next-history) — and both are dead when nothing is parked, which the
-        # channel decides, because the box does not own the queue.
+        # able to unblock the step it skipped without waiting for the turn to end. Both are dead
+        # when nothing is parked, which the channel decides, because the box does not own the
+        # queue. Skip is Ctrl+G because editors' terminals keep Ctrl+N (Zed: new file).
         on_pending_answer(True)
 
-    @kb.add("c-n")
+    @kb.add("c-g")
     def _deny_pending(event) -> None:
         on_pending_answer(False)
 
@@ -1779,7 +1778,7 @@ class TerminalChannel(ChannelAdapter):
             ctrl_queue.put_nowait(("eof", None))
 
         def _on_pending_answer(approve: bool) -> None:
-            # Ctrl+Y / Ctrl+N. Dead when nothing is parked — a key that silently does something
+            # Ctrl+Y / Ctrl+G. Dead when nothing is parked — a key that silently does something
             # invisible is worse than one that does nothing — and otherwise a control event, so
             # the REPL (which owns the gate) answers it inside its one serialized loop.
             if self._pending:
@@ -2029,7 +2028,7 @@ class TerminalChannel(ChannelAdapter):
         )
         # The rendering carries the class and the reason and can outrun the pane, and the hotkey
         # legend at the END of the row is the part a person must see (dogfood 2026-09-12: a
-        # 160-column pane lost `ctrl+n skip · /pending`). A row that does not fit becomes two
+        # 160-column pane lost `ctrl+g skip · /pending`). A row that does not fit becomes two
         # lines, the legend on its own, rather than an ellipsis eating the command.
         if len(line) > self._columns() > 0:
             head, _, legend = line.rpartition(BOX_PENDING_ROW_LEGEND_SEP)

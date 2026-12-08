@@ -563,7 +563,7 @@ def test_the_three_commands_are_in_the_one_table():
     assert {"/pending", "/approve", "/deny"} <= set(names)
 
 
-# ------------------------------------- ctrl+y / ctrl+n and the staged/resolved bus wiring
+# ------------------------------------- ctrl+y / ctrl+g and the staged/resolved bus wiring
 
 class _BoxChannel(_RecordingChannel):
     """`_RecordingChannel` plus the three box seams the staging surface touches."""

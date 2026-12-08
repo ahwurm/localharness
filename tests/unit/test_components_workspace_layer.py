@@ -327,7 +327,7 @@ def test_set_terminal_keys_newline_says_it_applies_at_the_next_start(tmp_path, m
 def test_set_terminal_keys_json_says_applies_next_start(tmp_path, monkeypatch, fake_home):
     _layout(tmp_path, monkeypatch, fake_home, workspace=False)
 
-    result = runner.invoke(app, ["components", "set", "--json", "terminal.keys.nudge", "ctrl-g"])
+    result = runner.invoke(app, ["components", "set", "--json", "terminal.keys.nudge", "ctrl-o"])
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)

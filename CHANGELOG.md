@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Changed
+- **Ctrl+G skips a pending call; Ctrl+N no longer does** — editors' terminals keep Ctrl+N for themselves (in Zed it opens a new file), so the key never reached the harness there. Ctrl+Y still runs the call. `ctrl-g` is no longer a chord `terminal.keys.nudge` or `terminal.keys.newline` may name: a config that lists it is refused with one line that says to use `ctrl-o`.
+
 ## [0.30.0] — 2026-12-04
 
 **A Discord session can stay running in the background, message its owner first, and be prompted by its own schedule once you approve it at a terminal.** It starts as a systemd user unit, and nothing in the channel can loosen what it may do.

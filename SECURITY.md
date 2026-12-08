@@ -604,7 +604,7 @@ read and argue with. Each step below says what it does in `auto`.
 2. **`AUTO_BLACKLIST`: parked for a human, never a blocking prompt, and no answer is
    remembered.** In a trusted workspace this is the **whole** of what still needs a person.
    Everything not on it runs without asking. Since 0.14.2 a hit here does not stop the loop: the
-   call is staged as a pending decision (`/pending`, `/approve N`, `/deny N`; ctrl+y / ctrl+n in
+   call is staged as a pending decision (`/pending`, `/approve N`, `/deny N`; ctrl+y / ctrl+g in
    the terminal, ✅ / ❌ on the Discord notice), the model is told to continue without that step,
    and an approval is a one-shot pass for that exact call — tool plus arguments — so approving
    one `rm -rf` target never covers another. The queue lives in the session and is not persisted. It is one structure in
@@ -1946,7 +1946,7 @@ model reads; none of these is stopped by the document-`POST` abort, which only k
 `unattended` allows every ask but these. Once the agent has read a
 saved page or a reply from an MCP server's agent, and whenever a command runs a file from the downloads folder, those asks park as
 pending as they do in `auto`: the model carries on without that step, and you answer with ctrl+y /
-ctrl+n or `/pending` when you return. A run with no channel that can ask refuses them.
+ctrl+g or `/pending` when you return. A run with no channel that can ask refuses them.
 
 ## Securing the endpoint
 

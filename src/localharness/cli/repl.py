@@ -127,7 +127,7 @@ call gets approved quietly."""
 
 
 PENDING_HOTKEYS: dict[str, bool] = {"approve_pending": True, "deny_pending": False}
-"""The box's two hotkey control events (ctrl+y / ctrl+n), mapped to "is this an approval".
+"""The box's two hotkey control events (ctrl+y / ctrl+g), mapped to "is this an approval".
 
 They travel the CONTROL queue, not the slash path, and that is the whole reason they exist: a
 slash command typed while a turn runs is queued and replayed after it (`_route_during_turn`), so
@@ -1101,7 +1101,7 @@ class OrchestratorREPL:
         return True
 
     async def _answer_pending(self, arg: str, *, approve: bool) -> None:
-        """ctrl+y / ctrl+n from the box (``arg`` empty: the OLDEST parked call) and a Discord
+        """ctrl+y / ctrl+g from the box (``arg`` empty: the OLDEST parked call) and a Discord
         reaction (``arg`` = the notice's pending id): answer one parked call, right now.
 
         The same two steps `/approve` takes — the gate records the answer, the model hears it as
