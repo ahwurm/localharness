@@ -485,7 +485,7 @@ def test_run_help_carries_the_contract():
         "the machine setting every unattended session shares.",
         'Example: localharness run "fix the failing test" && pytest',
         "Trust this project for this run: its MCP servers start. A project nobody has opened runs guarded "
-        "and refuses most commands.",
+        "and refuses most commands (not under --disposable-machine).",
     ):
         assert sentence in flat
     leading = {m[1] for line in rows if (m := re.match(r"(\d+)(?:, \d+)*\s{2,}\S", line))}
@@ -504,7 +504,8 @@ def test_run_help_shows_the_disposable_machine_option_and_what_it_does_not_prote
     assert "--disposable-machine" in flat
     assert (
         "Declare this machine disposable: nothing is asked and the shipped deny list is off, for this run only. "
-        "Patterns you added beyond the shipped list, and recorded refusals, stay. NOT protected: the network, "
+        "Patterns you added beyond the shipped list, and recorded refusals, stay (the agent's own code can still "
+        "delete the file that holds them). NOT protected: the network, "
         "a key in the config or environment, a mounted Docker socket or directory. For a container or a VM; "
         "what other tools call --yolo."
     ) in flat

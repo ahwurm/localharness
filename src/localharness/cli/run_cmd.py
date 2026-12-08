@@ -136,11 +136,12 @@ def run_app(
     trust_project: Annotated[bool, typer.Option(
         "--trust-project",
         help="Trust this project for this run: its MCP servers start. A project nobody has opened "
-             "runs guarded and refuses most commands.")] = False,
+             "runs guarded and refuses most commands (not under --disposable-machine).")] = False,
     disposable_machine: Annotated[bool, typer.Option(
         "--disposable-machine",
         help="Declare this machine disposable: nothing is asked and the shipped deny list is off, for this run "
-             "only. Patterns you added beyond the shipped list, and recorded refusals, stay. NOT protected: "
+             "only. Patterns you added beyond the shipped list, and recorded refusals, stay (the agent's own code "
+             "can still delete the file that holds them). NOT protected: "
              "the network, a key in the config or environment, a mounted Docker socket or directory. For a "
              "container or a VM; what other tools call --yolo.")] = False,
 ) -> None:
