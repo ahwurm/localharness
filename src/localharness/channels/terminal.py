@@ -1201,6 +1201,7 @@ class TerminalChannel(ChannelAdapter):
         *,
         no_input: bool = False,
         keys: TerminalKeysConfig | None = None,
+        cannot_ask_notice: bool = True,
     ) -> None:
         # A bare relative default; start_cmd resolves it UNDER the active config dir (#35, so
         # --config-dir isolates REPL history). Absolute/~ values are honored as-is at use.
@@ -1212,6 +1213,7 @@ class TerminalChannel(ChannelAdapter):
         self.shift_enter_seen: bool = False
         # CR-52: what the gate reads as `local_operator`, the person this session answers to.
         self.local_operator = is_local_operator(no_input=no_input)
+        self._cannot_ask_notice = cannot_ask_notice
         self._console = Console(theme=TERMINAL_THEME, highlight=False)
         self._err_console = Console(stderr=True, theme=TERMINAL_THEME, highlight=False)
         self._history: FileHistory | None = None
@@ -1325,7 +1327,7 @@ class TerminalChannel(ChannelAdapter):
     async def start(self) -> None:
         """Initialize input history, say so if we cannot ask, and subscribe to bus events."""
         why = cannot_ask_reason()
-        if why is not None:
+        if why is not None and self._cannot_ask_notice:
             self._err_console.print(
                 f"[warning]{escape(CANNOT_ASK_NOTICE.format(why=why))}[/warning]"
             )

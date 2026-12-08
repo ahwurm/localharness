@@ -91,3 +91,13 @@ async def test_a_turn_that_never_started_ends_the_run_with_no_event(tmp_path, mo
 
     assert got.ends == [(None, "")]
     assert got.calls == []
+
+
+async def test_run_prints_no_cannot_ask_notice(tmp_path, monkeypatch, capsys):
+    from localharness.core.events import TurnCompleted
+    from tests.unit.run_support import drive_once
+
+    got = await drive_once(tmp_path, monkeypatch, "say hi")
+
+    assert "permission prompts are disabled on this channel" not in capsys.readouterr().err
+    assert isinstance(got.ends[0][0], TurnCompleted)

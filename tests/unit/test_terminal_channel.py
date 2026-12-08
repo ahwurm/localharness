@@ -1378,3 +1378,21 @@ def test_suite_pins_terminal_color_env():
     assert os.environ.get("TERM") == "xterm-256color"
     assert "NO_COLOR" not in os.environ
     assert "FORCE_COLOR" not in os.environ
+
+
+@pytest.mark.parametrize("switch, printed", [({}, True), ({"cannot_ask_notice": False}, False)])
+async def test_the_cannot_ask_notice_prints_by_default_and_not_when_switched_off(monkeypatch, tmp_path, switch, printed):
+    from rich.console import Console
+
+    from localharness.channels import terminal as terminal_mod
+    from localharness.channels.terminal import TerminalChannel
+    from localharness.core.bus import EventBus
+
+    monkeypatch.setattr(terminal_mod, "cannot_ask_reason", lambda: "stdin is not a terminal")
+    ch = TerminalChannel(EventBus(), {}, history_file=str(tmp_path / "hist"), **switch)
+    err = StringIO()
+    ch._err_console = Console(file=err, force_terminal=False, width=200)
+    await ch.start()
+    await ch.stop()
+
+    assert ("permission prompts are disabled on this channel" in err.getvalue()) is printed
