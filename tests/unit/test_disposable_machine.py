@@ -427,7 +427,8 @@ def scan(source: str, rel: str) -> list[str]:
     annotations = [n.annotation for n in ast.walk(tree) if isinstance(n, (ast.arg, ast.AnnAssign)) and n.annotation]
     annotations += [n.returns for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns]
     skipped = {id(n) for a in annotations for n in ast.walk(a)}
-    skipped |= {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
+    called = {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
+    skipped |= called
     once_at = list(inspect.signature(start_cmd._start_async).parameters).index("once")
 
     class Walk(ast.NodeVisitor):
@@ -462,9 +463,20 @@ def scan(source: str, rel: str) -> list[str]:
                 self.bad(node, "_start_async is given a `once`")
             if callee == "Once" and rel != "cli/run_cmd.py":
                 self.bad(node, "Once is built outside run")
+            if rel != "cli/run_cmd.py" and any(k.arg == "disposable_machine" for k in node.keywords):
+                self.bad(node, f"{callee}(disposable_machine=...)")
             self.generic_visit(node)
 
+        def run_app_use(self, node, name):
+            if name == "run_app" and (rel != "cli/app.py" or id(node) in called):
+                self.bad(node, "a use of run_app beyond its import and registration in cli/app.py")
+
+        def visit_alias(self, node):
+            if node.name == "run_app" and rel != "cli/app.py":
+                self.bad(node, "an import of run_app outside cli/app.py")
+
         def visit_Attribute(self, node):
+            self.run_app_use(node, node.attr)
             if isinstance(node.ctx, ast.Store) and node.attr in {"disposable", "waived"} \
                     and (rel, self.where(), node.attr) not in STORES_ALLOWED:
                 self.bad(node, f"a store to .{node.attr}")
@@ -473,6 +485,7 @@ def scan(source: str, rel: str) -> list[str]:
             self.generic_visit(node)
 
         def visit_Name(self, node):
+            self.run_app_use(node, node.id)
             if node.id in SHARED_NAMES and id(node) not in skipped:
                 self.bad(node, f"a reference to {node.id} that is not a call")
 
@@ -538,6 +551,10 @@ def test_only_run_argv_sets_disposable(monkeypatch):
     ("def build(run):\n    return _start_async(once=run)\n", "cli/mobile_cmd.py", "`once`"),
     ("def build():\n    return functools.partial(_start_async, None)\n", "cli/mobile_cmd.py", "not a call"),
     ("def build():\n    return Once('x', None)\n", "channels/acp.py", "Once is built"),
+    ("def build(run_app):\n    return run_app('x', disposable_machine=True)\n", "cli/mobile_cmd.py", "disposable_machine="),
+    ("from localharness.cli.run_cmd import run_app\n", "cli/mobile_cmd.py", "import of run_app"),
+    ("def build(run_cmd):\n    return run_cmd.run_app\n", "channels/acp.py", "use of run_app"),
+    ("def build():\n    return run_app('x')\n", "cli/app.py", "use of run_app"),
 ))
 def test_the_scan_reports_what_it_is_meant_to_catch(source, rel, mentions):
     assert any(mentions in line for line in scan(source, rel)), scan(source, rel)

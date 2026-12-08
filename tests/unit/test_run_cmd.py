@@ -1,5 +1,4 @@
-"""The helpers `acp` and one-shot runs share: the stdout guard and the start-failure exit."""
-# ruff: noqa: F811  (the imported fixtures are used by name as test arguments)
+"""`localharness run`: the stdout guard, the task and the reply, the exit status, the help contract and the signals."""
 from __future__ import annotations
 
 import io
@@ -16,7 +15,7 @@ from localharness.channels.errors import ChannelStartError
 from localharness.cli.acp_cmd import protect_stdout
 from localharness.cli.app import main
 from localharness.cli.start_cmd import channel_start_exit
-from tests.unit.test_gate_own_cli import MODES, isolated, make_ctx, shell, ws  # noqa: F401 — the fixtures
+from tests.unit.test_gate_own_cli import MODES, isolated, make_ctx, shell, ws  # noqa: F401
 
 
 def _text_stream() -> io.TextIOWrapper:
@@ -523,7 +522,7 @@ RUN_SHAPES = (
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("command", RUN_SHAPES)
-def test_the_agent_cannot_launch_run(ws, mode, command):
+def test_the_agent_cannot_launch_run(ws, mode, command):  # noqa: F811
     result = shell(make_ctx(ws, mode=mode), command)
 
     assert result.verdict is Verdict.DENY
@@ -536,7 +535,7 @@ def test_run_is_not_a_read_only_form_of_the_harness_s_own_command():
 
 
 @pytest.mark.parametrize("marker", ("1", "private"))
-def test_run_refuses_itself_when_the_marker_is_set(isolated, monkeypatch, marker):
+def test_run_refuses_itself_when_the_marker_is_set(isolated, monkeypatch, marker):  # noqa: F811
     monkeypatch.setenv("LOCALHARNESS_COMMIT", marker)
     monkeypatch.setattr(sys, "argv", ["localharness", "run", "x"])
 
@@ -579,3 +578,11 @@ def test_a_run_leaves_the_signal_handlers_as_it_found_them(tmp_path, monkeypatch
 
     assert result.exit_code == 0
     assert [signal.getsignal(getattr(signal, n)) for n in names] == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals and the guard are POSIX")
+def test_a_child_that_never_waits_for_its_model_fails_with_its_stderr(tmp_path):
+    from tests.unit.run_support import run_child_until_signalled
+
+    with pytest.raises(AssertionError, match="never printed MODEL-WAITING"):
+        run_child_until_signalled(tmp_path, signal.SIGTERM, wait=0.05)

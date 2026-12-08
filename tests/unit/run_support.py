@@ -30,9 +30,7 @@ class Drive:
 
 def offline_session(tmp_path, monkeypatch, script: tuple = ("done",), *, config: str = "",
                     fail_fast: bool = False) -> Drive:
-    """Stub every boundary of `_start_async` under `tmp_path`; `script` items are a reply string, a FakeLLMResponse,
-    an exception to raise, or an async function called with the Drive and returning one of those or None.
-    `fail_fast` makes a scripted connection failure end the turn at once instead of waiting for the server."""
+    """Stub every boundary of `_start_async` under `tmp_path`; `script` items are a reply, a response, an exception or an async function of the Drive."""
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir(exist_ok=True)
@@ -145,8 +143,7 @@ main()
 
 
 def run_child_until_signalled(tmp_path: Path, signum: int, *, wait: float = 60.0) -> tuple[int, str, str]:
-    """Start a real `localharness run` over the offline stubs, send `signum` once its model is waiting,
-    and return (return code, standard output, standard error). The child never outlives the call."""
+    """Run a real `localharness run` over the offline stubs, signal it once its model waits, and return (code, stdout, stderr)."""
     import os
     import queue
     import subprocess
@@ -176,8 +173,11 @@ def run_child_until_signalled(tmp_path: Path, signum: int, *, wait: float = 60.0
     try:
         for reader in readers:
             reader.start()
-        while (line := lines.get(timeout=wait)) is not None and "MODEL-WAITING" not in line:
-            pass
+        try:
+            while (line := lines.get(timeout=wait)) is not None and "MODEL-WAITING" not in line:
+                pass
+        except queue.Empty:
+            raise AssertionError("the child never printed MODEL-WAITING; its standard error:\n" + "".join(err)) from None
         assert line is not None, "".join(err)
         os.kill(child.pid, signum)
         code = child.wait(timeout=wait)
