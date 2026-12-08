@@ -539,6 +539,8 @@ From v0.14 every tool call of every agent — subagents included — passes one 
 before it runs. The function is code, not a judgment call by a model: the same call in the same
 workspace always gets the same answer. It runs in a fixed order and the first match wins.
 
+Where this section says a call asks or is refused for want of an answer, `run --disposable-machine` answers it yes, except on the harness's own entries.
+
 **The default mode is `auto`: one question about the workspace, then a blacklist.** v0.14.0
 shipped `guarded` as the default — ask once about each new thing, remember the answer — and in
 real use it stopped people during ordinary work. A gate that interrupts ordinary work trains you
@@ -592,7 +594,8 @@ was interrupting people, and because a list of ways to lose data irreversibly is
 read and argue with. Each step below says what it does in `auto`.
 
 1. **Deny.** Your deny patterns, unchanged from earlier versions. Nothing overrides them — not a
-   grant, not a mode. Two shipped defaults matter for how the rest of this section reads, and both
+   grant, not a mode — with one exception you have to type: `localharness run --disposable-machine`
+   waives the shipped ones, and only those, for that one process. Two shipped defaults matter for how the rest of this section reads, and both
    are v0.13 entries that v0.14.1 did not touch: **`bash_exec(rm -rf *)` and
    `bash_exec(*rm -rf *)` refuse `rm -rf` outright** — inside your project or outside it, embedded
    in a `cd x && rm -rf y` or not — before the gate classifies anything, and `write(*/.env)` does
@@ -961,9 +964,10 @@ watching. Ordered from most permissive to strictest —
 `unattended` < `auto` < `trusted` < `guarded` < `read-only` — because a project layer may only
 raise strictness, never lower it.
 
-**A channel that cannot ask denies.** Bench runs, cron jobs, a piped non-tty session: if a call
+**A channel that cannot ask denies.** Bench runs, cron jobs, a piped non-tty session, `localharness run`: if a call
 reaches step 2 or 4 and there is nobody to answer, it is refused, the model is told "needs human
-approval; this channel cannot ask", and the session prints one warning naming the fix. Failing
+approval; this channel cannot ask", and the session prints one warning naming the fix (a `run` prints no
+start-up warning; each refusal shows when it happens). Failing
 closed is the rule; the warning is what keeps it from being a silent regression in a scheduled job.
 
 **Named gaps. Read these before you rely on any of it.**
@@ -1588,6 +1592,7 @@ decides what you are asked, and `/clear` does not undo it. Reading, writing and 
 project, a redirect into it and a listing stay silent. Only the harness writes the folder (`web_fetch`,
 `browser_fetch`, and the save of a long MCP result below), and
 running a file from it asks every time, with no "always", whether or not the agent has read a page.
+Under `run --disposable-machine` these asks are answered yes, so a saved page can steer what the agent runs, with nothing between its text and the interpreter.
 
 **A long MCP result is a saved page, and a server's reply marks its reader.** A result from an MCP server too long for one tool result is saved by the harness, not the model, before it is cut, under `.localharness/downloads/mcp/<server>/` (in a private session, under the run's `state/`), by the same writer: folders 0700, files 0600, written through no symlink. Its name is a number the harness counts and the tool's name made file-safe; nothing in the call or the result names it. The server's agent is told to quote verbatim what the person asked for and, for a result that was cut, to give the path its cut line names. Exact text therefore crosses in the reply, fenced as outside content (under a tag chosen for each reply, with every copy of its closing marker removed from the text), when the result fits, and through the file and a `read` when it does not; either way the reader is marked. Whenever an `agent` call returns the reply of an MCP server's agent, the agent that made the call is marked as reading a saved page marks it, and a subagent it starts begins marked; so does a failure of that call whose text may carry the server's output. An agent that relays such a reply passes the mark up: when a child that itself read a server agent's reply finishes, its reply to the agent that started it is fenced and marks that agent the same way, at any depth. A reply that only quotes a saved page, a saved MCP file included, marks nobody. The mark is held in memory: a resumed session or a restart starts unmarked. The cost: after any answer drawn from an MCP server, destructive shell, inline interpreters, `python_exec`, unconfirmed tool scripts, running a file the agent wrote since, and writes outside the project ask in every mode, `auto` included, until you answer "always". A file is created exclusively, so a second session in the project never overwrites the first's (it takes the next number), and the path shown is the one `read` resolves from the working directory. A save into `mcp/` removes that server's oldest files until the whole `mcp/` folder is within 512 MiB and 2,000 files, or until only the new file is left; it never removes another server's file or a saved web page. One result over 64 MiB is not saved, and the result says so and gives its size. A result that fits, or a server's error, is not saved, and a save that fails saves nothing and says why in the result; a failure only in removing older files leaves the new file and its path.
 
@@ -1699,7 +1704,7 @@ the roadmap. The human approval gate above is not a substitute: it decides wheth
 starts, in this process, against an enumerated set of shapes — it cannot constrain a program
 once it is running. Until a sandbox ships, the separation above is the containment — so **run the
 harness as a non-privileged user**, and isolate it in a container or VM if it will
-process untrusted content on a machine you care about.
+process untrusted content on a machine you care about. If you have done that, `localharness run --disposable-machine` tells the harness so. For that one run nothing about the machine is asked, and the shipped deny list and the saved-page rule are off. Deny patterns you added beyond the shipped list, your recorded refusals and a `read-only` mode still apply, and so do the rules on the harness's own files and command, for the file tools and the shell commands the gate can read. It protects nothing beyond the machine: not the network it sits on, a real key in its config or environment, or a Docker socket or host directory mounted into it.
 
 **Known residual (named, not closed).** The separation blocks *verbatim* untrusted
 bytes from reaching a host-mutating agent. It does not fully block *laundered*

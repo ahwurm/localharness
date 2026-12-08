@@ -4,6 +4,28 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+**You can run one task with nobody to ask and read from the exit status how it ended.** `localharness run` does the task, writes the reply to standard output only when the turn ended with one, and says everything else on standard error.
+
+### Added
+- **`localharness run [TASK]`** — does one task and exits; with no `TASK` the task is read from standard input. Nothing is asked: a call that needs approval is refused. The exit status says how the turn ended: 0 for a reply, 3 for a limit or a stop (actions, time or the kill file), 4 for a turn that failed (the model was stuck, its output was unusable, or the server answered with an error or too slowly), 69 for a model server that became unavailable during the turn, 70 for a failure of localharness itself, and 78, 1 and 2 as for `start`; Ctrl-C, TERM and HUP end it by that signal. On any status but 0, standard output is empty. `localharness run --help` has the list, and [docs/run.md](docs/run.md) the config files a program that starts it writes.
+- **`localharness run --disposable-machine`** — declares the machine a container or VM you can throw away. For that one run nothing about the machine is asked, and the shipped deny list and the saved-page rule are off. Deny patterns you added beyond the shipped list, your recorded refusals, a `read-only` mode and the rules on the harness's own files and command stay. It does not trust the project; `--trust-project` does, and starts the MCP servers the project names. The first line on standard error says the machine was declared disposable and what is not protected.
+- **`server_unavailable` as the reason a turn failed** — a turn that ends because the model server refused, answered 429, 502, 503 or 504 is reported with this reason, and `run` exits 69.
+- **`TurnStarted.disposable`** — true for a turn that began under `--disposable-machine`.
+
+### Changed
+- **A session that cannot ask installs no co-author hook** — a piped `start`, for one.
+- **The line that says a project runs guarded names `--trust-project`** — the flag that trusts it for one run.
+- **A missing config names the directory first** — the message starts `No config.yaml in <dir>.`
+
+### Security
+- **`--disposable-machine` waives the shipped deny patterns and nothing else the deny tier holds** — a typed flag, for one process, and no config key can set it.
+- **It is not a sandbox** — the network the machine sits on, a real key in its config or environment, and a Docker socket or host directory mounted into it stay reachable, and a page the agent reads can steer what it runs.
+
+### Known limitations
+- **`run` has not been checked against a real model server** — its statuses, signals and the unavailable-server case are tested against stand-ins only.
+
 ## [0.30.0] — 2026-12-04
 
 **A Discord session can stay running in the background, message its owner first, and be prompted by its own schedule once you approve it at a terminal.** It starts as a systemd user unit, and nothing in the channel can loosen what it may do.
