@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import traceback
 from typing import Annotated, Any
 
+import click
 import typer
 
 from localharness.channels.errors import ChannelStartError
@@ -84,13 +86,28 @@ def _is_tty(stream: Any) -> bool:
 def read_task(task: str | None, stdin: Any) -> str:
     if task is None and _is_tty(stdin):
         raise typer.BadParameter("give the task as an argument or on standard input", param_hint="TASK")
-    raw = task.encode("utf-8", errors="replace") if task is not None else stdin.buffer.read(MAX_TASK_BYTES + 1)
+    try:
+        raw = task.encode("utf-8", errors="replace") if task is not None else stdin.buffer.read(MAX_TASK_BYTES + 1)
+    except (AttributeError, ValueError):
+        raise typer.BadParameter("standard input is closed", param_hint="TASK") from None
     if len(raw) > MAX_TASK_BYTES:
         raise typer.BadParameter(f"the task is longer than {MAX_TASK_BYTES} bytes", param_hint="TASK")
     text = task if task is not None else raw.decode("utf-8", errors="replace")
     if not text.strip():
         raise typer.BadParameter("the task is empty", param_hint="TASK")
     return text
+
+
+def _silence(stream: Any) -> None:
+    """Point a stream's descriptor at the null device so the flush at interpreter exit cannot fail."""
+    try:
+        fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(fd, stream.fileno())
+        finally:
+            os.close(fd)
+    except (AttributeError, OSError, ValueError):
+        pass
 
 
 def write_reply(stream: Any, reply: str, *, stdout_tty: bool, stderr_tty: bool) -> None:
@@ -101,7 +118,7 @@ def write_reply(stream: Any, reply: str, *, stdout_tty: bool, stderr_tty: bool) 
         stream.buffer.write(f"{text}\n".encode("utf-8", errors="replace"))
         stream.buffer.flush()
     except BrokenPipeError:
-        pass
+        _silence(stream)
 
 
 def run_app(
@@ -133,20 +150,17 @@ def run_app(
     from localharness.core.interrupt import install
 
     text = read_task(task, sys.stdin)
-    run = run_folder.begin(resolve_config_dir(config_dir), private=False, home=run_home(config_dir))
-    real_stdout = sys.stdout
-    stdout_tty, stderr_tty = _is_tty(sys.stdout), _is_tty(sys.stderr)
-    real_stdin, sys.stdin = sys.stdin, open(os.devnull)
-    undo = protect_stdout()
     if disposable_machine:
         err_console.print(DECLARATION_LINE, markup=False, soft_wrap=True)
     pin_logging_to_stderr()
+    run = run_folder.begin(resolve_config_dir(config_dir), private=False, home=run_home(config_dir))
+    real_stdin, real_stdout = sys.stdin, sys.stdout
+    stdout_tty, stderr_tty = _is_tty(sys.stdout), _is_tty(sys.stderr)
     status = [EXIT_SOFTWARE]
+    devnull = undo = guard = None
 
     def say(line: str) -> None:
         err_console.print(line, style="dim", markup=False, soft_wrap=True)
-
-    guard = install(("SIGINT", "SIGTERM", "SIGHUP"), lambda: run_folder.end(run, say=say))
 
     def on_end(event: Any, reply: str) -> None:
         status[0] = exit_status(event)
@@ -154,6 +168,9 @@ def run_app(
             write_reply(real_stdout, reply, stdout_tty=stdout_tty, stderr_tty=stderr_tty)
 
     try:
+        sys.stdin = devnull = open(os.devnull)
+        undo = protect_stdout()
+        guard = install(("SIGINT", "SIGTERM", "SIGHUP"), lambda: run_folder.end(run, say=say))
         try:
             asyncio.run(_start_async(
                 agent, False, False, config_dir, channel_mode="terminal", subagents=False, model_override=model,
@@ -165,11 +182,18 @@ def run_app(
         raise channel_start_exit(exc) from None
     except asyncio.CancelledError:
         pass
+    except (typer.Exit, click.exceptions.Abort, click.ClickException):
+        raise
+    except Exception:
+        traceback.print_exc()
     finally:
         run_folder.end(run, say=say)
-        undo()
-        sys.stdin.close()
+        if undo:
+            undo()
         sys.stdin = real_stdin
-        guard.restore()
+        if devnull:
+            devnull.close()
+        if guard:
+            guard.restore()
     if status[0]:
         raise typer.Exit(status[0])

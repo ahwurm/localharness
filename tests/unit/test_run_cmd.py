@@ -168,6 +168,26 @@ def test_run_without_a_task_at_a_terminal_is_a_usage_error():
     assert read_task(None, piped(b"fix \xff it\n")) == "fix � it\n"
 
 
+def test_run_with_standard_input_closed_is_a_usage_error():
+    import pytest
+    import typer
+
+    from localharness.cli.run_cmd import read_task
+
+    class Closed(_Stream):
+        @property
+        def buffer(self):
+            raise ValueError("I/O operation on closed file")
+
+        @buffer.setter
+        def buffer(self, value):
+            pass
+
+    for stdin in (None, Closed(False), object()):
+        with pytest.raises(typer.BadParameter):
+            read_task(None, stdin)
+
+
 def test_a_reply_written_to_a_terminal_is_sanitised_and_to_a_pipe_is_not():
     from localharness.cli.run_cmd import write_reply
 
@@ -180,6 +200,24 @@ def test_a_reply_written_to_a_terminal_is_sanitised_and_to_a_pipe_is_not():
     assert terminal.buffer.getvalue() == b"abc\n"
     assert pipe.buffer.getvalue() == "a?b\x1b[2J\n".encode()
     assert both.buffer.getvalue() == b""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a descriptor of a closed pipe is POSIX")
+def test_a_reply_to_a_closed_pipe_leaves_nothing_to_fail_at_exit():
+    from localharness.cli.run_cmd import write_reply
+
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    stream = open(write_end, "w", encoding="utf-8")
+
+    write_reply(stream, "x", stdout_tty=False, stderr_tty=False)
+
+    stream.flush()
+    stream.close()
+
+
+def test_a_reply_to_a_stream_with_no_descriptor_is_dropped():
+    from localharness.cli.run_cmd import write_reply
 
     class Broken(_Stream):
         def __init__(self) -> None:
@@ -203,17 +241,21 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path / "project")
 
 
-def _run_stand_in(monkeypatch, reply="ok"):
+def _run_stand_in(monkeypatch, reply="ok", *, ends=True, raises=None):
     from localharness.core.events import TurnCompleted
 
     seen = []
 
     async def stand_in(*args, **kw):
         seen.append(kw["once"])
-        kw["once"].on_end(TurnCompleted(
-            agent_id="a", session_id="s", iterations=1, duration_seconds=0.0, elapsed_tokens=0, summary=""), reply)
+        if ends:
+            kw["once"].on_end(TurnCompleted(
+                agent_id="a", session_id="s", iterations=1, duration_seconds=0.0, elapsed_tokens=0, summary=""), reply)
+        if raises:
+            raise raises
 
     monkeypatch.setattr("localharness.cli.run_cmd._start_async", stand_in)
+    monkeypatch.setattr("localharness.cli.run_cmd.pin_logging_to_stderr", lambda: None)
     return seen
 
 
@@ -231,6 +273,65 @@ def test_run_reads_the_task_from_stdin(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert [o.task for o in seen] == ["do the thing\n"]
     assert result.stdout == "ok\n"
+
+
+def _run_in_process(tmp_path, monkeypatch, capsys, **stand_in):
+    import typer
+
+    from localharness.cli.run_cmd import run_app
+
+    _isolated(tmp_path, monkeypatch)
+    (tmp_path / "config.yaml").write_text("version: '1'\n")
+    _run_stand_in(monkeypatch, **stand_in)
+    names = [getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP")]
+    streams, handlers = (sys.stdout, sys.stdin), [signal.getsignal(n) for n in names]
+    capsys.readouterr()
+    try:
+        run_app("go", config_dir=str(tmp_path))
+        code = 0
+    except typer.Exit as exc:
+        code = exc.exit_code
+    assert (sys.stdout, sys.stdin) == streams
+    assert [signal.getsignal(n) for n in names] == handlers
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_a_failure_after_the_reply_keeps_the_reply_and_exits_0(tmp_path, monkeypatch, capsys):
+    code, out, err = _run_in_process(tmp_path, monkeypatch, capsys, raises=RuntimeError("teardown boom"))
+
+    assert (code, out) == (0, "ok\n")
+    assert "teardown boom" in err
+
+
+def test_a_turn_that_raises_exits_70_with_nothing_on_stdout(tmp_path, monkeypatch, capsys):
+    code, out, err = _run_in_process(tmp_path, monkeypatch, capsys, ends=False, raises=RuntimeError("turn boom"))
+
+    assert (code, out) == (70, "")
+    assert "turn boom" in err
+
+
+def test_the_declaration_is_the_first_line_on_standard_error(tmp_path, monkeypatch, capsys):
+    from localharness.cli.run_cmd import DECLARATION_LINE, run_app
+    from localharness.core import run_folder
+
+    _isolated(tmp_path, monkeypatch)
+    (tmp_path / "config.yaml").write_text("version: '1'\n")
+    _run_stand_in(monkeypatch)
+    monkeypatch.setattr("localharness.cli.run_cmd.pin_logging_to_stderr", lambda: print("pinned", file=sys.stderr))
+    begin = run_folder.begin
+
+    def noisy(*args, **kw):
+        print("WARNING no scratch this session", file=sys.stderr)
+        return begin(*args, **kw)
+
+    monkeypatch.setattr(run_folder, "begin", noisy)
+
+    run_app("go", config_dir=str(tmp_path), disposable_machine=True)
+
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0] == DECLARATION_LINE
+    assert lines.index("pinned") < lines.index("WARNING no scratch this session")
 
 
 def test_run_exits_2_for_an_empty_or_oversized_task(tmp_path, monkeypatch):
