@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 
 from localharness.channels.errors import ChannelStartError
@@ -337,3 +338,46 @@ def test_a_refused_call_shows_on_stderr(tmp_path, monkeypatch):
     assert result.stdout == "could not\n"
     assert "permission denied" in result.stderr and "bash_exec" in result.stderr
     assert not (tmp_path / "project" / "refused-file").exists()
+
+
+def test_run_help_carries_the_contract():
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+    from localharness.cli.start_cmd import EXIT_FAILED, EXIT_LIMIT, EXIT_REFUSED, EXIT_SOFTWARE, EXIT_UNAVAILABLE
+
+    result = CliRunner().invoke(app, ["run", "--help"], env={"COLUMNS": "120"})
+
+    assert result.exit_code == 0
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    rows = [
+        "0    the model ended the turn with a reply; check the work",
+        "3    stopped at a limit or a stop: actions, time, or the kill file",
+        "4    the turn failed: the model was stuck, its output was unusable,",
+        "or the server answered with an error or too slowly",
+        "69   the model server became unavailable during the turn (refused,",
+        "429, 502, 503, 504); try again later",
+        "70   localharness failed",
+        "78   no config.yaml, or a refusal only you can fix",
+        "1    another start-up failure, such as a model server that is not",
+        "running before the turn starts or does not serve the model",
+        "2    usage error",
+        "130, 143, 129   ended by Ctrl-C, TERM or HUP",
+    ]
+    assert [row for row in rows if row not in lines] == []
+    flat = " ".join(result.stdout.replace("│", " ").split())
+    for sentence in (
+        "Do one task and exit. Nothing is asked: a call that needs your approval is refused, and "
+        "permissions.mode in config decides what runs without asking. With no TASK, the task is read "
+        "from standard input until it ends.",
+        "The reply is written to standard output and everything else to standard error. "
+        "On any status but 0, standard output is empty.",
+        "A run stops after channels.unattended_max_actions tool calls per agent (usually 100), "
+        "the machine setting every unattended session shares.",
+        'Example: localharness run "fix the failing test" && pytest',
+        "Trust this project for this run: its MCP servers start. A project nobody has opened runs guarded "
+        "and refuses most commands.",
+    ):
+        assert sentence in flat
+    leading = {m[1] for line in rows if (m := re.match(r"(\d+)(?:, \d+)*\s{2,}\S", line))}
+    assert leading == {str(n) for n in (0, EXIT_LIMIT, EXIT_FAILED, EXIT_UNAVAILABLE, EXIT_SOFTWARE, EXIT_REFUSED, 1, 2, 130)}

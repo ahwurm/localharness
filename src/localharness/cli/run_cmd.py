@@ -24,6 +24,32 @@ from localharness.core import run_folder
 from localharness.core.events import TurnCompleted
 from localharness.core.sanitize import sanitize_for_display
 
+RUN_HELP = """Do one task and exit. Nothing is asked: a call that needs your approval is
+refused, and permissions.mode in config decides what runs without asking.
+With no TASK, the task is read from standard input until it ends.
+
+The reply is written to standard output and everything else to standard
+error. On any status but 0, standard output is empty.
+
+\b
+  0    the model ended the turn with a reply; check the work
+  3    stopped at a limit or a stop: actions, time, or the kill file
+  4    the turn failed: the model was stuck, its output was unusable,
+       or the server answered with an error or too slowly
+  69   the model server became unavailable during the turn (refused,
+       429, 502, 503, 504); try again later
+  70   localharness failed
+  78   no config.yaml, or a refusal only you can fix
+  1    another start-up failure, such as a model server that is not
+       running before the turn starts or does not serve the model
+  2    usage error
+  130, 143, 129   ended by Ctrl-C, TERM or HUP
+
+A run stops after channels.unattended_max_actions tool calls per agent
+(usually 100), the machine setting every unattended session shares.
+
+Example: localharness run "fix the failing test" && pytest"""
+
 MAX_TASK_BYTES = 1 << 20
 
 STATUS_BY_REASON: dict[str, int] = {
