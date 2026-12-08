@@ -2139,3 +2139,86 @@ def test_machine_only_list_requires_the_schedule_entry():
         f"- `{p}`\n" for p in sorted(code))
     assert check_machine_only_list(good.replace("- `schedule.*`\n", ""), code) == [
         "machine-level only in code, not listed in SECURITY.md: schedule.*"]
+
+
+# ---------------------------------------------------------------- the run page
+
+RUN_STATUS_LIST = re.compile(r"^\s*(?:\|\s*)?(?:69|70|78)\b", re.M)
+
+
+def _fenced_blocks(text: str, lang: str) -> list[str]:
+    return re.findall(rf"^```{lang}\n(.*?)^```", text, re.M | re.S)
+
+
+def load_run_doc_config(text: str, config_dir) -> dict:
+    """The page's first yaml block as config.yaml and its second as the agent file, read back through the real loader."""
+    import yaml
+    from localharness.config.loader import ConfigLoader
+
+    block, agent = (_fenced_blocks(text, "yaml") + ["", ""])[:2]
+    (config_dir / "agents").mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.yaml").write_text(block, encoding="utf-8")
+    (config_dir / "agents" / "orchestrator.yaml").write_text(agent, encoding="utf-8")
+    loader = ConfigLoader(config_dir=config_dir, local_config_dir=None)
+    harness = loader.load_harness()
+    return {
+        "base_url": harness.provider.base_url, "model": harness.provider.default_model,
+        "reconnect": harness.provider.reconnect_wait_seconds,
+        "unattended": harness.channels.unattended_max_actions,
+        "duration": loader.load_agent("orchestrator").permissions.budget.max_duration_minutes,
+        "memory": (yaml.safe_load(block) or {}).get("memory", {}).get("enabled"),
+    }
+
+
+def check_run_doc(text: str, config_dir) -> list[str]:
+    try:
+        got = load_run_doc_config(text, config_dir)
+    except Exception as exc:  # noqa: BLE001
+        return [f"the config block does not load: {type(exc).__name__}"]
+    out = []
+    if not (got["base_url"] and got["model"]):
+        out.append("the config block names no provider URL and model")
+    if not got["reconnect"] < 1800:
+        out.append("provider.reconnect_wait_seconds is not below its default of 1800")
+    if not got["unattended"] > 100:
+        out.append("channels.unattended_max_actions is not raised above 100")
+    if got["duration"] is None:
+        out.append("the duration bound the loader reads is unset")
+    if got["memory"] is not False:
+        out.append("memory.enabled is not false")
+    lines = [ln for b in _fenced_blocks(text, "bash")[:1] for ln in b.splitlines() if ln.strip()]
+    if len(lines) != 3 or "$?" not in lines[1]:
+        out.append("the shell example is not three lines with $? on the second")
+    if RUN_STATUS_LIST.search(text):
+        out.append("the page copies the exit-status list")
+    out += [f"the page does not name `{k}`" for k in ("localharness run --help", "--disposable-machine", "--trust-project")
+            if k not in text]
+    return out
+
+
+@pytest.fixture
+def run_doc_home(tmp_path, monkeypatch):
+    for var in ("LOCALHARNESS_DIR", "LOCALHARNESS_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_run_doc_live(run_doc_home):
+    text = _read("docs/run.md")
+    assert check_run_doc(text, run_doc_home / "cfg") == []
+    assert load_run_doc_config(text, run_doc_home / "cfg")["reconnect"] == 30.0
+
+
+@pytest.mark.parametrize("old, new", [
+    ("permissions:\n  budget:\n    max_duration_minutes: 25\n", ""),
+    ("  reconnect_wait_seconds: 30\n", ""),
+    ("memory:\n  enabled: false\n", ""),
+    ("status=$?\n", ""),
+    ("## Read the exit status\n", "## Read the exit status\n\n| 69 | unavailable |\n"),
+])
+def test_run_doc_bites(run_doc_home, old, new):
+    text = _read("docs/run.md")
+    assert old in text
+    assert check_run_doc(text.replace(old, new), run_doc_home / "cfg")
