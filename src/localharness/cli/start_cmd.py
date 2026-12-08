@@ -47,6 +47,7 @@ from localharness.plugins.channels import (OWN_COMMAND, accepted_channels, chann
 from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
 
 if TYPE_CHECKING:
+    from localharness.cli.repl import Once
     from localharness.core.run_folder import RunFolder
     from localharness.provider.lifecycle import ServerRecovery
 
@@ -1765,11 +1766,14 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                        acp_channel: Any = None, mobile_channel: Any = None,
                        resume: Resume | None = None, trust_project: bool = False,
                        fresh_thread: bool = False, preset: str | None = None,
-                       run: "RunFolder | None" = None, guard: Any = None) -> Restart | None:
+                       run: "RunFolder | None" = None, guard: Any = None,
+                       once: "Once | None" = None) -> Restart | None:
     """Async entry point: discover agent, wire dependencies, run REPL.
 
     `trust_project`: `--trust-project` — this run trusts the project it stands in, recording
     nothing (the machine's own files are decided as always).
+
+    `once`: one task to run through the ordinary turn path and then end, instead of reading input.
 
     `preset`: `--preset` — the launch record this start serves, ahead of every stored selection. The
     ladder (`model_ops.resolve_serving`) runs after the trust decision and names the record; the
@@ -3874,7 +3878,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         repl_cell.append(repl)  # late binding: the supplier now answers repl.server_recovery()
         if guard is not None:
             guard.repl(asyncio.current_task())
-        await repl.run()
+        await (repl.run() if once is None else repl.run(once=once))
         request = repl.restart_request or (
             SLEEP_ACTION if mobile_channel is not None and mobile_channel.sleeping else None)
         if request is not None:

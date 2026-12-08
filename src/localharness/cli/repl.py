@@ -11,7 +11,8 @@ import re
 import shlex
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -41,6 +42,8 @@ from localharness.core.events import (
     PermissionResolved,
     PermissionStaged,
     ConversationCleared,
+    TurnCompleted,
+    TurnFailed,
     UserMessage,
 )
 from localharness.core.interrupt import sigint_cancels
@@ -334,6 +337,13 @@ class _ReplSwapReporter:
         await self._repl._channel.send_message(self._redact(text), metadata={"style": "system.error"})
 
 
+@dataclass(frozen=True)
+class Once:
+    """One task to run as a typed turn; `on_end(event, reply)` gets the root turn's end event (None if none) and the reply."""
+    task: str
+    on_end: Callable[[Any, str], None]
+
+
 class OrchestratorREPL:
     """Interactive REPL for the orchestrator layer.
 
@@ -543,16 +553,20 @@ class OrchestratorREPL:
         """Lines typed ahead and not played yet — what a /plugins restart carries over."""
         return tuple(self._fifo)
 
-    async def run(self) -> None:
+    async def run(self, once: Once | None = None) -> None:
         """Entry point. Route to the persistent-input-box loop on a real interactive terminal
-        (kill-switch: terminal.inputbox_enabled), else today's classic read_input sequencing."""
-        self._model_prefetch = asyncio.create_task(self._prefetch_model_cache())
+        (kill-switch: terminal.inputbox_enabled), else today's classic read_input sequencing;
+        `once` runs that one task and returns."""
         self._subscribe_pending()
         try:
-            if self._use_input_box():
-                await self._run_with_box()
+            if once is not None:
+                await self._run_once(once)
             else:
-                await self._run_classic()
+                self._model_prefetch = asyncio.create_task(self._prefetch_model_cache())
+                if self._use_input_box():
+                    await self._run_with_box()
+                else:
+                    await self._run_classic()
         finally:
             self._unsubscribe_pending()
             if self._model_prefetch is not None and not self._model_prefetch.done():
@@ -755,6 +769,32 @@ class OrchestratorREPL:
                 t.cancel()
             await asyncio.gather(*held, return_exceptions=True)
             await self._channel.stop()
+
+    async def _run_once(self, once: Once) -> None:
+        """Run `once.task` as a typed turn, never as a command, and hand its root end to `once.on_end`."""
+        end: list[Any] = []
+
+        def keep(event: Any) -> None:
+            if event.parent_id is None and not end:
+                end.append(event)
+
+        await self._channel.start()
+        subs = [self._bus.subscribe(kind, keep, session_id=self._agent.current_session_id)
+                for kind in (TurnCompleted, TurnFailed)]
+        try:
+            await self._establish_workspace_trust()
+            task = await self._start_user_turn(once.task, "typed")
+            reply = ""
+            if task is not None:
+                self._turn_task = task
+                self._cancelled_by_user = False
+                reply = await task
+        finally:
+            for sub in subs:
+                self._bus.unsubscribe(sub)
+            await self._channel.stop()
+        once.on_end(end[0] if end else None, reply)
+        await self._announce_rejected_effort_keys()
 
     async def _run_due(self, due: Any) -> None:
         """Run the keeper's task for `due` as a typed turn once no turn runs and no bracket is open."""
