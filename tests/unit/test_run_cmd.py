@@ -101,3 +101,27 @@ async def test_run_prints_no_cannot_ask_notice(tmp_path, monkeypatch, capsys):
 
     assert "permission prompts are disabled on this channel" not in capsys.readouterr().err
     assert isinstance(got.ends[0][0], TurnCompleted)
+
+
+async def test_the_effort_notice_is_sent_before_the_channel_stops(tmp_path, monkeypatch):
+    from localharness.channels.terminal import TerminalChannel
+    from localharness.cli.repl import OrchestratorREPL
+    from tests.unit.run_support import drive_once
+
+    order: list[str] = []
+    announce, stop = OrchestratorREPL._announce_rejected_effort_keys, TerminalChannel.stop
+
+    async def noted_announce(self):
+        order.append("announce")
+        await announce(self)
+
+    async def noted_stop(self):
+        order.append("stop")
+        await stop(self)
+
+    monkeypatch.setattr(OrchestratorREPL, "_announce_rejected_effort_keys", noted_announce)
+    monkeypatch.setattr(TerminalChannel, "stop", noted_stop)
+
+    await drive_once(tmp_path, monkeypatch, "go")
+
+    assert order == ["announce", "stop"]

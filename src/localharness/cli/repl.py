@@ -789,12 +789,12 @@ class OrchestratorREPL:
                 self._turn_task = task
                 self._cancelled_by_user = False
                 reply = await task
+            once.on_end(end[0] if end else None, reply)
+            await self._announce_rejected_effort_keys()
         finally:
             for sub in subs:
                 self._bus.unsubscribe(sub)
             await self._channel.stop()
-        once.on_end(end[0] if end else None, reply)
-        await self._announce_rejected_effort_keys()
 
     async def _run_due(self, due: Any) -> None:
         """Run the keeper's task for `due` as a typed turn once no turn runs and no bracket is open."""
