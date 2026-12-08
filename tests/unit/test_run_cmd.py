@@ -1,13 +1,20 @@
 """The helpers `acp` and one-shot runs share: the stdout guard and the start-failure exit."""
+# ruff: noqa: F811  (the imported fixtures are used by name as test arguments)
 from __future__ import annotations
 
 import io
 import re
 import sys
 
+import pytest
+
+from localharness.agent.gate_types import OWN_CLI_READ_ONLY_FORMS, Verdict
+from localharness.agent.verdict import OWN_CLI_DENY_REASON
 from localharness.channels.errors import ChannelStartError
 from localharness.cli.acp_cmd import protect_stdout
+from localharness.cli.app import main
 from localharness.cli.start_cmd import channel_start_exit
+from tests.unit.test_gate_own_cli import MODES, isolated, make_ctx, shell, ws  # noqa: F401 — the fixtures
 
 
 def _text_stream() -> io.TextIOWrapper:
@@ -381,3 +388,38 @@ def test_run_help_carries_the_contract():
         assert sentence in flat
     leading = {m[1] for line in rows if (m := re.match(r"(\d+)(?:, \d+)*\s{2,}\S", line))}
     assert leading == {str(n) for n in (0, EXIT_LIMIT, EXIT_FAILED, EXIT_UNAVAILABLE, EXIT_SOFTWARE, EXIT_REFUSED, 1, 2, 130)}
+
+
+RUN_SHAPES = (
+    'localharness run "fix it"',
+    'localharness run --trust-project "fix it"',
+    "echo task | localharness run",
+    'env -u LOCALHARNESS_COMMIT localharness run "x"',
+    'uv run localharness run "x"',
+    'python -m localharness run "x"',
+)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("command", RUN_SHAPES)
+def test_the_agent_cannot_launch_run(ws, mode, command):
+    result = shell(make_ctx(ws, mode=mode), command)
+
+    assert result.verdict is Verdict.DENY
+    if mode != "read-only":
+        assert result.reason == OWN_CLI_DENY_REASON
+
+
+def test_run_is_not_a_read_only_form_of_the_harness_s_own_command():
+    assert [form for form in OWN_CLI_READ_ONLY_FORMS if form[:1] == ("run",)] == []
+
+
+@pytest.mark.parametrize("marker", ("1", "private"))
+def test_run_refuses_itself_when_the_marker_is_set(isolated, monkeypatch, marker):
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", marker)
+    monkeypatch.setattr(sys, "argv", ["localharness", "run", "x"])
+
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == OWN_CLI_DENY_REASON

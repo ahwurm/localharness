@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from localharness.cli.repl import Once, OrchestratorREPL
 from tests.conftest import FakeLLMResponse
 from tests.integration.test_guardrails_from_global_dir_e2e import _let_the_stub_tokenizer_run_a_turn
@@ -26,9 +28,11 @@ class Drive:
         return self.buses[0]
 
 
-def offline_session(tmp_path, monkeypatch, script: tuple = ("done",), *, config: str = "") -> Drive:
+def offline_session(tmp_path, monkeypatch, script: tuple = ("done",), *, config: str = "",
+                    fail_fast: bool = False) -> Drive:
     """Stub every boundary of `_start_async` under `tmp_path`; `script` items are a reply string, a FakeLLMResponse,
-    an exception to raise, or an async function called with the Drive and returning one of those or None."""
+    an exception to raise, or an async function called with the Drive and returning one of those or None.
+    `fail_fast` makes a scripted connection failure end the turn at once instead of waiting for the server."""
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir(exist_ok=True)
@@ -41,6 +45,12 @@ def offline_session(tmp_path, monkeypatch, script: tuple = ("done",), *, config:
     if config:
         with (tmp_path / "config.yaml").open("a", encoding="utf-8") as f:
             f.write(config)
+    if fail_fast:
+        path = tmp_path / "config.yaml"
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+        cfg["provider"]["reconnect_wait_seconds"] = 0
+        path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        monkeypatch.setattr("localharness.provider.client._QUEUE_VISIBILITY_SECONDS", 0)
     _let_the_stub_tokenizer_run_a_turn(monkeypatch)
     _capture_start_console(monkeypatch)
 
@@ -85,10 +95,11 @@ async def drive_once(tmp_path, monkeypatch, task: str, script: tuple = ("done",)
     return out
 
 
-def invoke_run(tmp_path, monkeypatch, argv: list[str], script: tuple = ("done",), *, config: str = "", **invoke):
+def invoke_run(tmp_path, monkeypatch, argv: list[str], script: tuple = ("done",), *, config: str = "",
+               fail_fast: bool = False, **invoke):
     """`localharness run <argv> --config-dir <tmp_path>` through the CLI over `offline_session`."""
     from typer.testing import CliRunner
 
     from localharness.cli.app import app
-    offline_session(tmp_path, monkeypatch, script, config=config)
+    offline_session(tmp_path, monkeypatch, script, config=config, fail_fast=fail_fast)
     return CliRunner().invoke(app, ["run", *argv, "--config-dir", str(tmp_path)], **invoke)
