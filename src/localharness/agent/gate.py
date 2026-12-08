@@ -446,6 +446,7 @@ class PermissionGate:
         state_dirs: Iterable[Path] = (),
         run: Any = None,
         scratch: Optional[Path] = None,
+        disposable: bool = False,
     ) -> None:
         self.boundary = boundary
         self.workspace = Path(workspace)
@@ -495,6 +496,7 @@ class PermissionGate:
         self.state_dirs = tuple(Path(d).resolve() for d in state_dirs)
         self.run = run
         self.scratch = scratch
+        self.disposable = disposable
 
         self._config_deny = deny
         self._warned_cannot_ask = False
@@ -543,7 +545,7 @@ class PermissionGate:
         self.ask_holds_dialog = bool(getattr(channel, "ask_holds_dialog", False))
         self._local_operator = bool(getattr(channel, "local_operator", False))
         self._background = channel_id != "terminal" and not self._local_operator and not operator
-        if self._background:
+        if self._background or self.disposable:
             self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
                 (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))
         self._notice_fits = getattr(channel, "notice_fits", None)
@@ -671,6 +673,7 @@ class PermissionGate:
             state_dirs=self.state_dirs,
             leaves_no_trace=self.run is not None and self.run.private,
             background=self.background,
+            disposable=self.disposable,
             **marks,
         )
 

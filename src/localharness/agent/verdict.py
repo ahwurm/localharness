@@ -92,6 +92,7 @@ call. A refusal denies without prompting — that is the "asks no more" half of 
 
 BACKGROUND_PROTECTED_REASON = "{path} is the harness's own file and cannot be approved from here: change it at the machine; it applies when the session restarts."
 BACKGROUND_PROTECTED_OTHER_REASON = "{path} is protected and cannot be approved from here: change it at the machine."
+DISPOSABLE_PROTECTED_REASON = "{path} is the harness's own file: declaring the machine disposable does not cover it, so change it by hand."
 
 PATH_KEYED_CLASSES: frozenset[str] = frozenset(
     {"edit-outside", "edit-unreviewed", "protected-path", "no-boundary"}
@@ -436,6 +437,8 @@ class GateContext:
     """A private session: the agent may not write what a later session would load."""
     background: bool = False
     """No person at a terminal started this session: a protected path is refused, never parked."""
+    disposable: bool = False
+    """The owner declared the machine disposable for this process."""
 
 
 # ------------------------------------------------------------------- internals
@@ -1053,6 +1056,12 @@ def _decide(
     if ctx.background and (hit := next((a for a in ordered if a.klass == "protected-path"), None)) is not None:
         return VerdictResult(Verdict.DENY, (BACKGROUND_PROTECTED_REASON if hit.harness_entry else BACKGROUND_PROTECTED_OTHER_REASON).format(
             path=(hit.key or "").replace("\r", "\\r").replace("\n", "\\n")))
+    if ctx.disposable and ctx.mode != "read-only":
+        # the declaration answers asks about the machine; the harness's own entries are not the machine's to give away
+        if (own := next((a for a in ordered if a.harness_entry), None)) is not None:
+            return VerdictResult(Verdict.DENY, DISPOSABLE_PROTECTED_REASON.format(
+                path=(own.key or "").replace("\r", "\\r").replace("\n", "\\n")))
+        return VerdictResult(Verdict.ALLOW, f"disposable machine: {ordered[0].klass} allowed without asking")
     ordered = [replace(a, allowed_in_auto=False) if _severe(ctx, a.klass, a.detail) else a for a in ordered]
     severe = [a for a in ordered if _severe(ctx, a.klass, a.detail)]
     if ctx.mode == "unattended":
