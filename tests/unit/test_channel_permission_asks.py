@@ -760,3 +760,80 @@ async def test_classic_loop_marks_its_turn_as_running(tmp_path):
 
 async def _noop(*_a, **_k):
     return None
+
+
+# -------------------------------------------------- /pending N: all of one call, answering none
+
+async def _stage_as(gate: PermissionGate, agent_id: str, command: str, purpose: str | None):
+    return await gate.check("bash_exec", {"command": command}, ToolMeta(group="shell"),
+                            agent_id=agent_id, session_id="s", purpose=purpose)
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_lists_two_lines_per_call_and_names_the_subagent(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    gate.set_mode("auto")
+    gate.asker = _noop_asker
+    await _stage_as(gate, "main", "rm -rf ~/old-notes", "clear the old notes")
+    await _stage_as(gate, "helper", "rm -rf ~/older " + "z" * 100, None)
+    await repl._handle_slash("/pending")
+    header, first, says_first, second, says_second = channel.sent[-1].splitlines()
+    assert header == "2 waiting on you. /approve N, /deny N; /pending N shows all:"
+    assert first.startswith("  #1  0s  bash_exec  rm -rf ~/old-notes") and says_first == "      says: clear the old notes"
+    assert second.startswith("  #2  0s  [helper] bash_exec  rm -rf ~/older zzz") and second.endswith("…")
+    assert len(second.split("  ", 3)[3]) <= 60 and says_second == "      says: (gave no reason)"
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_n_prints_the_whole_card_and_changes_nothing(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    await _stage_one(gate)
+    before = dict(gate.pending)
+    assert await repl._handle_slash("/pending 1") is True
+    text = channel.sent[-1]
+    assert text.startswith("All of #1\n") and "Yes means: this exact call, once" in text and "rm -rf ~/old-notes" in text
+    assert dict(gate.pending) == before and gate._approved_once == {}
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_n_typed_mid_turn_prints_at_once_and_queues_nothing(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    repl._box_ctrl_q = asyncio.Queue()
+    repl._turn_task = asyncio.ensure_future(asyncio.sleep(5))
+    try:
+        await _stage_one(gate)
+        before = dict(gate.pending)
+        await repl._route_during_turn("/pending 1", False)
+        assert channel.sent[-1].startswith("All of #1\n")
+        assert repl._box_ctrl_q.empty() and dict(gate.pending) == before
+        await repl._route_during_turn("/pending 9", False)
+        assert channel.sent[-1] == "No pending call #9. /pending lists what is waiting."
+    finally:
+        repl._turn_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_slash_pending_with_something_that_is_not_a_number_says_so(tmp_path):
+    channel, gate = _RecordingChannel(), _gate(tmp_path)
+    repl = _repl(channel, gate)
+    await _stage_one(gate)
+    await repl._handle_slash("/pending now")
+    assert channel.sent[-1].startswith("/pending takes a pending number")
+    assert len(gate.pending) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_repl_gives_a_channel_the_gates_full_card(tmp_path):
+    channel, gate = _BoxChannel(), _gate(tmp_path)
+    channel._full_card = None  # the shape a card-showing channel ships with
+    repl = _repl(channel, gate)
+    repl._subscribe_pending()
+    try:
+        await _stage_one(gate)
+        assert (await channel._full_card(1)).startswith("All of #1\n")
+        assert await channel._full_card(9) == "no such call"
+    finally:
+        repl._unsubscribe_pending()

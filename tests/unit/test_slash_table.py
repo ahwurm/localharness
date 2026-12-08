@@ -50,7 +50,7 @@ CORE = [
     ("/review", "How many times a reply is checked and fixed; /review off|1|2|3|max, /review show"),
     ("/verbose", "Show reasoning and every tool call with its arguments; /verbose on|off"),
     ("/mode", "Permission mode for this session; /mode guarded|trusted|read-only"),
-    ("/pending", "Tool calls parked for you to answer"),
+    ("/pending", "Tool calls parked for you to answer; /pending N shows all of one"),
     ("/approve", "Run a parked call; /approve [N] (default: the oldest)"),
     ("/deny", "Drop a parked call; /deny [N] (default: the oldest)"),
     ("/clear", "Start a fresh conversation; settings and memory stay, an open task pauses"),
@@ -76,7 +76,7 @@ HELP_BEFORE = (
     "  /review        How many times a reply is checked and fixed; /review off|1|2|3|max, /review show\n"
     "  /verbose       Show reasoning and every tool call with its arguments; /verbose on|off\n"
     "  /mode          Permission mode for this session; /mode guarded|trusted|read-only\n"
-    "  /pending       Tool calls parked for you to answer\n"
+    "  /pending       Tool calls parked for you to answer; /pending N shows all of one\n"
     "  /approve       Run a parked call; /approve [N] (default: the oldest)\n"
     "  /deny          Drop a parked call; /deny [N] (default: the oldest)\n"
     "  /clear         Start a fresh conversation; settings and memory stay, an open task pauses\n"
@@ -158,7 +158,8 @@ PARITY = [
     ("/approve 2", "_handle_pending_answer", (" 2",), {"approve": True}),   # lowered, NOT stripped
     ("/APPROVE  2 ", "_handle_pending_answer", ("  2",), {"approve": True}),
     ("/deny", "_handle_pending_answer", ("",), {"approve": False}),
-    ("/pending", "_handle_pending_cmd", (), {}),
+    ("/pending", "_handle_pending_cmd", ("",), {}),
+    ("/Pending  3 ", "_handle_pending_cmd", ("  3",), {}),
     ("/Plugins Enable Image", "_handle_plugins_cmd", ("enable image",), {}),
     ("/plugins", "_handle_plugins_cmd", ("",), {}),
     ("/Instructions SHOW", "_slash_instructions", (" SHOW", " show"), {}),   # the raw tail, then lowered
@@ -175,7 +176,7 @@ async def test_each_core_command_reaches_the_same_handler_with_the_same_argument
     spy.assert_awaited_once_with(*args, **kwargs)
 
 
-@pytest.mark.parametrize("line", ["/pending now", "/help me", "/agents all", "/quit now",
+@pytest.mark.parametrize("line", ["/help me", "/agents all", "/quit now",
                                   "/modelx", "/tmp/foo", "/"])
 async def test_a_line_no_row_claims_is_not_dispatched_as_that_command(line):
     """Only a row that takes arguments claims "name ..."; "/modelx" is its own word."""

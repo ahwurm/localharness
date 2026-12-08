@@ -139,9 +139,10 @@ PENDING_NOTICE_LINE_TERMINAL = "⏸ needs you  #{id}  {rendering}"
 the box (:data:`BOX_PENDING_ROW`) carries it for exactly as long as it applies, and the shared
 :data:`PENDING_NOTICE_LINE` wrapped its legend to column 0 on a real pane (dogfood 2026-09-12)."""
 
-BOX_PENDING_ROW = "⏸ {count} {noun} pending  #{id}  {rendering}   ctrl+y run · ctrl+g skip · /pending"
-BOX_PENDING_ROW_LEGEND_SEP = "   "
-"""The three spaces before the legend in :data:`BOX_PENDING_ROW` — where a too-wide row breaks."""
+PENDING_NOTICE_HEAD = "⏸ needs you  #{id}"
+PENDING_NOTICE_TAIL = "/pending {id} shows all"
+
+BOX_PENDING_ROW = "⏸ {count} {noun} pending  #{id}  {rendering}   ctrl+y run · ctrl+g skip · /pending {id}"
 """The one line a staged call gets at the input, in the owner's own words for it: "ignore or
 move to background (under the bottom bar, one decision pending)".
 
@@ -559,6 +560,9 @@ PERMISSION_DEFAULT_DECISION = "reject_once"
 `reject_always`: an accidental keystroke must not write durable state."""
 
 PERMISSION_PROMPT_LABEL = "Permission needed"
+PERMISSION_EXPAND_LEGEND = "   [e] show all"
+EXPAND = "expand"
+"""The key `e` at a card-bearing question: it shows the whole card and does not answer."""
 
 PERMISSION_ANSWER_LINES: dict[str, str] = {
     "allow_once": "✓ allowed once",
@@ -694,7 +698,9 @@ def cannot_ask_reason() -> str | None:
     return None
 
 
-def _build_permission_app(options: str, grantable: bool, output: Any = None) -> Application:
+def _build_permission_app(
+    options: str, grantable: bool, output: Any = None, expandable: bool = False
+) -> Application:
     """A one-keystroke choice for `TerminalChannel.ask_permission` (PRD §3.5).
 
     Deliberately NOT a `Buffer`/line-editor like the input bubble: there is nothing to type, and
@@ -711,6 +717,8 @@ def _build_permission_app(options: str, grantable: bool, output: Any = None) -> 
 
     for key, kind in keys.items():
         _bind(key, kind)
+    if expandable:
+        _bind("e", EXPAND)
 
     @kb.add("enter")
     @kb.add("escape", eager=True)
@@ -1152,6 +1160,9 @@ class TerminalChannel(ChannelAdapter):
 
     channel_id = "terminal"
     stop_word = "Ctrl+C"
+
+    _full_card = None
+    """Set by the REPL to the gate's `full_card`: what `e` at a question prints."""
 
     has_review_surface = True
     """PRD §3.1 choice 2: the terminal shows the diff after the fact, so an in-workspace edit is
@@ -1606,7 +1617,7 @@ class TerminalChannel(ChannelAdapter):
         async with self._output_lock:
             self._stop_thinking()
             self._close_burst()
-            self._console.print(f"  [system.info]{escape(text)}[/system.info]")
+            self._console.print(f"  [system.info]{escape(text).replace(chr(10), chr(10) + '  ')}[/system.info]")
 
     async def send_pending_notice(self, pending: Any, total: int) -> None:
         """One inline line saying a call was parked for the human (:data:`PENDING_NOTICE_LINE`).
@@ -1616,9 +1627,14 @@ class TerminalChannel(ChannelAdapter):
         permanent copy: scroll back a day later and the turn still says which step it skipped
         and why it could not take it.
         """
+        from localharness.agent.card import SEE_PENDING, brief
+
+        card = pending.request.card
         await self._print_notice_line(
-            PENDING_NOTICE_LINE_TERMINAL.format(id=pending.id, rendering=pending.rendering)
-        )
+            PENDING_NOTICE_LINE_TERMINAL.format(id=pending.id, rendering=pending.rendering) if card is None
+            else "\n".join((
+                PENDING_NOTICE_HEAD.format(id=pending.id), sanitize_for_display(brief(card, SEE_PENDING.format(id=pending.id))),
+                PENDING_NOTICE_TAIL.format(id=pending.id))))
 
     async def on_permission_staged(self, event: Any) -> None:
         """PermissionStaged → the transcript line, plus ONE bell if somebody is at the keyboard.
@@ -1856,6 +1872,7 @@ class TerminalChannel(ChannelAdapter):
 
     async def ask_permission(self, request: Any) -> Any:
         """Put one permission question to the person at the keyboard; every unclear key means no, once."""
+        from localharness.agent.card import SEE_KEY, brief
         from localharness.agent.gate_types import Decision
         from localharness.agent.verdict import SCRATCH_OPTIONS_LEGEND
 
@@ -1863,6 +1880,9 @@ class TerminalChannel(ChannelAdapter):
         options = getattr(request, "options_legend", None) or (
             PERMISSION_OPTIONS_GRANTABLE if request.grantable else PERMISSION_OPTIONS_UNGRANTABLE
         )
+        card = getattr(request, "card", None)
+        if card is not None:
+            options += PERMISSION_EXPAND_LEGEND
         queued = True
         self._waiting += 1
         try:
@@ -1872,12 +1892,22 @@ class TerminalChannel(ChannelAdapter):
                 async with self._output_lock:
                     console.print(
                         f"[system.info]{PERMISSION_PROMPT_LABEL}:[/system.info] "
-                        f"{escape(sanitize_for_display(request.display))}"
+                        f"{escape(sanitize_for_display(request.display))}" if card is None else
+                        f"[system.info]{PERMISSION_PROMPT_LABEL}[/system.info]\n"
+                        f"{escape(sanitize_for_display(brief(card, SEE_KEY)))}"
                     )
-                try:
-                    kind = await _build_permission_app(options, request.grantable, output).run_async(handle_sigint=False)
-                except (KeyboardInterrupt, EOFError):
-                    kind = PERMISSION_DEFAULT_DECISION
+                while True:
+                    try:
+                        kind = await _build_permission_app(
+                            options, request.grantable, output, expandable=card is not None
+                        ).run_async(handle_sigint=False)
+                    except (KeyboardInterrupt, EOFError):
+                        kind = PERMISSION_DEFAULT_DECISION
+                    if kind != EXPAND:
+                        break
+                    shown = await self._full_card(request) if self._full_card is not None else brief(card)
+                    async with self._output_lock:
+                        console.print(escape(sanitize_for_display(shown)))
                 kind = kind or PERMISSION_DEFAULT_DECISION
                 lines = PERMISSION_ANSWER_LINES_BY_CLASS.get(
                     getattr(request, "klass", ""),
@@ -2020,19 +2050,15 @@ class TerminalChannel(ChannelAdapter):
         """
         if not self._pending:
             return []
+        from localharness.agent.card import cut
+
         oldest = self._pending[0]
-        count = len(self._pending)
-        line = "  " + BOX_PENDING_ROW.format(
-            count=count, noun=BOX_PENDING_NOUNS[count != 1], id=oldest.id,
-            rendering=oldest.rendering,
-        )
-        # The rendering carries the class and the reason and can outrun the pane, and the hotkey
-        # legend at the END of the row is the part a person must see (dogfood 2026-09-12: a
-        # 160-column pane lost `ctrl+g skip · /pending`). A row that does not fit becomes two
-        # lines, the legend on its own, rather than an ellipsis eating the command.
-        if len(line) > self._columns() > 0:
-            head, _, legend = line.rpartition(BOX_PENDING_ROW_LEGEND_SEP)
-            line = head + "\n     " + legend
+        card = oldest.request.card
+        row = lambda rendering: "  " + BOX_PENDING_ROW.format(  # noqa: E731
+            count=len(self._pending), noun=BOX_PENDING_NOUNS[len(self._pending) != 1], id=oldest.id, rendering=rendering)
+        call = " ".join((oldest.rendering if card is None else card.call_line).split())
+        room = self._columns() - len(row(""))
+        line = row(cut(call, room) if room > 0 else call)
         return [("class:hint", line)]
 
     @staticmethod
@@ -2042,7 +2068,7 @@ class TerminalChannel(ChannelAdapter):
             from prompt_toolkit.application import get_app
 
             return get_app().output.get_size().columns
-        except Exception:  # noqa: BLE001 — no app (tests, teardown): let the row wrap
+        except Exception:  # noqa: BLE001 — no app (tests, teardown): the row is not cut
             return 0
 
     def _box_placeholder(self) -> str:

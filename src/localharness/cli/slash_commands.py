@@ -53,7 +53,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
                  "_slash_verbose", True),
     SlashCommand("/mode", "Permission mode for this session; /mode guarded|trusted|read-only",
                  "_slash_mode", True),
-    SlashCommand("/pending", "Tool calls parked for you to answer", "_slash_pending"),
+    SlashCommand("/pending", "Tool calls parked for you to answer; /pending N shows all of one", "_slash_pending", True),
     SlashCommand("/approve", "Run a parked call; /approve [N] (default: the oldest)", "_slash_approve", True),
     SlashCommand("/deny", "Drop a parked call; /deny [N] (default: the oldest)", "_slash_deny", True),
     SlashCommand("/clear", "Start a fresh conversation; settings and memory stay, an open task pauses", "_slash_clear"),

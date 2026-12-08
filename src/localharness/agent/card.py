@@ -114,6 +114,11 @@ UNREADABLE_REFUSAL = "diff not shown: not readable"
 SIZE_UNKNOWN = "size unknown"
 
 
+def cut(text: str, width: int) -> str:
+    """The text, or its first characters and an ellipsis when it is wider than `width`."""
+    return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
+
+
 def _target(request: PermissionRequest) -> str:
     params = request.tool_params
     for name in (SHELL_COMMAND_PARAMS.get(request.tool_name), "code", "path"):
