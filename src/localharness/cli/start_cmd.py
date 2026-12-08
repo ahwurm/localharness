@@ -55,6 +55,10 @@ console = Console()
 err_console = Console(stderr=True)
 log = logging.getLogger(__name__)
 EXIT_REFUSED = 78  # sysexits EX_CONFIG: what the session unit's RestartPreventExitStatus stops on
+EXIT_LIMIT = 3
+EXIT_FAILED = 4
+EXIT_UNAVAILABLE = 69  # sysexits EX_UNAVAILABLE; 70 is EX_SOFTWARE
+EXIT_SOFTWARE = 70
 NO_CONFIG_LINE = "No config.yaml in {directory}."
 
 

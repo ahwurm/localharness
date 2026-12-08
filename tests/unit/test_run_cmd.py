@@ -125,3 +125,61 @@ async def test_the_effort_notice_is_sent_before_the_channel_stops(tmp_path, monk
     await drive_once(tmp_path, monkeypatch, "go")
 
     assert order == ["announce", "stop"]
+
+
+class _Stream:
+    def __init__(self, tty: bool) -> None:
+        self.tty, self.buffer = tty, io.BytesIO()
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
+def test_run_without_a_task_at_a_terminal_is_a_usage_error():
+    import pytest
+    import typer
+
+    from localharness.cli.run_cmd import MAX_TASK_BYTES, read_task
+
+    def piped(data: bytes) -> _Stream:
+        stream = _Stream(False)
+        stream.buffer = io.BytesIO(data)
+        return stream
+
+    with pytest.raises(typer.BadParameter):
+        read_task(None, _Stream(True))
+    for bad in ("", "   "):
+        with pytest.raises(typer.BadParameter):
+            read_task(bad, piped(b"ignored"))
+    with pytest.raises(typer.BadParameter):
+        read_task(None, piped(b"x" * (MAX_TASK_BYTES + 1)))
+    assert read_task(None, piped(b"x" * MAX_TASK_BYTES)) == "x" * MAX_TASK_BYTES
+    assert read_task(" do it \n", _Stream(True)) == " do it \n"
+    assert read_task(None, piped(b"fix \xff it\n")) == "fix � it\n"
+
+
+def test_a_reply_written_to_a_terminal_is_sanitised_and_to_a_pipe_is_not():
+    from localharness.cli.run_cmd import write_reply
+
+    terminal, pipe, both = _Stream(True), _Stream(False), _Stream(True)
+
+    write_reply(terminal, "a\x1b[2Jb\rc", stdout_tty=True, stderr_tty=False)
+    write_reply(pipe, "a\ud800b\x1b[2J", stdout_tty=False, stderr_tty=True)
+    write_reply(both, "shown already", stdout_tty=True, stderr_tty=True)
+
+    assert terminal.buffer.getvalue() == b"abc\n"
+    assert pipe.buffer.getvalue() == "a?b\x1b[2J\n".encode()
+    assert both.buffer.getvalue() == b""
+
+    class Broken(_Stream):
+        def __init__(self) -> None:
+            super().__init__(False)
+            self.buffer = self
+
+        def write(self, data: bytes) -> int:
+            raise BrokenPipeError
+
+        def flush(self) -> None:
+            raise BrokenPipeError
+
+    write_reply(Broken(), "x", stdout_tty=False, stderr_tty=False)
