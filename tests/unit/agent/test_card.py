@@ -248,3 +248,9 @@ def test_a_registered_secret_is_masked_on_both_sides_and_is_not_a_change(tmp_pat
 def test_terminal_control_text_in_a_diff_is_escaped(tmp_path):
     stat, diff = _text(_write_request(tmp_path / "n.txt", "\x1b[31mred\r‮\n"), tmp_path)
     assert "\x1b" not in diff and "‮" not in diff and "\\u001b" in diff
+
+
+def test_a_note_about_always_being_off_ends_the_brief_card():
+    lines = brief(_card(note="(always is off here)")).splitlines()
+    assert len(lines) == 4 and lines[-1] == "(always is off here)"
+    assert brief(_card()).splitlines()[-1].startswith("bash_exec")

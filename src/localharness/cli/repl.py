@@ -1767,18 +1767,17 @@ class OrchestratorREPL:
                 await self._channel.send_message(
                     PENDING_NO_SUCH.format(id=f"#{arg}"), metadata={"style": "system.error"})
                 return
-            await self._channel.send_message(await gate.full_card(int(arg)), metadata={"style": "system.info"})
+            text = await gate.full_card(int(arg))
+            if (send_card := getattr(self._channel, "send_full_card", None)) is not None:
+                await send_card(text, f"call-{int(arg)}")
+            else:
+                await self._channel.send_message(text, metadata={"style": "system.info"})
             return
         if not queue:
             await self._channel.send_message(NOTHING_PENDING, metadata={"style": "system.info"})
             return
-        lines = [PENDING_HEADER.format(total=len(queue)), *(row for p in queue if not p.whole for row in self._pending_rows(p))]
+        lines = [PENDING_HEADER.format(total=len(queue)), *(row for p in queue for row in self._pending_rows(p))]
         await self._channel.send_message("\n".join(lines), metadata={"style": "system.info"})
-        for p in queue:
-            if p.whole:
-                await self._channel.send_message(
-                    PENDING_LINE.format(id=p.id, label=p.agent_label, rendering=p.rendering),
-                    metadata={"style": "system.info", "verbatim": True})
 
     async def _handle_pending_answer(self, arg: str, *, approve: bool, nudge: bool = False) -> None:
         """`/approve [N]` and `/deny [N]` — answer one parked call; no argument takes the oldest.
@@ -1811,7 +1810,7 @@ class OrchestratorREPL:
             return
         await self._channel.send_message(
             PENDING_ANSWERED_LINE.format(id=answered.id, verb=verb, rendering=answered.rendering),
-            metadata={"style": "system.info", **({"verbatim": True} if answered.whole else {})},
+            metadata={"style": "system.info"},
         )
         template = PENDING_APPROVED_NUDGE if approve else PENDING_DENIED_NUDGE
         text = template.format(id=answered.id, rendering=answered.rendering)

@@ -539,6 +539,17 @@ From v0.14 every tool call of every agent — subagents included — passes one 
 before it runs. The function is code, not a judgment call by a model: the same call in the same
 workspace always gets the same answer. It runs in a fixed order and the first match wins.
 
+A held call is shown as a card: what the agent says the call is for, why the harness held it, and the call
+with the size of an edit or a write; all of it, with a diff for an edit or a write, is one step away (`e` at a
+question, `/pending N`, 🔎 on Discord) and seeing it never answers the call. The first line, labelled `Agent says`,
+is the one thing the model writes: an optional `purpose` argument the harness adds to every tool that can be held and
+removes before the tool, the gate, the repeat check, the ledger or a hook sees the call, so it cannot change the
+verdict, the key of an "always" or what a yes covers. It can be wrong, or steered by text the agent has read, and a run
+that has read outside text marks it so. Everything else on the card is written by the harness from the call itself, each
+character outside printable ASCII shown as an escape. A diff reads the file only when it is a regular file under 256 KB
+and not on the secret-path list, and registered secret values are masked on both sides; a protected file that is not
+secret, a skill or `config.yaml` say, is shown in its diff.
+
 **The default mode is `auto`: one question about the workspace, then a blacklist.** v0.14.0
 shipped `guarded` as the default — ask once about each new thing, remember the answer — and in
 real use it stopped people during ordinary work. A gate that interrupts ordinary work trains you
@@ -604,8 +615,8 @@ read and argue with. Each step below says what it does in `auto`.
 2. **`AUTO_BLACKLIST`: parked for a human, never a blocking prompt, and no answer is
    remembered.** In a trusted workspace this is the **whole** of what still needs a person.
    Everything not on it runs without asking. Since 0.14.2 a hit here does not stop the loop: the
-   call is staged as a pending decision (`/pending`, `/approve N`, `/deny N`; ctrl+y / ctrl+g in
-   the terminal, ✅ / ❌ on the Discord notice), the model is told to continue without that step,
+   call is staged as a pending decision (`/pending`, `/pending N` for the whole call, `/approve N`, `/deny N`;
+   ctrl+y / ctrl+g in the terminal, ✅ / ❌ / 🔎 on the Discord notice), the model is told to continue without that step,
    and an approval is a one-shot pass for that exact call — tool plus arguments — so approving
    one `rm -rf` target never covers another. The queue lives in the session and is not persisted. It is one structure in
    `agent/gate_types.py` with four fields, listed here in that order:
@@ -2658,17 +2669,17 @@ Added with the mobile plugin:
   records the grant (✅ on the question counts once). The bot ignores its own reactions, so it can
   never answer its own question; what it sends pings nobody but the person it replies to (no
   `@everyone`, role or user mention from model text); and a masked link (`[text](url)`) is sent as
-  its text followed by the plain address, so the address you would open is in view (a held call's notice in a
-  session no person at a terminal started is the one exception: it is sent as it is, so what you read is what runs). A message the
+  its text followed by the plain address, so the address you would open is in view. A message the
   bot sends carries no link preview. Whether Discord still fetches the URL by itself has not been
   checked against a live server. Files that users upload are kept as metadata only and are not passed
   to the model; outbound files are read only from core's artifact folder.
   The bot can message one account first, the owner. The owner is set in machine-level config.
   A question that holds a turn is never sent first. In `auto` a parked call's notice is, and the
   owner may approve that one call. In a session no person at a terminal started that notice is
-  the call whole, every parameter shown, sent exactly as built inside a fence: no link in it is
-  rewritten and no piece of it is cut. A call that cannot be shown whole in one notice, or that is held after the
-  turn has already sent the owner its four messages, is skipped, and the owner gets one line saying so. Limits: one settings section, `dispatch.discord.*`, feeds every
+  the brief card, with a line naming what a shell or code call hides, and 🔎 on it sends the whole call, every
+  parameter, in one message or as one text file; a call is no longer refused for its length or for a code fence. A call
+  that is held after the turn has already sent the owner its four messages, or when the owner cannot be written to, is
+  skipped, and the owner gets one line saying so. Limits: one settings section, `dispatch.discord.*`, feeds every
   dispatch adapter today (a second platform would share Discord's token and allow-list until it
   gets its own section), and this plugin build has not yet been
   verified against a live Discord server.

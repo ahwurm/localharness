@@ -238,6 +238,8 @@ class Card:
     yes_means: str
     call: str
     pending_id: int | None = None
+    note: str = ""
+    """Why an answer cannot be remembered here, when the machine keeps "always" to the people at it."""
 
     @property
     def cut(self) -> int:
@@ -278,9 +280,8 @@ class PendingCall:
     nothing about the call has to be re-derived to render or re-run it."""
 
     rendering: str
-    """The human rendering — ``request.display`` BEFORE the subagent prefix, e.g.
-    ``bash_exec: rm -rf ~/old-notes``, or the whole fenced call when ``whole``. Kept as its own
-    field because every surface that shows a pending call shows this string and only this string."""
+    """The call line without the subagent prefix, e.g. ``bash_exec  rm -rf ~/old-notes``. Kept as its
+    own field because the model's observation, the answered lines and the nudge show this string."""
 
     agent_label: str
     """Who asked, as :data:`~localharness.agent.gate.SUBAGENT_DISPLAY_PREFIX` renders it, or ``""``
@@ -297,9 +298,6 @@ class PendingCall:
     read by a human deciding whether a queued call is still worth running, and "queued at 14:02"
     only means something on a clock they share."""
 
-    whole: bool = False
-    """The rendering is the whole call, fenced, built for a session no person at a terminal started."""
-
 
 PENDING_OBSERVATION = (
     "needs a human (pending #{id}: {rendering}). The human is not required to answer now. "
@@ -313,18 +311,9 @@ That waiting is NOT the plan — a model told only "a human was asked" will poli
 the very stall staging exists to remove. And that the pending number belongs in the final answer,
 so the human who never looked at the channel still learns what was skipped."""
 
-HELD_BECAUSE: dict[str, str] = {
-    "shell-destructive": "it deletes or overwrites something and cannot be undone",
-    "interpreter-inline": "it runs code typed into the command",
-    "code-exec": "it runs code",
-    TOOL_SCRIPT_UNCONFIRMED: "it runs a tool script that is new or changed",
-    "edit-outside": "it writes outside the project",
-}
-HELD_BECAUSE_DEFAULT = "it needs your approval"
-READ_OUTSIDE = ", and this run has read text from outside"
 NOT_SHOWN_LINE = "Not shown: the files it runs or reads, and its environment. Approve only if you know them."
 CALL_NOT_SHOWN_REASON = (
-    "the owner cannot review this call in a notice here: leave it and say so in your answer."
+    "the owner cannot be sent a notice about this call now: leave it and say so in your answer."
 )
 
 PENDING_REPEAT_OBSERVATION = "already pending as #{id}; do not retry it, continue without it."

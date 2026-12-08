@@ -1266,7 +1266,7 @@ async def test_approve_during_a_running_turn_nudges_it_instead_of_starting_anoth
         session.agent._turn_task = None
 
     assert len(pushed) == 1
-    assert pushed[0].startswith("Human approved pending #1 (bash_exec: git reset --hard HEAD~1")
+    assert pushed[0].startswith("Human approved pending #1 (bash_exec  git reset --hard HEAD~1")
     assert pushed[0].endswith("Run it now if it is still useful, then continue.")
     assert session.gate.pending == {}
 

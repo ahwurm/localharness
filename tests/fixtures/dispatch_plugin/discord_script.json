@@ -187,7 +187,7 @@
  [
   "send",
   "c7",
-  "⏸ **needs you**  #3  `bash_exec: rm -rf ~/old-notes-3`   (1 pending) — react ✅ to run it, ❌ to skip, or reply `/approve 3` · `/deny 3`"
+  "⏸ **needs you**  #3  (1 pending)\n`bash_exec: rm -rf ~/old-notes-3`\nReact ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message."
  ],
  [
   "react",
@@ -200,6 +200,11 @@
   "❌"
  ],
  [
+  "react",
+  "m1022",
+  "🔎"
+ ],
+ [
   "resolve",
   null,
   "approve #3"
@@ -207,7 +212,7 @@
  [
   "edit",
   "m1022",
-  "⏸ **needs you**  #3  `bash_exec: rm -rf ~/old-notes-3`   (1 pending) — react ✅ to run it, ❌ to skip, or reply `/approve 3` · `/deny 3`\n✅ ran #3 — approved; the model re-issues the call."
+  "⏸ **needs you**  #3  (1 pending)\n`bash_exec: rm -rf ~/old-notes-3`\nReact ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message.\n✅ ran #3 — approved; the model re-issues the call."
  ],
  [
   "react",
@@ -222,7 +227,7 @@
  [
   "send",
   "c8",
-  "⏸ **needs you**  #4  `bash_exec: rm -rf ~/old-notes-4`   (1 pending) — react ✅ to run it, ❌ to skip, or reply `/approve 4` · `/deny 4`"
+  "⏸ **needs you**  #4  (1 pending)\n`bash_exec: rm -rf ~/old-notes-4`\nReact ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message."
  ],
  [
   "react",
@@ -233,6 +238,11 @@
   "react",
   "m1024",
   "❌"
+ ],
+ [
+  "react",
+  "m1024",
+  "🔎"
  ],
  [
   "resolve",
@@ -242,7 +252,7 @@
  [
   "edit_failed",
   "m1024",
-  "⏸ **needs you**  #4  `bash_exec: rm -rf ~/old-notes-4`   (1 pending) — react ✅ to run it, ❌ to skip, or reply `/approve 4` · `/deny 4`\n❌ skipped #4 — denied."
+  "⏸ **needs you**  #4  (1 pending)\n`bash_exec: rm -rf ~/old-notes-4`\nReact ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message.\n❌ skipped #4 — denied."
  ],
  [
   "reply",
@@ -252,7 +262,7 @@
  [
   "send",
   "c8",
-  "⏸ **needs you**  #5  `bash_exec: rm -rf ~/old-notes-5`   (2 pending) — react ✅ to run it, ❌ to skip, or reply `/approve 5` · `/deny 5`"
+  "⏸ **needs you**  #5  (2 pending)\n`bash_exec: rm -rf ~/old-notes-5`\nReact ✅ to run, ❌ to refuse, 🔎 to see all of it. Answer on this message."
  ],
  [
   "react",
@@ -263,6 +273,11 @@
   "react",
   "m1025",
   "❌"
+ ],
+ [
+  "react",
+  "m1025",
+  "🔎"
  ],
  [
   "close",

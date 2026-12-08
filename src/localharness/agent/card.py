@@ -114,6 +114,12 @@ UNREADABLE_REFUSAL = "diff not shown: not readable"
 SIZE_UNKNOWN = "size unknown"
 
 
+def parked_text(pending: object) -> str:
+    """A parked call as a phone shows it: the brief card, else the call line."""
+    card = getattr(getattr(pending, "request", None), "card", None)
+    return brief(card, SEE_PENDING.format(id=pending.id)) if card is not None else getattr(pending, "rendering", "")
+
+
 def cut(text: str, width: int) -> str:
     """The text, or its first characters and an ellipsis when it is wider than `width`."""
     return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
@@ -137,7 +143,7 @@ def _yes_means(request: PermissionRequest, parked: bool) -> str:
 
 def build(
     request: PermissionRequest, purpose: object, *, parked: bool, stat: str, workspace: Path,
-    label: str = "", source: Optional[str] = None, pending_id: Optional[int] = None,
+    label: str = "", source: Optional[str] = None, pending_id: Optional[int] = None, note: str = "",
 ) -> Card:
     says = escape_call_text(purpose, one_line=True)[:SAYS_MAX_CHARS].rstrip() if isinstance(purpose, str) else ""
     held, held_long = CLASS_REASONS.get(request.klass, (HELD_FALLBACK, HELD_FALLBACK_LONG))
@@ -170,6 +176,7 @@ def build(
         yes_means=_yes_means(request, parked),
         call=call_text(tool, shown, workspace) + (f"\n{NOT_SHOWN_LINE}" if runs_code else ""),
         pending_id=pending_id,
+        note=note,
     )
 
 
@@ -183,7 +190,7 @@ def brief(card: Card, see: str = "", *, code: bool = False) -> str:
     lines = _head(card, (lambda text: f"`{text}`") if code else str)
     if card.cut:
         lines.append(f"Part of this call is not shown. {see}".rstrip())
-    return "\n".join(lines)
+    return "\n".join([*lines, *([card.note] if card.note else [])])
 
 
 def full(card: Card, diff: str = "") -> str:

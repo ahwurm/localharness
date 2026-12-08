@@ -870,12 +870,14 @@ class MobileServer:
         refusal = self._authed(request, post=False)
         if refusal is not None:
             return refusal
+        from localharness.agent.card import parked_text
+
         gate = self.channel._gate
         parked = []
         for pending in list(getattr(gate, "pending", {}).values()):
             parked.append({
                 "id": pending.id,
-                "rendering": pending.rendering,
+                "rendering": parked_text(pending),
                 "agent_label": pending.agent_label,
                 "session_id": pending.session_id,
                 "created_at": pending.created_at,

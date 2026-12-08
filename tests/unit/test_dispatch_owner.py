@@ -591,7 +591,7 @@ async def test_parked_notice_without_target_goes_to_owner(fake, tmp_path):
         notice = ch._pending_notices[1]
         assert notice.conversation is fake.dm_channel(42)
         assert [r[1] for r in _posts(fake, "c10042")] == ["c10042"] and _posts(fake, "c7") == []
-        assert [r[2] for r in fake.log if r[0] == "react" and r[1] == f"m{notice.message.id}"] == ["✅", "❌"]
+        assert [r[2] for r in fake.log if r[0] == "react" and r[1] == f"m{notice.message.id}"] == ["✅", "❌", "🔎"]
         await fake.react(notice.message.id, 42, "✅")
         await asyncio.wait_for(turn.begun.wait(), 2.0)
         assert _posts(fake, "c10042")[-1][2].startswith("Pending #1 approved")
@@ -653,7 +653,7 @@ def _artifact_event(tmp_path):
 
 async def test_unprompted_output_is_capped(fake, tmp_path):
     event, state = _artifact_event(tmp_path)
-    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x")
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x", request=types.SimpleNamespace(card=None, tool_name="bash_exec"))
     ch = await _channel(fake, state_dir=state)
     try:
         await _answered_turn(fake, ch)
@@ -746,7 +746,7 @@ def _warnings(logs):
 
 async def test_refused_direct_message_warns_once(fake):
     ch = await _channel(fake)
-    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x")
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x", request=types.SimpleNamespace(card=None, tool_name="bash_exec"))
     try:
         await _answered_turn(fake, ch)
         ch.turn_ended()

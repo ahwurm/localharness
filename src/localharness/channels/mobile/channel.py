@@ -304,6 +304,7 @@ class MobileChannel(ChannelAdapter):
     _nudge_resolver: Optional[Callable[[str, str], Awaitable[bool]]] = None
     _cancel_resolver: Optional[Callable[[], Awaitable[bool]]] = None
     _queued_resolver: Optional[Callable[[str], None]] = None
+    _full_card: Optional[Callable[[Any], Awaitable[str]]] = None
     _model_list_resolver: Optional[Callable[[], Awaitable[dict]]] = None
 
     def __init__(self, bus: EventBus, config: dict[str, Any]) -> None:
@@ -524,6 +525,7 @@ class MobileChannel(ChannelAdapter):
         # registry, the memory tools and the embedding model alive with it (found by measuring
         # the sleeping server, 2026-10-04).
         self._pending_resolver = self._nudge_resolver = self._cancel_resolver = self._queued_resolver = None
+        self._full_card = None
         self._model_list_resolver = None
         self._memory_slot = MemorySlot()  # closes with the session — a dead store must not answer
         self._artifact_roots = {}  # the next session's plugins decide what is served
@@ -827,11 +829,13 @@ class MobileChannel(ChannelAdapter):
             # NOT gated on `root`: a subagent's parked call needs a human exactly as much as the
             # orchestrator's does, and 45% of real sessions delegate.
             if policy is not None:
+                from localharness.agent.card import parked_text
+
                 pending = getattr(event, "pending", None)
                 self._push_fire(policy.needs_you(
                     sid, kind="parked",
                     pending_id=getattr(pending, "id", None),
-                    detail=(getattr(pending, "rendering", "") or "")[:PUSH_SUMMARY_CHARS],
+                    detail=(parked_text(pending) or "")[:PUSH_SUMMARY_CHARS],
                     private=private,
                 ))
         elif isinstance(event, PermissionResolved):
@@ -1344,6 +1348,8 @@ class MobileChannel(ChannelAdapter):
         grantable = bool(getattr(request, "grantable", False))
         tool_name = getattr(request, "tool_name", "") or ""
         schema = self._tool_registry.schema_of(tool_name) if self._tool_registry is not None else None
+        from localharness.agent.card import brief
+
         return BlockingAsk(
             session_id=self.session_id,
             request_id=request_id,
@@ -1353,7 +1359,7 @@ class MobileChannel(ChannelAdapter):
             key=getattr(request, "key", None),
             grantable=grantable,
             reason=sanitize_for_display(getattr(request, "reason", "") or ""),
-            display=sanitize_for_display(getattr(request, "display", "") or ""),
+            display=sanitize_for_display(brief(card) if (card := getattr(request, "card", None)) else getattr(request, "display", "") or ""),
             agent_id=getattr(request, "agent_id", None),
             call_id=getattr(request, "call_id", None),
             options_legend=getattr(request, "options_legend", None),

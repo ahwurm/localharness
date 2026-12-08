@@ -182,14 +182,14 @@ class DiscordAdapter:
             self._owner_dm = await (await self._client.fetch_user(int(owner_id))).create_dm()
         return self._owner_dm
 
-    async def send(self, conversation: Any, text: str, *, verbatim: bool = False) -> Any:
-        return await conversation.send(text if verbatim else plain_links(text), suppress_embeds=True)
+    async def send(self, conversation: Any, text: str) -> Any:
+        return await conversation.send(plain_links(text), suppress_embeds=True)
 
     async def react(self, message: Any, emoji: str) -> None:
         await message.add_reaction(emoji)
 
-    async def edit(self, handle: Any, text: str, *, verbatim: bool = False) -> None:
-        await handle.edit(content=text if verbatim else plain_links(text), suppress=True)
+    async def edit(self, handle: Any, text: str) -> None:
+        await handle.edit(content=plain_links(text), suppress=True)
 
     async def reply(self, handle: Any, text: str) -> Any:
         return await handle.reply(plain_links(text), suppress_embeds=True)

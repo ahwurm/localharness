@@ -86,7 +86,7 @@ def test_the_reference_page_is_written_against_the_current_version():
 
 
 def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page():
-    """`staged`, `whole` and the request's `asks`, `touched` and `card` re-recorded the snapshot at the same version: that holds only while an
+    """`staged` and the request's `asks`, `touched` and `card` re-recorded the snapshot at the same version: that holds only while an
     old page can ignore them, so a field the page starts reading, or one that becomes required,
     must bump instead."""
     import re
@@ -96,10 +96,9 @@ def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page(
     schemas = event_schemas()
     assert "staged" not in schemas["Observation"].get("required", [])
     defs = schemas["PermissionStaged"]["$defs"]
-    assert "whole" not in defs["PendingCall"].get("required", [])
     assert not {"asks", "touched", "card"} & set(defs["PermissionRequest"].get("required", []))
     html = (PACKAGED_UI_DIR / "index.html").read_text(encoding="utf-8")
-    assert not re.search(r"data\.staged\b|pending\.whole\b|request\.(asks|touched|card)\b", html)
+    assert not re.search(r"data\.staged\b|request\.(asks|touched|card)\b", html)
 
 
 def test_every_frame_is_described():

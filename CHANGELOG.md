@@ -6,7 +6,11 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **A held call shows what the agent says it is for, why it was held, and the size of the change** — the terminal and Discord show three lines in place of one cut command: `Agent says:` (or `(gave no reason)`), `Held because:` naming what is touched (`it edits a skill: instructions every later session follows`), and the call with `+12 −3 lines` for an edit or a write. The agent's line is an optional `purpose` argument the harness adds to every tool that can be held and removes before anything runs; it never changes what is asked or what a yes covers. At a question, `e` shows all of it, with a diff for an edit or a write; `/pending N` does the same, also while a turn runs, and `/pending` lists two lines a call. On Discord, 🔎 sends the whole call in one message or as a text file. Seeing it never answers the call.
+
 ### Changed
+- **A background session parks a held call however long it is** — it used to refuse a call that did not fit one notice or held a code fence. The notice is the brief card, 🔎 sends the whole call as a file when it is long, and a call is still refused only when the owner cannot be sent a notice.
 - **Ctrl+G skips a pending call; Ctrl+N no longer does** — editors' terminals keep Ctrl+N for themselves (in Zed it opens a new file), so the key never reached the harness there. Ctrl+Y still runs the call. `ctrl-g` is no longer a chord `terminal.keys.nudge` or `terminal.keys.newline` may name: a config that lists it is refused with one line that says to use `ctrl-o`.
 
 ## [0.30.0] — 2026-12-04

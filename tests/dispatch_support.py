@@ -159,6 +159,7 @@ class FakeDiscord:
             def __init__(self, fp: Any, filename: str | None = None, **_: Any) -> None:
                 self.fp = fp
                 self.filename = filename or Path(str(fp)).name
+                self.text = Path(str(fp)).read_text(encoding="utf-8", errors="replace") if Path(str(fp)).is_file() else None
                 fake.files.append(self)
 
         mod.Intents = Intents

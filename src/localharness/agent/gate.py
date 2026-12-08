@@ -35,13 +35,9 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILE_REASON,
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDER_REASON,
-    HELD_BECAUSE,
-    HELD_BECAUSE_DEFAULT,
     MODE_STRICTNESS,
-    NOT_SHOWN_LINE,
     PENDING_OBSERVATION,
     PENDING_REPEAT_OBSERVATION,
-    READ_OUTSIDE,
     UNGRANTABLE_OBSERVATION_SUFFIX,
     Asker,
     Decision,
@@ -56,8 +52,6 @@ from localharness.agent.gate_types import (
 from localharness.agent.permissions import PermissionResult
 from localharness.agent.taint import TAINTED_ASK_CLASSES, Taint
 from localharness.agent.verdict import (
-    CODE_EXEC_TOOLS,
-    SHELL_COMMAND_PARAMS,
     SHELL_WORKING_DIR_PARAMS,
     DenyFn,
     GateContext,
@@ -305,15 +299,6 @@ def call_text(tool_name: str, params: dict, workspace: Path) -> str:
     return "\n".join(lines)
 
 
-def whole_rendering(request: PermissionRequest, call: str) -> str:
-    """The stored text of a call held in a session nobody started at a terminal: why, the fenced call, what is unseen."""
-    why = HELD_BECAUSE.get(request.klass, HELD_BECAUSE_DEFAULT)
-    if request.klass in HELD_BECAUSE and request.klass != "shell-destructive" and request.trusts_pages:
-        why += READ_OUTSIDE
-    tail = [NOT_SHOWN_LINE] if request.tool_name in SHELL_COMMAND_PARAMS or request.tool_name in CODE_EXEC_TOOLS else []
-    return "\n".join([f"Held because {why}.", "```", call, "```", *tail])
-
-
 def derive_session_boundary(
     cwd: Optional[Path] = None, local_dir: Optional[Path] = None
 ) -> Optional[Path]:
@@ -487,7 +472,7 @@ class PermissionGate:
         :meth:`attach_channel` (``ChannelAdapter.local_operator``); False until one is attached."""
         self._background = False
         """No person at a terminal started this session: read once by :meth:`attach_channel`."""
-        self._notice_fits = None
+        self._can_notify = None
         self.trusted_for_run = trusted_for_run
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
         the project counts as trusted for this run only and nothing is recorded. Read by
@@ -551,7 +536,7 @@ class PermissionGate:
         if self._background:
             self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
                 (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))
-        self._notice_fits = getattr(channel, "notice_fits", None)
+        self._can_notify = getattr(channel, "can_notify", None)
         self.asker = channel.ask_permission if getattr(channel, "can_ask", False) else None
 
     @property
@@ -795,15 +780,8 @@ class PermissionGate:
                 reason=PENDING_REPEAT_OBSERVATION.format(id=staged.id),
                 pending=staged,
             )
-        rendering, whole = request.display, False
-        if self._background:
-            call = call_text(request.tool_name, request.tool_params, self.workspace)
-            rendering, whole = whole_rendering(request, call), True
-            if "```" in call or not (
-                self._notice_fits is not None
-                and self._notice_fits(self._pending_seq + 1, len(self.pending) + 1, rendering) is True
-            ):
-                return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
+        if self._background and not (self._can_notify is not None and self._can_notify() is True):
+            return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
         attributed = await self._card(
             self._attributed(request, agent_id=agent_id, call_id=call_id), purpose, parked=True,
             pending_id=self._pending_seq + 1)
@@ -811,11 +789,10 @@ class PermissionGate:
         staged = PendingCall(
             id=self._pending_seq,
             request=attributed,
-            rendering=rendering,
+            rendering=attributed.card.call_line.removeprefix(attributed.card.label),
             agent_label=self._agent_label(agent_id),
             session_id=session_id,
             created_at=time.time(),
-            whole=whole,
         )
         self.pending[staged.id] = staged
         self._pending_by_call[identity] = staged.id
@@ -953,14 +930,14 @@ class PermissionGate:
         from localharness.core.events import CANCELLED_RESOLUTION, PermissionAsked
 
         request = self._attributed(request, agent_id=agent_id, call_id=call_id)
+        note = ""
         if request.grantable and self._remote_locked():
             # The machine keeps "always" to the people at it: the remote channel renders an
             # ungrantable question (no always offered) and `_remember` writes nothing durable
             # even if an always comes back anyway.
-            request = replace(request, grantable=False,
-                              display=f"{request.display}\n"
-                              f"{BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE}")
-        request = await self._card(request, purpose, parked=False)
+            note = BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE
+            request = replace(request, grantable=False, display=f"{request.display}\n{note}")
+        request = await self._card(request, purpose, parked=False, note=note)
         await self._publish(
             PermissionAsked(
                 agent_id=agent_id,
@@ -1026,6 +1003,7 @@ class PermissionGate:
 
     async def _card(
         self, request: PermissionRequest, purpose: Optional[str], *, parked: bool, pending_id: Optional[int] = None,
+        note: str = "",
     ) -> PermissionRequest:
         """The request with its card, the edit's size read off the file away from the event loop."""
         from localharness.agent import card
@@ -1039,7 +1017,7 @@ class PermissionGate:
         return replace(request, card=card.build(
             request, purpose, parked=parked, stat=stat, workspace=self.workspace,
             label=self._agent_label(request.agent_id or ""), source=self.taint.source(request.agent_id or ""),
-            pending_id=pending_id))
+            pending_id=pending_id, note=note))
 
     async def full_card(self, which: "PermissionRequest | int") -> str:
         """The whole card of a request, or of a parked call by number."""
