@@ -140,6 +140,7 @@
   "root_order": [
     "init",
     "start",
+    "run",
     "doctor",
     "skills",
     "validate",
@@ -208,6 +209,10 @@
     [
       "propose",
       "Generate ONE typed mutation {diff, rationale} for ONE component from failed TRAIN traces."
+    ],
+    [
+      "run",
+      "Do one task and exit."
     ],
     [
       "skills",

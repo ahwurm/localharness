@@ -38,7 +38,7 @@ app = typer.Typer(
 
 app.command("init")(init_app)
 app.command("start")(start_app)
-app.command("run", help=RUN_HELP)(run_app)
+app.command("run", help=RUN_HELP, short_help="Do one task and exit.")(run_app)
 app.command("doctor")(doctor)
 app.command("skills")(skills)
 app.command("validate")(validate)
