@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from localharness.core.types import ToolCall
@@ -42,6 +43,9 @@ class PermissionResult:
 class PermissionEvaluator:
     """Evaluates tool calls against deny patterns from PermissionConfig."""
 
+    def __init__(self, waived: Collection[str] = ()) -> None:
+        self.waived = frozenset(waived)
+
     def evaluate(self, tool_call: ToolCall, permissions: object) -> PermissionResult:
         """Return PermissionResult(denied=True) if any deny pattern matches.
 
@@ -51,6 +55,8 @@ class PermissionEvaluator:
         """
         deny_patterns: list[str] = getattr(permissions, "deny_patterns", [])
         for pattern in deny_patterns:
+            if pattern in self.waived:
+                continue
             match = re.match(r"^([a-z_][a-z0-9_]*)(?:\((.+)\))?$", pattern)
             if not match:
                 continue

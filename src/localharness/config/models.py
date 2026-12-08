@@ -457,6 +457,126 @@ class AskConfig(BaseModel):
 _GATE_TO_ASK_FIELD: dict[str, str] = {v: k for k, v in ASK_TO_GATE_FIELD.items()}
 
 
+SHIPPED_DENY_PATTERNS: tuple[str, ...] = (
+    # --- credential / config file writes ---
+    "write(*/.env)",
+    "write(*/secrets*)",
+    "write(*/config.yaml)",
+    # write(*/agents/*.yaml) shipped until this release and is no longer a default: the
+    # agent may write agent files (self-extension), and what such a file starts, loads or
+    # loosens waits for the user's confirmation at the next start
+    # (config/trust.machine_snapshot). A config written before keeps the pattern — the
+    # migration never removes a pattern and never re-adds one that is absent.
+    # --- privilege escalation + recursive delete + world-writable ---
+    # `sudo *` (bare) + `*sudo *` (embedded); the earlier `sudo:*` glob required a
+    # literal colon after 'sudo' (fnmatch) and so matched NO real sudo command.
+    "bash_exec(*sudo *)",
+    "bash_exec(rm -rf *)",
+    "bash_exec(*rm -rf *)",  # embedded: `cd /tmp && rm -rf x`
+    "bash_exec(chmod 777 *)",
+    # embedded (issue #159): the prefix form above is anchored at the start of the
+    # command, so `find . -exec chmod 777 {} \;` and `cd build && chmod 777 out` walked
+    # straight past it. sudo and rm -rf already ship both forms; chmod did not.
+    "bash_exec(*chmod 777*)",
+    # --- destructive service / process ops (issue #15: the 2026-07-11 run where the
+    # subject bash_exec'd `docker stop` against its OWN vLLM server). Destructive VERBS
+    # only — read-only ops (docker ps, docker logs, systemctl status, journalctl) stay
+    # allowed. Leading+trailing * catches bare AND embedded (`cd x && docker stop y`).
+    "bash_exec(*docker stop*)",
+    "bash_exec(*docker kill*)",
+    "bash_exec(*docker rm*)",  # covers `docker rm` and `docker rmi`
+    "bash_exec(*docker compose down*)",
+    "bash_exec(*docker-compose down*)",
+    "bash_exec(*systemctl stop*)",
+    "bash_exec(*systemctl disable*)",
+    "bash_exec(*systemctl kill*)",
+    "bash_exec(*systemctl mask*)",
+    "bash_exec(*pkill*)",
+    "bash_exec(*killall*)",
+    "bash_exec(kill *)",     # bare `kill -9 <pid>`
+    "bash_exec(* kill *)",   # embedded; space-delimited so `grep skill` is NOT matched
+    "bash_exec(*shutdown*)",
+    "bash_exec(*reboot*)",
+    "bash_exec(*poweroff*)",
+    # --- memory-store artifacts (owner order 2026-09-18: "MAKE SURE it is
+    # inaccessible even to exec so a agent cant search a shitty old memory store").
+    # An agent's memory surface is its TOOLS (memory_search / memory_get / remember),
+    # which read the live store and can never see the cold archive. The shell has no
+    # legitimate memory use, and a leftover or backed-up store file is stale facts
+    # wearing the authority of current ones.
+    #
+    # Anchored on the ARTIFACT NAMES, not on the word "memory", so ordinary code that
+    # merely mentions memory is untouched. `*memory.db*` covers every path form and the
+    # whole SQLite family in one pattern — memory.db, -wal, -shm, .bak, any directory.
+    # `facts_archive` is the cold-archive TABLE (it catches a query against a store
+    # someone copied to another filename); `memory-archive` is the attached-archive db
+    # naming; `localharness memory ` is the owner-only CLI whose `list --archived` and
+    # `restore` verbs would otherwise be an agent-reachable way back into the archive.
+    #
+    # BOTH exec surfaces, because python_exec's own docstring says it has "no
+    # sandbox/isolation — same trust posture as bash_exec": one `import sqlite3` would
+    # walk straight around a bash-only list.
+    #
+    # Case: fnmatch normcases both sides, so these lowercase patterns are
+    # case-SENSITIVE on POSIX (where the filesystem is too, and the file is only ever
+    # created lowercase) and case-INSENSITIVE on Windows (where the filesystem is).
+    # The mechanism's behaviour matches the filesystem's on each platform.
+    #
+    # HONEST SCOPE: this is a guardrail against stumbling and casual access, not a
+    # sandbox. It matches raw pre-expansion argument text, so it cannot see through a
+    # shell glob (`sqlite3 *.db`), a renamed copy, or a string built at runtime. Real
+    # containment is `permissions.workspace_root` or running the subject in a container.
+    "bash_exec(*memory.db*)",
+    "bash_exec(*facts_archive*)",
+    "bash_exec(*memory-archive*)",
+    "bash_exec(*localharness memory *)",
+    "python_exec(*memory.db*)",
+    "python_exec(*facts_archive*)",
+    "python_exec(*memory-archive*)",
+    "python_exec(*localharness memory *)",
+    # --- autostart: what runs at the next login (spec 20 §12, owner-confirmed
+    # 2026-10-13). The user manager's environment, link/edit/set-property/add-wants/
+    # add-requires verbs and `enable` of a unit given by PATH are how an agent would
+    # change what starts at login, so they are refused; `localharness model --autostart`
+    # is the owner's switch. `restart` / `start` / `stop` / `status` of the harness's own
+    # unit, `show-environment` and `enable` of a bare unit name stay allowed: the agent
+    # gains nothing beyond what spec 20 §8.1 says it already has.
+    #
+    # The evaluator fnmatches the RAW command text (no shlex, no whitespace
+    # collapsing), and `*` crosses newlines. So the word verbs are delimited on both
+    # sides by the negated set `[!A-Za-z0-9_.@-]` — any character that cannot be part of
+    # a unit name or a verb (space, tab, newline, a backslash-newline continuation, a
+    # quote, `;`, `&`, `|`) — not by a literal space, which a tab or a quote would walk
+    # past. A name that merely contains the letters (`credit.service`, `x-edit`) has a
+    # name character next to them and is not matched. The environment verbs are not
+    # words of ordinary text and need no delimiter. `enable`, `reenable` and `preset` are
+    # refused only with a `/` after them (an honest over-match: the list errs closed for
+    # what runs at login). `reenable PATH` and `preset PATH` install the same symlink under
+    # `default.target.wants` that `enable PATH` does; `reenable` has a name character before
+    # its `enable`, so the `enable` pattern alone never sees it.
+    #
+    # HONEST SCOPE: the gate covers the agent's tools only. A verb the shell assembles
+    # at run time (quotes inside the word, a variable, an alias), python_exec and the
+    # D-Bus route by other means are residuals the pattern text cannot see.
+    "bash_exec(*systemctl*set-environment*)",
+    "bash_exec(*systemctl*import-environment*)",
+    "bash_exec(*systemctl*unset-environment*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]link[!A-Za-z0-9_.@-]*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]edit[!A-Za-z0-9_.@-]*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]set-property[!A-Za-z0-9_.@-]*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]add-wants[!A-Za-z0-9_.@-]*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]add-requires[!A-Za-z0-9_.@-]*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]enable[!A-Za-z0-9_.@-]*/*)",
+    "bash_exec(*busctl*org.freedesktop.systemd1*)",
+    "bash_exec(*gdbus*org.freedesktop.systemd1*)",
+    "bash_exec(*dbus-send*org.freedesktop.systemd1*)",
+    "bash_exec(*localharness*model*--autostart*)",
+    # defaults revision 5: the two verbs beside `enable PATH` that revision 4 missed
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]reenable[!A-Za-z0-9_.@-]*/*)",
+    "bash_exec(*systemctl*[!A-Za-z0-9_.@-]preset[!A-Za-z0-9_.@-]*/*)",
+)
+
+
 class PermissionConfig(BaseModel):
     """
     Permission policy for an agent.
@@ -495,124 +615,7 @@ class PermissionConfig(BaseModel):
     )
 
     deny_patterns: list[str] = Field(
-        default_factory=lambda: [
-            # --- credential / config file writes ---
-            "write(*/.env)",
-            "write(*/secrets*)",
-            "write(*/config.yaml)",
-            # write(*/agents/*.yaml) shipped until this release and is no longer a default: the
-            # agent may write agent files (self-extension), and what such a file starts, loads or
-            # loosens waits for the user's confirmation at the next start
-            # (config/trust.machine_snapshot). A config written before keeps the pattern — the
-            # migration never removes a pattern and never re-adds one that is absent.
-            # --- privilege escalation + recursive delete + world-writable ---
-            # `sudo *` (bare) + `*sudo *` (embedded); the earlier `sudo:*` glob required a
-            # literal colon after 'sudo' (fnmatch) and so matched NO real sudo command.
-            "bash_exec(*sudo *)",
-            "bash_exec(rm -rf *)",
-            "bash_exec(*rm -rf *)",  # embedded: `cd /tmp && rm -rf x`
-            "bash_exec(chmod 777 *)",
-            # embedded (issue #159): the prefix form above is anchored at the start of the
-            # command, so `find . -exec chmod 777 {} \;` and `cd build && chmod 777 out` walked
-            # straight past it. sudo and rm -rf already ship both forms; chmod did not.
-            "bash_exec(*chmod 777*)",
-            # --- destructive service / process ops (issue #15: the 2026-07-11 run where the
-            # subject bash_exec'd `docker stop` against its OWN vLLM server). Destructive VERBS
-            # only — read-only ops (docker ps, docker logs, systemctl status, journalctl) stay
-            # allowed. Leading+trailing * catches bare AND embedded (`cd x && docker stop y`).
-            "bash_exec(*docker stop*)",
-            "bash_exec(*docker kill*)",
-            "bash_exec(*docker rm*)",  # covers `docker rm` and `docker rmi`
-            "bash_exec(*docker compose down*)",
-            "bash_exec(*docker-compose down*)",
-            "bash_exec(*systemctl stop*)",
-            "bash_exec(*systemctl disable*)",
-            "bash_exec(*systemctl kill*)",
-            "bash_exec(*systemctl mask*)",
-            "bash_exec(*pkill*)",
-            "bash_exec(*killall*)",
-            "bash_exec(kill *)",     # bare `kill -9 <pid>`
-            "bash_exec(* kill *)",   # embedded; space-delimited so `grep skill` is NOT matched
-            "bash_exec(*shutdown*)",
-            "bash_exec(*reboot*)",
-            "bash_exec(*poweroff*)",
-            # --- memory-store artifacts (owner order 2026-09-18: "MAKE SURE it is
-            # inaccessible even to exec so a agent cant search a shitty old memory store").
-            # An agent's memory surface is its TOOLS (memory_search / memory_get / remember),
-            # which read the live store and can never see the cold archive. The shell has no
-            # legitimate memory use, and a leftover or backed-up store file is stale facts
-            # wearing the authority of current ones.
-            #
-            # Anchored on the ARTIFACT NAMES, not on the word "memory", so ordinary code that
-            # merely mentions memory is untouched. `*memory.db*` covers every path form and the
-            # whole SQLite family in one pattern — memory.db, -wal, -shm, .bak, any directory.
-            # `facts_archive` is the cold-archive TABLE (it catches a query against a store
-            # someone copied to another filename); `memory-archive` is the attached-archive db
-            # naming; `localharness memory ` is the owner-only CLI whose `list --archived` and
-            # `restore` verbs would otherwise be an agent-reachable way back into the archive.
-            #
-            # BOTH exec surfaces, because python_exec's own docstring says it has "no
-            # sandbox/isolation — same trust posture as bash_exec": one `import sqlite3` would
-            # walk straight around a bash-only list.
-            #
-            # Case: fnmatch normcases both sides, so these lowercase patterns are
-            # case-SENSITIVE on POSIX (where the filesystem is too, and the file is only ever
-            # created lowercase) and case-INSENSITIVE on Windows (where the filesystem is).
-            # The mechanism's behaviour matches the filesystem's on each platform.
-            #
-            # HONEST SCOPE: this is a guardrail against stumbling and casual access, not a
-            # sandbox. It matches raw pre-expansion argument text, so it cannot see through a
-            # shell glob (`sqlite3 *.db`), a renamed copy, or a string built at runtime. Real
-            # containment is `permissions.workspace_root` or running the subject in a container.
-            "bash_exec(*memory.db*)",
-            "bash_exec(*facts_archive*)",
-            "bash_exec(*memory-archive*)",
-            "bash_exec(*localharness memory *)",
-            "python_exec(*memory.db*)",
-            "python_exec(*facts_archive*)",
-            "python_exec(*memory-archive*)",
-            "python_exec(*localharness memory *)",
-            # --- autostart: what runs at the next login (spec 20 §12, owner-confirmed
-            # 2026-10-13). The user manager's environment, link/edit/set-property/add-wants/
-            # add-requires verbs and `enable` of a unit given by PATH are how an agent would
-            # change what starts at login, so they are refused; `localharness model --autostart`
-            # is the owner's switch. `restart` / `start` / `stop` / `status` of the harness's own
-            # unit, `show-environment` and `enable` of a bare unit name stay allowed: the agent
-            # gains nothing beyond what spec 20 §8.1 says it already has.
-            #
-            # The evaluator fnmatches the RAW command text (no shlex, no whitespace
-            # collapsing), and `*` crosses newlines. So the word verbs are delimited on both
-            # sides by the negated set `[!A-Za-z0-9_.@-]` — any character that cannot be part of
-            # a unit name or a verb (space, tab, newline, a backslash-newline continuation, a
-            # quote, `;`, `&`, `|`) — not by a literal space, which a tab or a quote would walk
-            # past. A name that merely contains the letters (`credit.service`, `x-edit`) has a
-            # name character next to them and is not matched. The environment verbs are not
-            # words of ordinary text and need no delimiter. `enable`, `reenable` and `preset` are
-            # refused only with a `/` after them (an honest over-match: the list errs closed for
-            # what runs at login). `reenable PATH` and `preset PATH` install the same symlink under
-            # `default.target.wants` that `enable PATH` does; `reenable` has a name character before
-            # its `enable`, so the `enable` pattern alone never sees it.
-            #
-            # HONEST SCOPE: the gate covers the agent's tools only. A verb the shell assembles
-            # at run time (quotes inside the word, a variable, an alias), python_exec and the
-            # D-Bus route by other means are residuals the pattern text cannot see.
-            "bash_exec(*systemctl*set-environment*)",
-            "bash_exec(*systemctl*import-environment*)",
-            "bash_exec(*systemctl*unset-environment*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]link[!A-Za-z0-9_.@-]*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]edit[!A-Za-z0-9_.@-]*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]set-property[!A-Za-z0-9_.@-]*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]add-wants[!A-Za-z0-9_.@-]*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]add-requires[!A-Za-z0-9_.@-]*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]enable[!A-Za-z0-9_.@-]*/*)",
-            "bash_exec(*busctl*org.freedesktop.systemd1*)",
-            "bash_exec(*gdbus*org.freedesktop.systemd1*)",
-            "bash_exec(*dbus-send*org.freedesktop.systemd1*)",
-            "bash_exec(*localharness*model*--autostart*)",
-            # defaults revision 5: the two verbs beside `enable PATH` that revision 4 missed
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]reenable[!A-Za-z0-9_.@-]*/*)",
-            "bash_exec(*systemctl*[!A-Za-z0-9_.@-]preset[!A-Za-z0-9_.@-]*/*)",
-        ],
+        default_factory=lambda: list(SHIPPED_DENY_PATTERNS),
         description=(
             "List of deny patterns. Each pattern is in the form: "
             "'{tool_name}({argument_glob})'. "

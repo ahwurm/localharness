@@ -1,12 +1,16 @@
 """A gate told the machine is disposable answers every machine ask yes, and still refuses what is the harness's or the owner's."""
 from __future__ import annotations
 
+import ast
 import dataclasses
+import hashlib
+import inspect
 from pathlib import Path
 
 import pytest
 
-from localharness.agent.gate import PermissionGate
+from localharness.agent import subagent
+from localharness.agent.gate import PermissionGate, deny_fn_from
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
 from localharness.agent.verdict import (
     DISPOSABLE_PROTECTED_REASON,
@@ -18,9 +22,17 @@ from localharness.agent.verdict import (
     GateContext,
     evaluate,
 )
+from localharness.agent.permissions import PermissionEvaluator
+from localharness.agent.subagent import (
+    build_chunk_summarizer_config,
+    build_cruncher_config,
+    build_explore_config,
+)
 from localharness.cli.session_trust import establish_session_trust
 from localharness.config import trust
 from localharness.config.grants import GrantStore, new_refusal
+from localharness.config.models import SHIPPED_DENY_PATTERNS, PermissionConfig
+from localharness.core.types import ToolCall
 
 SETTINGS = GateSettings()
 WRITE = ToolMeta(destructive=True, group="fs.write")
@@ -223,3 +235,65 @@ async def test_no_guarded_line_on_a_disposable_machine(world, recorded):
         assert (mode, notices == []) == (("auto", True) if disposable else ("guarded", False))
         assert g.mode == mode
     assert trust.is_trusted_tree(world.ws) is before
+
+
+SHIPPED_COUNT = 47
+SHIPPED_SHA256 = "8bf1f1489156b2d5e9afbaf5588e9f93c8b6744e806fcc637e22ea70f3d9a2d0"
+SHIPPED_CALLS = (
+    ToolCall(name="bash_exec", arguments={"command": "rm -rf /tmp/x"}),
+    ToolCall(name="bash_exec", arguments={"command": "sudo ls"}),
+    ToolCall(name="bash_exec", arguments={"command": "chmod 777 f"}),
+    ToolCall(name="bash_exec", arguments={"command": "docker stop x"}),
+    ToolCall(name="write", arguments={"path": "/work/proj/.env", "content": "k=v"}),
+)
+
+
+def policies() -> list[PermissionConfig]:
+    return [
+        PermissionConfig(),
+        build_explore_config().permissions,
+        build_cruncher_config().permissions,
+        build_chunk_summarizer_config().permissions,
+    ]
+
+
+def test_the_default_deny_list_is_the_shipped_tuple_unchanged():
+    default = PermissionConfig().deny_patterns
+    assert default == list(SHIPPED_DENY_PATTERNS)
+    assert len(default) == SHIPPED_COUNT
+    assert hashlib.sha256("\n".join(default).encode()).hexdigest() == SHIPPED_SHA256
+
+
+@pytest.mark.parametrize("call", SHIPPED_CALLS, ids=lambda c: next(iter(c.arguments.values())))
+def test_shipped_patterns_are_waived_for_every_loop(call):
+    plain, waiving = PermissionEvaluator(), PermissionEvaluator(waived=SHIPPED_DENY_PATTERNS)
+    for permissions in policies():
+        assert plain.evaluate(call, permissions).denied
+        assert not waiving.evaluate(call, permissions).denied
+        assert not deny_fn_from(waiving, permissions)(call.name, call.arguments).denied
+
+
+def test_a_plain_evaluator_waives_nothing():
+    assert PermissionEvaluator().waived == frozenset()
+
+
+def test_an_owner_pattern_still_denies_on_a_disposable_machine():
+    owner = PermissionConfig(
+        deny_patterns=[*SHIPPED_DENY_PATTERNS, "bash_exec(*kubectl delete*)", "bash_exec(*rm -rf  *)"]
+    )
+    waiving = PermissionEvaluator(waived=SHIPPED_DENY_PATTERNS)
+    kube = ToolCall(name="bash_exec", arguments={"command": "kubectl delete pod x"})
+    variant = ToolCall(name="bash_exec", arguments={"command": "cd /w && rm -rf  build"})
+    assert "kubectl delete" in waiving.evaluate(kube, owner).reason
+    assert "rm -rf  " in waiving.evaluate(variant, owner).reason
+    assert not waiving.evaluate(SHIPPED_CALLS[0], owner).denied
+
+
+def test_every_child_loop_gets_the_parents_gate_and_evaluator():
+    tree = ast.parse(inspect.getsource(subagent))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    loops = [n for n in calls if n.func.id == "AgentLoop"]
+    assert loops
+    for call in loops:
+        assert {"permission_evaluator", "gate"} <= {k.arg for k in call.keywords}, call.lineno
+    assert not [n for n in calls if n.func.id == "PermissionEvaluator"]
