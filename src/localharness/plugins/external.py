@@ -38,7 +38,7 @@ from localharness.plugins.api import PLUGIN_NAME_RE
 from localharness.plugins.builtin import bundled_plugins
 from localharness.plugins.convert import (
     LEFT_OUT, NAME_RULE, PLUGIN_ROOT_VAR, SKILL_DIR_VAR, Layout, PluginAgent, convert_agent, convert_command, fill,
-    _frame, hook_commands, map_tools, read_layout, shaped, with_keys, with_plugin_root)
+    _frame, hook_commands, map_tools, read_layout, resolve_includes, shaped, with_keys, with_plugin_root)
 from localharness.tools.mcp import REFUSED_VAR, UNSET_VAR, VAR_REF, harness_variable, parse_mcp_servers, var_refs
 
 MAX_FILES = 2_000
@@ -638,7 +638,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
             notes["skill"].append(f"skill folder {_name(folder)}: will not run: a folder name is {NAME_RULE}; rename the folder.")
             continue
         text = _text(contents[f"{folder}/SKILL.md" if folder else "SKILL.md"])
-        place("skill", _judge(Path(folder) / "SKILL.md", None if text is None else fill(text, values(folder)),
+        place("skill", _judge(Path(folder) / "SKILL.md", None if text is None else resolve_includes(fill(text, values(folder)), contents, base),
                               posixpath.basename(folder) or owner, bundled), folder, f"{folder}/SKILL.md" if folder else "SKILL.md")
     for item in _commands(layout, contents):
         found["command"] += 1
@@ -651,7 +651,7 @@ def _skills(layout: Layout, contents: Mapping[str, bytes], context: Context, own
         if isinstance(made, str):
             notes["command"].append(f"command {_name(stem)}: will not run: {made}.")
             continue
-        place("command", _judge(Path(file or f"{stem}.md"), None if made is None else made[1], stem, bundled), folder, file)
+        place("command", _judge(Path(file or f"{stem}.md"), None if made is None else resolve_includes(made[1], contents, base), stem, bundled), folder, file)
     lines: list[str] = []
     for label in notes:
         count = sum(kind == label for kind in labels.values())

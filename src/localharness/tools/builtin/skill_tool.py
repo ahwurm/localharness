@@ -159,7 +159,10 @@ class SkillTool(Tool):
 
     async def _execute(self, name: str) -> ToolResult:
         if name.startswith("plugin:"):
-            return self._plugin_list(name.removeprefix("plugin:"))
+            plugin, _, skill = name.removeprefix("plugin:").partition(":")
+            if not any(s.name == skill and s.plugin == plugin for s in self.loadable()):
+                return self._plugin_list(name.removeprefix("plugin:"))
+            name = skill
         record = self._skills.find(name)
         if record is None:
             if any(s.plugin == name for s in self.loadable()):
@@ -188,7 +191,8 @@ class SkillTool(Tool):
                     f"skill {name!r} could not be read: its folder in the installed plugin is gone; reinstall the plugin.",
                     error_type="not_found",
                 )
-            header = f"skill {name!r} (plugin {record.plugin}), directory {one_line(str(record.source_dir.absolute()))!r}"
+            header = (f"skill {name!r} (plugin {record.plugin}), directory {one_line(str(record.source_dir.absolute()))!r}. "
+                      "A word that starts with @ names a file this skill is written in: read each one before you follow it.")
         else:
             header = f"skill {name!r} ({record.origin}), directory {str(record.path.parent.absolute())!r}"
         self._skills.loaded.append(record)

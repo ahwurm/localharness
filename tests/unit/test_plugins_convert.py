@@ -10,6 +10,7 @@ import yaml
 from localharness.agent.subagent import CONFIG_CHILD_DEFAULT_TOOLS, _config_child_allowed
 from localharness.config.models import AgentConfig
 from localharness.config.skills import Skill, check_text
+from localharness.plugins.convert import resolve_includes
 from localharness.plugins.convert import (
     CLAUDE_TOOLS,
     PluginAgent,
@@ -141,3 +142,26 @@ def test_command_converts_to_a_skill_the_loader_accepts():
     keyed = with_keys("---\nname: x\n---\nbody", {"name": "y", "tools": ["read"]})
     assert yaml.safe_load(keyed.split("---\n")[1]) == {"name": "y", "tools": ["read"]} and keyed.endswith("---\nbody")
     assert with_keys("body", {"name": "y"}) == "---\nname: y\n---\nbody"
+
+
+INSTALLED = Path("/cfg/external-plugins/demo")
+HELD = {"demo-core/workflows/fast.md": b"", "demo-core/references/brand.md": b"", "skills/fast/SKILL.md": b"", "README.md": b""}
+
+
+@pytest.mark.parametrize("written, read", [
+    ("@~/.claude/demo-core/workflows/fast.md", f"@{INSTALLED}/demo-core/workflows/fast.md"),
+    ("See @~/.claude/demo-core/references/brand.md.", f"See @{INSTALLED}/demo-core/references/brand.md."),
+    (f"@{INSTALLED}/demo-core/workflows/fast.md", f"@{INSTALLED}/demo-core/workflows/fast.md"),
+    ("@demo-core/workflows/fast.md, then go on", f"@{INSTALLED}/demo-core/workflows/fast.md, then go on"),
+])
+def test_an_include_that_ends_in_a_file_of_the_plugin_points_at_its_installed_copy(written, read):
+    assert resolve_includes(written, HELD, INSTALLED) == read
+
+
+@pytest.mark.parametrize("written", [
+    "@~/.claude/elsewhere/workflows/slow.md", "@README.md", "@fast.md", "mail me at dev@demo-core/workflows/fast.md",
+    "ask @planner", "@@demo-core/workflows/fast.md", "~/.claude/demo-core/workflows/fast.md",
+])
+def test_any_other_at_word_is_left_as_written(written):
+    assert resolve_includes(written, HELD, INSTALLED) == written
+

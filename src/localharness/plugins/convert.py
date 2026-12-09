@@ -309,6 +309,19 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     return _VARIABLE.sub(lambda m: values.get(m[1] or ARGUMENTS_VAR, m[0]), text)
 
 
+_INCLUDE = re.compile(r"(?<![\w@])@([^\s`'\"()<>]+)")
+
+
+def resolve_includes(text: str, files: Mapping[str, object], root: Path) -> str:
+    """Each `@path` that ends in a file of this plugin, pointed at that file in the installed copy."""
+    def placed(found: re.Match) -> str:
+        path = found[1].rstrip(".,;:")
+        parts = path.split("/")
+        rel = next((tail for i in range(len(parts) - 1) if (tail := "/".join(parts[i:])) in files), None)
+        return found[0] if rel is None else f"@{root / rel}{found[1][len(path):]}"
+    return _INCLUDE.sub(placed, text)
+
+
 def _frame(text: str) -> tuple[list[str] | None, list[str]]:
     lines = text.split("\n")
     close = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)

@@ -165,6 +165,9 @@ async def test_plugin_of_72_skills_lists_one_row_and_every_name_loads(tmp_path, 
         assert store.origin(_content_handle(loaded.output)) == "untrusted"
     assert skill_row(found.find("gsd-s01")).description.endswith(" (gsd)")
 
+    spelled = await tool._execute("plugin:gsd:gsd-s01")
+    assert spelled.success and "(plugin gsd)" in spelled.output.splitlines()[0]
+    assert not (await tool._execute("plugin:gsd:notes")).success and not (await tool._execute("plugin:other:gsd-s01")).success
     gone = await tool._execute("gsd")
     assert not gone.success and gone.error == PLUGIN_HINT.format(name="gsd")
     assert gone.error == "no skill named 'gsd'; plugin gsd's skills are listed by skill('plugin:gsd')."
@@ -215,14 +218,18 @@ def _installed(g: Path, tmp_path: Path, files: dict[str, str], name: str = "demo
 async def test_plugin_skill_header_names_the_installed_folder(tmp_path):
     g = tmp_path / "g"
     g.mkdir()
-    copy = _installed(g, tmp_path, {"skills/run/SKILL.md": skill_md("run"), "skills/run/scripts/go.sh": "echo hi\n"})
+    copy = _installed(g, tmp_path, {"skills/run/SKILL.md": skill_md("run") + "@~/.claude/demo-core/workflows/run.md\n@~/.claude/elsewhere/x.md\n",
+                                    "skills/run/scripts/go.sh": "echo hi\n", "demo-core/workflows/run.md": "Step one.\n"})
     loaded = external.load(g, "demo", external.context_for(g))
     _skill(loaded.skills_dir, "planted")
     found = SkillSet.discover(g, None, plugins={"demo": (loaded.skills_dir, loaded.skill_sources)})
     tool = _tool(found)
 
-    first = (await tool._execute("run")).output.splitlines()[0]
-    assert first == f"skill 'run' (plugin demo), directory {str(copy / 'skills' / 'run')!r}" == one_line(first)
+    shown = (await tool._execute("run")).output
+    first = shown.splitlines()[0]
+    assert first == (f"skill 'run' (plugin demo), directory {str(copy / 'skills' / 'run')!r}. "
+                     "A word that starts with @ names a file this skill is written in: read each one before you follow it.") == one_line(first)
+    assert f"@{copy / 'demo-core/workflows/run.md'}\n@~/.claude/elsewhere/x.md" in shown and (copy / "demo-core/workflows/run.md").is_file()
     assert "demo.derived" not in first
     assert (copy / "skills/run/scripts/go.sh").stat().st_mode & 0o7777 == 0o755
 
