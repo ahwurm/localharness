@@ -223,3 +223,12 @@ def test_a_markup_named_agent_renders_literally_through_the_session_theme():
     console.print(f"  [tool.call]◆ {_escape(HOSTILE)}[/tool.call]")
 
     assert buf.getvalue().count(HOSTILE) == 2, buf.getvalue()
+
+
+def test_every_colour_an_agent_file_may_declare_has_a_hue_and_no_other_does():
+    from typing import get_args
+
+    from localharness.cli.theme import AGENT_HUES
+    from localharness.config.models import AgentColor
+
+    assert set(AGENT_HUES) == set(get_args(AgentColor))

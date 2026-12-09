@@ -221,6 +221,10 @@ class ChannelAdapter(ABC):
     stop_word = ""
     """What the person says to stop a turn here; a reply panel's status text ends `<word> delivers it unchecked`."""
 
+    def agent_color(self, agent_id: str) -> str | None:
+        """An agent's declared colour by its name; `start` replaces this with the lookup."""
+        return None
+
     def levers(self) -> tuple[str, str]:
         """The words a notice names for stopping after the running unit and for stopping now."""
         return (f"{self.stop_word} (now)",) * 2

@@ -60,6 +60,18 @@ ENTITY_STYLES: dict[str, str] = {
     "warning": SITE_AMBER,
 }
 
+# An agent's declared colour (AgentConfig.color). The site has no purple or pink token.
+AGENT_HUES: dict[str, str] = {
+    "red": SITE_BENCH,
+    "blue": SITE_INFRA,
+    "green": SITE_ACCENT,
+    "yellow": SITE_AMBER,
+    "purple": "#C4A0F5",
+    "orange": SITE_RESEARCH,
+    "pink": "#F29AC8",
+    "cyan": SITE_MEM,
+}
+
 
 def entity(name: str, value: str) -> str:
     """Rich markup painting `value` in entity `name`'s architecture-plate color.

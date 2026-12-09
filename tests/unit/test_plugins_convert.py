@@ -33,11 +33,18 @@ COLORFUL = (
 def test_agent_with_color_and_effort_converts():
     got = convert_agent("plan-writer", COLORFUL, {})
     assert isinstance(got, PluginAgent)
-    assert got.config == {"name": "plan-writer", "role": "You write plans.", "purpose": "Writes plans.",
+    assert got.config == {"name": "plan-writer", "role": "You write plans.", "purpose": "Writes plans.", "color": "green",
                           "tools": {"add": ["read", "write", "bash_exec", "glob", "grep"]}}
-    assert got.ignored == ("color", "disallowedTools", "effort", "maxTurns", "model")
+    assert got.ignored == ("disallowedTools", "effort", "maxTurns", "model")
     assert got.dropped == ("mcp__docs__lookup",)
     assert got.lost_web is True and got.delegates is False
+    AgentConfig.model_validate(got.config)
+
+
+@pytest.mark.parametrize("color", ["mauve", "Green", "#00ff00", "[red]", "[1, 2]"])
+def test_a_colour_outside_the_eight_names_is_ignored_and_named(color):
+    got = convert_agent("a", f"---\nname: a\ncolor: {color!r}\n---\nDo it.\n", {})
+    assert "color" not in got.config and got.ignored == ("color",)
     AgentConfig.model_validate(got.config)
 
 

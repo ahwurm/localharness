@@ -8,7 +8,7 @@ import re
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from pathlib import PurePath
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, get_args
 
 from pydantic import (
     BaseModel,
@@ -1178,6 +1178,8 @@ class CruncherConfig(BaseModel):
 
 
 _RETIRED_AGENT_KEYS = ("stuck_detector", "recovery_injection")
+AgentColor = Literal["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]
+"""The colour names a Claude Code agent file may declare."""
 
 
 class AgentConfig(BaseModel):
@@ -1252,6 +1254,11 @@ class AgentConfig(BaseModel):
     purpose: Optional[str] = Field(
         default=None,
         description="One line naming what this agent is for, shown beside its name in the agent tool's roster.",
+    )
+
+    color: Optional[AgentColor] = Field(
+        default=None,
+        description=f"The colour of this agent's name and activity marks in the terminal: {', '.join(get_args(AgentColor))}.",
     )
 
     skills: Optional[list[str]] = Field(

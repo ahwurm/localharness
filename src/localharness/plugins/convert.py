@@ -10,11 +10,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import yaml
 
-from localharness.config.models import AgentConfig
+from localharness.config.models import AgentColor, AgentConfig
 from localharness.core.sanitize import one_line
 
 MANIFEST = ".claude-plugin/plugin.json"
@@ -349,6 +349,9 @@ def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgen
     config: dict = {"name": name, "role": role}
     if isinstance(data.get("description"), str) and (purpose := one_line(data["description"])[:_MAX_LINE]):
         config["purpose"] = purpose
+    colored = data.get("color") in get_args(AgentColor)
+    if colored:
+        config["color"] = data["color"]
     dropped: list[str] = []
     delegates = lost_web = False
     if data.get("tools") is not None:
@@ -357,7 +360,7 @@ def convert_agent(stem: str, text: str, values: Mapping[str, str]) -> PluginAgen
         if lost_web := bool(_WEB & set(mapped) and _HOST & set(mapped)):
             mapped = [t for t in mapped if t not in _WEB]
         config["tools"] = {"add": mapped}
-    ignored = sorted({one_line(str(key))[:64] for key in data if key not in AGENT_KEYS})
+    ignored = sorted({one_line(str(key))[:64] for key in data if key not in AGENT_KEYS and not (key == "color" and colored)})
     denied = map_tools(data["disallowedTools"])[0] if data.get("disallowedTools") is not None else []
     held = tuple(t for t in denied if t in config.get("tools", {}).get("add", ()))
     return PluginAgent(name, config, tuple(ignored), tuple(dropped), lost_web, delegates, held)

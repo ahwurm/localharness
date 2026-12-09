@@ -47,7 +47,7 @@ from localharness.channels.base import (
 )
 from localharness.channels.errors import ChannelStartError
 from localharness.channels.keys import KEYS, install_wire_sequences, nudge_legend
-from localharness.cli.theme import ENTITY_STYLES, REPLY_LEAD, SITE_INK
+from localharness.cli.theme import AGENT_HUES, ENTITY_STYLES, REPLY_LEAD, SITE_INK
 from localharness.config.chords import ChordName
 from localharness.config.models import TerminalKeysConfig
 from localharness.core.bus import EventBus
@@ -217,6 +217,7 @@ class _Burst:
     family: frozenset[str]
     close_note: str | None       # ✓ line printed once per user turn on close (None = no note)
     style: str = "tool.call"     # rich style of the counter line: the family's entity hue
+    hue: str | None = None       # the calling agent's declared colour, on the diamond
     tools: list[str] = field(default_factory=list)  # first-use order, deduped
     calls: int = 0
     done: int = 0
@@ -1104,6 +1105,11 @@ _FILE_WRITE_TOOLS = frozenset({"write", "edit"})
 _MAX_ARG_PREVIEW = 120
 
 
+def _marked(glyph: str, hue: str | None) -> str:
+    """The mark that starts every line an agent prints takes that agent's declared colour."""
+    return f"[{hue}]{glyph}[/]" if hue else glyph
+
+
 def _delegate_label(agent_id: str, tools: Any) -> str:
     """The receipt label: the delegate, plus its narrowed tools (bare names, cut past 60 characters)."""
     from localharness.tools.registry import _bare_name
@@ -1535,25 +1541,36 @@ class TerminalChannel(ChannelAdapter):
             self._stop_thinking()
             self.last_activity_summary = _tool_call_summary(tool_name, arguments)  # tier-2 context
             group = None if self.verbose else next((g for g in _BURST_GROUPS if tool_name in g[0]), None)
+            hue = self._hue(agent_id)
             if group is None:
                 self._close_burst()
                 summary = _tool_call_summary(tool_name, arguments)
                 # no_wrap + ellipsis: a long preview stays ONE physical line (cropped to
                 # the terminal), never wrapping the view open (FIX B).
                 self._console.print(
-                    f"  [tool.call]{_DIAMOND} {escape(summary)}[/tool.call]",
+                    self._call_line(summary, hue, arguments.get("agent_id") if tool_name == "agent" else None),
                     no_wrap=True, overflow="ellipsis",
                 )
                 return
             family, note, style = group
-            if self._burst is None or self._burst.family is not family:
+            if self._burst is None or self._burst.family is not family or self._burst.hue != hue:
                 self._close_burst()
-                self._burst = _Burst(family=family, close_note=note, style=style)
+                self._burst = _Burst(family=family, close_note=note, style=style, hue=hue)
             burst = self._burst
             if tool_name not in burst.tools:
                 burst.tools.append(tool_name)
             burst.calls += 1
             self._burst_refresh(burst)
+
+    def _hue(self, agent_id: object) -> str | None:
+        return AGENT_HUES.get(self.agent_color(agent_id) or "") if isinstance(agent_id, str) else None
+
+    def _call_line(self, summary: str, hue: str | None, delegate: object = None) -> str:
+        """A call line; the one that starts a delegate carries its name in its colour."""
+        body = escape(summary)
+        if named := self._hue(delegate):
+            body = body.replace(escape(f"agent {delegate}"), f"agent [{named}]{escape(str(delegate))}[/]", 1)
+        return f"  [tool.call]{_marked(_DIAMOND, hue)} {body}[/tool.call]"
 
     async def send_tool_result(
         self,
@@ -2334,7 +2351,7 @@ class TerminalChannel(ChannelAdapter):
 
     def _burst_text(self, burst: _Burst, final: bool) -> str:
         """Render the burst counter line: ◆ tools · done/calls [· N errors]."""
-        head = f"{_DIAMOND} {escape(' · '.join(burst.tools))}"
+        head = f"{_marked(_DIAMOND, burst.hue)} {escape(' · '.join(burst.tools))}"
         line = f"  [{burst.style}]{head}[/{burst.style}] [muted]· {burst.done}/{burst.calls}[/muted]"
         if final and burst.errors:
             plural = "s" if burst.errors > 1 else ""
@@ -2499,6 +2516,7 @@ class TerminalChannel(ChannelAdapter):
         """The status comes from the result and the runtime, never the model's narration of it."""
         first = (event.output or event.error or "").strip().split("\n")[0]
         who = f" {escape(delegate)}" if delegate else ""
+        hue = self._hue(delegate.split(" (", 1)[0]) if delegate else None
         status = event.delegation_status
         async with self._output_lock:
             self._stop_thinking()
@@ -2508,7 +2526,7 @@ class TerminalChannel(ChannelAdapter):
                 self._console.print(f"  [tool.error]{_DIAMOND} agent{who} — FAILED: {detail}[/tool.error]")
             else:
                 ending = "completed" if status in (None, "completed") else f"stopped early — {DELEGATION_WORDS[status]}"
-                self._console.print(f"  [tool.call]{_DIAMOND} agent{who} — {ending}[/tool.call]")
+                self._console.print(f"  [tool.call]{_marked(_DIAMOND, hue)} agent{who} — {ending}[/tool.call]")
 
     async def on_reasoning(self, text: str) -> None:
         """Print streamed reasoning as dim ⋯ lines (no-op unless show_reasoning). Complete
@@ -2563,10 +2581,9 @@ class TerminalChannel(ChannelAdapter):
             self._stop_thinking()
             self._close_burst()  # freeze the previous chunk's counter before this one opens
             self._tool_result_since_narration = False
-            self._console.print(
-                f"  [muted]{_NARRATE} {escape(line)}[/muted]",
-                no_wrap=True, overflow="ellipsis",
-            )
+            hue = self._hue(event.agent_id)
+            dot = f"[{hue}]{_NARRATE}[/][muted]" if hue else f"[muted]{_NARRATE}"
+            self._console.print(f"  {dot} {escape(line)}[/muted]", no_wrap=True, overflow="ellipsis")
 
     async def on_conversation_cleared(self, event: ConversationCleared) -> None:
         self._context_pct = None

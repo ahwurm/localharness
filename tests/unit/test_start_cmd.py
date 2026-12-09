@@ -3826,3 +3826,24 @@ async def test_the_no_config_message_names_the_directory(tmp_path, capsys, no_in
     assert named[0].endswith("x[bold]y\\x07.")
     assert "\x07" not in out
     assert lines.index(named[0]) < next(i for i, ln in enumerate(lines) if "To begin, run: localharness start" in ln)
+
+
+def test_an_agents_colour_is_read_from_its_file_once_and_is_none_without_one():
+    from types import SimpleNamespace
+
+    from localharness.cli.start_cmd import _agent_colors
+    from localharness.config.loader import ConfigNotFoundError
+
+    asked: list[str] = []
+
+    class Loader:
+        def load_agent(self, name: str):
+            asked.append(name)
+            if name == "ghost":
+                raise ConfigNotFoundError(name, [])
+            return SimpleNamespace(color="cyan" if name == "gsd-planner" else None)
+
+    colour = _agent_colors(Loader())
+    assert [colour(n) for n in ("gsd-planner", "gsd-planner", "plain", "ghost", "ghost")] == ["cyan", "cyan", None, None, None]
+    assert [colour(n) for n in ("../../etc/x", "a/b", "Design Critic", "")] == [None] * 4
+    assert asked == ["gsd-planner", "plain", "ghost"]

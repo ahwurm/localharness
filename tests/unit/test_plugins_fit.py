@@ -306,7 +306,7 @@ def test_agent_lines_name_what_conversion_drops_and_hides(tmp_path):
 
     assert set(w.agents) == {"planner", "reader", "late", "dup"}
     assert w.lines == (
-        "agents (4): runs differently. color, effort, model ignored; 1 lose web tools (they list Bash, Write or Edit); "
+        "agents (4): runs differently. effort, model ignored; 1 lose web tools (they list Bash, Write or Edit); "
         "TodoWrite dropped (no local tool); 1 cannot delegate (they list Task).",
         "agent Bad_Name: will not run: its name must be lower-case letters, digits and hyphens, at most 64 characters.",
         "agent empty: will not run: it has no text after its frontmatter to be its role.",
@@ -320,7 +320,7 @@ def test_agent_lines_name_what_conversion_drops_and_hides(tmp_path):
     converted = dict(w.converted)
     assert sorted(converted) == ["agents/dup.yaml", "agents/late.yaml", "agents/planner.yaml", "agents/reader.yaml"]
     planner = yaml.safe_load(converted["agents/planner.yaml"])
-    assert planner == {"name": "planner", "role": "Does the work.", "tools": {"add": ["read", "write", "bash_exec", "agent"]}}
+    assert planner == {"name": "planner", "role": "Does the work.", "color": "green", "tools": {"add": ["read", "write", "bash_exec", "agent"]}}
     assert all(AgentConfig.model_validate(yaml.safe_load(data)) for data in converted.values())
     assert files_of(root) == before
 

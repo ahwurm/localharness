@@ -269,8 +269,8 @@ def test_agent_leaves_enumerate(components_home):
     assert "agent.repetition_guard.max_unique_ratio" in entries
     # Memory rung 1: the dormancy-archival rollout gate is registry-addressable.
     assert "agent.memory.archival.enabled" in entries
-    assert len(entries) == 254, (
-        "catalogue should be 254 entries (184 + agent.purpose + agent.skills + the 2026-10 context.max_image_tokens field, "
+    assert len(entries) == 255, (
+        "catalogue should be 255 entries (184 + agent.purpose + agent.skills + agent.color + the 2026-10 context.max_image_tokens field, "
         "one entry per root): the 223-entry v0.14 ledger minus the resonance "
         "rebuild's removals (agent.memory.write_gate_enabled x1, "
         "agent.memory.predictive_gate.* x13, and 32 of the 36 agent.memory.consolidation.* "
@@ -354,8 +354,8 @@ def test_role_sections_leaves_enumerate(components_home):
     assert "agent.repetition_guard.max_unique_ratio" in entries
     # Memory rung 1: the dormancy-archival rollout gate is registry-addressable.
     assert "agent.memory.archival.enabled" in entries
-    assert len(entries) == 254, (
-        "catalogue should be 254 entries (184 + agent.purpose + agent.skills + the 2026-10 context.max_image_tokens field, "
+    assert len(entries) == 255, (
+        "catalogue should be 255 entries (184 + agent.purpose + agent.skills + agent.color + the 2026-10 context.max_image_tokens field, "
         "one entry per root): the 223-entry v0.14 ledger minus the resonance "
         "rebuild's removals (agent.memory.write_gate_enabled x1, "
         "agent.memory.predictive_gate.* x13, and 32 of the 36 agent.memory.consolidation.* "

@@ -11,6 +11,7 @@ import re
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
@@ -317,6 +318,20 @@ def _open_project_instructions(
     except Exception:  # noqa: BLE001 — a broken store costs the instructions, never the session
         log.warning("could not open the project instructions handle", exc_info=True)
         return None
+
+
+def _agent_colors(loader: Any) -> Callable[[str], str | None]:
+    """Each agent's declared colour by name, its file read once; a name that is not an agent's reads no file."""
+    from localharness.config.loader import ConfigError
+    from localharness.config.models import AgentConfig
+
+    @cache
+    def color(agent_id: str) -> str | None:
+        try:
+            return loader.load_agent(AgentConfig.validate_name_format(agent_id)).color
+        except (ValueError, ConfigError):
+            return None
+    return color
 
 
 def _children_instructions(handle: Any, children: bool) -> Any:
@@ -3565,6 +3580,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # path — every ASK denies with a reason the model can re-plan against, and the gate logs
         # the fix (`permissions.mode: unattended`) once.
         gate.attach_channel(channel, operator=local_operator(no_input))
+        channel.agent_color = _agent_colors(loader)
         keeper = None
         if hasattr(channel, "background"):
             channel.background = gate.background

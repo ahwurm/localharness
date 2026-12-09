@@ -1396,3 +1396,78 @@ async def test_the_cannot_ask_notice_prints_by_default_and_not_when_switched_off
     await ch.stop()
 
     assert ("permission prompts are disabled on this channel" in err.getvalue()) is printed
+
+
+def _sgr(hue: str) -> str:
+    return "\x1b[38;2;{};{};{}m".format(*(int(hue[i:i + 2], 16) for i in (1, 3, 5)))
+
+
+class TestAgentColours:
+    """An agent that declares a colour shows it on its name and on the mark of each line it prints; the text is unchanged."""
+
+    @staticmethod
+    async def _session(colours: dict[str, str], tty: bool) -> str:
+        from rich.console import Console
+
+        from localharness.channels.terminal import TERMINAL_THEME
+        from localharness.core.events import Action
+
+        out = StringIO()
+        ch = make_terminal_channel()
+        ch._console = Console(file=out, force_terminal=tty, color_system="truecolor" if tty else None, width=120,
+                              theme=TERMINAL_THEME, highlight=False)
+        ch.agent_color = colours.get
+        await ch.send_tool_call("bash_exec", {"command": "pwd"}, agent_id="orchestrator")
+        await ch.send_tool_result("bash_exec", "/x", is_error=False, agent_id="orchestrator")
+        await ch.on_action(_agent_action("gsd-planner"))
+        await ch.send_tool_call("read", {"path": "ROADMAP.md"}, agent_id="gsd-planner")
+        await ch.send_tool_result("read", "x", is_error=False, agent_id="gsd-planner")
+        await ch.on_action(Action(agent_id="gsd-planner", session_id="s1", action_type="llm_response",
+                                  content="Drafting the plan.", has_tool_calls=True))
+        await ch.send_tool_call("bash_exec", {"command": "ls"}, agent_id="gsd-planner")
+        await ch.send_tool_result("bash_exec", "a\nb", is_error=False, agent_id="gsd-planner")
+        await ch.on_observation(_agent_observation(output="done", error=None))
+        return out.getvalue()
+
+    @pytest.mark.asyncio
+    async def test_the_text_is_the_same_with_and_without_declared_colours(self):
+        plain = await self._session({}, tty=False)
+        assert plain == await self._session({"gsd-planner": "purple", "orchestrator": "cyan"}, tty=False)
+        assert plain.splitlines() == [
+            "  ◆ bash_exec pwd", "  ✓ bash_exec (1 lines)", "  ◆ agent gsd-planner", "  ◆ read · 1/1", "  · Drafting the plan.",
+            "  ◆ bash_exec ls", "  ✓ bash_exec (2 lines)", "  ◆ agent gsd-planner — completed"]
+
+    @pytest.mark.asyncio
+    async def test_a_delegates_name_and_the_marks_of_its_lines_take_its_colour(self):
+        from localharness.cli.theme import AGENT_HUES, SITE_TOOL
+
+        purple, sage = _sgr(AGENT_HUES["purple"]), _sgr(SITE_TOOL)
+        shown = await self._session({"gsd-planner": "purple"}, tty=True)
+        assert f"{sage}◆ bash_exec pwd" in shown
+        assert f"{sage}◆ agent \x1b[0m{purple}gsd-planner\x1b[0m\n" in shown
+        assert f"{purple}◆\x1b[0m{sage} read\x1b[0m" in shown
+        assert f"{purple}·\x1b[0m\x1b[2m Drafting the plan." in shown
+        assert f"{purple}◆\x1b[0m{sage} bash_exec ls" in shown
+        assert f"{purple}◆\x1b[0m{sage} agent gsd-planner — completed" in shown
+
+    @pytest.mark.asyncio
+    async def test_no_declared_colour_paints_nothing(self):
+        from localharness.cli.theme import AGENT_HUES
+
+        shown = await self._session({}, tty=True)
+        assert _sgr(AGENT_HUES["purple"]) not in shown and "◆ agent gsd-planner" in shown.replace("\x1b[0m", "")
+
+    @pytest.mark.asyncio
+    async def test_a_colour_name_outside_the_palette_paints_nothing(self):
+        assert await self._session({"gsd-planner": "[bold red]"}, tty=True) == await self._session({}, tty=True)
+
+    @pytest.mark.asyncio
+    async def test_one_family_of_calls_from_two_agents_is_a_counter_line_each(self):
+        out = StringIO()
+        ch = make_terminal_channel(out=out, force_terminal=False)
+        ch.agent_color = {"gsd-planner": "purple"}.get
+        for agent in ("orchestrator", "orchestrator", "gsd-planner"):
+            await ch.send_tool_call("read", {"path": "a"}, agent_id=agent)
+            await ch.send_tool_result("read", "x", is_error=False, agent_id=agent)
+        await ch.send_tool_call("bash_exec", {"command": "ls"}, agent_id="orchestrator")
+        assert out.getvalue().splitlines()[:2] == ["  ◆ read · 2/2", "  ◆ read · 1/1"]
