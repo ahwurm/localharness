@@ -9,10 +9,13 @@ All notable changes to LocalHarness are documented here. The format follows
 ### Added
 - **An agent's colour** — `color:` in an agent file (`red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink` or `cyan`) paints that agent's name on the line that calls it, and the mark that starts each line it prints and the line where it returns; the text of a line never changes. An external plugin's agents keep the colour their files declare, and a colour outside those eight is ignored and named in the fit report.
 
+- **Naming a plugin starts its command** — when your message names a plugin you turned on, by its name or by the start all its commands share (`gsd` for `gsd-core`), the model is told to list that plugin's commands, load the one that fits what you asked and follow it before other work. It is reminded once if it goes on without loading one, and you are told when a turn ends with none loaded. No slash command is needed.
+
 ### Changed
 - **A step of the work is shown whole in the terminal** — when the agent you are talking to writes three or more lines between its tool calls (a stage heading, a round of questions, a table), all of it prints as Markdown under the `·` mark. One or two lines, and anything an agent it delegates to writes, stay one dim line as before. The phone page is unchanged: one line, the rest a tap away.
 
 ### Fixed
+- **a plugin command's `@` includes point at its installed files** — an `@path` in a plugin's skill or command that ends in a file of that plugin is rewritten to that file in the installed copy, and a loaded plugin skill says such files are to be read before it is followed; before, the model had to guess the folder. `skill('plugin:<plugin>:<command>')` now loads the command.
 - **a real plugin repository now fits the plugin install caps** — `tests`, `test`, `docs`, `.changeset` and `.github` folders at the root of what you install (the repository, or the `--path` folder) are left out of the copy and named in the fit report (`left out, not installed: tests/ (1,670 files), docs/ (755).`); the same names deeper in the plugin are copied, and a command, server or manifest path into a left-out folder is reported as `… is not installed (tests/ is left out of every install)`. The clone is bounded at 256 MiB and 10,000 files, and the installed copy at 50 MiB and 2,000 files; the refusals say so and what to delete or narrow with `--path`.
 
 ### Known limitations
