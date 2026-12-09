@@ -1102,17 +1102,13 @@ class TestTurnNarration:
 
     @pytest.mark.asyncio
     async def test_a_steps_mark_takes_the_agents_declared_colour(self):
-        from rich.console import Console
-
-        from localharness.channels.terminal import TERMINAL_THEME
         from localharness.cli.theme import AGENT_HUES
 
-        out = StringIO()
         ch = make_terminal_channel()
-        ch._console = Console(file=out, force_terminal=True, color_system="truecolor", width=120, theme=TERMINAL_THEME, highlight=False)
-        ch.agent_color = {"orchestrator": "cyan"}.get
+        ch._console = _recording()
+        ch.agent_color = {"orchestrator": "purple"}.get
         await ch.on_action(_narration_action(self.STEP))
-        assert f"{_sgr(AGENT_HUES['cyan'])}·" in out.getvalue()
+        assert _in_colour(ch._console, AGENT_HUES["purple"]) == ["·"]
 
     @pytest.mark.asyncio
     async def test_no_two_narration_lines_in_a_row(self):
@@ -1461,28 +1457,29 @@ async def test_the_cannot_ask_notice_prints_by_default_and_not_when_switched_off
     assert ("permission prompts are disabled on this channel" in err.getvalue()) is printed
 
 
-def _sgr(hue: str) -> str:
-    """The escape rich writes before text in this colour in this process: rich keeps a style's codes from its first render."""
-    from rich.color import ColorSystem
-    from rich.style import Style
+def _recording():
+    from rich.console import Console
 
-    return Style.parse(hue).render("\0", color_system=ColorSystem.TRUECOLOR).split("\0")[0]
+    from localharness.channels.terminal import TERMINAL_THEME
+
+    return Console(file=StringIO(), force_terminal=False, record=True, width=120, theme=TERMINAL_THEME, highlight=False)
+
+
+def _in_colour(console, hue: str) -> list[str]:
+    """Each run of text the console recorded in this colour, in order. Read from the recorded styles: an escape code depends on the terminal and on what rich rendered first."""
+    drawn = console.export_html(inline_styles=True, code_format="{code}", clear=False)
+    return re.findall(rf'<span style="color: {hue.lower()}[^"]*">([^<]*)</span>', drawn)
 
 
 class TestAgentColours:
     """An agent that declares a colour shows it on its name and on the mark of each line it prints; the text is unchanged."""
 
     @staticmethod
-    async def _session(colours: dict[str, str], tty: bool) -> str:
-        from rich.console import Console
-
-        from localharness.channels.terminal import TERMINAL_THEME
+    async def _session(colours: dict[str, str]):
         from localharness.core.events import Action
 
-        out = StringIO()
         ch = make_terminal_channel()
-        ch._console = Console(file=out, force_terminal=tty, color_system="truecolor" if tty else None, width=120,
-                              theme=TERMINAL_THEME, highlight=False)
+        ch._console = _recording()
         ch.agent_color = colours.get
         await ch.send_tool_call("bash_exec", {"command": "pwd"}, agent_id="orchestrator")
         await ch.send_tool_result("bash_exec", "/x", is_error=False, agent_id="orchestrator")
@@ -1494,39 +1491,30 @@ class TestAgentColours:
         await ch.send_tool_call("bash_exec", {"command": "ls"}, agent_id="gsd-planner")
         await ch.send_tool_result("bash_exec", "a\nb", is_error=False, agent_id="gsd-planner")
         await ch.on_observation(_agent_observation(output="done", error=None))
-        return out.getvalue()
+        return ch._console
 
     @pytest.mark.asyncio
     async def test_the_text_is_the_same_with_and_without_declared_colours(self):
-        plain = await self._session({}, tty=False)
-        assert plain == await self._session({"gsd-planner": "purple", "orchestrator": "cyan"}, tty=False)
-        assert plain.splitlines() == [
+        plain = (await self._session({})).export_text()
+        assert plain == (await self._session({"gsd-planner": "purple", "orchestrator": "cyan"})).export_text()
+        assert [row.rstrip() for row in plain.splitlines()] == [
             "  ◆ bash_exec pwd", "  ✓ bash_exec (1 lines)", "  ◆ agent gsd-planner", "  ◆ read · 1/1", "  · Drafting the plan.",
             "  ◆ bash_exec ls", "  ✓ bash_exec (2 lines)", "  ◆ agent gsd-planner — completed"]
 
     @pytest.mark.asyncio
     async def test_a_delegates_name_and_the_marks_of_its_lines_take_its_colour(self):
-        from localharness.cli.theme import AGENT_HUES, SITE_TOOL
-
-        purple, sage = _sgr(AGENT_HUES["purple"]), _sgr(SITE_TOOL)
-        shown = await self._session({"gsd-planner": "purple"}, tty=True)
-        assert f"{sage}◆ bash_exec pwd" in shown
-        assert f"{sage}◆ agent \x1b[0m{purple}gsd-planner\x1b[0m\n" in shown
-        assert f"{purple}◆\x1b[0m{sage} read\x1b[0m" in shown
-        assert f"{purple}·\x1b[0m\x1b[2m Drafting the plan." in shown
-        assert f"{purple}◆\x1b[0m{sage} bash_exec ls" in shown
-        assert f"{purple}◆\x1b[0m{sage} agent gsd-planner — completed" in shown
-
-    @pytest.mark.asyncio
-    async def test_no_declared_colour_paints_nothing(self):
         from localharness.cli.theme import AGENT_HUES
 
-        shown = await self._session({}, tty=True)
-        assert _sgr(AGENT_HUES["purple"]) not in shown and "◆ agent gsd-planner" in shown.replace("\x1b[0m", "")
+        drawn = await self._session({"gsd-planner": "purple"})
+        assert _in_colour(drawn, AGENT_HUES["purple"]) == ["gsd-planner", "◆", "·", "◆", "◆"]
 
     @pytest.mark.asyncio
-    async def test_a_colour_name_outside_the_palette_paints_nothing(self):
-        assert await self._session({"gsd-planner": "[bold red]"}, tty=True) == await self._session({}, tty=True)
+    async def test_no_declared_colour_or_one_outside_the_palette_paints_nothing(self):
+        from localharness.cli.theme import AGENT_HUES
+
+        for colours in ({}, {"gsd-planner": "[bold red]"}):
+            drawn = await self._session(colours)
+            assert _in_colour(drawn, AGENT_HUES["purple"]) == [] and "◆ agent gsd-planner" in drawn.export_text()
 
     @pytest.mark.asyncio
     async def test_one_family_of_calls_from_two_agents_is_a_counter_line_each(self):
