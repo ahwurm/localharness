@@ -548,8 +548,11 @@ def event_schemas() -> dict[str, dict[str, Any]]:
 
 
 TRANSCRIPT_RULES: tuple[str, ...] = (
-    "Action(action_type='llm_response', has_tool_calls=True) is INTERSTITIAL NARRATION — the "
-    "model talking while it calls tools. Render it as a narration bubble.",
+    "Action(action_type='llm_response', has_tool_calls=True) is MID-TURN TEXT — the model talking "
+    "while it calls tools. Render it as a narration bubble: one line, the rest a tap away. "
+    "channels.base.is_step names the ones that are a STEP of the work (three or more non-empty "
+    "lines from the root agent); the terminal prints a step whole because it has no tap, and the "
+    "two surfaces differ on purpose.",
     "Action(action_type='llm_response', has_tool_calls=False) is the FINAL ANSWER and MUST NOT "
     "be rendered. The rule is written into the field's own declaration in core/events.py: a "
     "tool-less llm_response is rendered via TaskComplete and must never be echoed as narration.",

@@ -32,8 +32,10 @@ from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape as _markup_escape
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.status import Status
+from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
@@ -41,6 +43,7 @@ from localharness.channels.base import (
     PERMISSION_DENIED_LINE,
     ChannelAdapter,
     _call_receipt,
+    is_step,
     one_line,
     provider_lost_seconds,
     sanitize_for_display,
@@ -108,12 +111,7 @@ _PROMPT_GLYPH = "❯"  # ❯
 # Official label for the background-memory ("dreaming") status (#20): middle-dot + ellipsis.
 _DREAMING_LABEL = "· dreaming…"   # · dreaming…
 
-# In-turn narration: an interstitial llm_response (content emitted ALONGSIDE tool calls)
-# carries the model's progress narration ("pulling the data…"). Rendered as one dim line
-# (middle-dot idiom, matching _DREAMING_LABEL / the burst separators) opening the coming
-# chunk of tool activity — cropped to the first non-empty line and hard-capped so a chatty
-# model can't wall-of-text the turn (per-call truth stays on the bus ledger). A tool-less
-# llm_response IS the final answer (rendered by the TaskComplete panel) — never here.
+# A tool-less llm_response IS the final answer (rendered by the TaskComplete panel) and is never drawn as mid-turn text.
 _NARRATE = "·"        # ·  narration line indicator
 _MAX_NARRATION = 160       # hard char cap before the ellipsis
 _REASON = "⋯"              # ⋯  streamed reasoning line (terminal.show_reasoning)
@@ -2566,22 +2564,25 @@ class TerminalChannel(ChannelAdapter):
                                         soft_wrap=True)
 
     async def _render_narration(self, event: Action) -> None:
-        """One dim line opening a chunk of tool activity. No-op unless the response also made
-        tool calls (final answers render elsewhere), its content has a non-empty first line,
-        and a tool result has rendered since the last narration — the cadence guard: at most
-        one narration line per chunk, never two dim lines in a row."""
+        """Mid-turn text under its mark: a step whole, anything else as one dim line, at most one per chunk of tool calls."""
         if not event.has_tool_calls:
             return
+        whole = is_step(event)
         line = _narration_line(event.content)
         if not line:
             return
         async with self._output_lock:
-            if not self._tool_result_since_narration:
+            if not (whole or self._tool_result_since_narration):
                 return
             self._stop_thinking()
             self._close_burst()  # freeze the previous chunk's counter before this one opens
             self._tool_result_since_narration = False
             hue = self._hue(event.agent_id)
+            if whole:
+                step = Table.grid(padding=(0, 1))
+                step.add_row(Text(_NARRATE, style=hue or "muted"), Markdown(sanitize_for_display(event.content.strip())))
+                self._console.print(Padding(step, (0, 0, 0, 2)))
+                return
             dot = f"[{hue}]{_NARRATE}[/][muted]" if hue else f"[muted]{_NARRATE}"
             self._console.print(f"  {dot} {escape(line)}[/muted]", no_wrap=True, overflow="ellipsis")
 

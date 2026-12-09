@@ -107,3 +107,20 @@ async def test_child_turn_failed_posts_status_note_not_error():
     assert len(sent) == 1
     assert "frontend-designer" in sent[0]
     assert "budget_exceeded" in sent[0]
+
+
+@pytest.mark.parametrize("content,tools,parent,step", [
+    ("### Stage\n\n- one\n- two", True, None, True),
+    ("first\nsecond\n\n   \n", True, None, False),
+    ("one long line " * 40, True, None, False),
+    ("### Stage\n\n- one\n- two", True, "p1", False),
+    ("### Stage\n\n- one\n- two", False, None, False),
+    (None, True, None, False),
+])
+def test_a_step_is_three_or_more_lines_of_mid_turn_text_from_the_agent_the_person_talks_to(content, tools, parent, step):
+    from localharness.channels.base import is_step
+    from localharness.core.events import Action
+
+    event = Action(agent_id="orchestrator", session_id="s1", parent_id=parent, action_type="llm_response",
+                   content=content, has_tool_calls=tools)
+    assert is_step(event) is step

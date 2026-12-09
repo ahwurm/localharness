@@ -1043,13 +1043,76 @@ class TestTurnNarration:
         assert "…" in rendered              # ellipsis present
         assert "A" * 400 not in rendered         # never the full wall of text
 
+    STEP = "### GSD ► QUESTIONING\n\n**Round 1** what exists\n- one command\n\n| Dimension | Score |\n|---|---|\n| Goal | 0.9 |"
+
     @pytest.mark.asyncio
-    async def test_multiline_shows_first_line_only(self):
+    async def test_a_step_prints_whole_as_markdown_under_the_narration_mark(self):
         ch, out = self._pipe()
-        await ch.on_action(_narration_action("first phase line\nsecond hidden line", has_tool_calls=True))
-        rendered = out.getvalue()
-        assert "first phase line" in rendered
-        assert "second hidden line" not in rendered
+        await ch.on_action(_narration_action(self.STEP))
+        rows = [row.rstrip() for row in out.getvalue().splitlines() if row.strip()]
+        assert rows[:3] == ["  · GSD ► QUESTIONING", "    Round 1 what exists", "     • one command"]
+        assert "Dimension  Score" in out.getvalue() and "Goal       0.9" in out.getvalue()
+        assert "###" not in out.getvalue() and "**" not in out.getvalue() and out.getvalue().count("·") == 1
+
+    @pytest.mark.asyncio
+    async def test_a_step_wraps_inside_a_narrow_terminal_and_loses_no_word(self):
+        from rich.console import Console
+
+        from localharness.channels.terminal import TERMINAL_THEME
+
+        out = StringIO()
+        ch = make_terminal_channel()
+        ch._console = Console(file=out, force_terminal=False, width=40, theme=TERMINAL_THEME, highlight=False)
+        words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november"
+        await ch.on_action(_narration_action(f"### Stage\n\n- {words}\n- second"))
+        rows = out.getvalue().splitlines()
+        assert all(len(row.rstrip()) <= 40 for row in rows) and rows[0].rstrip() == "  · Stage"
+        assert " ".join(" ".join(rows).split()).count(words) == 1
+
+    @pytest.mark.asyncio
+    async def test_two_lines_are_narration_and_show_their_first(self):
+        ch, out = self._pipe()
+        await ch.on_action(_narration_action("first phase line\nsecond hidden line"))
+        assert out.getvalue().splitlines() == ["  · first phase line"]
+
+    @pytest.mark.asyncio
+    async def test_a_delegates_text_stays_one_line_however_long(self):
+        from localharness.core.events import Action
+
+        ch, out = self._pipe()
+        await ch.on_action(Action(agent_id="design-critic", session_id="s1", parent_id="p1", action_type="llm_response",
+                                  content=self.STEP, has_tool_calls=True))
+        assert out.getvalue().splitlines() == ["  · ### GSD ► QUESTIONING"]
+
+    @pytest.mark.asyncio
+    async def test_a_step_prints_even_straight_after_a_narration_line(self):
+        ch, out = self._pipe()
+        await ch.on_action(_narration_action("Scouting the code."))
+        await ch.on_action(_narration_action("Round 2\n- locked\n- scoped"))
+        await ch.on_action(_narration_action("a second line of narration"))
+        assert [row.strip() for row in out.getvalue().splitlines() if row.strip()] == [
+            "· Scouting the code.", "· Round 2", "• locked", "• scoped"]
+
+    @pytest.mark.asyncio
+    async def test_a_steps_markup_and_control_characters_are_shown_not_obeyed(self):
+        ch, out = self._pipe()
+        await ch.on_action(_narration_action("[bold red]not a style[/bold red]\nline two \x1b[31mred\x1b[0m \x07\nline three"))
+        shown = out.getvalue()
+        assert "[bold red]not a style[/bold red]" in shown and "\x1b" not in shown and "\x07" not in shown
+
+    @pytest.mark.asyncio
+    async def test_a_steps_mark_takes_the_agents_declared_colour(self):
+        from rich.console import Console
+
+        from localharness.channels.terminal import TERMINAL_THEME
+        from localharness.cli.theme import AGENT_HUES
+
+        out = StringIO()
+        ch = make_terminal_channel()
+        ch._console = Console(file=out, force_terminal=True, color_system="truecolor", width=120, theme=TERMINAL_THEME, highlight=False)
+        ch.agent_color = {"orchestrator": "cyan"}.get
+        await ch.on_action(_narration_action(self.STEP))
+        assert f"{_sgr(AGENT_HUES['cyan'])}·" in out.getvalue()
 
     @pytest.mark.asyncio
     async def test_no_two_narration_lines_in_a_row(self):

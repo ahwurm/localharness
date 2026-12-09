@@ -139,6 +139,12 @@ def told_line(names: Sequence[str], *, phone: bool = False, tail: bool = True) -
     return f"{NOTICE_MARK} " + " ".join(["; ".join(parts), *shown[_TOLD_NAMES:]]) + (" · ask for a copy in your project to keep it" if tail else "")
 
 
+def is_step(event: Action) -> bool:
+    """Whether mid-turn text is a step of the work, shown whole: three or more lines from the agent the person is talking to."""
+    return (event.has_tool_calls and event.parent_id is None
+            and sum(bool(row.strip()) for row in (event.content or "").splitlines()) >= 3)
+
+
 def permission_denied_reason(error: str | None) -> str | None:
     """The reason out of a denied observation's error text, or None if it is an ordinary error.
 
