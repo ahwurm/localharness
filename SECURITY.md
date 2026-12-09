@@ -269,9 +269,12 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   most what an agent file you write could: a Claude Code tool name maps to one local tool through one table, a name with no local
   tool (an MCP tool's too) is dropped and named in the fit report, web tools are dropped beside the shell, write or edit, an
   agent with no tool list, or none that maps to a tool it may hold, gets the read-only set and `skill`, a list of only `Task`
-  or `Skill` gets `skill` alone, and none holds an MCP tool. A key other than `name`, `description` and `tools` is ignored and
+  or `Skill` gets `skill` alone, and none holds an MCP tool. A key other than `name`, `description`, `tools` and `color` is ignored and
   named in the fit report; `disallowedTools` is one, so a tool it denies is still held when `tools` lists it, and the report
-  names that tool and the agent. Its agents load below every agent you own: a built-in, machine or project agent of the same name
+  names that tool and the agent.
+  `color` is kept only when it is one of eight fixed names, each mapped to a fixed hue, so a plugin chooses the colour of its agent's name and line marks and never text or markup.
+  What a plugin's skill has the model write between its tool calls reaches the terminal whole when it is three or more lines, through the display sanitiser and under the `·` mark, as a reply reaches its panel; it is not a line of the harness and cannot answer a question the harness asks.
+  Its agents load below every agent you own: a built-in, machine or project agent of the same name
   wins, the plugin whose name sorts first keeps a name two plugins share, a name starting `mcp-` is refused, and the fit report
   and Info name an agent that is hidden. Its role reaches the agent fenced as the plugin's own text, under a header that names
   the plugin, and its reply is trusted as an agent file's is; the coding agent's list of agents shows only its name. Its
