@@ -1462,7 +1462,11 @@ async def test_the_cannot_ask_notice_prints_by_default_and_not_when_switched_off
 
 
 def _sgr(hue: str) -> str:
-    return "\x1b[38;2;{};{};{}m".format(*(int(hue[i:i + 2], 16) for i in (1, 3, 5)))
+    """The escape rich writes before text in this colour in this process: rich keeps a style's codes from its first render."""
+    from rich.color import ColorSystem
+    from rich.style import Style
+
+    return Style.parse(hue).render("\0", color_system=ColorSystem.TRUECOLOR).split("\0")[0]
 
 
 class TestAgentColours:
