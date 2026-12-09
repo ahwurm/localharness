@@ -1613,12 +1613,20 @@ def _unwarmed(skills=(*SKILLS, *GSD)):
     return holder
 
 
-def test_a_plugin_is_named_by_its_name_or_by_the_start_its_skills_share():
-    lone = Skill("notes-add", "Add a note.", "plugin", Path("/n/SKILL.md"), True, plugin="jot")
-    odd = tuple(Skill(name, "x", "plugin", Path("/o/SKILL.md"), True, plugin="mixed") for name in ("alpha", "alto"))
+def _of(plugin, *names):
+    return tuple(Skill(name, "x", "plugin", Path(f"/o/{name}/SKILL.md"), True, plugin=plugin) for name in names)
+
+
+def test_a_plugin_is_named_by_its_name_or_by_the_start_its_name_and_skills_share():
     assert affordance.plugin_words((*GSD, COMMIT)) == {"gsd": "gsd-core", "gsd-core": "gsd-core"}
-    assert affordance.plugin_words((lone, *odd)) == {"notes": "jot", "jot": "jot", "mixed": "mixed"}
+    assert affordance.plugin_words((*_of("jot", "notes-add"), *_of("mixed", "alpha", "alto"))) == {"jot": "jot", "mixed": "mixed"}
+    assert affordance.plugin_words(_of("devtools", "test-unit", "test-all")) == {"devtools": "devtools"}
+    assert affordance.plugin_words(_of("notes", "notes-add", "notes-list")) == {"notes": "notes"}
     assert affordance.plugin_words(SKILLS) == {}
+
+
+def test_a_word_two_plugins_share_names_neither():
+    assert affordance.plugin_words((*_of("kit-a", "kit-run"), *_of("kit-b", "kit-build"))) == {"kit-a": "kit-a", "kit-b": "kit-b"}
 
 
 @pytest.mark.parametrize("turn", ["use gsd to plan the next phase", "Use GSD, please: fix the typo", "run gsd-core on this"])
@@ -1630,6 +1638,25 @@ async def test_a_turn_that_names_a_plugin_is_told_to_load_its_command_with_no_em
 @pytest.mark.parametrize("turn", ["plan the next phase", "gsdx is not it", "use the gsd-fast one"])
 async def test_a_turn_that_names_no_plugin_is_left_to_the_descriptions(turn):
     assert await _unwarmed().cue(turn, []) is None
+
+
+async def test_a_skill_the_descriptions_name_comes_before_the_plugin_word(tmp_path, monkeypatch):
+    turn = "gsd: what goes in the history entry"
+    table = VECTORS | {s.description: [0.0, 0.0, 1.0] for s in GSD} | {turn: [1.0, 0.0, 0.0], "gsd please": [0.0, 0.6, 0.8]}
+    fake = FakeEmbedder(_record(tmp_path, monkeypatch), table=table)
+    holder = Affordances(SkillSet((*SKILLS, *GSD), (), ()), _slot(fake), None)
+    holder.warm().join(timeout=5)
+    assert await holder.cue(turn, []) == Cue("commit-message", "machine", affordance._line(COMMIT))
+    holder._ready = (*holder._ready[:2], 0.99)
+    assert await holder.cue("gsd please", []) == GSD_CUE
+
+
+@pytest.mark.parametrize("earlier", [
+    harness_message(GSD_CUE.line, "affordance_cue"), LISTED, _assistant(_call('{"name": "gsd-fast"}'))])
+async def test_the_plugin_line_is_sent_once_while_it_or_the_plugins_commands_are_in_the_conversation(earlier):
+    holder = _unwarmed()
+    assert await holder.cue("use gsd for this too", [earlier]) is None
+    assert await holder.cue("use gsd for this too", [_assistant(_call('{"name": "notes"}'))]) == GSD_CUE
 
 
 async def test_a_typed_command_of_the_plugin_is_not_cued_as_the_plugin():

@@ -95,13 +95,14 @@ def unloaded_plugins(asked, skills) -> list[str]:
 
 
 def plugin_words(skills) -> dict[str, str]:
-    """Each word that names a plugin: its name, and the dash-ended start that every one of its skills shares."""
+    """Each word that names one plugin: its name, and the dash-ended start its name and every one of its skills share."""
     held: dict[str, list[str]] = {}
     for s in skills:
         if s.plugin:
             held.setdefault(s.plugin, []).append(s.name)
-    shared = {p: os.path.commonprefix(names) for p, names in held.items()}
-    return {w.casefold(): p for p, start in shared.items() for w in (start[:start.rfind("-")] if "-" in start else "", p) if w}
+    shared = {p: os.path.commonprefix([p, *names]) for p, names in held.items()}
+    pairs = [(w.casefold(), p) for p, start in shared.items() for w in {start[:start.rfind("-")] if "-" in start else "", p} if w]
+    return {w: p for w, p in pairs if [word for word, _ in pairs].count(w) == 1}
 
 
 class Affordances:
@@ -181,10 +182,21 @@ class Affordances:
         return PLUGIN_REMINDER.format(plugin=left[0])
 
     async def _cue(self, turn: str, messages) -> Cue | None:
+        return await self._described(turn, messages) or self._plugin(turn, messages)
+
+    def _plugin(self, turn: str, messages) -> Cue | None:
+        """The line for a plugin the turn names, once: not while that line, its command list or one of its commands is in the conversation."""
+        words = plugin_words(self._skills)
+        if not (hit := sorted(_named_in(turn, words))):
+            return None
+        cue = Cue(f"plugin:{words[hit[0]]}", "plugin", PLUGIN_LINE.format(plugin=words[hit[0]]))
+        asked = held_skills(messages) | {self.named}
+        mine = {s.name for s in self._skills if s.plugin == words[hit[0]]} | {cue.name}
+        said = any(is_harness_message(m) and m.get("content") == cue.line for m in messages)
+        return None if said or asked & mine else cue
+
+    async def _described(self, turn: str, messages) -> Cue | None:
         ready, skills = self._ready, self._skills
-        words = plugin_words(skills)
-        if (hit := sorted(_named_in(turn, words))) and not any(s.name == self.named and s.plugin == words[hit[0]] for s in skills):
-            return Cue(f"plugin:{words[hit[0]]}", "plugin", PLUGIN_LINE.format(plugin=words[hit[0]]))
         if ready is None or not turn.strip():
             return None
         embedder, matrix, threshold = ready
