@@ -1311,6 +1311,9 @@ class _Holder:
     def turn_ended(self):
         self.order.append("ended")
 
+    def reminder(self, messages):
+        return self.remind.pop(0)(messages) if getattr(self, "remind", None) else None
+
     def cue(self, turn, messages):
         self.order.append("cue")
         self.calls.append((turn, messages))
@@ -1592,3 +1595,100 @@ def test_the_security_sentences_about_the_cue_carry_no_section_sign():
     text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
     cue = [s for s in re.split(r"(?<=[.;])\s+", text) if re.search(r"\bcue\b", s)]
     assert cue and not [s for s in cue if "§" in s]
+
+
+# --- a plugin the person names ---------------------------------------------------------------------
+
+GSD = tuple(Skill(name, text, "plugin", Path(f"/d/skills/{name}/SKILL.md"), True, plugin="gsd-core")
+            for name, text in (("gsd-plan-phase", "Create a phase plan."), ("gsd-fast", "Do a trivial task inline.")))
+GSD_CUE = Cue("plugin:gsd-core", "plugin", affordance.PLUGIN_LINE.format(plugin="gsd-core"))
+LISTED = _assistant(_call('{"name": "plugin:gsd-core"}'))
+WANDERED = _assistant(_call('{"pattern": "*"}', "glob"))
+
+
+def _unwarmed(skills=(*SKILLS, *GSD)):
+    """A holder whose embedder never came: the description cue is off, the skills are known."""
+    holder = Affordances(SkillSet(skills, (), ()), MemorySlot(), None)
+    holder.warm().join(timeout=5)
+    return holder
+
+
+def test_a_plugin_is_named_by_its_name_or_by_the_start_its_skills_share():
+    lone = Skill("notes-add", "Add a note.", "plugin", Path("/n/SKILL.md"), True, plugin="jot")
+    odd = tuple(Skill(name, "x", "plugin", Path("/o/SKILL.md"), True, plugin="mixed") for name in ("alpha", "alto"))
+    assert affordance.plugin_words((*GSD, COMMIT)) == {"gsd": "gsd-core", "gsd-core": "gsd-core"}
+    assert affordance.plugin_words((lone, *odd)) == {"notes": "jot", "jot": "jot", "mixed": "mixed"}
+    assert affordance.plugin_words(SKILLS) == {}
+
+
+@pytest.mark.parametrize("turn", ["use gsd to plan the next phase", "Use GSD, please: fix the typo", "run gsd-core on this"])
+async def test_a_turn_that_names_a_plugin_is_told_to_load_its_command_with_no_embedder(turn):
+    holder = _unwarmed()
+    assert holder._ready is None and await holder.cue(turn, []) == GSD_CUE
+
+
+@pytest.mark.parametrize("turn", ["plan the next phase", "gsdx is not it", "use the gsd-fast one"])
+async def test_a_turn_that_names_no_plugin_is_left_to_the_descriptions(turn):
+    assert await _unwarmed().cue(turn, []) is None
+
+
+async def test_a_typed_command_of_the_plugin_is_not_cued_as_the_plugin():
+    holder = _unwarmed()
+    holder.named = "gsd-fast"
+    assert await holder.cue("The person invoked /gsd-fast with: the gsd way", []) is None
+    holder.named = "notes"
+    assert await holder.cue("The person invoked /notes with: the gsd way", []) == GSD_CUE
+
+
+async def test_the_reminder_waits_for_other_work_comes_once_and_only_for_a_named_plugin():
+    holder = _unwarmed()
+    assert holder.reminder([WANDERED]) is None
+    holder.turn_started()
+    await holder.cue("use gsd to plan the next phase", [])
+    assert holder.reminder([]) is None and holder.reminder([LISTED]) is None
+    assert holder.reminder([LISTED, WANDERED]) == affordance.PLUGIN_REMINDER.format(plugin="gsd-core")
+    assert holder.reminder([LISTED, WANDERED]) is None
+
+
+async def test_a_loaded_command_of_the_plugin_needs_no_reminder_and_a_new_turn_starts_clean():
+    holder = _unwarmed()
+    holder.turn_started()
+    await holder.cue("use gsd to plan the next phase", [])
+    assert holder.reminder([LISTED, _assistant(_call('{"name": "gsd-plan-phase"}')), WANDERED]) is None
+    await holder.cue("use gsd again", [])
+    holder.turn_started()
+    assert holder.reminder([WANDERED]) is None
+
+
+async def test_the_reminder_reaches_the_model_as_a_harness_line_at_the_next_step(tmp_path):
+    class Registry:
+        def global_tools(self):
+            return []
+
+        def get_tools_for_agent(self, agent_id, division_id, tool_config):
+            return {}
+
+        async def dispatch(self, name, arguments, agent_id, division_id, tool_config):
+            from localharness.tools.base import ToolResult
+            return ToolResult(output="ok", success=True)
+
+    line = affordance.PLUGIN_REMINDER.format(plugin="gsd-core")
+    holder = _Holder([], GSD_CUE)
+    holder.remind = [lambda messages: None, lambda messages: line if any(m.get("tool_calls") for m in messages) else None]
+    llm = MockLLMClient([FakeLLMResponse(content=None, tool_calls=[FakeToolCall("t1", "glob", {"pattern": "*"})]),
+                         FakeLLMResponse(content="Done.")])
+    requests, original = [], llm.stream_complete
+
+    async def recording(messages=None, tools=None, on_token=None, **kw):
+        requests.append(list(messages))
+        return await original(messages=messages, tools=tools, on_token=on_token, **kw)
+
+    llm.stream_complete = recording
+    loop = AgentLoop(config=AgentConfig(name="cue-agent", role="You are a test assistant."), llm=llm, bus=EventBus(),
+                     context_manager=ContextManager(), tool_registry=Registry(), permission_evaluator=PermissionEvaluator(),
+                     guardrails_path=tmp_path / "GUARDRAILS.md", affordances=holder)
+    await loop.run_turn("use gsd to plan the next phase")
+    assert [c["content"] for c in _cues(requests[0])] == [GSD_CUE.line]
+    assert [c["content"] for c in _cues(requests[1])] == [GSD_CUE.line, line]
+    assert requests[1][-1] == harness_message(line, "affordance_cue")
+

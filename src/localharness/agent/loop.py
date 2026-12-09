@@ -2224,6 +2224,8 @@ class AgentLoop:
                     "User nudge delivered to %s at iteration %d",
                     self._config.name, session.iteration,
                 )
+            if self._affordances is not None and (line := self._affordances.reminder(session.messages[session.turn_start_idx:])):
+                session.push(harness_message(line, "affordance_cue"))
 
             # 1. Kill check
             if self._kill.is_killed():

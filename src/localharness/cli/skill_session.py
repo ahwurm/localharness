@@ -18,6 +18,8 @@ NOT_LOADED = 'the model did not load /{name}; try again, or say "use the {name} 
 ADDED = "added since start: {name} ({origin}, {path})"
 CHANGED = "changed since first use: {path}; using it"
 CUED = "hint to the model: skill {name}{origin}"
+PLUGIN_CUED = "told the model: you named plugin {plugin}; load the command of it that fits"
+PLUGIN_NOT_LOADED = "the model loaded none of {plugin}'s commands; try again, or type / and pick one"
 FIRST_SENTENCE = re.compile(r".*?[.!?](?=\s+[A-Z]|$)")
 ROW_WIDTH = 80
 
@@ -43,6 +45,7 @@ class SkillSession:
         self._affordances = affordances
         self._stash: str | None = None
         self._armed: str | None = None
+        self._wanted: str | None = None
         self._called: set[str] = set()
         self._say = None
         self._start = frozenset(s.name for s in skill_set.skills)
@@ -107,12 +110,21 @@ class SkillSession:
     async def on_turn_completed(self, event):
         self.skill_set.arguments = {}
         armed, self._armed = self._armed, None
+        wanted, self._wanted = self._wanted, None
         if armed is not None and armed not in self._called:
-            await self._say(NOT_LOADED.format(name=armed))
+            line = NOT_LOADED.format(name=armed)
+        elif wanted is not None and not any(s.plugin == wanted and s.name in self._called for s in self.skill_set.skills):
+            line = PLUGIN_NOT_LOADED.format(plugin=wanted)
+        else:
+            return
+        await self._say(line)
 
     def on_turn_failed(self, event):
         self.skill_set.arguments = {}
-        self._armed = None
+        self._armed = self._wanted = None
 
     async def on_affordance_cued(self, event):
-        await self._say(CUED.format(name=event.name, origin=" (project)" if event.origin == "project" else ""))
+        if event.name.startswith("plugin:"):
+            self._wanted = event.name.removeprefix("plugin:")
+        await self._say(PLUGIN_CUED.format(plugin=self._wanted) if event.name.startswith("plugin:") else
+                        CUED.format(name=event.name, origin=" (project)" if event.origin == "project" else ""))

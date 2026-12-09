@@ -21,7 +21,7 @@ from localharness.cli.slash_commands import (
     set_plugin_rows,
 )
 from localharness.config import skills
-from localharness.config.skills import SkillSet
+from localharness.config.skills import Skill, SkillSet
 from localharness.core.bus import EventBus
 from localharness.core.events import Action, AffordanceCued, TurnCompleted, TurnFailed
 from tests.unit.test_repl_input_box import _pending_turn, _repl as _box_repl
@@ -956,3 +956,40 @@ async def test_a_skill_row_is_listed_by_help_and_the_phone_menu(tmp_path, pkg, r
     assert rows([skill_row(notes)]) == []
     assert "  /notes " in help_text()
     assert (await _phone_menu(tmp_path))[-1] == {"name": "/notes", "description": "Use notes when asked."}
+
+
+GSD = tuple(Skill(name, "x", "plugin", Path(f"/d/{name}/SKILL.md"), True, plugin="gsd-core") for name in ("gsd-plan-phase", "gsd-fast"))
+TOLD = "told the model: you named plugin gsd-core; load the command of it that fits"
+NONE_LOADED = "the model loaded none of gsd-core's commands; try again, or type / and pick one"
+
+
+async def _turn_naming_the_plugin(*called, fails=False):
+    said, bus = [], EventBus()
+
+    async def say(text):
+        said.append(text)
+
+    session = SkillSession(SkillSet(GSD, (), ()))
+    session.subscribe(bus, "orchestrator", say)
+    session.arm()
+    await bus.publish(AffordanceCued(agent_id="orchestrator", session_id="s1", name="plugin:gsd-core", origin="plugin"))
+    for name in called:
+        await bus.publish(Action(agent_id="orchestrator", session_id="s1", action_type="tool_call", tool_name="skill",
+                                 tool_params={"name": name}))
+    if fails:
+        await bus.publish(TurnFailed(agent_id="orchestrator", session_id="s1", reason="llm_error", detail="x", iterations=1,
+                                     duration_seconds=0.1))
+    await bus.publish(TurnCompleted(agent_id="orchestrator", session_id="s1", iterations=1, duration_seconds=0.1,
+                                    elapsed_tokens=0, summary=""))
+    return said
+
+
+async def test_a_named_plugin_is_said_and_a_turn_that_loads_none_of_its_commands_says_so():
+    assert await _turn_naming_the_plugin() == [TOLD, NONE_LOADED]
+    assert await _turn_naming_the_plugin("plugin:gsd-core", "notes") == [TOLD, NONE_LOADED]
+
+
+async def test_a_turn_that_loads_a_command_of_the_named_plugin_or_fails_says_no_more():
+    assert await _turn_naming_the_plugin("plugin:gsd-core", "gsd-fast") == [TOLD]
+    assert await _turn_naming_the_plugin(fails=True) == [TOLD]
+

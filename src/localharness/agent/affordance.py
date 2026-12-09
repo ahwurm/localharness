@@ -1,9 +1,10 @@
-"""The skill cue: the turn scored against the skill descriptions, and one skill named past a calibrated threshold."""
+"""The skill cue: a plugin the person names, else the turn scored against the skill descriptions and one skill named past a calibrated threshold."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import os
 import string
 import threading
 from dataclasses import dataclass
@@ -25,6 +26,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CUE_LINE = "A skill may match this request: skill('{name}'){origin}. Call it if it applies; otherwise ignore this."
+PLUGIN_LINE = ("The person named plugin {plugin}. Before other work, call skill('plugin:{plugin}') for its commands, then "
+               "skill(name) for the one that fits what they asked, and follow it. If none fits, tell them which come closest.")
+PLUGIN_REMINDER = ("The person named plugin {plugin} and none of its commands is loaded yet. Call skill(name) for the one "
+                   "that fits what they asked before going on, or tell them none fits.")
 
 
 @dataclass(frozen=True)
@@ -83,6 +88,16 @@ def _named_in(turn: str, names) -> set[str]:
     return set(names) & {t.strip(string.punctuation).casefold() for t in turn.split()}
 
 
+def plugin_words(skills) -> dict[str, str]:
+    """Each word that names a plugin: its name, and the dash-ended start that every one of its skills shares."""
+    held: dict[str, list[str]] = {}
+    for s in skills:
+        if s.plugin:
+            held.setdefault(s.plugin, []).append(s.name)
+    shared = {p: os.path.commonprefix(names) for p, names in held.items()}
+    return {w.casefold(): p for p, start in shared.items() for w in (start[:start.rfind("-")] if "-" in start else "", p) if w}
+
+
 class Affordances:
     """The cue's holder for one sitting: description vectors warmed once from a local snapshot, at most one cue a turn."""
 
@@ -92,12 +107,14 @@ class Affordances:
         self._skills: tuple[Skill, ...] = ()
         self._ready: tuple[QueryEmbedder, np.ndarray, float] | None = None
         self.named: str | None = None
+        self._wanted: str | None = None
         self._turns, self._idle = 0, threading.Event()
         self._idle.set()
 
     def turn_started(self) -> None:
         self._turns += 1
         self._idle.clear()
+        self._wanted = None
 
     def turn_ended(self) -> None:
         self._turns -= 1
@@ -148,8 +165,21 @@ class Affordances:
             self._ready = None
             return None
 
+    def reminder(self, messages) -> str | None:
+        """Once a turn, after the model has gone on to other work: the line for a named plugin none of whose commands it loaded."""
+        calls = [_called_skill(c) for m in messages if m.get("role") == "assistant" for c in m.get("tool_calls") or ()]
+        if self._wanted is None or None not in calls:
+            return None
+        plugin, self._wanted = self._wanted, None
+        loaded = {s.name for s in self._skills if s.plugin == plugin} & set(calls)
+        return None if loaded else PLUGIN_REMINDER.format(plugin=plugin)
+
     async def _cue(self, turn: str, messages) -> Cue | None:
         ready, skills = self._ready, self._skills
+        words = plugin_words(skills)
+        if (hit := sorted(_named_in(turn, words))) and not any(s.name == self.named and s.plugin == words[hit[0]] for s in skills):
+            self._wanted = words[hit[0]]
+            return Cue(f"plugin:{self._wanted}", "plugin", PLUGIN_LINE.format(plugin=self._wanted))
         if ready is None or not turn.strip():
             return None
         embedder, matrix, threshold = ready
