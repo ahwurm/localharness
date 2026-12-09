@@ -4,12 +4,13 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.33.0] — 2026-12-09
+
+**Name a plugin you turned on and the agent picks its command and follows it, with each agent in its own colour and each step of the work shown whole.** A message that names a plugin tells the model to list that plugin's commands and load the one that fits, an agent takes the colour its file declares, three or more lines the agent you are talking to writes between its tool calls print whole, and a real plugin repository now installs with its tests and docs left out.
 
 ### Added
 - **An agent's colour** — `color:` in an agent file (`red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink` or `cyan`) paints that agent's name on the line that calls it, and the mark that starts each line it prints and the line where it returns; the text of a line never changes. An external plugin's agents keep the colour their files declare, and a colour outside those eight is ignored and named in the fit report.
-
-- **Naming a plugin starts its command** — when your message names a plugin you turned on, by its name or by the start all its commands share (`gsd` for `gsd-core`), the model is told that if you are asking to use it, it should list that plugin's commands, load the one that fits what you asked and follow it before other work. Whatever you wrote, a model that lists a plugin's commands and goes on without loading one is reminded once, and you are told when a turn ends that way. No slash command is needed.
+- **Naming a plugin starts its command** — when your message names a plugin you turned on, by its name or by the start its name and all its commands share (`gsd` for `gsd-core`), the model is told that if you are asking to use it, it should list that plugin's commands, load the one that fits what you asked and follow it before other work. Whatever you wrote, a model that lists a plugin's commands and goes on without loading one is reminded once, and you are told when a turn ends that way. A skill the description match names comes first, and the hint is sent once while it or the plugin's commands are in the conversation. No slash command is needed.
 
 ### Changed
 - **A step of the work is shown whole in the terminal** — when the agent you are talking to writes three or more lines between its tool calls (a stage heading, a round of questions, a table), all of it prints as Markdown under the `·` mark. One or two lines, and anything an agent it delegates to writes, stay one dim line as before. The phone page is unchanged: one line, the rest a tap away.
@@ -20,6 +21,14 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Known limitations
 - **Restart a session that was open before this upgrade** — a plugin's converted agent files now carry the colour its agents declare, which the older code refuses, so a session still running the older code cannot delegate to that plugin's agents until it is restarted.
+- **the plugin hint goes by the word** — it is sent when your message holds the plugin's name or the start its name and commands share, whether or not you are asking to use it; the line tells the model to ignore it otherwise. A request that does not name the plugin is left to the description match, which rarely names a command of a plugin that has many.
+- **which command fits is the model's choice** — the same request loaded two different commands of one plugin in two runs.
+- **a plugin whose repository does not ship its built files** — its own tools do not run from the installed copy. In a live run the model built them there with `npm install`, which nothing asked about, and the plugin then did not load until the added files were removed. Install such a plugin from its built package.
+- **only the `@` words of a skill or command are pointed at installed files** — a file that skill reads keeps its own `@` words as written.
+- **one or two lines of mid-turn text are still one line** — narration stays one dim line, cut at 160 characters when it is longer.
+- **the phone page is unchanged** — it shows mid-turn text as one line that expands, and it does not show an agent's colour.
+- **an agent that declares no colour looks as before** — the built-in agents among them.
+- **not run** — a plugin workflow that starts several different agents of its own (one that starts one agent four times was run), and Windows.
 
 ## [0.32.0] — 2026-12-08
 
