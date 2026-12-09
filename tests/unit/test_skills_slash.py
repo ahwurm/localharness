@@ -959,11 +959,11 @@ async def test_a_skill_row_is_listed_by_help_and_the_phone_menu(tmp_path, pkg, r
 
 
 GSD = tuple(Skill(name, "x", "plugin", Path(f"/d/{name}/SKILL.md"), True, plugin="gsd-core") for name in ("gsd-plan-phase", "gsd-fast"))
-TOLD = "told the model: you named plugin gsd-core; load the command of it that fits"
-NONE_LOADED = "the model loaded none of gsd-core's commands; try again, or type / and pick one"
+TOLD = "hint to the model: plugin gsd-core"
+NONE_LOADED = "the model listed gsd-core's commands and loaded none; try again, or type / and pick one"
 
 
-async def _turn_naming_the_plugin(*called, fails=False):
+async def _turn_naming_the_plugin(*called, fails=False, cued=True):
     said, bus = [], EventBus()
 
     async def say(text):
@@ -972,7 +972,8 @@ async def _turn_naming_the_plugin(*called, fails=False):
     session = SkillSession(SkillSet(GSD, (), ()))
     session.subscribe(bus, "orchestrator", say)
     session.arm()
-    await bus.publish(AffordanceCued(agent_id="orchestrator", session_id="s1", name="plugin:gsd-core", origin="plugin"))
+    if cued:
+        await bus.publish(AffordanceCued(agent_id="orchestrator", session_id="s1", name="plugin:gsd-core", origin="plugin"))
     for name in called:
         await bus.publish(Action(agent_id="orchestrator", session_id="s1", action_type="tool_call", tool_name="skill",
                                  tool_params={"name": name}))
@@ -984,12 +985,18 @@ async def _turn_naming_the_plugin(*called, fails=False):
     return said
 
 
-async def test_a_named_plugin_is_said_and_a_turn_that_loads_none_of_its_commands_says_so():
-    assert await _turn_naming_the_plugin() == [TOLD, NONE_LOADED]
+async def test_a_named_plugin_is_said_and_a_turn_that_never_lists_it_says_no_more():
+    assert await _turn_naming_the_plugin() == [TOLD]
+    assert await _turn_naming_the_plugin("notes") == [TOLD]
+
+
+async def test_a_turn_that_lists_a_plugins_commands_and_loads_none_says_so_named_or_not():
     assert await _turn_naming_the_plugin("plugin:gsd-core", "notes") == [TOLD, NONE_LOADED]
+    assert await _turn_naming_the_plugin("plugin:gsd-core", cued=False) == [NONE_LOADED]
 
 
-async def test_a_turn_that_loads_a_command_of_the_named_plugin_or_fails_says_no_more():
+async def test_a_turn_that_loads_a_command_of_the_listed_plugin_or_fails_says_no_more():
     assert await _turn_naming_the_plugin("plugin:gsd-core", "gsd-fast") == [TOLD]
-    assert await _turn_naming_the_plugin(fails=True) == [TOLD]
+    assert await _turn_naming_the_plugin("plugin:gsd-core", "plugin:gsd-core:gsd-fast", cued=False) == []
+    assert await _turn_naming_the_plugin("plugin:gsd-core", fails=True) == [TOLD]
 

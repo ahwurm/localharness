@@ -26,10 +26,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CUE_LINE = "A skill may match this request: skill('{name}'){origin}. Call it if it applies; otherwise ignore this."
-PLUGIN_LINE = ("The person named plugin {plugin}. Before other work, call skill('plugin:{plugin}') for its commands, then "
-               "skill(name) for the one that fits what they asked, and follow it. If none fits, tell them which come closest.")
-PLUGIN_REMINDER = ("The person named plugin {plugin} and none of its commands is loaded yet. Call skill(name) for the one "
-                   "that fits what they asked before going on, or tell them none fits.")
+PLUGIN_LINE = ("The person's message names plugin {plugin}. If they are asking you to use it, call skill('plugin:{plugin}') for its "
+               "commands, then skill(name) for the one that fits what they asked, and follow it before other work. Otherwise ignore this.")
+PLUGIN_REMINDER = ("You listed plugin {plugin}'s commands and loaded none. Call skill(name) for the one that fits what the person "
+                   "asked before going on, or tell them none fits.")
 
 
 @dataclass(frozen=True)
@@ -88,6 +88,12 @@ def _named_in(turn: str, names) -> set[str]:
     return set(names) & {t.strip(string.punctuation).casefold() for t in turn.split()}
 
 
+def unloaded_plugins(asked, skills) -> list[str]:
+    """The plugins whose command list was asked of the skill tool while none of their commands was."""
+    names = {n.rpartition(":")[2] if n.count(":") == 2 else n for n in asked}
+    return sorted({s.plugin for s in skills if s.plugin and f"plugin:{s.plugin}" in names} - {s.plugin for s in skills if s.name in names})
+
+
 def plugin_words(skills) -> dict[str, str]:
     """Each word that names a plugin: its name, and the dash-ended start that every one of its skills shares."""
     held: dict[str, list[str]] = {}
@@ -107,14 +113,14 @@ class Affordances:
         self._skills: tuple[Skill, ...] = ()
         self._ready: tuple[QueryEmbedder, np.ndarray, float] | None = None
         self.named: str | None = None
-        self._wanted: str | None = None
+        self._reminded = False
         self._turns, self._idle = 0, threading.Event()
         self._idle.set()
 
     def turn_started(self) -> None:
         self._turns += 1
         self._idle.clear()
-        self._wanted = None
+        self._reminded = False
 
     def turn_ended(self) -> None:
         self._turns -= 1
@@ -166,20 +172,19 @@ class Affordances:
             return None
 
     def reminder(self, messages) -> str | None:
-        """Once a turn, after the model has gone on to other work: the line for a named plugin none of whose commands it loaded."""
+        """Once a turn: the line for a plugin whose commands the model listed and then left for other work, loading none."""
         calls = [_called_skill(c) for m in messages if m.get("role") == "assistant" for c in m.get("tool_calls") or ()]
-        if self._wanted is None or None not in calls:
+        left = unloaded_plugins([n for n in calls if n], self._skills)
+        if self._reminded or None not in calls or not left:
             return None
-        plugin, self._wanted = self._wanted, None
-        loaded = {s.name for s in self._skills if s.plugin == plugin} & set(calls)
-        return None if loaded else PLUGIN_REMINDER.format(plugin=plugin)
+        self._reminded = True
+        return PLUGIN_REMINDER.format(plugin=left[0])
 
     async def _cue(self, turn: str, messages) -> Cue | None:
         ready, skills = self._ready, self._skills
         words = plugin_words(skills)
         if (hit := sorted(_named_in(turn, words))) and not any(s.name == self.named and s.plugin == words[hit[0]] for s in skills):
-            self._wanted = words[hit[0]]
-            return Cue(f"plugin:{self._wanted}", "plugin", PLUGIN_LINE.format(plugin=self._wanted))
+            return Cue(f"plugin:{words[hit[0]]}", "plugin", PLUGIN_LINE.format(plugin=words[hit[0]]))
         if ready is None or not turn.strip():
             return None
         embedder, matrix, threshold = ready

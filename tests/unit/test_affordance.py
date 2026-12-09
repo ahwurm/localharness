@@ -1640,24 +1640,31 @@ async def test_a_typed_command_of_the_plugin_is_not_cued_as_the_plugin():
     assert await holder.cue("The person invoked /notes with: the gsd way", []) == GSD_CUE
 
 
-async def test_the_reminder_waits_for_other_work_comes_once_and_only_for_a_named_plugin():
+REMINDER = affordance.PLUGIN_REMINDER.format(plugin="gsd-core")
+
+
+def test_the_reminder_follows_a_listing_left_for_other_work_once_a_turn_whatever_the_person_wrote():
     holder = _unwarmed()
-    assert holder.reminder([WANDERED]) is None
     holder.turn_started()
-    await holder.cue("use gsd to plan the next phase", [])
-    assert holder.reminder([]) is None and holder.reminder([LISTED]) is None
-    assert holder.reminder([LISTED, WANDERED]) == affordance.PLUGIN_REMINDER.format(plugin="gsd-core")
+    assert holder.reminder([]) is None and holder.reminder([WANDERED]) is None and holder.reminder([LISTED]) is None
+    assert holder.reminder([LISTED, WANDERED]) == REMINDER
     assert holder.reminder([LISTED, WANDERED]) is None
+    holder.turn_started()
+    assert holder.reminder([LISTED, WANDERED]) == REMINDER
 
 
-async def test_a_loaded_command_of_the_plugin_needs_no_reminder_and_a_new_turn_starts_clean():
+@pytest.mark.parametrize("loaded", ['{"name": "gsd-plan-phase"}', '{"name": "plugin:gsd-core:gsd-fast"}'])
+def test_a_loaded_command_of_the_listed_plugin_needs_no_reminder(loaded):
     holder = _unwarmed()
-    holder.turn_started()
-    await holder.cue("use gsd to plan the next phase", [])
-    assert holder.reminder([LISTED, _assistant(_call('{"name": "gsd-plan-phase"}')), WANDERED]) is None
-    await holder.cue("use gsd again", [])
-    holder.turn_started()
-    assert holder.reminder([WANDERED]) is None
+    assert holder.reminder([LISTED, _assistant(_call(loaded)), WANDERED]) is None
+
+
+def test_listing_a_plugin_that_is_not_there_or_loading_another_skill_is_not_a_loaded_command():
+    holder = _unwarmed()
+    assert holder.reminder([_assistant(_call('{"name": "plugin:nope"}')), WANDERED]) is None
+    assert holder.reminder([LISTED, _assistant(_call('{"name": "notes"}')), WANDERED]) == REMINDER
+    assert affordance.unloaded_plugins(["plugin:gsd-core", "plugin:nope", "notes"], (*SKILLS, *GSD)) == ["gsd-core"]
+    assert affordance.unloaded_plugins(["plugin:gsd-core", "gsd-fast"], (*SKILLS, *GSD)) == []
 
 
 async def test_the_reminder_reaches_the_model_as_a_harness_line_at_the_next_step(tmp_path):
