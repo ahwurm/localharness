@@ -315,6 +315,8 @@ address's query instead (`?token=`) is not recognized and is shown as it is.
   copies and the copies derived from it, is protected the same way, so a write there through a file tool asks with no "always" in
   `guarded`, `trusted` and `auto`, is denied in `read-only` and is allowed without an ask in `unattended`
   ([saved-page exception](#saved-pages-under-unattended)), as for `skills/**` below.
+  A shell command run with `external-plugins/` as its working directory, a package install for one, is not read as a write to it: only a file tool's write and a shell target that names the path are caught.
+  What stops its effect is the hash check: a copy that such a command changed does not load until the added files are removed or the plugin is reinstalled.
 
 **What this does NOT cover.** A malicious plugin you turned on: nothing here contains code that
 means harm once it runs. A plugin that hangs instead of failing: containment catches errors, not
