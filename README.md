@@ -55,10 +55,10 @@ Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission 
 | Runtime | Harness starts the server | Tool calling | Token counting | Live-validated |
 |---|---|---|---|---|
 | **vLLM** | docker or binary | native | exact | reference machine and bench |
-| **llama.cpp** | spawns `llama-server` | XML / Hermes fallback | exact | reference machine |
+| **llama.cpp** | spawns `llama-server` | XML / Hermes fallback | exact | reference machine; RTX 5090 workstation, Qwen4-35B-A3B `UD-Q4_K_XL` at 247–275 tok/s, mean 260 ([reference](docs/reference-architectures/rtx-5090.md)) |
 | **Ollama** | spawns `ollama serve` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
 | **LM Studio** | drives headless `lms` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
-| **Strata** | launches the install you confirmed | native | estimated | RTX 5090 workstation, `IQ3_XXS` GGUF ([reference](docs/reference-architectures/rtx-5090.md)) |
+| **Strata** | launches the install you confirmed | native | estimated | RTX 5090 workstation: Swift Flash-Next `IQ3_XXS` launched by the harness at 205–289 tok/s, mean 244; Qwen4-35B-A3B `UD-Q4_K_XL` attached by hand at 348–444 tok/s, mean 398 ([reference](docs/reference-architectures/rtx-5090.md)) |
 
 A session with no temperature set sends none, so the server's sampling defaults apply; pin one on the server (llama-server's `--temp`, vLLM's `--generation-config`). Setup: [llama.cpp](docs/runtimes/llamacpp.md), [Ollama](docs/runtimes/ollama.md), [LM Studio](docs/runtimes/lmstudio.md), [Strata](docs/runtimes/strata.md), vLLM ([reference architectures](docs/reference-architectures/README.md)); the code is [the provider layer](src/localharness/provider/).
 

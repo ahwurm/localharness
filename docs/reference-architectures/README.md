@@ -85,10 +85,14 @@ Full recipes, flags and caveats: [dgx-spark.md](dgx-spark.md).
 |---|-------|---------|---------|-------------------|----------|
 | **D1** | Swift Qwen3.8 Flash-Next MoE, `IQ3_XXS` | Strata, MTP drafting | 64k (131,072 and 262,144 also loaded) | 205–289 tok/s, mean 244 (9 controlled runs) | 2026-12-03 |
 | **D2** | The same model | llama.cpp, experts in RAM | 32k | 22.0–27.6 tok/s, mean 23.8 (agent tasks, not a controlled run) | Oct 2026 — **not** re-measured in the December pass |
+| **D3** | Qwen4-35B-A3B MoE, `UD-Q4_K_XL` | llama.cpp b13190, everything on the GPU, MTP drafting, harness-managed | 256k (262,144) in the tuned record; 65,536 and 131,072 also measured | 247–275 tok/s, mean 260 (9 controlled runs at 64k) | 2026-12-11 |
+| **D4** | The same files | Strata 0.2.29, MTP drafting, attached by hand | 64k (131,072 and 262,144 also measured) | 348–444 tok/s, mean 398 after a warm-up pass (9 controlled runs) | 2026-12-11 |
+| **D5** | Base Qwen3.8-27B dense, NVIDIA NVFP4 GGUF | llama.cpp b13190, all layers on the GPU, MTP drafting; no harness session | 64k (131,072 to 245,760 also measured) | 106.6–135.0 tok/s, mean 120.0 (9 controlled runs, MTP n-max 3) | 2026-12-11 |
 
-D1's controlled figures are engine-level: Strata's own server, standalone. A LocalHarness
-session on the same machine (set-up, tool and delegated turns, swaps, engine death) was
-also run on 2026-12-03; [rtx-5090.md](rtx-5090.md) lists what it did and did not cover.
+D1's, D3's and D4's controlled figures are engine-level: the engine's own server, standalone.
+A LocalHarness session on the same machine (set-up, tool and delegated turns, swaps, engine
+death) was also run on 2026-12-03 for D1 and on 2026-12-11 for D3, and D4 was attached by hand;
+[rtx-5090.md](rtx-5090.md) lists what each did and did not cover.
 
 ## Zero-config detection
 
