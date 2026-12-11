@@ -27,6 +27,36 @@ uv run localharness start                             # interactive session
 See [`orchestrator/`](../src/localharness/orchestrator/) for how agents, divisions, and the orchestrator
 fit together, and [`tools/`](../src/localharness/tools/) for the tool model used by `tools.add` / `tools.mcp_servers`.
 
+## `agents/floo-builder.yaml`
+
+An opt-in specialist that builds a web app locally and ships it on
+[Floo](https://getfloo.com), which runs production web apps with managed
+Postgres, sign-in, scheduled jobs, and file storage. It demonstrates a remote
+MCP server in `tools.mcp_servers`: Floo's Streamable HTTP endpoint at
+`https://api.getfloo.com/mcp`, authenticated with an API key. LocalHarness does
+not run OAuth flows for MCP servers, so the example uses the API-key form, with
+the key filled in from the `FLOO_KEY` environment variable at connect time
+(never paste the key into the agent file). Floo's tools are held by the
+`mcp-floo` server agent, which the orchestrator asks on this agent's behalf.
+
+Validate it any time, no model server or Floo key needed:
+
+```bash
+uv run localharness validate examples/agents/floo-builder.yaml
+```
+
+To run it for real, set your Floo API key and make the agent available to your
+config directory:
+
+```bash
+export FLOO_KEY=<your Floo API key>
+cp examples/agents/floo-builder.yaml ~/.localharness/agents/
+uv run localharness start                             # ask it to build and deploy an app
+```
+
+See the [Floo MCP docs](https://getfloo.com/docs/guides/mcp) for the server's
+tools and auth options.
+
 ## `plugin-template/`
 
 The copyable plugin. It adds one of each thing a plugin can add: a declared tool that saves an image

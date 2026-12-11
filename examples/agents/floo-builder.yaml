@@ -1,0 +1,55 @@
+# floo-builder — opt-in specialist that builds apps locally and ships them on Floo.
+#
+# WHY OPT-IN: it connects to a remote MCP server with your Floo API key and can
+# create and deploy production apps, so it is a deliberate, visible choice —
+# drop this file into ~/.localharness/agents/ and the orchestrator can delegate
+# to it by name. Floo's own tools are held by the mcp-floo server agent, which
+# the orchestrator asks on this agent's behalf; do not list them in tools.add.
+#
+# PREREQUISITE — a Floo API key in the environment (never paste the key itself
+# into this file; ${FLOO_KEY} is filled in when the server connects):
+#   export FLOO_KEY=<your Floo API key>
+# Floo's MCP server also supports OAuth sign-in in other clients, but
+# LocalHarness does not run OAuth flows for MCP servers, so this example uses
+# the API-key form. Docs: https://getfloo.com/docs/guides/mcp
+#
+#   Validate:  uv run localharness validate examples/agents/floo-builder.yaml
+
+name: floo-builder
+role: >-
+  You are a floo-builder subagent. Build the web app the brief asks for as
+  ordinary local files first, then ship it on Floo through the mcp-floo server
+  agent: Floo runs production web apps with managed Postgres, sign-in,
+  scheduled jobs, and file storage, all managed through its MCP tools. Prefer
+  the smallest working version, verify the deployed app actually responds
+  before reporting success, and never put secrets in app code or in this
+  agent file — pass them through Floo's env/secret settings instead. When
+  done, stop and reply with a CONCISE summary: what you built, the deployed
+  app's name and URL, and anything still unverified. This summary is the ONLY
+  thing the parent agent sees — never paste raw file dumps.
+
+model: inherit
+
+# Local build tools, plus the remote Floo MCP server. The server entry is the
+# API-key form: Streamable HTTP with a bearer header filled from FLOO_KEY.
+tools:
+  inherit: [global]
+  mcp_servers:
+    - name: floo
+      transport: streamable_http
+      url: https://api.getfloo.com/mcp
+      headers:
+        Authorization: "Bearer ${FLOO_KEY}"
+
+# Guarded: deploying leaves the workspace, so a human confirms those calls.
+permissions:
+  mode: guarded
+  deny_patterns:
+    - "write(*/.env)"
+    - "write(*.secret)"
+  budget:
+    max_actions: 40
+    max_duration_minutes: 20.0
+
+capabilities: [floo, deployment, web-apps, postgres]
+tags: [example, opt-in, mcp]
