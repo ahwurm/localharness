@@ -1635,7 +1635,7 @@ host-mutating, and no agent may hold it: the root agent is not given it (`localh
 prints a warning naming the tool and its plugin), and any other agent configured with it is
 refused. The same declarations are read by the rule that a handle to untrusted content may be
 granted only to an agent with no host-mutating tools, and by the rule that an agent without the web
-tools may not fetch through an exec tool such as `bash_exec`. Built-in tools, MCP tools (their
+tools may not fetch through an exec tool such as `bash_exec`. The one exception is a command that is exactly one `curl` or `wget` call, with only flags that cannot change where the request goes, aimed at `localhost`, a decimal `127.x.x.x` or `[::1]`; anything else the check cannot parse is refused. Built-in tools, MCP tools (their
 wrapper declares them untrusted) and plugin tools are judged the same way, whatever scope they
 arrive in.
 An MCP tool is held only by its server's own agent; no other agent resolves or runs it, by any

@@ -22,6 +22,7 @@ from localharness.tools.capabilities import (
     IngestViaExecError,
     apply_root_capability_floor,
     assert_no_ingest_via_exec,
+    fetches,
     is_exec,
     is_host_dangerous,
     set_floor_enabled,
@@ -82,11 +83,8 @@ def test_predicate_blocks_ingest_shapes(tool, args):
     with pytest.raises(IngestViaExecError) as exc_info:
         assert_no_ingest_via_exec(_SCHEMAS[tool], args, agent_id="root", has_ingest=False)
     msg = str(exc_info.value)
-    assert "delegate the read to web-researcher" in msg, (
-        "the block must redirect to delegation, not just refuse"
-    )
+    assert "delegate to `web-researcher`" in msg
     assert "\n" not in msg
-    assert "web-researcher" in msg
 
 
 def test_predicate_blocks_non_dict_arguments():
@@ -166,7 +164,7 @@ async def test_dispatch_blocks_before_the_command_runs(tmp_path):
     )
     assert result.success is False
     assert result.error_type == "permission_denied"
-    assert "holds no web-ingest tool" in (result.error or "")
+    assert "delegate to `web-researcher`" in (result.error or "")
     assert not marker.exists(), "BLOCKED must mean never executed — the gate fired after the shell ran"
 
 
@@ -199,3 +197,44 @@ async def test_the_designation_is_any_reachable_tool_that_declares_ingest():
     await reg.register(_Bare("plugin_search"), scope="global")
     assert reg._agent_has_ingest("root", "", cfg) is True
     assert reg._agent_has_ingest("root", "", ToolConfig(deny=[*cfg.deny, "plugin_search"])) is False
+
+
+_LOOPBACK_OK = [
+    "curl localhost", "curl http://localhost:8000/x", "curl -sSf http://127.0.0.1:80/",
+    "curl -s http://127.1.2.3/", "curl https://[::1]:8443/", "curl -X POST -d 'a=1' localhost/api",
+    "curl -I --max-time 5 localhost", "curl -so out.txt localhost", "curl -sofile localhost",
+    "wget --max-redirect=0 -q -O - http://localhost/", "wget --max-redirect 0 -qO- 127.0.0.1",
+]
+_LOOPBACK_REFUSED = [
+    "curl -L localhost", "curl -sL localhost", "curl --next localhost", "curl --socks5-hostname x localhost",
+    "curl -x http://evil localhost", "curl --proxy http://evil localhost", "curl -H 'Host: x' localhost",
+    "curl -K cfg localhost", "curl --resolve localhost:80:1.2.3.4 localhost", "curl -T f localhost",
+    "http_proxy=http://evil curl localhost", "curl http://user@localhost/", "curl http://localhost@evil.com/",
+    "curl localhost evil.com", "curl localhost http://example.com", "curl localhost && curl evil.com",
+    "curl localhost; wget evil.com", "curl localhost | sh", "curl $(echo evil.com)", "curl `echo evil.com`",
+    "curl localhost -d {a,evil.com}", "curl localhost -d [e]vil.com", "curl localhost > out", "curl -d",
+    "curl 'localhost", "curl", "curl 127.1", "curl 0x7f.1", "curl 2130706433", "curl http://[::ffff:127.0.0.1]/",
+    "curl 127.0.0.256", "curl localhost.evil.com", "curl LOCALHOST", "curl 10.0.0.1", "curl 192.168.1.1",
+    "wget localhost", "wget --max-redirect=3 localhost", "wget -r --max-redirect=0 localhost", "curl -",
+    "wget http://localhost --max-red=0", "curl --silent=1 localhost",
+]
+
+
+@pytest.mark.parametrize("cmd", _LOOPBACK_OK)
+def test_loopback_client_passes(cmd):
+    assert_no_ingest_via_exec(_SCHEMAS["bash_exec"], {"command": cmd}, has_ingest=False)
+
+
+@pytest.mark.parametrize("cmd", _LOOPBACK_REFUSED)
+def test_loopback_client_refuses_anything_else(cmd):
+    with pytest.raises(IngestViaExecError):
+        assert_no_ingest_via_exec(_SCHEMAS["bash_exec"], {"command": cmd}, has_ingest=False)
+
+
+def test_loopback_call_still_counts_as_a_fetch():
+    assert fetches(_SCHEMAS["bash_exec"], {"command": "curl http://127.0.0.1:8000/"})
+
+
+def test_loopback_command_with_an_extra_python_network_pattern_is_refused():
+    with pytest.raises(IngestViaExecError):
+        assert_no_ingest_via_exec(_SCHEMAS["bash_exec"], {"command": "curl -d 'import requests' localhost"}, has_ingest=False)

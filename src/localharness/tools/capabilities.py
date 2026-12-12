@@ -22,6 +22,7 @@ declare ingest: none — their output is recall of the facts table, not content 
 from __future__ import annotations
 
 import re
+import shlex
 import warnings
 from collections.abc import Iterable
 from typing import Any
@@ -185,6 +186,52 @@ _INGEST_VIA_EXEC: tuple[tuple[Any, str], ...] = tuple(
     )
 )
 
+_CLIENT_FLAGS: dict[str, dict[str, bool]] = {
+    "curl": {"-s": 0, "-S": 0, "-f": 0, "-v": 0, "-I": 0, "-i": 0, "-O": 0, "-o": 1, "-X": 1, "-d": 1,
+             "-m": 1, "--silent": 0, "--show-error": 0, "--fail": 0, "--verbose": 0, "--head": 0,
+             "--include": 0, "--output": 1, "--request": 1, "--data": 1, "--max-time": 1,
+             "--connect-timeout": 1},
+    "wget": {"-q": 0, "-S": 0, "-O": 1, "-T": 1, "-t": 1, "--quiet": 0, "--server-response": 0,
+             "--spider": 0, "--output-document": 1, "--timeout": 1, "--tries": 1, "--max-redirect": 1},
+}
+# Anything the shell would expand or chain, which could add an argument shlex does not see.
+_SHELL_META = re.compile(r"[$`|;&<>(){}*?\\\n\r]|\[(?!::1\])")
+_LOOPBACK_URL = re.compile(
+    r"(?!.*@)(?:https?://)?(?:localhost|127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|\[::1\])(?::\d{1,5})?(?:/\S*)?")
+
+
+def _loopback_client(command: Any) -> bool:
+    """True only for one curl or wget call, with flags that cannot move the request, aimed at loopback."""
+    if not isinstance(command, str) or _SHELL_META.search(command):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if not words or words[0] not in _CLIENT_FLAGS:
+        return False
+    flags, seen, urls, rest = _CLIENT_FLAGS[words[0]], {}, [], iter(words[1:])
+    for w in rest:
+        if not w.startswith("-") or w == "-":
+            urls.append(w)
+        elif w.startswith("--"):
+            name, eq, val = w.partition("=")
+            takes = flags.get(name)
+            if takes is None or (eq and not takes):
+                return False
+            seen[name] = val if eq or not takes else next(rest, None)
+            if takes and seen[name] is None:
+                return False
+        else:
+            for i, c in enumerate(w[1:], 2):
+                takes = flags.get("-" + c)
+                if takes is None or (takes and not w[i:] and next(rest, None) is None):
+                    return False
+                if takes:
+                    break
+    return (bool(urls) and all(_LOOPBACK_URL.fullmatch(u) for u in urls)
+            and (words[0] == "curl" or seen.get("--max-redirect") == "0"))
+
 
 def assert_no_ingest_via_exec(
     schema: ToolSchema,
@@ -217,15 +264,12 @@ def assert_no_ingest_via_exec(
     else:
         text = str(arguments or "")
     for rx, label in _INGEST_VIA_EXEC:
-        hit = rx.search(text)
-        if hit is None:
+        if rx.search(text) is None or (label == "http client" and _loopback_client(
+                arguments.get("command") if isinstance(arguments, dict) else text)):
             continue
-        who = f" '{agent_id}'" if agent_id else ""
         raise IngestViaExecError(
-            f"BLOCKED: agent{who} holds no web-ingest tool and may not reach the web through "
-            f"`{schema.name}` (matched {label}: {hit.group(0).strip()!r}); delegate the read to "
-            f"web-researcher, and if that fails, do not work around it; report the failure."
-        )
+            "`curl` and `wget` work here only for localhost, 127.x.x.x and [::1], without redirects "
+            "or proxies; for anything else delegate to `web-researcher` if you have it.")
 
 
 def apply_root_capability_floor(
