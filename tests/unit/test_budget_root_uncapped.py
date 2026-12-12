@@ -3,6 +3,9 @@ unattended surface is capped by the machine knob (and a child by its fallback), 
 text names the key that bound."""
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from localharness.agent.loop import BudgetLabels, BudgetTracker, Session, _budget_note, _cap_limit
@@ -850,3 +853,117 @@ async def test_a_child_dispatched_during_step_reads_the_finite_parent(mock_llm_c
     (actions, minutes), = seen
     assert actions == 9 and 0.1 <= minutes <= 5.0
     assert loop.remaining_budget() == (0, 0.0)  # cleared once the step returns
+
+
+# --------------------------------------------------------------------------- finish grace
+
+
+def _past_deadline(loop: AgentLoop, minutes: float = 11.0) -> None:
+    loop._live_turn[0].start_time -= minutes * 60.0
+
+
+def _spy(loop: AgentLoop, delays: dict[int, float] | None = None) -> list[list]:
+    sent: list[list] = []
+    inner = loop._llm.stream_complete
+
+    async def stream_complete(messages=None, *a, **kw):
+        sent.append(messages)
+        await asyncio.sleep((delays or {}).get(len(sent), 0))
+        return await inner(messages, *a, **kw)
+
+    loop._llm.stream_complete = stream_complete
+    return sent
+
+
+def _said(messages: list, text: str) -> bool:
+    return any(text in str(m.get("content")) for m in messages)
+
+
+@pytest.mark.asyncio
+async def test_a_time_violation_gives_a_grace_in_which_a_file_can_be_written(mock_llm_client, bus):
+    registry = _Registry(on_call=lambda n: _past_deadline(loop) if n == 1 else None)
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 2), max_minutes=10.0, local=False, registry=registry)
+    summary = await loop.run_turn("go")
+    assert len(registry.calls) == 2 and "all done" in summary
+    assert _said(loop.messages(), "The time is up")
+    assert "Budget limit" not in summary
+
+
+@pytest.mark.asyncio
+async def test_the_grace_stops_at_three_calls(mock_llm_client, bus):
+    registry = _Registry(on_call=lambda n: _past_deadline(loop) if n == 1 else None)
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 8), max_minutes=10.0, local=False, registry=registry)
+    await loop.run_turn("go")
+    assert len(registry.calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_the_grace_stops_at_its_time_and_is_entered_once(mock_llm_client, bus):
+    registry = _Registry(on_call=lambda n: _past_deadline(loop, 11.0 if n == 1 else 5.0) if n < 3 else None)
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 8), max_minutes=10.0, local=False, registry=registry)
+    sent = _spy(loop)
+    summary = await loop.run_turn("go")
+    assert len(registry.calls) == 2 and "Budget limit reached" in summary
+    assert sum(_said(m, "The time is up") for m in sent[-1:]) == 1
+    assert str(sent[-1]).count("The time is up. Write the result") == 1
+    assert _said(sent[-1], "what is written and what is not")
+
+
+@pytest.mark.asyncio
+async def test_an_actions_violation_never_enters_the_grace(mock_llm_client, bus):
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 5), max_actions=2, max_minutes=10.0, local=False)
+    summary = await loop.run_turn("go")
+    assert "Budget limit reached" in summary and not _said(loop.messages(), "The time is up")
+
+
+@pytest.mark.asyncio
+async def test_a_stream_past_the_deadline_is_cut_and_goes_to_the_grace(mock_llm_client, bus):
+    registry = _Registry(on_call=lambda n: _past_deadline(loop, 10.0 - 0.2 / 60.0))
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 1), max_minutes=10.0, local=False, registry=registry)
+    sent = _spy(loop, {2: 30.0})
+    started = time.monotonic()
+    summary = await loop.run_turn("go")
+    assert time.monotonic() - started < 5.0
+    assert len(sent) == 3 and _said(sent[2], "The time is up") and "Budget limit" not in summary
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_gets_no_grace(mock_llm_client, bus):
+    from localharness.agent.loop import _TURN_DEPTH
+
+    registry = _Registry(on_call=lambda n: _past_deadline(loop))
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 3), max_minutes=10.0, local=False, registry=registry)
+    token = _TURN_DEPTH.set(1)
+    try:
+        summary = await loop.run_turn("go")
+    finally:
+        _TURN_DEPTH.reset(token)
+    assert len(registry.calls) == 1 and "Budget limit reached" in summary
+    assert not _said(loop.messages(), "The time is up")
+
+
+@pytest.mark.asyncio
+async def test_the_summary_call_is_bounded(mock_llm_client, bus, monkeypatch):
+    import localharness.agent.loop as loop_module
+
+    monkeypatch.setattr(loop_module, "_SUMMARY_SECONDS", 0.05)
+    registry = _Registry(on_call=lambda n: _past_deadline(loop, 11.0 if n == 1 else 5.0))
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 8), max_minutes=10.0, local=False, registry=registry)
+    _spy(loop, {3: 30.0})
+    started = time.monotonic()
+    summary = await loop.run_turn("go")
+    assert time.monotonic() - started < 5.0 and "time limit" in summary
+
+
+@pytest.mark.asyncio
+async def test_a_childs_remaining_minutes_exclude_review_time(mock_llm_client, bus):
+    seen: list[float] = []
+
+    def probe(n: int) -> None:
+        loop.exclude(120.0)
+        seen.append(loop.remaining_budget()[1])
+
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 1), max_minutes=5.0, local=False,
+                 registry=_Registry(on_call=probe))
+    await loop.run_turn("go")
+    assert seen[0] > 5.0

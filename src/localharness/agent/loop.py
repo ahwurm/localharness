@@ -310,6 +310,7 @@ class BudgetTracker:
     max_tool_calls: int | None = None
     # The config key the time limit came from, named in the time failure text; None names nothing.
     minutes_bound_by: str | None = None
+    grace_until: float | None = None
 
     def _actions(self) -> tuple[int, str | None]:
         """The action limit and the key that bound it, read once."""
@@ -342,7 +343,7 @@ class BudgetTracker:
                 current=session.actions_taken,
                 message=message,
             )
-        if self.max_duration_minutes > 0 and session.budget_minutes() >= self.max_duration_minutes:
+        if self.max_duration_minutes > 0 and session.budget_minutes() >= self.deadline_minutes:
             message = (
                 f"Agent reached the time limit of {self.max_duration_minutes:.1f} minutes. "
                 f"Stopping after {session.actions_taken} tool calls."
@@ -356,6 +357,20 @@ class BudgetTracker:
                 message=message,
             )
         return None
+
+    @property
+    def deadline_minutes(self) -> float:
+        return self.max_duration_minutes if self.grace_until is None else self.grace_until
+
+    def seconds_left(self, session: Session) -> float | None:
+        """Seconds to the deadline on the budget clock; None when no time limit is set."""
+        return None if self.max_duration_minutes <= 0 else (self.deadline_minutes - session.budget_minutes()) * 60.0
+
+    def finish_grace(self, session: Session) -> None:
+        """Move the deadline out by `_GRACE_SECONDS` (at most a tenth of the limit) and allow three more tool calls."""
+        extra = min(_GRACE_SECONDS / 60.0, 0.1 * self.max_duration_minutes)
+        self.grace_until = max(self.max_duration_minutes, session.budget_minutes()) + extra
+        self.max_tool_calls = session.actions_taken + 3
 
     def tool_call_allowed(self, session: Session) -> bool:
         """Whether one more tool call may be DISPATCHED right now.
@@ -472,6 +487,12 @@ _TRUNCATED_REPLY_NUDGE = (
     "Your last reply was cut off at the output-token limit, so it did not reach the user in "
     "full. The limit has been raised for your next reply. Send the complete reply again, and "
     "keep any reasoning brief."
+)
+_GRACE_SECONDS = 60.0
+_SUMMARY_SECONDS = 45.0
+_GRACE_NUDGE = (
+    "The time is up. Write the result you have now with your tools; you have three tool calls left "
+    "and a minute."
 )
 _DEGENERATE_STREAM_NUDGE = (
     "Your last reply was cut off: the generation locked into repeating the same fragment "
@@ -1617,7 +1638,7 @@ class AgentLoop:
         limit = tracker.limit
         actions = 0 if limit == 0 else max(1, limit - session.actions_taken)
         minutes_limit = tracker.max_duration_minutes
-        minutes = 0.0 if minutes_limit == 0 else max(0.1, minutes_limit - session.elapsed_minutes())
+        minutes = 0.0 if minutes_limit == 0 else max(0.1, minutes_limit - session.budget_minutes())
         return actions, minutes
 
     def messages(self) -> list[Message]:
@@ -2240,6 +2261,10 @@ class AgentLoop:
 
             # 2. Budget check
             violation = budget.check(session)
+            if violation is not None and violation.reason == "time" and budget.grace_until is None and _TURN_DEPTH.get() == 1:
+                budget.finish_grace(session)
+                session.push(harness_message(_GRACE_NUDGE, "finish_grace"))
+                continue
             if violation is not None:
                 session.terminated_reason = f"budget_{violation.reason}"
                 log.info(
@@ -2331,13 +2356,17 @@ class AgentLoop:
             _t0 = time.monotonic()
             try:
                 with self._generating():
-                    response_message, usage = await self._llm.stream_complete(
+                    response_message, usage = await asyncio.wait_for(self._llm.stream_complete(
                         messages=request_messages,
                         tools=tool_schemas if tool_call_mode != "text" else None,
                         on_token=self._held_sink(on_token),
                         **_cap_kwargs,
-                    )
+                    ), budget.seconds_left(session))
                 _latency_ms = _elapsed_ms(_t0)
+            except TimeoutError:
+                if (budget.seconds_left(session) or 1.0) > 0:
+                    raise
+                continue
             except ProviderDegenerateError as exc:
                 _latency_ms = _elapsed_ms(_t0)
                 # The provider aborted a generation that locked into repetition (see
@@ -2853,7 +2882,7 @@ class AgentLoop:
                         opened = sum(f.tag != "NOTE" for f in findings)
                         panel.say_moves(opened - len(session.disputes), len(session.disputes), session.review_rounds)
                 off = panel is not None and level == 0 and session.reviewed is None
-                if panel is None or level == 0 or session.reviewed is not None:
+                if panel is None or level == 0 or session.reviewed is not None or budget.grace_until is not None:
                     summary = _clean_summary(_format_completion_summary(session, content))
                     verdict, finding, blockers, notes, _, ending = session.reviewed or (
                         ("unreviewed", REVIEW_OFF, 0, 0, (), None) if off else (None, "", 0, 0, (), None))
@@ -2997,7 +3026,10 @@ class AgentLoop:
                 delegation_status: DelegationStatus | None = None
                 if self._tools is not None:
                     try:
-                        result = await self._dispatch_tool(session, tool_call)
+                        result = await asyncio.wait_for(
+                            self._dispatch_tool(session, tool_call),
+                            None if budget.grace_until is None else max(0.0, budget.seconds_left(session)),
+                        )
                         is_error = not result.success
                         outside = bool(result.metadata.get("outside"))
                         # Error results carry their message in .error with output "" —
@@ -3023,7 +3055,9 @@ class AgentLoop:
                         if tool_call.name in DELEGATE_TOOLS and isinstance(status, str) and status in DELEGATION_WORDS:
                             delegation_status = status
                     except Exception as exc:
-                        result_content = self._masked(f"Error: {exc}")
+                        cancelled_at_deadline = isinstance(exc, TimeoutError) and budget.grace_until is not None
+                        result_content = self._masked(
+                            "Error: the time is up; this tool call was cancelled." if cancelled_at_deadline else f"Error: {exc}")
                         is_error = True
                 else:
                     result_content = "No tool registry available."
@@ -3494,15 +3528,20 @@ class AgentLoop:
             "concrete facts, names, numbers, and source URLs. Partial findings are valuable. "
             "If you found nothing, state in one line what you tried."
         )
+        if self._unattended_surface():
+            instruction = (
+                f"[{violation.message}] You are out of time. Do NOT call any tools. In ONE reply, "
+                "state what is written and what is not: the files and results in place, and the work left undone."
+            )
         try:
             request_messages, _ = await self._build_request(
                 session.messages + [harness_message(instruction, "budget_summary")], None
             )
             _absorb_commit(session, self._ctx)
             with self._generating():
-                response_message, usage = await self._llm.stream_complete(
+                response_message, usage = await asyncio.wait_for(self._llm.stream_complete(
                     request_messages, tools=None, on_token=self._held_sink(on_token),
-                )
+                ), _SUMMARY_SECONDS)
             if usage is not None:
                 session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
                 session.output_tokens += getattr(usage, "completion_tokens", 0) or 0
