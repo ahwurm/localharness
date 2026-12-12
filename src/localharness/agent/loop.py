@@ -2508,12 +2508,23 @@ class AgentLoop:
                         and not getattr(self._llm, "_tools_param_rejected", False))
                     else None
                 )
-                est_in = self._ctx._token_counter.count_messages(
-                    request_messages, tools=_api_tools
-                )
-                est_out = self._ctx._token_counter.count(
-                    getattr(response_message, "content", "") or ""
-                )
+                try:
+                    est_in = self._ctx._token_counter.count_messages(
+                        request_messages, tools=_api_tools
+                    )
+                    est_out = self._ctx._token_counter.count(
+                        getattr(response_message, "content", "") or ""
+                    )
+                except ProviderConnectionError as exc:
+                    # A stream the server dropped comes back with no usage, and the count then meets
+                    # the same dead server: the reply is not kept, the request is sent again.
+                    log.warning(
+                        "LLM connection error in %s (iter %d): %s", self._config.name, session.iteration, exc)
+                    retry, note = await self._reconnect(session, exc)
+                    if retry:
+                        continue
+                    session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
+                    return _format_error_summary(session, exc) + (f" {note}" if note else "")
                 session.input_tokens += est_in
                 session.output_tokens += est_out
                 if not session.tokens_estimated:

@@ -240,6 +240,25 @@ async def test_build_seam_waits_absorbs_the_commit_and_rebuilds(bus, sessions, s
     assert _failed(bus) == []
 
 
+async def test_a_count_that_meets_a_dead_server_after_a_dropped_stream_waits_and_re_sends(bus, sessions, sleeps):
+    pair = FakePair()
+    llm = _scripted([_answer("ok")])
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    real, failed = loop._ctx._token_counter.count_messages, []
+
+    def count(*a: Any, **k: Any):
+        if len(llm.calls) == 1 and not failed:
+            failed.append(1)
+            raise ProviderConnectionError(_UNREACHABLE)
+        return real(*a, **k)
+
+    loop._ctx._token_counter.count_messages = count  # type: ignore[method-assign]
+
+    assert await loop.run_turn("go") == "ok"
+
+    assert len(pair.calls) == 1 and len(llm.calls) == 2 and _failed(bus) == []
+
+
 async def test_build_seam_failure_is_one_server_unavailable_with_the_note(bus, sessions, sleeps):
     pair = FakePair(error=TimeoutError("the model server did not come back within 30s"))
     llm = _scripted([_answer("never reached")])
