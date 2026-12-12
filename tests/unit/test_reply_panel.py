@@ -682,7 +682,7 @@ async def test_a_review_still_running_at_the_deadline_delivers_the_draft_unrevie
     loop = loop_of(Llm(["Hello there."]), bus, panel)
     session = Session(agent_id="reply-agent", session_id="s-reply", messages=[])
     started = time.monotonic()
-    _, verdict, finding, *_ = await loop._review_reply(session, "hello", "Hello there.", 0.05)
+    _, verdict, finding, *_ = await loop._review_reply(session, "hello", "Hello there.", asyncio.timeout(0.05))
     assert time.monotonic() - started < 5.0
     assert (verdict, finding) == ("unreviewed", "the time limit was reached before the review finished")
 

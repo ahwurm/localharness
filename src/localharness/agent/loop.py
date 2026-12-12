@@ -162,9 +162,7 @@ class Session:
     # the ContextManager learns the window first, so the retry is a smaller request, not the
     # same one again.
     overflow_retry_used: bool = False
-    # The turn has spent its bounded reconnect wait for a dropped model server. Reset by a new turn
-    # (a new Session) and, with nobody at the machine, by a call that goes through; at the terminal a
-    # second outage later in the same turn takes the single fallback retry instead of another wait.
+    # At the terminal a second outage in the same turn takes the single fallback retry, not another wait.
     reconnect_used: bool = False
     reconnects: int = 0
     # The current outage has had its retry: the single fallback retry when the wait is off or already
@@ -312,6 +310,7 @@ class BudgetTracker:
     # The config key the time limit came from, named in the time failure text; None names nothing.
     minutes_bound_by: str | None = None
     grace_until: float | None = None
+    unattended: bool = False
 
     def _actions(self) -> tuple[int, str | None]:
         """The action limit and the key that bound it, read once."""
@@ -366,6 +365,11 @@ class BudgetTracker:
     def seconds_left(self, session: Session) -> float | None:
         """Seconds to the deadline on the budget clock; None when no time limit is set."""
         return None if self.max_duration_minutes <= 0 else (self.deadline_minutes - session.budget_minutes()) * 60.0
+
+    def cut(self, session: Session) -> asyncio.Timeout:
+        """The window a running call or review gets: to the deadline where nobody can stop it or the grace has begun, else unbounded."""
+        left = self.seconds_left(session) if self.unattended or self.grace_until is not None else None
+        return asyncio.timeout(None if left is None else max(0.0, left))
 
     def finish_grace(self, session: Session) -> None:
         """Move the deadline out by `_GRACE_SECONDS` (at most a tenth of the limit) and allow three more tool calls."""
@@ -1843,7 +1847,7 @@ class AgentLoop:
         return result
 
     def _note_paths(self, session: Session, tool_call: Any, metadata: dict) -> None:
-        """Record what a call read and wrote; a call cancelled mid-way is recorded from its arguments alone."""
+        """A call cancelled mid-way is recorded from its arguments alone."""
         taint, run = getattr(self._gate, "taint", None), self._private_run()
         if taint is None and run is None:
             return
@@ -2125,6 +2129,7 @@ class AgentLoop:
             max_duration_minutes=minutes,
             max_tool_calls=self._config.permissions.budget.max_tool_calls,
             minutes_bound_by=minutes_label,
+            unattended=self._unattended_surface(),
         )
         self._live_turn = (session, budget)
         bg_cfg = self._config.baton_gate
@@ -2363,8 +2368,8 @@ class AgentLoop:
                 _cap_kwargs["reasoning_budget"] = effort_budget
             if self._effort is not None and self._llm_takes_effort:
                 _cap_kwargs["effort"] = self._effort
-            if thinking_off and self._llm_takes_disable_thinking:
-                _cap_kwargs["disable_thinking"] = True
+            if thinking_off:
+                _cap_kwargs.update(self._thinking_off_kwargs())
             # Accounting for the Action rows this response produces: the model the request goes
             # to and the wall time of the attempt that answers. Taken per iteration, right at the
             # call, so a reconnect's wait (the `continue` path) is never counted as latency.
@@ -2454,17 +2459,10 @@ class AgentLoop:
                 self._conversation = _strip_sentinel_exchanges(session.messages)
                 return _REASONING_CUT_TURN_NOTICE
             except ProviderConnectionError as exc:
-                log.warning(
-                    "LLM connection error in %s (iter %d): %s",
-                    self._config.name,
-                    session.iteration,
-                    exc,
-                )
-                retry, note = await self._reconnect(session, exc)
-                if retry:
+                ending = await self._lost(session, exc)
+                if ending is None:
                     continue
-                session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
-                return _format_error_summary(session, exc) + (f" {note}" if note else "")
+                return ending
             except ProviderTimeoutError as exc:
                 log.error(
                     "LLM timeout in %s (iter %d): %s",
@@ -2526,15 +2524,11 @@ class AgentLoop:
                         getattr(response_message, "content", "") or ""
                     )
                 except ProviderConnectionError as exc:
-                    # A stream the server dropped comes back with no usage, and the count then meets
-                    # the same dead server: the reply is not kept, the request is sent again.
-                    log.warning(
-                        "LLM connection error in %s (iter %d): %s", self._config.name, session.iteration, exc)
-                    retry, note = await self._reconnect(session, exc)
-                    if retry:
+                    # a stream the server dropped comes back with no usage: the reply is not kept
+                    ending = await self._lost(session, exc)
+                    if ending is None:
                         continue
-                    session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
-                    return _format_error_summary(session, exc) + (f" {note}" if note else "")
+                    return ending
                 session.input_tokens += est_in
                 session.output_tokens += est_out
                 if not session.tokens_estimated:
@@ -2545,8 +2539,8 @@ class AgentLoop:
                 session.tokens_estimated = True
 
             session.connection_retry_used = False  # a call went through: the next outage retries again
-            if self._unattended_surface():
-                session.reconnect_used = False  # with nobody waiting on the turn, each outage gets the whole wait
+            if budget.unattended:
+                session.reconnect_used = False
             self._forget_outages()  # ... and, for every loop sharing the pair, waits a whole bound again
 
             # 6. Strip thinking tags and push assistant response to session
@@ -2918,7 +2912,7 @@ class AgentLoop:
                 else:
                     try:
                         panel.round = session.review_rounds + 1
-                        summary, verdict, finding, blockers, notes, findings = await self._review_reply(session, task, content, budget.seconds_left(session))
+                        summary, verdict, finding, blockers, notes, findings = await self._review_reply(session, task, content, budget.cut(session))
                     except BaseException:
                         if held:
                             await asyncio.shield(self._bus.publish(held.pop().model_copy(
@@ -3054,9 +3048,7 @@ class AgentLoop:
                 artifact: ArtifactRef | None = None
                 delegation_status: DelegationStatus | None = None
                 if self._tools is not None:
-                    left = (budget.seconds_left(session)
-                            if budget.grace_until is not None or self._unattended_surface() else None)
-                    cut = asyncio.timeout(None if left is None else max(0.0, left))
+                    cut = budget.cut(session)
                     try:
                         async with cut:
                             result = await self._dispatch_tool(session, tool_call)
@@ -3235,6 +3227,17 @@ class AgentLoop:
         except Exception:  # noqa: BLE001 - cleanup at a turn's end must never change how it ended
             log.debug("could not cancel an abandoned reconnect flight", exc_info=True)
 
+    async def _lost(self, session: Session, exc: Exception) -> str | None:
+        """None when the request is to be sent again, else the turn's ending."""
+        from localharness.provider.client import server_unavailable
+
+        log.warning("LLM connection error in %s (iter %d): %s", self._config.name, session.iteration, exc)
+        retry, note = await self._reconnect(session, exc)
+        if retry:
+            return None
+        session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
+        return _format_error_summary(session, exc) + (f" {note}" if note else "")
+
     async def _reconnect(self, session: Session, exc: Exception) -> tuple[bool, str]:
         """What a ProviderConnectionError does, at either seam: (retry, note). retry True means the
         caller `continue`s (the iteration is spent and the request rebuilt); False means the caller
@@ -3313,7 +3316,8 @@ class AgentLoop:
 
     def exclude(self, seconds: float) -> None:
         """Take `seconds` out of the live turn's time budget; with nobody at the machine the limit is wall-clock and nothing is taken out."""
-        if self._live_turn is not None and math.isfinite(seconds) and seconds > 0 and not self._unattended_surface():
+        if (self._live_turn is not None and math.isfinite(seconds) and seconds > 0
+                and not getattr(self._live_turn[1], "unattended", False)):
             self._live_turn[0].excluded_seconds += seconds
 
     def _review_level(self) -> int:
@@ -3441,7 +3445,7 @@ class AgentLoop:
             await self._bus.publish(held.pop())
 
     async def _review_reply(
-        self, session: Session, task: str, content: str | None, seconds_left: float | None = None,
+        self, session: Session, task: str, content: str | None, cut: asyncio.Timeout | None = None,
     ) -> tuple[str, str | None, str, int, int, tuple]:
         """The reply panel's judgment of a draft the turn's tool calls shaped: (the summary to deliver, the verdict, the finding, blockers, notes, the findings); a draft written with no tool call goes as it is."""
         from localharness.orchestrator.task_flow.panel import CLASSLESS_TOOLS, PanelInputs, finding_text, reply_brief, sense, trail, typed_turns
@@ -3450,7 +3454,7 @@ class AgentLoop:
         panel = self.reply_panel
         summary = _clean_summary(_format_completion_summary(session, content))
         started = time.monotonic()
-        cut = None
+        cut = cut or asyncio.timeout(None)
         try:
             try:
                 calls, paths, handles = self._turn_evidence(session)
@@ -3472,7 +3476,6 @@ class AgentLoop:
                     handles=(*handles, *([draft_handle] if draft_handle else ())),
                     critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits), disputes=session.disputes,
                 )
-                cut = asyncio.timeout(None if seconds_left is None else max(0.0, seconds_left))
                 async with cut:
                     result = await panel.run(Unit("reply", "panel"), inputs)
                 verdict, finding, findings = result.verdict, result.finding, result.findings
@@ -3486,11 +3489,10 @@ class AgentLoop:
                 asyncio.current_task().uncancel()
                 verdict, finding, blockers, notes, findings = "unreviewed", "", 0, 0, ()
             except Exception:  # noqa: BLE001 - a panel that breaks delivers the draft unreviewed
-                out_of_time = cut is not None and cut.expired()
-                if not out_of_time:
+                if not cut.expired():
                     log.warning("the reply panel failed", exc_info=True)
                 verdict, finding, blockers, notes, findings = (
-                    "unreviewed", _REVIEW_OUT_OF_TIME if out_of_time else _PANEL_FAILED, 0, 0, ())
+                    "unreviewed", _REVIEW_OUT_OF_TIME if cut.expired() else _PANEL_FAILED, 0, 0, ())
         finally:
             self.exclude(time.monotonic() - started)
         return summary, verdict, finding, blockers, notes, findings
@@ -3581,8 +3583,7 @@ class AgentLoop:
             with self._generating():
                 response_message, usage = await asyncio.wait_for(self._llm.stream_complete(
                     request_messages, tools=None, on_token=self._held_sink(on_token),
-                    **({"disable_thinking": True}
-                       if self._llm_takes_disable_thinking and not self._thinking_key_refused() else {}),
+                    **self._thinking_off_kwargs(),
                 ), _SUMMARY_SECONDS)
             if usage is not None:
                 session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
@@ -3661,6 +3662,9 @@ class AgentLoop:
             getattr(getattr(self._llm, "config", None), "max_tokens", None)
             or self._config.max_tokens
         )
+
+    def _thinking_off_kwargs(self) -> dict[str, bool]:
+        return {"disable_thinking": True} if self._llm_takes_disable_thinking and not self._thinking_key_refused() else {}
 
     def _thinking_key_refused(self) -> bool:
         """True once the server refused the thinking-off key, so the client no longer sends it."""
