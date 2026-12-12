@@ -807,8 +807,8 @@ def _budget_note(session: Session, budget: BudgetTracker) -> str:
     if budget.max_duration_minutes > 0:
         elapsed = session.elapsed_minutes()
         parts.append(f"{elapsed:.1f}/{budget.max_duration_minutes:.0f} min elapsed")
-        nearly = nearly or (budget.max_duration_minutes - elapsed) <= max(
-            1.0, 0.2 * budget.max_duration_minutes
+        nearly = nearly or (budget.max_duration_minutes - elapsed) <= min(
+            2.0, max(1.0, 0.2 * budget.max_duration_minutes)
         )
     if not parts:
         return ""

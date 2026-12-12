@@ -1481,6 +1481,15 @@ def test_budget_note_warns_near_time_limit():
     assert "wrap up NOW" in note
 
 
+def test_budget_note_warns_no_earlier_than_two_minutes_before_a_long_time_limit():
+    s = _session_for_note(1)
+    tracker = BudgetTracker(max_actions=0, max_duration_minutes=60.0)
+    with patch.object(Session, "elapsed_minutes", return_value=50.0):
+        assert "wrap up" not in _budget_note(s, tracker)
+    with patch.object(Session, "elapsed_minutes", return_value=58.5):
+        assert "wrap up NOW" in _budget_note(s, tracker)
+
+
 def test_budget_note_empty_when_unlimited():
     assert _budget_note(_session_for_note(5), BudgetTracker(max_actions=0, max_duration_minutes=0)) == ""
 
