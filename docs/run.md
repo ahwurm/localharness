@@ -57,4 +57,4 @@ It protects nothing beyond the machine. Not protected: the network the machine s
 
 `--trust-project` is a separate choice: it starts whatever MCP servers the task's repository names.
 
-[SECURITY.md](../SECURITY.md#human-approval-gate) says the same in full.
+[SECURITY.md](../SECURITY.md#human-approval-gate) states the rules in brief.

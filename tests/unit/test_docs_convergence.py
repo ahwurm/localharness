@@ -1840,8 +1840,9 @@ def test_sleep_file_doc_bites():
 
 
 TYPED_TURN_NEEDLES = (
-    "Four places mark a turn as the person's `typed` words",
+    "Six places mark a turn as the person's `typed` words",
     "a line typed at the terminal or sent from the phone",
+    "a `localharness run` task, a due schedule",
     "an ACP prompt that is not a command",
     "the objective of `/task new <objective>` and the change of `/task plan <change>`",
     "a missed caller demotes a turn rather than promotes it",
@@ -1849,7 +1850,7 @@ TYPED_TURN_NEEDLES = (
 
 
 def check_typed_turn_doc(security_text: str) -> list[str]:
-    """SECURITY.md's prompt-injection section names the four places a turn is the person's `typed` words, says a missed caller demotes, and says which verbs give the model one more call."""
+    """SECURITY.md's prompt-injection section names the six places a turn is the person's `typed` words, says a missed caller demotes, and says which verbs give the model one more call."""
     body = " ".join((section(security_text, "## Threat model: prompt injection") or "").split())
     return [f"SECURITY.md's prompt-injection section does not say {n}" for n in TYPED_TURN_NEEDLES if n not in body]
 
@@ -1942,7 +1943,7 @@ TASK_RUN_NEEDLES = (
     ("## Threat model: prompt injection",
      "its role is read from the package's own critic files, never from your config, a project or an overlay"),
     ("## Threat model: prompt injection",
-     "and nothing else of the conversation: no earlier assistant message, no reasoning, no tool transcript"),
+     "and nothing else of the conversation: no earlier assistant message, no reasoning; on a reply it also carries the steps the turn took and each critic is granted a handle to each tool result of the turn"),
     ("### Settings a project may only lower",
      "The task pipeline's critics, explorers and executors do not take their budgets from it"))
 
@@ -2405,3 +2406,8 @@ def test_run_doc_bites(run_doc_home, old, new):
     text = _read("docs/run.md")
     assert old in text
     assert check_run_doc(text.replace(old, new), run_doc_home / "cfg")
+
+
+def test_security_md_stays_short_enough_to_read_whole():
+    """SECURITY.md stays under 60,000 bytes so it can be read whole."""
+    assert len(_read("SECURITY.md").encode()) < 60_000

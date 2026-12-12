@@ -43,8 +43,8 @@ localharness mobile
 
 It prints the address and the UI directory, and on a terminal it draws a **QR code that encodes
 both the URL and the app token**, so you never type the secret into a phone. The token is generated on
-first run and stored `0600` under your config directory, and it is required on every request, the
-event stream included. Its text is printed only on that first run, right after `--rotate-token`, or
+first run and stored `0600` under your config directory, and it is required on every `/api` request, or on a GET the
+cookie derived from it. Its text is printed only on that first run, right after `--rotate-token`, or
 when you ask for it:
 
 ```bash

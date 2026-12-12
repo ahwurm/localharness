@@ -102,7 +102,7 @@ prints `window: 65,536 · Strata · experts pinned in RAM (40.0 GiB) · one requ
 - **Counts the RAM a swap frees.** Swapping from another server counts the memory the outgoing server
   releases, up to the memory in use, so a swap that fits after the stop is not refused beforehand.
 
-The full trust statement, with what it does not cover, is in [SECURITY.md](../../SECURITY.md).
+A short trust statement, with what it does not cover, is in [SECURITY.md](../../SECURITY.md).
 
 ## Support status
 

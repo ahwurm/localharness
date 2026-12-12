@@ -57,11 +57,11 @@ progress can actually be shown. A warm server costs nothing; a cold one streams 
 
 | Mode | What it does |
 |---|---|
-| **Auto** (default) | Asks once whether you trust a project you have never worked in here, then stays out of the way. After that no dialog appears at all: a call on the short blacklist is parked for you as a pending decision and the thread keeps working (see **Pending decisions** below). The blacklist is a delete or recursive `chmod`/`chown` aimed outside the project, `git push --force`/`--delete`, `git reset --hard`, `git clean -f`, `sudo`/`su`, `curl … \| sh`, `dd`/`mkfs`/`shred`, a write to a secret store or a system directory, and a write to `.git/` or your config files under `.localharness/`. Nothing is remembered. |
+| **Auto** (default) | Asks once whether you trust a project you have never worked in here, then stays out of the way. After that no dialog appears at all: a call on the short blacklist is parked for you as a pending decision and the thread keeps working (see **Pending decisions** below). The blacklist is a forced or recursive delete, `chown`, `chgrp`, `truncate` or recursive `chmod` aimed outside the project, `git push --force`/`--delete`, `git reset --hard`, `git clean -f`, `sudo`/`su`, `curl … \| sh`, `dd`/`mkfs`/`shred`, a write to a secret store or a system directory, and a write to `.git/` or your config files under `.localharness/`. Nothing is remembered. |
 | **Guarded** | The v0.14.0 default: asks once about each new thing — anything leaving the project folder, a protected path, a command this workspace has never allowed — and remembers the answer. Reads and web fetches never ask. |
-| **Trusted** | Auto plus one prompt: a destructive command whose target is inside the project asks too. |
-| **Unattended** | Never asks: every question becomes a yes, leaving only your deny patterns. |
-| **Read only** | Writes, edits, code execution and non-read-only shell commands are refused with an explanation the model can re-plan against. |
+| **Trusted** | Auto plus an ask for every command classed destructive, inside the project too, for a computed command name and, with no workspace boundary, for every write. |
+| **Unattended** | Every question becomes a yes (bar the saved-page asks); deny patterns, a recorded "never", the harness's own CLI, a write into an agent's task or session folder and a write to `config.yaml` or `overrides.yaml` still refuse. |
+| **Read only** | Writes, edits, code execution, delegation, any tool marked destructive and non-read-only shell commands are refused with an explanation the model can re-plan against. |
 
 **What to expect in Auto.** Opening a folder LocalHarness has never worked in, the first dialog is
 the trust question — **Trust this workspace?**, with two buttons: *Trust this workspace* and *Not
@@ -79,8 +79,8 @@ further dialogs at all: the blacklist entries in the table above are parked as p
 instead, and the thread carries on without them. If a dialog does appear in Auto after the trust
 question, treat it as a defect worth reporting.
 
-**Unattended** is the fifth entry in the picker: it turns every question into a yes, leaving only
-your deny patterns — the pre-v0.14 behaviour. A scheduled job sets it as `permissions.mode:
+**Unattended** is the fifth entry in the picker: it turns every question into a yes (bar the
+saved-page asks), leaving only your deny patterns and the refusals that hold in every mode — the pre-v0.14 behaviour. A scheduled job sets it as `permissions.mode:
 unattended` in config; in Zed it is one click, for a session you are watching and have decided
 about.
 
