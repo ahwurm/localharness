@@ -162,13 +162,20 @@ def test_token_counter_remote_count_strips_v1_and_reads_count(monkeypatch):
         return _Resp()
 
     import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
     tc = ctxmod.TokenCounter(base_url="http://localhost:8000/v1", model="qwen")
     assert captured["url"] == "http://localhost:8000/tokenize"
     assert tc.count("x") == 42
 
 
 # --- #8: per-runtime /tokenize capability detection (fakes mirror real API shapes) ---
+
+
+def _patch_open(monkeypatch, fn):
+    import urllib.request
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector, "open",
+        lambda self, req, data=None, timeout=0: fn(req, timeout=timeout))
 
 
 def _patch_urlopen(monkeypatch, handler):
@@ -186,7 +193,7 @@ def _patch_urlopen(monkeypatch, handler):
     def fake_urlopen(req, timeout=0):
         return _Resp(handler(req.full_url))
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
 
 
 def test_token_counter_vllm_ok_uses_exact_no_warning(monkeypatch, caplog):
@@ -210,7 +217,7 @@ def test_token_counter_lmstudio_404_falls_back_to_approximate(monkeypatch):
     def raise_404(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
 
-    monkeypatch.setattr(urllib.request, "urlopen", raise_404)
+    _patch_open(monkeypatch, raise_404)
     tc = TokenCounter(base_url="http://localhost:1234/v1", model="lmstudio-model")
     assert tc._tokenize_url is None  # foreign/absent -> exact path disabled
     assert tc.count("some tokens here") > 0  # tiktoken meter
@@ -225,7 +232,7 @@ def test_token_counter_ollama_no_tokenize_falls_back_to_approximate(monkeypatch)
     def refuse(req, timeout=0):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    _patch_open(monkeypatch, refuse)
     tc = TokenCounter(base_url="http://localhost:11434/v1", model="qwen2.5")
     assert tc._tokenize_url is None
     assert tc.count("ollama runs approximate") > 0
@@ -268,7 +275,7 @@ def _patch_llama_server(monkeypatch, captured):
             return _Resp(json.dumps({"prompt": rendered}).encode())
         return _Resp(b'{"tokens": [1, 2, 3]}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
 
 
 def test_token_counter_llamacpp_shape(monkeypatch):
@@ -310,7 +317,7 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
 
     def refused(req, timeout=0):
         raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
-    monkeypatch.setattr(urllib.request, "urlopen", refused)
+    _patch_open(monkeypatch, refused)
     with pytest.raises(ProviderConnectionError) as ei:
         tc.count("fresh text the probe never cached")
     assert "unreachable" in str(ei.value)
@@ -319,14 +326,14 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
 
     def silent(req, timeout=0):
         raise TimeoutError("timed out")
-    monkeypatch.setattr(urllib.request, "urlopen", silent)
+    _patch_open(monkeypatch, silent)
     with pytest.raises(ProviderConnectionError) as ei3:
         tc.count("fresh text, the server never answers")
     assert isinstance(ei3.value.cause, TimeoutError)
 
     def erroring(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)
-    monkeypatch.setattr(urllib.request, "urlopen", erroring)
+    _patch_open(monkeypatch, erroring)
     with pytest.raises(RuntimeError) as ei2:  # would NOT catch ProviderConnectionError
         tc.count("another fresh text, also uncached")
     assert "HTTPError" in str(ei2.value)
@@ -403,7 +410,7 @@ def _patch_llama_router(monkeypatch, captured):
             return _Resp(b'{"tokens": []}')
         return _Resp(b'{"tokens": [1, 2, 3]}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
 
 
 def test_token_counter_llamacpp_router_mode_names_the_model(monkeypatch):
@@ -448,7 +455,7 @@ def test_tokenize_rejection_reads_as_rejected_not_unreachable(monkeypatch):
                        b'"model name is missing from the request"}}'),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", refusing)
+    _patch_open(monkeypatch, refusing)
     with pytest.raises(RuntimeError, match="exact token counting unavailable") as ei:
         TokenCounter(base_url="http://127.0.0.1:8080/v1", model="m", provider_type="llamacpp")
     msg = str(ei.value)
@@ -478,7 +485,7 @@ def _patch_vllm_server(monkeypatch, captured, messages_count=50, fail_messages=F
             return _Resp(json.dumps({"count": messages_count}).encode())
         return _Resp(b'{"count": 3}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
 
 
 def test_token_counter_vllm_count_messages_exact(monkeypatch):
@@ -552,7 +559,7 @@ def test_token_counter_llamacpp_apply_template_absent_degrades(monkeypatch, capl
             raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
         return _Resp(b'{"tokens": [1, 2, 3]}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
     with caplog.at_level(logging.WARNING, logger="localharness.agent.context"):
         tc = ctxmod.TokenCounter(
             base_url="http://localhost:8080/v1", model="qwen", provider_type="llamacpp"
@@ -585,7 +592,7 @@ def test_successful_rebind_clears_message_cache(monkeypatch):
         n = counts["messages"] if "messages" in body else 3
         return _Resp(json.dumps({"count": n}).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
     tc = ctxmod.TokenCounter(base_url="http://localhost:8000/v1", model="model-a", provider_type="vllm")
     msgs = [{"role": "user", "content": "hi"}]
     assert tc.count_messages(msgs) == 50
@@ -613,7 +620,7 @@ def test_token_counter_count_messages_mid_session_failure_raises(monkeypatch):
 
     def refuse(req, timeout=0):
         raise urllib.error.URLError("server went away")
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    _patch_open(monkeypatch, refuse)
     with pytest.raises(ProviderConnectionError, match="unreachable"):
         tc.count_messages([{"role": "user", "content": "fresh, uncached"}])
 
@@ -832,7 +839,7 @@ def test_token_counter_fallback_logs_single_approximate_warning(monkeypatch, cap
     def refuse(req, timeout=0):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    _patch_open(monkeypatch, refuse)
     with caplog.at_level(logging.WARNING, logger="localharness.agent.context"):
         TokenCounter(base_url="http://localhost:11434/v1", model="qwen2.5")
     approx = [r for r in caplog.records if "approximate" in r.getMessage().lower()]
@@ -1906,7 +1913,7 @@ def _patch_urlopen_by_shape(monkeypatch, *, answers: set[str]):
             return _Resp(b'{"count": 3}')
         raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, None)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_open(monkeypatch, fake_urlopen)
 
 
 def test_stale_vllm_hint_falls_through_to_llamacpp(monkeypatch):
@@ -2190,3 +2197,73 @@ def test_window_overflow_learns_the_served_window_and_never_grows_it_back():
     assert cm.window_overflow(None, 0) == 7_000             # a count the counter could not make
     assert cm.window_overflow(9_000, 9_500) == 7_000        # a served window does not grow back
     assert cm.window_overflow(4_096, 6_000) == 4_096        # llama.cpp's default n_ctx is a window
+
+
+def _stub(handler):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            status, headers, body = handler(self)
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a): ...
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_port}"
+
+
+def test_token_counter_sends_the_key_and_a_keyless_server_refuses_without_it():
+    from localharness.agent.context import TokenCounter
+    seen = []
+
+    def keyed(h):
+        seen.append(h.headers.get("Authorization"))
+        if h.headers.get("Authorization") != "Bearer sk-secret":
+            return 401, {}, b"no key"
+        return 200, {}, b'{"count": 7, "tokens": [1]}'
+
+    srv, url = _stub(keyed)
+    try:
+        assert TokenCounter(url + "/v1", "m", "vllm", api_key="sk-secret").count("x") == 7
+        with pytest.raises(RuntimeError) as exc:
+            TokenCounter(url + "/v1", "m", "vllm")
+        assert "401" in str(exc.value) and "sk-secret" not in str(exc.value)
+    finally:
+        srv.shutdown()
+
+
+def test_token_counter_does_not_follow_a_redirect_so_the_key_never_reaches_another_host():
+    from localharness.agent.context import TokenCounter
+    other_seen = []
+    other, other_url = _stub(lambda h: (other_seen.append(dict(h.headers)) or (200, {}, b'{"count": 1}')))
+    first, first_url = _stub(lambda h: (307, {"Location": other_url + "/tokenize"}, b""))
+    try:
+        with pytest.raises(RuntimeError) as exc:
+            TokenCounter(first_url + "/v1", "m", "vllm", api_key="sk-secret")
+        assert other_seen == []
+        assert "sk-secret" not in str(exc.value) and "307" in str(exc.value)
+    finally:
+        first.shutdown()
+        other.shutdown()
+
+
+def test_token_counter_keeps_the_key_out_of_an_error_that_echoes_it():
+    from localharness.agent.context import TokenCounter
+    srv, url = _stub(lambda h: (400, {}, b"bad Authorization: Bearer sk-secret"))
+    try:
+        tc = TokenCounter()
+        tc.rebind(None, None, None, api_key="sk-secret")
+        tc._auth_netloc = url.removeprefix("http://")
+        assert tc._post_json(url + "/tokenize", {}) is None
+        assert "sk-secret" not in tc._last_post_error and "***" in tc._last_post_error
+    finally:
+        srv.shutdown()

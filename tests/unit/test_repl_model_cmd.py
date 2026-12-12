@@ -1263,7 +1263,7 @@ async def test_second_same_peer_hop_refits_with_peer_provider_type(tmp_path, mon
     rebind_calls: list = []
 
     class _RecordingTC:
-        def rebind(self, base_url, model, ptype):
+        def rebind(self, base_url, model, ptype, api_key=None):
             rebind_calls.append((base_url, model, ptype))
 
     ctx = SimpleNamespace(_token_counter=_RecordingTC(), max_context_tokens=131_072)

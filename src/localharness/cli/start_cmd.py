@@ -3109,6 +3109,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 base_url=provider.base_url,
                 model=resolved_model,
                 provider_type=provider.provider_type,
+                api_key=provider.api_key,
             )
         except RuntimeError as exc:
             # #44 defense-in-depth: the probe above already hard-fails an unreachable/unserved model,

@@ -1116,7 +1116,7 @@ def _stub_start_boundaries(tmp_path, monkeypatch, *, capture_session_id=None, re
         # the real TokenCounter FAILS LOUD without a /tokenize server
         approximate = False
 
-        def __init__(self, base_url=None, model=None, provider_type=None, offline=False):
+        def __init__(self, base_url=None, model=None, provider_type=None, offline=False, api_key=None):
             pass
 
         def count(self, text=""):
@@ -2210,7 +2210,7 @@ def _stub_start_realprobe(tmp_path, monkeypatch, *, probe_error, available_model
     class _StubTokenCounter:
         approximate = False
 
-        def __init__(self, base_url=None, model=None, provider_type=None, offline=False):
+        def __init__(self, base_url=None, model=None, provider_type=None, offline=False, api_key=None):
             pass
 
         def count(self, text=""):

@@ -465,7 +465,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
     # claiming "real counts". TokenCounter is server-or-fail by design; fall back to the approximate
     # tokenizer ONLY when there is no endpoint at all (test mocks with no base_url/model).
     if _tc_base and _tc_model:
-        token_counter = TokenCounter(base_url=_tc_base, model=_tc_model)
+        token_counter = TokenCounter(base_url=_tc_base, model=_tc_model, api_key=getattr(_cfg, "api_key", None))
     else:
         token_counter = TokenCounter()
     bench_store = ContentStore()

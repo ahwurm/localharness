@@ -3258,7 +3258,9 @@ class OrchestratorREPL:
         rebind = getattr(getattr(ctx, "_token_counter", None), "rebind", None)
         if rebind is not None:
             try:
-                await asyncio.to_thread(rebind, base_url, model, ptype)
+                await asyncio.to_thread(
+                    rebind, base_url, model, ptype,
+                    self._agent._llm.config.api_key if base_url == self._agent._llm.config.base_url else None)
             except Exception as exc:  # noqa: BLE001 — never let a counter refresh strand a done swap
                 log.warning("TokenCounter rebind after /model swap failed: %s", exc)
                 notes.append(

@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import urllib.request
 import warnings
 from collections import OrderedDict
 from collections.abc import Callable
@@ -812,6 +813,11 @@ def _as_count(value) -> int | None:
         return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class TokenCounter:
     """Token counting. Prefers the SERVED model's exact tokenizer (model-truth) when
     base_url+model are given, selected by provider_type and probed once at construction:
@@ -856,6 +862,7 @@ class TokenCounter:
         provider_type: str | None = None,
         *,
         offline: bool = False,
+        api_key: Any = None,
     ) -> None:
         # The cl100k vocabulary is built on the first count that needs it (`_cl100k`), never here:
         # an exact runtime never needs it, and building it can fetch it from the network (R8).
@@ -873,18 +880,21 @@ class TokenCounter:
         # classifying transport-death vs contract weirdness in _tokenize_failure.
         self._last_post_error: str | None = None
         self._last_post_exc: Exception | None = None
+        self._auth: dict[str, str] = {}
+        self._auth_netloc = ""
         self._cache: dict[str, int] = {}
         # "off": offline cl100k estimator (no server configured — tests/bench). "vllm"/"llamacpp":
         # exact remote via that runtime's /tokenize contract. "approximate": inflated cl100k (the
         # runtime serves no tokenize endpoint, or an unknown runtime's probe found none).
         self._mode: str = "off"
-        self.rebind(base_url, model, provider_type)
+        self.rebind(base_url, model, provider_type, api_key=api_key)
 
     def rebind(
         self,
         base_url: str | None = None,
         model: str | None = None,
         provider_type: str | None = None,
+        api_key: Any = None,
     ) -> None:
         """(Re)bind to a served model: re-probe /tokenize, reset mode + model identity, and
         CLEAR the content-hash cache (cached counts were computed under the previous tokenizer
@@ -897,13 +907,16 @@ class TokenCounter:
         count() raise on EVERY later turn (a bricked session the caller reported as a clean swap)."""
         prev = (
             self._model, self._tokenize_url, self._gguf, self._mode,
-            self._messages_exact, dict(self._cache),
+            self._messages_exact, dict(self._cache), self._auth, self._auth_netloc,
         )
+        from urllib.parse import urlsplit
+        from localharness.provider.server import auth_headers
+        self._auth, self._auth_netloc = auth_headers(api_key), urlsplit(base_url or "").netloc
         try:
             self._rebind_probe(base_url, model, provider_type)
         except Exception:
             (self._model, self._tokenize_url, self._gguf, self._mode,
-             self._messages_exact, self._cache) = prev
+             self._messages_exact, self._cache, self._auth, self._auth_netloc) = prev
             raise
 
     def _rebind_probe(
@@ -1064,10 +1077,12 @@ class TokenCounter:
         self._last_post_exc = None
         try:
             body = _json.dumps(payload).encode("utf-8")
+            from urllib.parse import urlsplit
+            keyed = self._auth if urlsplit(url).netloc == self._auth_netloc else {}
             req = urllib.request.Request(
-                url, data=body, headers={"Content-Type": "application/json"}
+                url, data=body, headers={"Content-Type": "application/json", **keyed}
             )
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=10.0) as resp:
                 data = _json.loads(resp.read().decode("utf-8"))
             if isinstance(data, dict):
                 return data
@@ -1082,7 +1097,9 @@ class TokenCounter:
                     said = f" — server said: {exc.read().decode('utf-8', 'replace').strip()[:300]}"
                 except Exception:
                     said = ""
-            self._last_post_error = f"{type(exc).__name__}: {exc}{said} (POST {url})"
+            key = self._auth.get("Authorization", "").removeprefix("Bearer ")
+            text = f"{type(exc).__name__}: {exc}{said} (POST {url})"
+            self._last_post_error = text.replace(key, "***") if key else text
             self._last_post_exc = exc
             return None
 

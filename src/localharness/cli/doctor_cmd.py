@@ -1004,6 +1004,7 @@ def doctor(
                         base_url=harness.provider.base_url,
                         model=default_model,
                         provider_type=harness.provider.provider_type,
+                        api_key=harness.provider.api_key,
                     )
                     _mode = _tc.mode
                 except Exception as exc:
