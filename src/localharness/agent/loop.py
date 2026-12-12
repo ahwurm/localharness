@@ -2488,6 +2488,8 @@ class AgentLoop:
                 return _format_error_summary(session, exc)
 
             session.connection_retry_used = False  # a call went through: the next outage retries again
+            if self._unattended_surface():
+                session.reconnect_used = False  # with nobody waiting on the turn, each outage gets the whole wait
             self._forget_outages()  # ... and, for every loop sharing the pair, waits a whole bound again
 
             # Accumulate per-turn token usage (TELEM-02)

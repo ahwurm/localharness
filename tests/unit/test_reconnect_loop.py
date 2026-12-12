@@ -95,6 +95,7 @@ async def test_row_one_waits_once_then_re_sends(bus, sessions, sleeps):
     pair = FakePair()
     llm = _scripted([_pce(), _answer("ok")])
     loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: False
 
     assert await loop.run_turn("go") == "ok"
 
@@ -153,6 +154,7 @@ async def test_a_second_outage_after_a_call_went_through_takes_the_fallback(bus,
     registry = _Registry()
     llm = _scripted([_pce("one"), _tool_answer(), _pce("two"), _answer("ok")])
     loop = _tool_loop(llm, bus, registry, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: False
 
     assert await loop.run_turn("go") == "ok"
 
@@ -160,6 +162,18 @@ async def test_a_second_outage_after_a_call_went_through_takes_the_fallback(bus,
     assert sleeps.count(0.37) == 1  # the second outage took the single fallback retry
     assert sessions[0].reconnect_used is True
     assert registry.ran == 1
+
+
+async def test_with_nobody_at_the_machine_a_second_outage_waits_again(bus, sessions, sleeps):
+    pair = FakePair()
+    registry = _Registry()
+    llm = _scripted([_pce("one"), _tool_answer(), _pce("two"), _answer("ok")])
+    loop = _tool_loop(llm, bus, registry, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+
+    assert await loop.run_turn("go") == "ok"
+
+    assert len(pair.calls) == 2 and sleeps == [] and registry.ran == 1
 
 
 async def test_row_three_the_retry_after_a_wait_failing_again_ends_the_turn(bus, sessions, sleeps):
