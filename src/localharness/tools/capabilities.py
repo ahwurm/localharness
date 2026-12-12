@@ -264,12 +264,14 @@ def assert_no_ingest_via_exec(
     else:
         text = str(arguments or "")
     for rx, label in _INGEST_VIA_EXEC:
-        if rx.search(text) is None or (label == "http client" and _loopback_client(
+        hit = rx.search(text)
+        if hit is None or (label == "http client" and _loopback_client(
                 arguments.get("command") if isinstance(arguments, dict) else text)):
             continue
         raise IngestViaExecError(
-            "`curl` and `wget` work here only for localhost, 127.x.x.x and [::1], without redirects "
-            "or proxies; for anything else delegate to `web-researcher` if you have it.")
+            f"This agent holds no web tool and may not reach the web through `{schema.name}` (matched {label}: "
+            f"{hit.group(0).strip()!r}). `curl` and `wget` work here only for localhost, 127.x.x.x and [::1], "
+            "without redirects or proxies; for anything else delegate to `web-researcher` if you have it.")
 
 
 def apply_root_capability_floor(

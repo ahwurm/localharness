@@ -152,8 +152,9 @@ def test_ingest_refusal_is_one_line_naming_the_sanctioned_route():
             schema, {"command": "curl http://x"}, agent_id="root", has_ingest=False
         )
     assert str(ei.value) == (
-        "`curl` and `wget` work here only for localhost, 127.x.x.x and [::1], without redirects "
-        "or proxies; for anything else delegate to `web-researcher` if you have it."
+        "This agent holds no web tool and may not reach the web through `bash_exec` (matched http client: "
+        "'curl'). `curl` and `wget` work here only for localhost, 127.x.x.x and [::1], "
+        "without redirects or proxies; for anything else delegate to `web-researcher` if you have it."
     )
 
 
