@@ -905,7 +905,7 @@ async def test_the_grace_stops_at_its_time_and_is_entered_once(mock_llm_client, 
     summary = await loop.run_turn("go")
     assert len(registry.calls) == 2 and "Budget limit reached" in summary
     assert sum(_said(m, "The time is up") for m in sent[-1:]) == 1
-    assert str(sent[-1]).count("The time is up. Write the result") == 1
+    assert str(sent[-1]).count("The time is up. With your tools, write the result") == 1
     assert _said(sent[-1], "what is written and what is not")
 
 
@@ -963,7 +963,57 @@ async def test_a_childs_remaining_minutes_exclude_review_time(mock_llm_client, b
         loop.exclude(120.0)
         seen.append(loop.remaining_budget()[1])
 
-    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 1), max_minutes=5.0, local=False,
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 1), max_minutes=5.0, local=True,
                  registry=_Registry(on_call=probe))
     await loop.run_turn("go")
     assert seen[0] > 5.0
+
+
+@pytest.mark.asyncio
+async def test_with_nobody_at_the_machine_the_limit_is_wall_clock(mock_llm_client, bus):
+    seen: list[float] = []
+
+    def probe(n: int) -> None:
+        loop.exclude(120.0)
+        seen.append(loop._live_turn[0].excluded_seconds)
+
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 1), max_minutes=5.0, local=False,
+                 registry=_Registry(on_call=probe))
+    await loop.run_turn("go")
+    assert seen == [0.0]
+
+
+class _SecondCallHangs(_Registry):
+    async def dispatch(self, *a, **kw):
+        result = await super().dispatch(*a, **kw)
+        if len(self.calls) == 2:
+            await asyncio.sleep(30.0)
+        return result
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_still_running_at_the_deadline_is_cancelled_and_the_grace_follows(mock_llm_client, bus):
+    registry = _SecondCallHangs(on_call=lambda n: _past_deadline(loop, 10.0 - 0.3 / 60.0) if n == 1 else None)
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 3), max_minutes=10.0, local=False, registry=registry)
+    started = time.monotonic()
+    summary = await loop.run_turn("go")
+    assert time.monotonic() - started < 5.0
+    assert _said(loop.messages(), "this tool call was cancelled") and _said(loop.messages(), "The time is up")
+    assert len(registry.calls) == 3 and "all done" in summary
+
+
+@pytest.mark.asyncio
+async def test_the_grace_and_the_summary_ask_with_thinking_off(mock_llm_client, bus):
+    registry = _Registry(on_call=lambda n: _past_deadline(loop, 11.0 if n == 1 else 5.0) if n < 3 else None)
+    loop = _loop(mock_llm_client, bus, _calls(mock_llm_client, 8), max_minutes=10.0, local=False, registry=registry)
+    loop._llm_takes_disable_thinking = True
+    off: list[bool] = []
+    inner = loop._llm.stream_complete
+
+    async def stream_complete(messages=None, *a, disable_thinking=False, **kw):
+        off.append(disable_thinking)
+        return await inner(messages, *a, **kw)
+
+    loop._llm.stream_complete = stream_complete
+    await loop.run_turn("go")
+    assert off == [False, True, True]

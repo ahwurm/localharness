@@ -491,8 +491,8 @@ _TRUNCATED_REPLY_NUDGE = (
 _GRACE_SECONDS = 60.0
 _SUMMARY_SECONDS = 45.0
 _GRACE_NUDGE = (
-    "The time is up. Write the result you have now with your tools; you have three tool calls left "
-    "and a minute."
+    "The time is up. With your tools, write the result you have now and leave the files in their final "
+    "state; you have three tool calls left and a minute."
 )
 _DEGENERATE_STREAM_NUDGE = (
     "Your last reply was cut off: the generation locked into repeating the same fragment "
@@ -820,6 +820,7 @@ def _budget_note(session: Session, budget: BudgetTracker) -> str:
 
 
 _PANEL_FAILED = "the panel failed"
+_REVIEW_OUT_OF_TIME = "the time limit was reached before the review finished"
 
 
 def _clean_summary(text: str) -> str:
@@ -2263,6 +2264,8 @@ class AgentLoop:
             violation = budget.check(session)
             if violation is not None and violation.reason == "time" and budget.grace_until is None and _TURN_DEPTH.get() == 1:
                 budget.finish_grace(session)
+                log.warning("time limit reached after %.0f s: finish grace until %.0f s",
+                            session.elapsed_seconds(), budget.grace_until * 60.0)
                 session.push(harness_message(_GRACE_NUDGE, "finish_grace"))
                 continue
             if violation is not None:
@@ -2345,7 +2348,7 @@ class AgentLoop:
             if self._effort is not None and self._llm_takes_effort:
                 _cap_kwargs["effort"] = self._effort
             if (
-                (self._effort == "off" or self._thinking_off_next)
+                (self._effort == "off" or self._thinking_off_next or budget.grace_until is not None)
                 and self._llm_takes_disable_thinking
             ):
                 _cap_kwargs["disable_thinking"] = True
@@ -2889,7 +2892,7 @@ class AgentLoop:
                 else:
                     try:
                         panel.round = session.review_rounds + 1
-                        summary, verdict, finding, blockers, notes, findings = await self._review_reply(session, task, content)
+                        summary, verdict, finding, blockers, notes, findings = await self._review_reply(session, task, content, budget.seconds_left(session))
                     except BaseException:
                         if held:
                             await asyncio.shield(self._bus.publish(held.pop().model_copy(
@@ -3026,10 +3029,9 @@ class AgentLoop:
                 delegation_status: DelegationStatus | None = None
                 if self._tools is not None:
                     try:
+                        left = budget.seconds_left(session)
                         result = await asyncio.wait_for(
-                            self._dispatch_tool(session, tool_call),
-                            None if budget.grace_until is None else max(0.0, budget.seconds_left(session)),
-                        )
+                            self._dispatch_tool(session, tool_call), None if left is None else max(0.0, left))
                         is_error = not result.success
                         outside = bool(result.metadata.get("outside"))
                         # Error results carry their message in .error with output "" —
@@ -3055,7 +3057,7 @@ class AgentLoop:
                         if tool_call.name in DELEGATE_TOOLS and isinstance(status, str) and status in DELEGATION_WORDS:
                             delegation_status = status
                     except Exception as exc:
-                        cancelled_at_deadline = isinstance(exc, TimeoutError) and budget.grace_until is not None
+                        cancelled_at_deadline = isinstance(exc, TimeoutError) and (budget.seconds_left(session) or 1.0) <= 0
                         result_content = self._masked(
                             "Error: the time is up; this tool call was cancelled." if cancelled_at_deadline else f"Error: {exc}")
                         is_error = True
@@ -3280,8 +3282,8 @@ class AgentLoop:
             log.debug("could not publish ProviderLost", exc_info=True)
 
     def exclude(self, seconds: float) -> None:
-        """Take `seconds` out of the live turn's time budget; only a finite positive number counts."""
-        if self._live_turn is not None and math.isfinite(seconds) and seconds > 0:
+        """Take `seconds` out of the live turn's time budget; with nobody at the machine the limit is wall-clock and nothing is taken out."""
+        if self._live_turn is not None and math.isfinite(seconds) and seconds > 0 and not self._unattended_surface():
             self._live_turn[0].excluded_seconds += seconds
 
     def _review_level(self) -> int:
@@ -3408,7 +3410,9 @@ class AgentLoop:
         while held:
             await self._bus.publish(held.pop())
 
-    async def _review_reply(self, session: Session, task: str, content: str | None) -> tuple[str, str | None, str, int, int, tuple]:
+    async def _review_reply(
+        self, session: Session, task: str, content: str | None, seconds_left: float | None = None,
+    ) -> tuple[str, str | None, str, int, int, tuple]:
         """The reply panel's judgment of a draft the turn's tool calls shaped: (the summary to deliver, the verdict, the finding, blockers, notes, the findings); a draft written with no tool call goes as it is."""
         from localharness.orchestrator.task_flow.panel import CLASSLESS_TOOLS, PanelInputs, finding_text, reply_brief, sense, trail, typed_turns
         from localharness.orchestrator.task_flow.record import Unit
@@ -3437,7 +3441,8 @@ class AgentLoop:
                     handles=(*handles, *([draft_handle] if draft_handle else ())),
                     critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits), disputes=session.disputes,
                 )
-                result = await panel.run(Unit("reply", "panel"), inputs)
+                result = await asyncio.wait_for(
+                    panel.run(Unit("reply", "panel"), inputs), None if seconds_left is None else max(0.0, seconds_left))
                 verdict, finding, findings = result.verdict, result.finding, result.findings
                 blockers, notes = result.blockers, len(result.findings) - result.blockers
                 if verdict == "unreviewed":
@@ -3448,6 +3453,8 @@ class AgentLoop:
                 self._person_stop = False
                 asyncio.current_task().uncancel()
                 verdict, finding, blockers, notes, findings = "unreviewed", "", 0, 0, ()
+            except TimeoutError:
+                verdict, finding, blockers, notes, findings = "unreviewed", _REVIEW_OUT_OF_TIME, 0, 0, ()
             except Exception:  # noqa: BLE001 - a panel that breaks delivers the draft unreviewed
                 log.warning("the reply panel failed", exc_info=True)
                 verdict, finding, blockers, notes, findings = "unreviewed", _PANEL_FAILED, 0, 0, ()
@@ -3541,6 +3548,7 @@ class AgentLoop:
             with self._generating():
                 response_message, usage = await asyncio.wait_for(self._llm.stream_complete(
                     request_messages, tools=None, on_token=self._held_sink(on_token),
+                    **({"disable_thinking": True} if self._llm_takes_disable_thinking else {}),
                 ), _SUMMARY_SECONDS)
             if usage is not None:
                 session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0

@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -141,6 +142,7 @@ async def sentinel_turn(bus, panel, fetched=False):
 async def test_a_turn_that_used_a_tool_passes_the_panel_and_the_verdict_rides_task_complete(bus):
     panel = panel_of(delay=0.04)
     loop = loop_of(Llm(["Hello there."]), bus, panel)
+    loop._unattended_surface = lambda: False
     session, summary = await turn(loop)
     assert summary == "Hello there."
     assert panel.calls == ["jtbd"]
@@ -267,6 +269,7 @@ async def test_no_reply_panel_publishes_the_pre_panel_events_in_order(bus):
 
 def test_exclude_adds_only_finite_positive_seconds_to_the_live_turn():
     loop = loop_of(Llm([]), None)
+    loop._unattended_surface = lambda: False
     loop.exclude(5)
     session = Session(agent_id="a", session_id="s", messages=[])
     loop._live_turn = (session, None)
@@ -667,6 +670,21 @@ async def test_an_exception_escaping_the_panel_delivers_the_draft_unreviewed(bus
     (done,) = events(bus, TaskComplete)
     assert summary == "Hello there." and (done.verdict, done.finding) == ("unreviewed", "the panel failed")
     assert [a.content for a in tool_less(bus)] == ["Hello there."]
+
+
+async def test_a_review_still_running_at_the_deadline_delivers_the_draft_unreviewed(bus):
+    panel = panel_of()
+
+    async def slow(unit, inputs, revise=None):
+        await asyncio.sleep(30.0)
+
+    panel.run = slow
+    loop = loop_of(Llm(["Hello there."]), bus, panel)
+    session = Session(agent_id="reply-agent", session_id="s-reply", messages=[])
+    started = time.monotonic()
+    _, verdict, finding, *_ = await loop._review_reply(session, "hello", "Hello there.", 0.05)
+    assert time.monotonic() - started < 5.0
+    assert (verdict, finding) == ("unreviewed", "the time limit was reached before the review finished")
 
 
 class Streaming(Llm):
