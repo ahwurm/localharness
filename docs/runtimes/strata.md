@@ -128,7 +128,7 @@ Not exercised: a load with a cold page cache, the autostart unit, vision, a `ben
 the first seconds of a load through the harness, other quants and other model families. Token
 counting is estimated: Strata serves no tokenize endpoint, so the harness warns
 at start and counts with a conservative estimate. Measurements and the machine are in
-[the RTX 5090 reference page](../reference-architectures/rtx-5090.md).
+[the Swift Flash-Next reference page](../reference-architectures/swift-qwen3.8-flash-next.md).
 
 ## Troubleshooting
 
