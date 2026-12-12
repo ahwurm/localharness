@@ -4,6 +4,18 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.34.2] — 2026-12-12
+
+**With nobody at the machine, a model server lost again before a call went through is waited for too.** On a phone or Discord session, a cron job, `--no-input` or `localharness run`, a second outage in a row no longer ends the turn.
+
+### Changed
+- **Every outage of the model server gets the whole reconnect wait, on such a run** — also one that comes before any call has gone through since the last one. 0.34.1 ended the turn there (exit status 69 from `run`) when the server was lost twice in a row. A turn stops waiting after 50 outages. At the terminal a second loss in a row still ends the turn.
+- **Each such wait prints its own "model server unreachable" line on a phone or Discord channel** — and a model server LocalHarness launched itself may be started again once in each outage (0.34.1: once per call that went through).
+- **The ending after 50 outages says what to do** — "The model server was lost 50 times in this turn. Check the server, then send the task again."
+
+### Known limitations
+- **a server that answers its `/models` route but drops every chat call** uses up the 50 waits without a pause between them.
+
 ## [0.34.1] — 2026-12-12
 
 **With nobody at the machine, the time limit is wall-clock time and cuts what is still running, the model server's outages each get the whole reconnect wait, and a reply whose stream was dropped is sent again.** On a phone or Discord session, a cron job, `--no-input` or `localharness run`, review time counts, a tool call or reply review still running at the limit is cut, and the finish grace can act inside its minute.
