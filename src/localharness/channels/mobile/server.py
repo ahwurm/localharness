@@ -641,7 +641,7 @@ class MobileServer:
         path = self._session_log(session_id)
         if path is None or not path.exists():
             return
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in path.read_text(encoding="utf-8", errors="replace").split("\n"):
             line = raw.strip()
             if not line:
                 continue
@@ -649,6 +649,8 @@ class MobileServer:
                 data = json.loads(line)
             except json.JSONDecodeError:
                 continue  # a torn line is skipped, exactly as bus.replay() does
+            if not isinstance(data, dict):
+                continue
             seq = data.get("seq")
             if seq is None or seq < from_seq:
                 continue
@@ -674,14 +676,17 @@ class MobileServer:
         if path is None or not path.exists():
             return None
         best: Optional[int] = None
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in path.read_text(encoding="utf-8", errors="replace").split("\n"):
             line = raw.strip()
             if not line:
                 continue
             try:
-                seq = json.loads(line).get("seq")
+                data = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(data, dict):
+                continue
+            seq = data.get("seq")
             if isinstance(seq, int) and (best is None or seq > best):
                 best = seq
         return best
@@ -1062,6 +1067,8 @@ class MobileServer:
                                 data = json.loads(raw)
                             except json.JSONDecodeError:
                                 continue  # a torn line is skipped, exactly as _backfill does
+                            if not isinstance(data, dict):
+                                continue
                             if worker is None:
                                 worker = bool(data.get("parent_id"))
                                 if worker:

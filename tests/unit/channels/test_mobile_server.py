@@ -103,7 +103,7 @@ async def _read_frames(server, n, *, path="/api/stream", headers=None):
     frames: list[tuple[str, int | None, dict]] = []
     for block in raw.decode().split("\n\n"):
         event = seq = data = None
-        for line in block.splitlines():
+        for line in block.split("\n"):
             if line.startswith("id: "):
                 seq = int(line[4:])
             elif line.startswith("event: "):
@@ -402,6 +402,69 @@ async def test_the_backfill_matches_the_session_log_byte_for_byte(tmp_path):
     assert [row["summary"] for row in served] == [e.summary for e in events]
 
 
+TORN_TEXTS = ["a\u2028b", "a\u2029b", "a\u0085b", "a\u20281\u2028b"]
+"""U+2028, U+2029 and U+0085 sit raw in a logged JSON string and `str.splitlines()` ends a line at each; the last text puts a number between two, a fragment that parses as JSON but is no object."""
+
+
+async def _two_rows(bus, text):
+    first = await bus.publish(UserMessage(agent_id="a", session_id="s1", content="hi", channel="mobile"))
+    last = await bus.publish(TaskComplete(
+        agent_id="a", session_id="s1", success=True, summary=text, duration_seconds=1.0, iterations=1,
+    ))
+    return first, last
+
+
+@pytest.mark.parametrize("text", TORN_TEXTS)
+async def test_the_backfill_serves_a_line_whose_text_holds_a_unicode_line_break_whole(tmp_path, text):
+    bus, _, _, client = await _stack(tmp_path)
+    first, last = await _two_rows(bus, text)
+
+    got = await client.get("/api/sessions/s1/events?from=0", headers=BEARER)
+    assert got.status_code == 200
+    rows = [json.loads(row) for row in got.text.split("\n")]
+    assert [row["seq"] for row in rows] == [first.seq, last.seq]
+    assert rows[1]["summary"] == text
+
+
+@pytest.mark.parametrize("text", TORN_TEXTS)
+async def test_the_log_ceiling_counts_a_line_whose_text_holds_a_unicode_line_break(tmp_path, text):
+    bus, _, server, _ = await _stack(tmp_path)
+    _, last = await _two_rows(bus, text)
+
+    assert server._log_max_seq("s1") == last.seq
+
+
+async def test_a_reconnect_over_a_line_holding_unicode_line_breaks_still_gets_hello_and_the_line(tmp_path):
+    bus, _, server, _ = await _stack(tmp_path)
+    _, last = await _two_rows(bus, TORN_TEXTS[-1])
+
+    frames = await _read_frames(server, 3, path="/api/stream?from=0")
+    assert [f[0] for f in frames[:3]] == ["Hello", "UserMessage", "TaskComplete"]
+    assert (frames[2][1], frames[2][2]["summary"]) == (last.seq, TORN_TEXTS[-1])
+
+
+async def test_a_logged_line_that_is_json_but_not_an_object_is_skipped_by_the_backfill(tmp_path):
+    bus, _, _, client = await _stack(tmp_path)
+    first = await bus.publish(UserMessage(agent_id="a", session_id="s1", content="hi", channel="mobile"))
+    with (tmp_path / "sessions" / "s1.jsonl").open("a", encoding="utf-8") as log:
+        log.write('1\n[]\nnull\n"x"\n')
+    last = await bus.publish(TaskComplete(
+        agent_id="a", session_id="s1", success=True, summary="done", duration_seconds=1.0, iterations=1,
+    ))
+
+    got = await client.get("/api/sessions/s1/events?from=0", headers=BEARER)
+    assert [json.loads(row)["seq"] for row in got.text.split("\n")] == [first.seq, last.seq]
+
+
+async def test_a_logged_line_that_is_json_but_not_an_object_is_skipped_by_the_log_ceiling(tmp_path):
+    bus, _, server, _ = await _stack(tmp_path)
+    first = await bus.publish(UserMessage(agent_id="a", session_id="s1", content="hi", channel="mobile"))
+    with (tmp_path / "sessions" / "s1.jsonl").open("a", encoding="utf-8") as log:
+        log.write('1\n[]\nnull\n"x"\n')
+
+    assert server._log_max_seq("s1") == first.seq
+
+
 async def test_the_history_list_is_newest_first_titled_by_the_first_user_message(tmp_path):
     """`GET /api/sessions` feeds the drawer behind the page's hamburger: every log on disk,
     newest first, the live one flagged, titled by what the human asked."""
@@ -457,6 +520,18 @@ async def test_worker_session_logs_are_hidden_from_the_drawer_and_search(tmp_pat
     # but the transcript itself stays on disk and still replays by id
     got = await client.get("/api/sessions/w1/events?from=0", headers=BEARER)
     assert got.status_code == 200 and b"zeppelin" in got.content
+
+
+async def test_a_logged_line_that_is_json_but_not_an_object_does_not_break_the_drawer_listing(tmp_path):
+    _, _, _, client = await _stack(tmp_path)
+    log = tmp_path / "sessions" / "s0.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    kept = json.dumps({"seq": 1, "event_type": "UserMessage", "content": "kept"})
+    log.write_text(f'1\n[]\nnull\n"x"\n{kept}\n', encoding="utf-8")
+
+    for url in ("/api/sessions", "/api/sessions?q=kept"):
+        got = await client.get(url, headers=BEARER)
+        assert [(r["session_id"], r["title"]) for r in got.json()["sessions"]] == [("s0", "kept")]
 
 
 async def test_live_events_reach_the_stream_when_the_session_bus_is_not_the_construction_bus(tmp_path):

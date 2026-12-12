@@ -79,6 +79,30 @@ async def test_replay_synthesizes_the_stream_the_log_does_not_contain(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("text", ["a\u2028b", "a\u2029b", "a\u0085b", "a\u20281\u2028b"])
+async def test_replay_emits_a_row_whose_text_holds_a_unicode_line_break_whole(tmp_path, text):
+    path = tmp_path / "abc123.jsonl"
+    row = _row(1, "UserMessage", content=text, channel="mobile", attachments=[])
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    channel = await _channel()
+    client = channel.attach_client()
+    await ReplayDriver(channel, path, speed=1000).run()
+
+    assert [r[2]["content"] for r in await _drain(client) if r[0] == "UserMessage"] == [text]
+
+
+async def test_replay_skips_a_row_that_is_json_but_not_an_object(tmp_path):
+    path = tmp_path / "abc123.jsonl"
+    first, last = (json.dumps(_row(i, "UserMessage", content=f"m{i}", channel="mobile", attachments=[]))
+                   for i in (1, 2))
+    path.write_text(f'{first}\n1\n[]\nnull\n"x"\n{last}\n', encoding="utf-8")
+    channel = await _channel()
+    client = channel.attach_client()
+    await ReplayDriver(channel, path, speed=1000).run()
+
+    assert [r[1] for r in await _drain(client) if r[0] == "UserMessage"] == [1, 2]
+
+
 async def test_replayed_instruments_are_flagged_synthetic(tmp_path):
     """A replayed tok/s is a fiction, and a UI that treats it as a measurement is reading one."""
     path = _log(

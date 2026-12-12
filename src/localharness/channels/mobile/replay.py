@@ -243,14 +243,16 @@ class ReplayDriver:
 
 def _rows(path: Path) -> list[tuple[str, dict]]:
     rows: list[tuple[str, dict]] = []
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in path.read_text(encoding="utf-8", errors="replace").split("\n"):
         line = raw.strip()
         if not line:
             continue
         try:
-            rows.append((line, json.loads(line)))
+            row = json.loads(line)
         except json.JSONDecodeError:
             continue  # a torn line is skipped, exactly as the bus's own replay does
+        if isinstance(row, dict):
+            rows.append((line, row))
     return rows
 
 
