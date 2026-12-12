@@ -3430,7 +3430,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             config=agent_config, root_tools=(), llm=llm, token_counter=token_counter, bus=bus,
             messages=lambda: agent_loop.messages(), turn=lambda: agent_loop.turn,
             record=resume.task if resume is not None and not resume.slept else None,
-            web_tools=builtin_toolset("web-researcher", tool_registry) or (),
+            web_tools=[t for t in builtin_toolset("web-researcher", tool_registry) or ()
+                       if t not in agent_config.tools.deny],
         )
         if _boundary is not None:
             from localharness.config.project_records import read_review_level
