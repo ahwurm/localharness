@@ -1999,8 +1999,8 @@ once. That is the same launch every other path makes: the same launch decision (
 only when the earlier rules allow it), taken under the same lock, so a second LocalHarness
 launching at the same moment does not start a second server. A server you started yourself, or a
 peer the harness did not launch, is only waited for, never started. Only one restart is made for a
-server's death; if the restarted server dies too, or fails to come up, the turn ends with the
-server's log tail.
+server's death; if the restarted server fails to come up, or dies before it answers, the turn ends
+with the server's log tail.
 
 The request that is sent again is identical to the one that was dropped, and a tool call is never
 run twice: a call that was cut off before the harness had the model's answer had nothing to run,
@@ -2013,8 +2013,9 @@ already down, at the address the session already uses. The wait counts against t
 limit, and Esc ends it at once.
 
 At the terminal a turn waits this way once, and a later outage in the same turn gets one short
-retry. With no local operator every outage that follows a call that went through gets the whole
-wait again, and a turn stops waiting after 50 outages. A reply whose stream the server dropped is
+retry. With no local operator every outage gets the whole wait again, also one that comes before
+any call has gone through since the last, and a turn stops waiting after 50 outages; a server
+LocalHarness launched may be started again once in each. A reply whose stream the server dropped is
 not kept: the request is sent again.
 
 With no local operator the time limit is wall-clock time, review and critic time included, and a

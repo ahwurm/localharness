@@ -200,6 +200,18 @@ async def test_with_nobody_at_the_machine_a_second_loss_in_a_row_is_waited_for_t
     assert len(pair.calls) == 2 and len(llm.calls) == 3 and _failed(bus) == []
 
 
+async def test_with_nobody_at_the_machine_a_second_loss_in_a_row_with_the_wait_off_ends_the_turn(bus, sessions, sleeps):
+    pair = FakePair()
+    llm = _scripted([_pce("one"), _pce("two")], wait=None)
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+
+    await loop.run_turn("go")
+
+    assert pair.calls == [] and len(llm.calls) == 2 and len(_failed(bus)) == 1
+    assert sessions[0].terminated_reason == "server_unavailable"
+
+
 async def test_reconnect_off_takes_the_fallback_retry(bus, sessions, sleeps):
     pair = FakePair()
     llm = _scripted([_pce(), _answer("ok")], wait=None)  # the stand-in has no knob at all

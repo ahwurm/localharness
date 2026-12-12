@@ -168,7 +168,7 @@ class Session:
     # The current outage has had its retry: the single fallback retry when the wait is off or already
     # spent, or the wait itself. The re-issue goes back through the loop (not an inline second call) so
     # a reasoning cut or a degenerate abort on it is handled exactly as on a first attempt. Re-armed once
-    # a call goes through; a second connection error in a row ends the turn.
+    # a call goes through; at the terminal a second connection error in a row ends the turn.
     connection_retry_used: bool = False
     excluded_seconds: float = 0.0
 
@@ -495,7 +495,7 @@ _TRUNCATED_REPLY_NUDGE = (
 )
 _GRACE_SECONDS = 60.0
 _MAX_RECONNECTS = 50
-_RECONNECTS_SPENT = f"The model server was lost {_MAX_RECONNECTS} times in this turn."
+_RECONNECTS_SPENT = f"The model server was lost {_MAX_RECONNECTS} times in this turn. Check the server, then send the task again."
 _TOOL_CUT = ("Error: cancelled at the time limit of {minutes:g} min "
              "(permissions.budget.max_duration_minutes); the call may have partly run.")
 _SUMMARY_SECONDS = 45.0
@@ -3239,13 +3239,7 @@ class AgentLoop:
         return _format_error_summary(session, exc) + (f" {note}" if note else "")
 
     async def _reconnect(self, session: Session, exc: Exception) -> tuple[bool, str]:
-        """What a ProviderConnectionError does, at either seam: (retry, note). retry True means the
-        caller `continue`s (the iteration is spent and the request rebuilt); False means the caller
-        ends the turn, appending `note` (possibly empty) to its ending.
-
-        Three rows: (1) reconnect on and the turn's one wait unspent: wait for the server through its
-        own address and key; (2) reconnect off or already spent: the single fallback retry after a
-        short pause; (3) the retry itself failed again before a call went through: end the turn."""
+        """What a ProviderConnectionError does at either seam: (send the request again, the note the turn's ending gets otherwise)."""
         from localharness.provider import client as _client  # read at call time: tests patch it
 
         if session.connection_retry_used:
