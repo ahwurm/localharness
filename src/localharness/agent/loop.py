@@ -3249,7 +3249,11 @@ class AgentLoop:
         from localharness.provider import client as _client  # read at call time: tests patch it
 
         if session.connection_retry_used:
-            return False, ""
+            unattended = getattr(self._live_turn and self._live_turn[1], "unattended", False)
+            if not unattended or self._reconnect_bound(session) <= 0:
+                return False, ""
+            session.reconnect_used = False
+            self._forget_outages()
         if self._kill.is_killed():
             # The KILL file is read between iterations only; a wait would hold it off for the whole bound
             # and a relaunch would start a model server after it. Back to the top: the kill check ends

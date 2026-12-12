@@ -180,12 +180,24 @@ async def test_row_three_the_retry_after_a_wait_failing_again_ends_the_turn(bus,
     pair = FakePair()
     llm = _scripted([_pce("one"), _pce("two")])
     loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: False
 
     summary = await loop.run_turn("go")
 
     assert summary.startswith("Agent encountered an error: ProviderConnectionError: two")
     assert len(pair.calls) == 1
     assert sessions[0].terminated_reason == "server_unavailable"
+
+
+async def test_with_nobody_at_the_machine_a_second_loss_in_a_row_is_waited_for_too(bus, sessions, sleeps):
+    pair = FakePair()
+    llm = _scripted([_pce("one"), _pce("two"), _answer("ok")])
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+
+    assert await loop.run_turn("go") == "ok"
+
+    assert len(pair.calls) == 2 and len(llm.calls) == 3 and _failed(bus) == []
 
 
 async def test_reconnect_off_takes_the_fallback_retry(bus, sessions, sleeps):
@@ -213,7 +225,9 @@ async def test_a_knob_of_zero_is_the_fallback_and_a_tiny_one_is_the_wait(bus, se
 
     again = FakePair()
     llm = _scripted([_pce(), _pce("again")], wait=0.001)
-    summary = await _loop(llm, bus, server_recovery=lambda: again).run_turn("go")
+    loop = _loop(llm, bus, server_recovery=lambda: again)
+    loop._unattended_surface = lambda: False
+    summary = await loop.run_turn("go")
     assert "again" in summary and len(again.calls) == 1
 
 
@@ -285,10 +299,23 @@ async def test_a_count_that_keeps_meeting_a_dead_server_ends_the_turn(bus, sessi
         return real(*a, **k)
 
     loop._ctx._token_counter.count_messages = count  # type: ignore[method-assign]
+    loop._unattended_surface = lambda: False
 
     await loop.run_turn("go")
 
     assert len(llm.calls) <= 2 and len(pair.calls) == 1 and len(_failed(bus)) == 1
+
+
+async def test_with_nobody_at_the_machine_a_server_that_keeps_dropping_ends_at_the_cap(bus, sessions, sleeps, monkeypatch):
+    monkeypatch.setattr("localharness.agent.loop._MAX_RECONNECTS", 3)
+    pair = FakePair()
+    llm = _scripted([_pce("down")])
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+
+    summary = await loop.run_turn("go")
+
+    assert len(pair.calls) == 3 and len(_failed(bus)) == 1 and "times in this turn" in summary
 
 
 async def test_a_turn_stops_waiting_after_its_cap_of_outages(bus, sessions, sleeps, monkeypatch):
