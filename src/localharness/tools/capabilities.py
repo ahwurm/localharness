@@ -269,9 +269,9 @@ def assert_no_ingest_via_exec(
                 arguments.get("command") if isinstance(arguments, dict) else text)):
             continue
         raise IngestViaExecError(
-            f"This agent holds no web tool and may not reach the web through `{schema.name}` (matched {label}: "
-            f"{hit.group(0).strip()!r}). `curl` and `wget` work here only for localhost, 127.x.x.x and [::1], "
-            "without redirects or proxies; for anything else delegate to `web-researcher` if you have it.")
+            "`curl` and `wget` work here only for localhost, 127.x.x.x and [::1], without redirects or proxies; "
+            "for anything else delegate to `web-researcher` if you have it. This agent holds no web tool "
+            f"(`{schema.name}` matched {label}: {hit.group(0).strip()[:60]!r}).")
 
 
 def apply_root_capability_floor(

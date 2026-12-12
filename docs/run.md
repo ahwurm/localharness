@@ -36,7 +36,7 @@ permissions:
 - `provider`: the model server. `provider_type: unknown` is for a proxy that forwards only chat; name the real server type when you know it.
 - `provider.reconnect_wait_seconds: 30`: without it, a server that goes away in the middle of the turn is waited for, up to 1800 seconds by default, and the run then ends at the time bound as a limit (status 3), not as an unavailable server (status 69).
 - `channels.unattended_max_actions`: a run stops after this many tool calls per agent. The default is 100.
-- `permissions.budget.max_duration_minutes`, in the agent file: set it below the task's own timeout, so the run ends itself and says so. This one is 25 minutes, for a task allowed 30.
+- `permissions.budget.max_duration_minutes`, in the agent file: set it below the task's own timeout, so the run ends itself and says so. This one is 25 minutes, for a task allowed 30. A `run` counts every second against it, review included (at the terminal, time spent on review is not counted). When it is reached, a tool call still running is cancelled, the agent gets up to a minute and three tool calls to write what it has, and a closing summary of up to 45 seconds follows: leave about two minutes between this limit and the task's own.
 - `memory.enabled: false`: a fresh container has nothing to remember, and the default install has no embedding model.
 
 ## Read the exit status

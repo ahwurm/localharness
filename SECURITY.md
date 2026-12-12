@@ -2012,6 +2012,15 @@ harness anywhere new: it can only make the harness wait longer or shorter for a 
 already down, at the address the session already uses. The wait counts against the turn's time
 limit, and Esc ends it at once.
 
+At the terminal a turn waits this way once, and a later outage in the same turn gets one short
+retry. With no local operator every outage that follows a call that went through gets the whole
+wait again, and a turn stops waiting after 50 outages. A reply whose stream the server dropped is
+not kept: the request is sent again.
+
+With no local operator the time limit is wall-clock time, review and critic time included, and a
+tool call still running when it is reached is cancelled. A write that call had begun can still
+land; the paths the call named are recorded as written, as if it had finished.
+
 `vllm/launch.lock`, beside `vllm/server.pid`, is an empty owner-only (0600) file the launches take
 a lock on; it is never read. The kernel releases the lock when the process holding it exits, so a
 holder that dies leaves nothing to clear. A holder that dies after starting a server and before

@@ -162,10 +162,11 @@ class Session:
     # the ContextManager learns the window first, so the retry is a smaller request, not the
     # same one again.
     overflow_retry_used: bool = False
-    # The turn has spent its one bounded reconnect wait for a dropped model server. Reset only by a
-    # new turn (a new Session); a call that goes through never re-arms it, so a second outage later in
-    # the same turn takes the single fallback retry instead of another wait.
+    # The turn has spent its bounded reconnect wait for a dropped model server. Reset by a new turn
+    # (a new Session) and, with nobody at the machine, by a call that goes through; at the terminal a
+    # second outage later in the same turn takes the single fallback retry instead of another wait.
     reconnect_used: bool = False
+    reconnects: int = 0
     # The current outage has had its retry: the single fallback retry when the wait is off or already
     # spent, or the wait itself. The re-issue goes back through the loop (not an inline second call) so
     # a reasoning cut or a degenerate abort on it is handled exactly as on a first attempt. Re-armed once
@@ -489,6 +490,10 @@ _TRUNCATED_REPLY_NUDGE = (
     "keep any reasoning brief."
 )
 _GRACE_SECONDS = 60.0
+_MAX_RECONNECTS = 50
+_RECONNECTS_SPENT = f"The model server was lost {_MAX_RECONNECTS} times in this turn."
+_TOOL_CUT = ("Error: cancelled at the time limit of {minutes:g} min "
+             "(permissions.budget.max_duration_minutes); the call may have partly run.")
 _SUMMARY_SECONDS = 45.0
 _GRACE_NUDGE = (
     "The time is up. With your tools, write the result you have now and leave the files in their final "
@@ -1825,23 +1830,32 @@ class AgentLoop:
                 self._config.division or "",
                 self._config.tools,
             )
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                self._note_paths(session, tool_call, {})
+            raise
         finally:
             DISPATCHING.reset(token)
         if getattr(tool_call, "foreground", False) and result.success:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
-        taint, run = getattr(self._gate, "taint", None), self._private_run()
-        if taint is not None or run is not None:
-            read, written = call_paths(tool_call.name, tool_call.arguments, result.metadata,
-                                       self._gate.context(), self._gate.settings)
-            if taint is not None:
-                taint.note_read(session.agent_id, tool_call.name, read)
-                if result.metadata.get("outside"):
-                    taint.note_reply(session.agent_id, str(result.metadata.get("outside_from") or result.metadata.get("delegated_to", tool_call.name)))
-                taint.note_write(session.agent_id, written)
-            if run is not None:
-                note_written(run, written, shown=tool_call.name in WRITE_TOOL_PATH_PARAMS)
+        self._note_paths(session, tool_call, result.metadata)
         return result
+
+    def _note_paths(self, session: Session, tool_call: Any, metadata: dict) -> None:
+        """Record what a call read and wrote; a call cancelled mid-way is recorded from its arguments alone."""
+        taint, run = getattr(self._gate, "taint", None), self._private_run()
+        if taint is None and run is None:
+            return
+        read, written = call_paths(tool_call.name, tool_call.arguments, metadata,
+                                   self._gate.context(), self._gate.settings)
+        if taint is not None:
+            taint.note_read(session.agent_id, tool_call.name, read)
+            if metadata.get("outside"):
+                taint.note_reply(session.agent_id, str(metadata.get("outside_from") or metadata.get("delegated_to", tool_call.name)))
+            taint.note_write(session.agent_id, written)
+        if run is not None:
+            note_written(run, written, shown=tool_call.name in WRITE_TOOL_PATH_PARAMS)
 
     async def run_turn(
         self,
@@ -2264,8 +2278,8 @@ class AgentLoop:
             violation = budget.check(session)
             if violation is not None and violation.reason == "time" and budget.grace_until is None and _TURN_DEPTH.get() == 1:
                 budget.finish_grace(session)
-                log.warning("time limit reached after %.0f s: finish grace until %.0f s",
-                            session.elapsed_seconds(), budget.grace_until * 60.0)
+                log.warning("time limit of %g min reached: finishing up, for at most %.0f s",
+                            budget.max_duration_minutes, budget.grace_until * 60.0 - session.elapsed_seconds())
                 session.push(harness_message(_GRACE_NUDGE, "finish_grace"))
                 continue
             if violation is not None:
@@ -2339,18 +2353,17 @@ class AgentLoop:
             # Effort: a number derived from the level and the window, or the thinking-off flag.
             # Each key rides only to a client that takes it, and a loop with no effort adds neither.
             effort_budget = self._effort_budget(ctx_budget)
+            thinking_off = self._effort == "off" or self._thinking_off_next or budget.grace_until is not None
             if (
                 effort_budget is not None
                 and self._llm_takes_reasoning_budget
                 and not self._skip_budget()
+                and not thinking_off
             ):
                 _cap_kwargs["reasoning_budget"] = effort_budget
             if self._effort is not None and self._llm_takes_effort:
                 _cap_kwargs["effort"] = self._effort
-            if (
-                (self._effort == "off" or self._thinking_off_next or budget.grace_until is not None)
-                and self._llm_takes_disable_thinking
-            ):
+            if thinking_off and self._llm_takes_disable_thinking:
                 _cap_kwargs["disable_thinking"] = True
             # Accounting for the Action rows this response produces: the model the request goes
             # to and the wall time of the attempt that answers. Taken per iteration, right at the
@@ -2487,11 +2500,6 @@ class AgentLoop:
                 session.terminated_reason = "server_unavailable" if server_unavailable(exc) else "error"
                 return _format_error_summary(session, exc)
 
-            session.connection_retry_used = False  # a call went through: the next outage retries again
-            if self._unattended_surface():
-                session.reconnect_used = False  # with nobody waiting on the turn, each outage gets the whole wait
-            self._forget_outages()  # ... and, for every loop sharing the pair, waits a whole bound again
-
             # Accumulate per-turn token usage (TELEM-02)
             if usage is not None:
                 self._last_prompt_tokens = getattr(usage, "prompt_tokens", None) or None
@@ -2535,6 +2543,11 @@ class AgentLoop:
                         session.iteration,
                     )
                 session.tokens_estimated = True
+
+            session.connection_retry_used = False  # a call went through: the next outage retries again
+            if self._unattended_surface():
+                session.reconnect_used = False  # with nobody waiting on the turn, each outage gets the whole wait
+            self._forget_outages()  # ... and, for every loop sharing the pair, waits a whole bound again
 
             # 6. Strip thinking tags and push assistant response to session
             from localharness.provider.fn_call import (
@@ -3041,10 +3054,12 @@ class AgentLoop:
                 artifact: ArtifactRef | None = None
                 delegation_status: DelegationStatus | None = None
                 if self._tools is not None:
+                    left = (budget.seconds_left(session)
+                            if budget.grace_until is not None or self._unattended_surface() else None)
+                    cut = asyncio.timeout(None if left is None else max(0.0, left))
                     try:
-                        left = budget.seconds_left(session)
-                        result = await asyncio.wait_for(
-                            self._dispatch_tool(session, tool_call), None if left is None else max(0.0, left))
+                        async with cut:
+                            result = await self._dispatch_tool(session, tool_call)
                         is_error = not result.success
                         outside = bool(result.metadata.get("outside"))
                         # Error results carry their message in .error with output "" —
@@ -3070,9 +3085,8 @@ class AgentLoop:
                         if tool_call.name in DELEGATE_TOOLS and isinstance(status, str) and status in DELEGATION_WORDS:
                             delegation_status = status
                     except Exception as exc:
-                        cancelled_at_deadline = isinstance(exc, TimeoutError) and (budget.seconds_left(session) or 1.0) <= 0
                         result_content = self._masked(
-                            "Error: the time is up; this tool call was cancelled." if cancelled_at_deadline else f"Error: {exc}")
+                            _TOOL_CUT.format(minutes=budget.max_duration_minutes) if cut.expired() else f"Error: {exc}")
                         is_error = True
                 else:
                     result_content = "No tool registry available."
@@ -3245,6 +3259,9 @@ class AgentLoop:
             session.connection_retry_used = True
             await asyncio.sleep(_client._QUEUE_VISIBILITY_SECONDS)
             return True, ""
+        session.reconnects += 1
+        if session.reconnects > _MAX_RECONNECTS:
+            return False, _RECONNECTS_SPENT
         session.reconnect_used = True
         session.connection_retry_used = True
         cfg = self._llm.config  # read now: a rebind since the loop was built is what the poll must use
@@ -3433,6 +3450,7 @@ class AgentLoop:
         panel = self.reply_panel
         summary = _clean_summary(_format_completion_summary(session, content))
         started = time.monotonic()
+        cut = None
         try:
             try:
                 calls, paths, handles = self._turn_evidence(session)
@@ -3454,8 +3472,9 @@ class AgentLoop:
                     handles=(*handles, *([draft_handle] if draft_handle else ())),
                     critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits), disputes=session.disputes,
                 )
-                result = await asyncio.wait_for(
-                    panel.run(Unit("reply", "panel"), inputs), None if seconds_left is None else max(0.0, seconds_left))
+                cut = asyncio.timeout(None if seconds_left is None else max(0.0, seconds_left))
+                async with cut:
+                    result = await panel.run(Unit("reply", "panel"), inputs)
                 verdict, finding, findings = result.verdict, result.finding, result.findings
                 blockers, notes = result.blockers, len(result.findings) - result.blockers
                 if verdict == "unreviewed":
@@ -3466,11 +3485,12 @@ class AgentLoop:
                 self._person_stop = False
                 asyncio.current_task().uncancel()
                 verdict, finding, blockers, notes, findings = "unreviewed", "", 0, 0, ()
-            except TimeoutError:
-                verdict, finding, blockers, notes, findings = "unreviewed", _REVIEW_OUT_OF_TIME, 0, 0, ()
             except Exception:  # noqa: BLE001 - a panel that breaks delivers the draft unreviewed
-                log.warning("the reply panel failed", exc_info=True)
-                verdict, finding, blockers, notes, findings = "unreviewed", _PANEL_FAILED, 0, 0, ()
+                out_of_time = cut is not None and cut.expired()
+                if not out_of_time:
+                    log.warning("the reply panel failed", exc_info=True)
+                verdict, finding, blockers, notes, findings = (
+                    "unreviewed", _REVIEW_OUT_OF_TIME if out_of_time else _PANEL_FAILED, 0, 0, ())
         finally:
             self.exclude(time.monotonic() - started)
         return summary, verdict, finding, blockers, notes, findings
@@ -3561,7 +3581,8 @@ class AgentLoop:
             with self._generating():
                 response_message, usage = await asyncio.wait_for(self._llm.stream_complete(
                     request_messages, tools=None, on_token=self._held_sink(on_token),
-                    **({"disable_thinking": True} if self._llm_takes_disable_thinking else {}),
+                    **({"disable_thinking": True}
+                       if self._llm_takes_disable_thinking and not self._thinking_key_refused() else {}),
                 ), _SUMMARY_SECONDS)
             if usage is not None:
                 session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
@@ -3817,10 +3838,14 @@ class AgentLoop:
                     and not getattr(self._llm, "_tools_param_rejected", False))
                 else None
             )
-            est_in = self._ctx._token_counter.count_messages(request_messages, tools=_api_tools)
-            est_out = self._ctx._token_counter.count(
-                getattr(response_message, "content", "") or ""
-            )
+            try:
+                est_in = self._ctx._token_counter.count_messages(request_messages, tools=_api_tools)
+                est_out = self._ctx._token_counter.count(
+                    getattr(response_message, "content", "") or ""
+                )
+            except Exception as exc:
+                session.terminated_reason = "error"
+                return StepResult(action="error", error=str(exc))
             session.input_tokens += est_in
             session.output_tokens += est_out
             session.tokens_estimated = True

@@ -273,6 +273,36 @@ async def test_a_count_that_meets_a_dead_server_after_a_dropped_stream_waits_and
     assert len(pair.calls) == 1 and len(llm.calls) == 2 and _failed(bus) == []
 
 
+async def test_a_count_that_keeps_meeting_a_dead_server_ends_the_turn(bus, sessions, sleeps):
+    pair = FakePair()
+    llm = _scripted([_answer("ok")])
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    real = loop._ctx._token_counter.count_messages
+
+    def count(*a: Any, **k: Any):
+        if llm.calls:
+            raise ProviderConnectionError(_UNREACHABLE)
+        return real(*a, **k)
+
+    loop._ctx._token_counter.count_messages = count  # type: ignore[method-assign]
+
+    await loop.run_turn("go")
+
+    assert len(llm.calls) <= 2 and len(pair.calls) == 1 and len(_failed(bus)) == 1
+
+
+async def test_a_turn_stops_waiting_after_its_cap_of_outages(bus, sessions, sleeps, monkeypatch):
+    monkeypatch.setattr("localharness.agent.loop._MAX_RECONNECTS", 1)
+    pair = FakePair()
+    llm = _scripted([_pce("one"), _tool_answer(), _pce("two"), _answer("ok")])
+    loop = _tool_loop(llm, bus, _Registry(), server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+
+    summary = await loop.run_turn("go")
+
+    assert len(pair.calls) == 1 and len(_failed(bus)) == 1 and "times in this turn" in summary
+
+
 async def test_build_seam_failure_is_one_server_unavailable_with_the_note(bus, sessions, sleeps):
     pair = FakePair(error=TimeoutError("the model server did not come back within 30s"))
     llm = _scripted([_answer("never reached")])

@@ -836,3 +836,15 @@ async def test_a_final_answer_cut_at_the_ceiling_is_untouched(bus):
     summary = await _loop(llm, bus).run_turn("write the report")
     assert summary == "The draft begins and then"
     assert len(llm.calls) == 1
+
+
+async def test_the_finish_grace_sends_thinking_off_and_no_reasoning_budget(bus, monkeypatch):
+    from localharness.agent.loop import Session
+    from localharness.config.models import BudgetConfig, PermissionConfig
+
+    monkeypatch.setattr(Session, "budget_minutes", lambda self: 11.0)
+    llm = _llm()
+    limited = _config(permissions=PermissionConfig(
+        mode="unattended", deny_patterns=[], budget=BudgetConfig(max_duration_minutes=10.0)))
+    await _run_once(llm, bus, effort=("low", "agent"), config=limited)
+    assert llm.calls[0].get("disable_thinking") is True and "reasoning_budget" not in llm.calls[0]
