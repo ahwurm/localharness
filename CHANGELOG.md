@@ -4,6 +4,27 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.34.0] — 2026-12-11
+
+**A run that reaches its time limit gets one finish grace to write what it has, an agent with no web tool may call a server on its own machine, and a key-protected llama.cpp server no longer stops the session.** The agent you are talking to may use up to a minute more, and three more tool calls, to write its result before the summary; one `curl` or `wget` call at `localhost` is allowed without a web tool; and the token counter sends the API key.
+
+### Added
+- **A finish grace at the time limit** — when a run reaches `permissions.budget.max_duration_minutes`, the agent the person is talking to is told the time is up and gets the smaller of 60 seconds and a tenth of the limit, and at most three more tool calls, to write the result it has with its tools. Then the closing summary follows. A generation is cut at the deadline instead of running past it. The summary is bounded at 45 seconds and, on a surface where nobody is watching, says what is written and what is not. A subagent gets no grace.
+
+### Changed
+- **A subagent's remaining time excludes review time** — as the limit itself already does.
+- **An agent with no web tool may run `curl` or `wget` against its own machine** — exactly one call, only flags that cannot change where the request goes, and a host that is `localhost`, a decimal `127.x.x.x` address or `[::1]`. `wget` needs `--max-redirect 0`. Everything else stays refused as before, with a new one-sentence message that says what is allowed.
+
+### Fixed
+- **A key-protected llama.cpp server no longer stops the session** — the token counter now sends the API key to `/tokenize` and `/apply-template`, which answered 401 and ended the session before. It follows no redirect, so the key cannot be carried to another host.
+
+### Known limitations
+- **the grace comes once per turn** — a turn that reaches the limit a second time ends at it.
+- **a loopback URL holding `?`, `*`, `[` or `{` is refused** — the check cannot tell what the client would do with it.
+- **`~/.curlrc` and `~/.wgetrc` are still read by the clients** — a setting there, a proxy for one, applies to the allowed call.
+- **Python HTTP calls to loopback stay blocked** — only `curl` and `wget` are allowed.
+- **not run against a live model server** — the grace, the loopback rule and the key on `/tokenize` are tested against stand-ins only.
+
 ## [0.33.0] — 2026-12-09
 
 **Name a plugin you turned on and the agent picks its command and follows it, with each agent in its own colour and each step of the work shown whole.** A message that names a plugin tells the model to list that plugin's commands and load the one that fits, an agent takes the colour its file declares, three or more lines the agent you are talking to writes between its tool calls print whole, and a real plugin repository now installs with its tests and docs left out.
