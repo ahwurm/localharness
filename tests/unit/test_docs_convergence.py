@@ -826,7 +826,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -835,7 +835,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1494,6 +1494,37 @@ def test_the_0_34_0_changelog_entry_bites():
         assert check_0_34_0_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.34.0 entry does not say {needle}"], needle
     missing = [f"CHANGELOG has no {RELEASE_0_34_0_HEADER} entry"]
     assert check_0_34_0_entry(_swap(good, RELEASE_0_34_0_HEADER, "## [0.34.0] — 2026-12-10")) == missing
+
+
+RELEASE_0_34_1_HEADER = "## [0.34.1] — 2026-12-12"
+RELEASE_0_34_1_NEEDLES = (
+    "### Changed", "### Fixed", "### Known limitations", "is wall-clock time", "A tool call still running at the limit is cancelled",
+    "cancelled at the time limit of N min", "the time limit was reached before the review finished", "ask with thinking off",
+    "when two minutes are left", "the whole reconnect wait", "A turn stops waiting after 50 outages", "is not handed to the critic",
+    "A reply whose stream the model server dropped is sent again", "the limit's failure text does not say which clock applied",
+    "the single-step API has no reconnect wait",
+)
+
+
+def check_0_34_1_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.34.1 entry exists and names the wall-clock limit, the cuts, the reconnect wait, the resend and the known limits."""
+    found = re.search(rf"^{re.escape(RELEASE_0_34_1_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_34_1_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.34.1 entry does not say {n}" for n in RELEASE_0_34_1_NEEDLES if n not in flat]
+
+
+def test_the_0_34_1_changelog_entry_live():
+    assert check_0_34_1_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_34_1_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_34_1_NEEDLES:
+        assert check_0_34_1_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.34.1 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_34_1_HEADER} entry"]
+    assert check_0_34_1_entry(_swap(good, RELEASE_0_34_1_HEADER, "## [0.34.1] — 2026-12-11")) == missing
 
 
 def _good_changelog() -> str:

@@ -4,6 +4,30 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.34.1] — 2026-12-12
+
+**With nobody at the machine, the time limit is wall-clock time and cuts what is still running, the model server's outages each get the whole reconnect wait, and a reply whose stream was dropped is sent again.** On a phone or Discord session, a cron job, `--no-input` or `localharness run`, review time counts, a tool call or reply review still running at the limit is cut, and the finish grace can act inside its minute.
+
+### Changed
+- **With nobody at the machine, `permissions.budget.max_duration_minutes` is wall-clock time** — on a phone or Discord session, cron, `--no-input` or `localharness run`, the time spent on review and by the critics counts. At the terminal, time spent on review is still not counted. The setting is read once, when the turn starts.
+- **A tool call still running at the limit is cancelled, on such a run** — the agent is told "cancelled at the time limit of N min". A write the call had begun can still land, and the paths it named are recorded as written. At the terminal a running call is not cut before the finish grace, as in 0.34.0.
+- **A reply review still running at the limit is cut, on such a run** — the reply is delivered unreviewed, with the reason "the time limit was reached before the review finished".
+- **The finish grace and the closing summary ask with thinking off and send no reasoning budget** — so the grace can act inside its minute; in 0.34.0 the model could spend the whole grace reasoning.
+- **The wrap-up warning comes when two minutes are left on a long limit** — it used to come at four fifths of the limit, 12 minutes early on a 60-minute limit.
+- **Every outage of the model server that follows a call that went through gets the whole reconnect wait, on such a run** — before, only the first outage of a turn did, and a later one got a single short retry. A turn stops waiting after 50 outages.
+- **A web tool the agent's own file denies is not handed to the critic that reviews its reply.**
+- **The shell's network refusal says what is allowed first and names what it matched** — the match is cut at 60 characters.
+
+### Fixed
+- **A reply whose stream the model server dropped is sent again after the reconnect wait** — it came back with no usage, and the token count that followed met the dead server and ended the turn within seconds (exit status 69 from `run`) without the reconnect wait.
+
+### Known limitations
+- **the limit line is one warning on stderr of `run`** — the line saying the limit was reached and the grace began shows in no channel.
+- **the limit's failure text does not say which clock applied** — wall-clock or review time left out.
+- **a task-flow call cut at the limit** — whether its record is left complete was not tested.
+- **the single-step API has no reconnect wait** — it ends a step with an error when the count cannot reach the server.
+- **a model whose server refuses the thinking-off key keeps reasoning in the grace.**
+
 ## [0.34.0] — 2026-12-11
 
 **A run that reaches its time limit gets one finish grace to write what it has, an agent with no web tool may call a server on its own machine, and a key-protected llama.cpp server no longer stops the session.** The agent you are talking to may use up to a minute more, and three more tool calls, to write its result before the summary; one `curl` or `wget` call at `localhost` is allowed without a web tool; and the token counter sends the API key.
