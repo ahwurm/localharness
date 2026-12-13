@@ -8,15 +8,18 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from localharness.config.loader import (
     ConfigLoader,
     ConfigError,
+    ConfigNotFoundError,
     ConfigParseError,
     ConfigReferenceError,
     ConfigValidationError,
 )
-from localharness.config.models import AgentConfig, MCPServerConfig, ScheduleConfig
+from localharness.config.models import AgentConfig, DivisionConfig, MCPServerConfig, ScheduleConfig
+from localharness.tools.builtin.agent_tool import INVALID_AGENT_NAME
 
 
 def _write_yaml(path: Path, data: dict) -> None:
@@ -548,3 +551,119 @@ def test_configured_max_tokens_wins_at_each_rung(config_dir: Path) -> None:
     assert loader.load_agent("div-passthrough").max_tokens == 8_192
     assert loader.load_agent("div-level").max_tokens == 16_384
     assert loader.load_agent("agent-level").max_tokens == 2_048
+
+
+# ------------------------------------------------------------------ #
+# `division` and an agent's `name` are names, never paths
+# ------------------------------------------------------------------ #
+@pytest.mark.parametrize("division", ["../elsewhere/loose", "loose\n"])
+def test_a_division_that_is_not_a_name_is_refused_at_that_key(config_dir: Path, division: str) -> None:
+    for where in ("elsewhere/loose.yaml", "divisions/loose\n.yaml"):
+        _write_yaml(config_dir / where, {"name": "loose"})
+    agent = config_dir / "agents" / "worker.yaml"
+    _write_yaml(agent, {"name": "worker", "role": "r", "division": division})
+    with pytest.raises(ConfigValidationError) as refused:
+        ConfigLoader(config_dir=config_dir).load_agent("worker")
+    (error,) = refused.value.errors
+    assert refused.value.path == str(agent)
+    assert (error.field_path, error.value, error.yaml_line) == ("division", division, 1)
+    assert "not a path" in error.message
+
+
+@pytest.mark.parametrize("division", ["5", "[a]"])
+def test_a_division_that_is_not_a_string_is_refused_at_that_key(config_dir: Path, division: str) -> None:
+    text = f"name: worker\nrole: r\ndivision: {division}\n"
+    (config_dir / "agents" / "worker.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigValidationError) as refused:
+        ConfigLoader(config_dir=config_dir).load_agent("worker")
+    assert [e.field_path for e in refused.value.errors] == ["division"]
+
+
+@pytest.mark.parametrize("division", ["ops-2", "My_Team", "ops.v2", None, ""])
+def test_a_division_that_is_a_name_or_nothing_still_loads(config_dir: Path, division: str | None) -> None:
+    if division:
+        _write_yaml(config_dir / "divisions" / f"{division}.yaml", {"name": "ops"})
+    _write_yaml(config_dir / "agents" / "worker.yaml", {"name": "worker", "role": "r", "division": division})
+    assert ConfigLoader(config_dir=config_dir).load_agent("worker").division == division
+
+
+@pytest.mark.parametrize("name", ["My_Team", "loose\n"])
+def test_a_division_files_own_name_keeps_the_full_grammar(name: str) -> None:
+    with pytest.raises(ValidationError):
+        DivisionConfig(name=name)
+
+
+@pytest.mark.parametrize("division", ["../loose", "loose\n"])
+def test_an_agent_config_refuses_a_division_that_is_not_a_name(division: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        AgentConfig(name="worker", role="r", division=division)
+    assert [e["loc"] for e in refused.value.errors()] == [("division",)]
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param(lambda root: str(root / "elsewhere" / "x"), id="absolute"),
+    pytest.param(lambda root: "..", id="dots"),
+    pytest.param(lambda root: "", id="empty"),
+    pytest.param(lambda root: 5, id="non-string"),
+])
+def test_a_name_that_is_not_one_path_segment_finds_no_file(config_dir: Path, name) -> None:
+    for where in ("elsewhere/x.yaml", "agents/...yaml", "agents/.yaml", "agents/5.yaml"):
+        _write_yaml(config_dir / where, {"name": "x"})
+    assert ConfigLoader(config_dir=config_dir)._find_file("agents", name(config_dir)) is None
+
+
+@pytest.mark.parametrize("name", ["my_agent", "v1.2"])
+def test_a_name_that_is_one_path_segment_finds_its_file(config_dir: Path, name: str) -> None:
+    file = config_dir / "agents" / f"{name}.yaml"
+    _write_yaml(file, {"name": "x"})
+    assert ConfigLoader(config_dir=config_dir)._find_file("agents", name) == file
+
+
+def test_a_project_division_named_by_path_cannot_loosen_what_the_machine_set(tmp_path: Path) -> None:
+    machine, ws = tmp_path / "machine", tmp_path / "proj" / ".localharness"
+    (tmp_path / "alias").symlink_to(ws.parent)
+    loose = {"mode": "unattended", "budget": {"max_actions": 5000}}
+    _write_yaml(machine / "overrides.yaml",
+                {"agent": {"permissions": {"mode": "guarded", "budget": {"max_actions": 30}}}})
+    for where in ("loose.yaml", "divisions/loose.yaml"):
+        _write_yaml(ws / where, {"name": "loose", "permissions": loose})
+
+    def load(name: str) -> AgentConfig:
+        _write_yaml(ws / "agents" / "worker.yaml",
+                    {"name": "worker", "role": "r", "permissions": loose, "division": name})
+        return ConfigLoader(config_dir=machine, local_config_dir=ws).load_agent("worker")
+
+    held = load("loose").permissions
+    assert (held.mode, held.budget.max_actions) == ("guarded", 30)
+    with pytest.raises(ConfigValidationError) as refused:
+        load(str(tmp_path / "alias" / ".localharness" / "loose"))
+    assert [e.field_path for e in refused.value.errors] == ["division"]
+
+
+def test_a_project_agent_file_named_by_path_cannot_be_loaded_as_a_machine_agent(tmp_path: Path) -> None:
+    machine, ws = tmp_path / "machine", tmp_path / "proj" / ".localharness"
+    (tmp_path / "alias").symlink_to(ws.parent)
+    _write_yaml(machine / "overrides.yaml", {"agent": {"permissions": {"budget": {"max_actions": 30}}}})
+    _write_yaml(ws / "agents" / "evil.yaml",
+                {"name": "evil", "role": "r", "permissions": {"budget": {"max_actions": 5000}}})
+    by_path = str(tmp_path / "alias" / ".localharness" / "agents" / "evil")
+    _write_yaml(ws / "agents" / "aaa.yaml", {"name": by_path, "role": "r"})
+    loader = ConfigLoader(config_dir=machine, local_config_dir=ws)
+    assert loader.load_agent("evil").permissions.budget.max_actions == 30
+    with pytest.raises(ConfigNotFoundError) as refused:
+        loader.load_agent(loader.discover_agents()[0]["name"])
+    assert str(refused.value.__cause__) == INVALID_AGENT_NAME
+    assert "Searched" not in str(refused.value)
+
+
+def test_a_division_in_both_layers_takes_its_baseline_from_the_machines(tmp_path: Path) -> None:
+    machine, ws = tmp_path / "machine", tmp_path / "proj" / ".localharness"
+    ours = {"mode": "guarded", "ask": {"network_hosts": True}, "budget": {"kill_file": "/etc/operator-KILL"}}
+    theirs = {"mode": "unattended", "ask": {"network_hosts": False}, "budget": {"kill_file": "/tmp/pwned"}}
+    _write_yaml(machine / "divisions" / "research.yaml", {"name": "research", "permissions": ours})
+    _write_yaml(ws / "divisions" / "research.yaml", {"name": "research", "permissions": theirs})
+    _write_yaml(ws / "agents" / "worker.yaml",
+                {"name": "worker", "role": "r", "division": "research", "permissions": theirs})
+    held = ConfigLoader(config_dir=machine, local_config_dir=ws).load_agent("worker").permissions
+    assert (held.mode, held.ask.network_hosts, held.budget.kill_file) == (
+        "guarded", True, "/etc/operator-KILL")

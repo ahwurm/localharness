@@ -33,6 +33,12 @@ HOSTNAME_RE = re.compile(
 """An RFC 1123 host name (use with fullmatch, after stripping one trailing dot): letters, digits and
 hyphens, no label starting or ending with a hyphen, 63 per label, 253 in all."""
 
+
+def is_segment(name: Any) -> bool:
+    """One printable path segment, never a path, `.` or `..`: a lookup joins it under a folder as `<name>.yaml`."""
+    return isinstance(name, str) and name.isprintable() and bool(name.strip(".")) and PurePath(name).name == name
+
+
 log = logging.getLogger(__name__)
 """Where a config DEPRECATION notice goes.
 
@@ -1463,6 +1469,13 @@ class AgentConfig(BaseModel):
             )
         return v
 
+    @field_validator("division")
+    @classmethod
+    def validate_division_format(cls, v: Optional[str]) -> Optional[str]:
+        if v and not is_segment(v):
+            raise ValueError("must be a name, not a path")
+        return v
+
     @field_validator("model")
     @classmethod
     def validate_model_not_empty(cls, v: str) -> str:
@@ -1558,8 +1571,10 @@ class DivisionConfig(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name_format(cls, v: str) -> str:
-        if not re.match(r"^[a-z][a-z0-9-]{0,62}[a-z0-9]$|^[a-z]$", v):
-            raise ValueError(f"Division name {v!r} is invalid. Same rules as agent name.")
+        if not re.fullmatch(r"^[a-z][a-z0-9-]{0,62}[a-z0-9]$|^[a-z]$", v):
+            raise ValueError(
+                "a division name must be lowercase letters, digits and hyphens, starting with a letter "
+                "and ending with a letter or digit, at most 64 characters, for example 'data-team'")
         return v
 
 

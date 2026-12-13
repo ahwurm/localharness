@@ -28,6 +28,7 @@ from .models import (
     HarnessConfig,
     OrgConfig,
     PermissionConfig,
+    is_segment,
 )
 from localharness.config.overlay import (
     deep_merge,
@@ -204,11 +205,12 @@ class ConfigValidationError(ConfigError):
 
 class ConfigNotFoundError(ConfigError):
     """Agent or division config file not found."""
-    def __init__(self, name: str, searched_paths: list[str]) -> None:
+    def __init__(self, name: str, searched_paths: list[str], reason: str = "") -> None:
         self.name = name
         self.searched_paths = searched_paths
         paths_str = ", ".join(searched_paths)
-        super().__init__(f"Config for {name!r} not found. Searched: {paths_str}")
+        super().__init__(f"Config for {name!r} not found: {reason}" if reason
+                         else f"Config for {name!r} not found. Searched: {paths_str}")
 
 
 class ConfigReferenceError(ConfigError):
@@ -1124,6 +1126,8 @@ class ConfigLoader:
         """Return path to first existing {name}.yaml in local_dir or config_dir. A project file
         that leads outside the project's `.localharness/` is ignored, with one warning, and the
         machine's file of that name is used instead (`layer_files(contained=True)`)."""
+        if not is_segment(name):
+            return None
         for base in self._search_bases():
             candidate = base / subdir / f"{name}.yaml"
             if candidate.exists():
@@ -1670,6 +1674,9 @@ class ConfigLoader:
         if path is None and name in self._plugin_agents:
             path, plugin = self._plugin_agents[name]
         if path is None:
+            if not is_segment(name):  # agent_tool.INVALID_AGENT_NAME, which this layer cannot import
+                why = "the file name is the agent name: lowercase letters, digits, hyphens"
+                raise ConfigNotFoundError(name, [], why) from ValueError(why)
             raise ConfigNotFoundError(name, self.agent_search_paths(name))
         result = self.load_agent_file(path)
         result._from_plugin = plugin
@@ -1702,6 +1709,9 @@ class ConfigLoader:
         # 3. Load division (if any), raising ConfigReferenceError if missing
         div_name = raw.get("division")
         if div_name:
+            if not is_segment(div_name):
+                raise ConfigValidationError(str(path), [ConfigFieldError(
+                    "division", div_name, "must be a name, not a path", _build_line_map(text).get("division"))])
             try:
                 division = self.load_division(div_name)
             except ConfigNotFoundError as exc:
