@@ -876,6 +876,7 @@ async def test_a_nested_agent_tool_fences_a_server_agents_reply(bus, monkeypatch
     from localharness.tools.mcp import server_agent
     from tests.unit.test_child_window import _Counter
 
+    monkeypatch.setattr(subagent, "NON_LEAF_AGENTS", {"web-researcher": ["mcp-ctx", "explore"]})
     seen: list = []
 
     async def _turn(self, task, *a, **k):
@@ -911,6 +912,7 @@ async def test_a_nested_agent_tool_flags_its_server_agents_reply(bus, monkeypatc
     from localharness.tools.mcp import server_agent
     from tests.unit.test_child_window import _Counter
 
+    monkeypatch.setattr(subagent, "NON_LEAF_AGENTS", {"web-researcher": ["mcp-ctx", "explore"]})
     seen: list = []
 
     async def _turn(self, task, *a, **k):

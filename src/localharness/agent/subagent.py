@@ -1995,6 +1995,7 @@ def make_explore_agent_runner(
     depth: int = 0,
     max_subagent_depth: int = MAX_DEPTH,
     available_agents: Iterable[str] | None = None,
+    delegatees: list[str] | None = None,
     parent_store: Any = None,
     cruncher_config: Any = None,
     memory_handle: Callable[[], MemoryWriteHandle | None] | None = None,
@@ -2064,6 +2065,8 @@ def make_explore_agent_runner(
     loop of the child that owns it (`_build_child_agent_tool`), not the root's. None reads as an
     infinite parent: the child keeps its own ceiling and carries the org rung as its remote fallback.
 
+    `delegatees`: the only names this runner starts; None, the root's, starts any.
+
     `parent_store`: the PARENT agent's ContentStore. When the model delegates with grant_handles,
     the child is built with ContentStore(parent=parent_store, granted=frozenset(grant_handles)) so
     it reads ONLY those handles' bodies by reference (the grant keystone) — never an ambient
@@ -2118,8 +2121,8 @@ def make_explore_agent_runner(
         once that loop exists (the tool is built before the loop). The nested runner reads it at each
         of ITS dispatches, so a grandchild is cut from its parent child's live remainder."""
         child_depth = depth + 1
-        delegatees = NON_LEAF_AGENTS.get(name)
-        if not delegatees or child_depth >= max_subagent_depth:
+        declared = NON_LEAF_AGENTS.get(name)
+        if not declared or child_depth >= max_subagent_depth:
             return None
         from localharness.tools.builtin.agent_tool import AgentTool
         child_runner = make_explore_agent_runner(
@@ -2136,13 +2139,8 @@ def make_explore_agent_runner(
             depth=child_depth,
             max_subagent_depth=max_subagent_depth,
             available_agents=available_agents,
-            # Whole-milestone critic M3: available_agents is advisory (AgentTool takes a
-            # free-form agent_id), so a nested agent CAN reach the cruncher — thread
-            # cruncher_config + memory_handle so a grandchild cruncher run behaves and
-            # hands off to memory identically to a root-dispatched one. (parent_store stays dropped
-            # deliberately: model-driven granting is a root-only capability by design.)
-            cruncher_config=cruncher_config,
-            memory_handle=memory_handle,
+            delegatees=declared,
+            # parent_store stays dropped deliberately: model-driven granting is a root-only capability by design.
             config_dir=config_dir,
             state_dir=state_dir,
             # A grandchild reads the live level too: the callable is re-threaded, never its value.
@@ -2155,7 +2153,7 @@ def make_explore_agent_runner(
             unattended_max_actions=unattended_max_actions,
             parent_remaining_fn=lambda: slot[0]() if slot[0] else (0, 0.0),
         )
-        return AgentTool(agent_runner=child_runner, available_agents=delegatees, result_origin=base_registry.result_origin)
+        return AgentTool(agent_runner=child_runner, available_agents=declared, result_origin=base_registry.result_origin)
 
     async def run_config_child(
         config: Any, task: str, budget: "tuple[str, ChildBudget] | None" = None,
@@ -2227,6 +2225,10 @@ def make_explore_agent_runner(
                          grant_handles: list[str] | None = None,
                          shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
         name = _sanitize_agent_name(agent_id)
+        if delegatees is not None and name not in delegatees:
+            raise DelegationArgError(
+                f"you may delegate only to {', '.join(delegatees)}, not {agent_id[:64]!r}. "
+                "Retry with one of those, or finish without delegating.")
         if builtin_toolset(name, base_registry) is None:
             cfg = None
             searched: list[str] = []
