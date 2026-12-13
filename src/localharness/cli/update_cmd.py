@@ -89,7 +89,8 @@ def _upgrade_command() -> list[str] | None:
     kind, uv = _installer_kind()
     if kind == "uv-tool":
         return [uv, "tool", "upgrade", "localharness"] if uv else None
-    return [sys.executable, "-m", "pip", "install", "--upgrade", "localharness"]
+    # -P, not -I: -I implies -s, which hides a `pip install --user` copy of localharness from pip; -P only keeps the current folder off sys.path
+    return [sys.executable, "-P", "-m", "pip", "install", "--upgrade", "localharness"]
 
 
 def _installer_kind() -> tuple[Literal["uv-tool", "pip"], str | None]:
@@ -153,7 +154,8 @@ def install_route(*wanted: str) -> InstallRoute | None:
     argv = [sys.executable, "-I", "-m", "pip", "install", spec]
     if importlib.util.find_spec("pip"):
         return InstallRoute(spec, argv, None)
-    return InstallRoute(spec, None, Manual("Run python -m ensurepip --upgrade first.", False, _quote(argv)))
+    ensurepip = _quote([sys.executable, "-P", "-m", "ensurepip", "--upgrade"])
+    return InstallRoute(spec, None, Manual(f"Run {ensurepip} first.", False, _quote(argv)))
 
 
 def _spawn_detached(cmd: list[str]) -> bool:
@@ -279,7 +281,7 @@ def update(
             )
             return
     else:
-        returncode = subprocess.run(cmd, check=False).returncode
+        returncode = subprocess.run(cmd, check=False, cwd="/").returncode
 
     if returncode != 0:
         err_console.print(

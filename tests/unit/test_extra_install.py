@@ -171,7 +171,8 @@ def test_pip_install_without_pip_asks_for_ensurepip_first(dist, monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
     route = install_route("mobile")
     assert route.argv is None
-    assert route.manual == Manual("Run python -m ensurepip --upgrade first.", False, shlex.join(PIP_ARGV))
+    ensurepip = shlex.join([sys.executable, "-P", "-m", "ensurepip", "--upgrade"])
+    assert route.manual == Manual(f"Run {ensurepip} first.", False, shlex.join(PIP_ARGV))
 
 
 # --------------------------------------------------------------------------- _installer_kind
@@ -191,7 +192,7 @@ def test_installer_kind(monkeypatch, tmp_path, prefix, uv, expected):
 @pytest.mark.parametrize("kind, expected", [
     (("uv-tool", "/usr/bin/uv"), ["/usr/bin/uv", "tool", "upgrade", "localharness"]),
     (("uv-tool", None), None),
-    (("pip", None), [sys.executable, "-m", "pip", "install", "--upgrade", "localharness"]),
+    (("pip", None), [sys.executable, "-P", "-m", "pip", "install", "--upgrade", "localharness"]),
 ])
 def test_upgrade_command_is_byte_identical(monkeypatch, kind, expected):
     monkeypatch.setattr(update_cmd, "_installer_kind", lambda: kind)

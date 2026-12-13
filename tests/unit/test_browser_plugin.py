@@ -1185,8 +1185,8 @@ def test_the_manifest_is_every_field_of_the_declaration_and_frozen():
 
 
 def test_the_help_runs_as_printed_and_the_prompt_has_no_placeholder():
-    assert f"{sys.executable} -m playwright install --only-shell chromium" in setup_help()
-    assert f"{sys.executable} -m playwright install-deps chromium" in setup_help()
+    assert f"{sys.executable} -P -m playwright install --only-shell chromium" in setup_help()
+    assert f"{sys.executable} -P -m playwright install-deps chromium" in setup_help()
     assert re.search(r"into /\S*ms-playwright\)", setup_help()) and "~" not in setup_help()
     assert "{" not in BROWSER_AGENT_PROMPT and "browser.sandbox: false" in BROWSER_AGENT_PROMPT
 
@@ -1201,7 +1201,7 @@ def test_the_module_imports_and_the_help_prints_with_no_home_directory(monkeypat
     spec = importlib.util.spec_from_file_location("browser_plugin_without_home", browser_plugin.__file__)
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
-    assert f"{sys.executable} -m playwright install --only-shell chromium" in fresh.BrowserPlugin.manifest.setup_help
+    assert f"{sys.executable} -P -m playwright install --only-shell chromium" in fresh.BrowserPlugin.manifest.setup_help
     assert "into Playwright's cache)" in fresh.setup_help()
 
 
@@ -1357,7 +1357,7 @@ async def launch_rows(tmp_path, cache, **cfg):
     return rows[1], rows[2], rows[3]
 
 
-DEPS_HINT = f"sudo {sys.executable} -m playwright install-deps chromium (apt only), or set browser.executable_path to a system Chromium"
+DEPS_HINT = f"sudo {sys.executable} -P -m playwright install-deps chromium (apt only), or set browser.executable_path to a system Chromium"
 SANDBOX_HINT = ("add an AppArmor profile for the downloaded headless shell (Ubuntu 23.10 and later restrict unprivileged "
                 "user namespaces), or accept the residual with browser.sandbox: false in the machine-level config")
 
@@ -1467,7 +1467,7 @@ def test_the_download_runs_playwrights_installer_with_its_progress_visible(cache
     assert download(monkeypatch, tmp_path, install) == [
         Check(name="browser-binary", status="pass", detail="chromium_headless_shell-1248 installed")]
     ((argv, kwargs),) = install.calls
-    assert argv == [sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"]
+    assert argv == [sys.executable, "-P", "-m", "playwright", "install", "--only-shell", "chromium"]
     assert kwargs == {}
 
 

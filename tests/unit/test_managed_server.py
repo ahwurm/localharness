@@ -531,3 +531,59 @@ def test_serve_command_ollama_daemon_cpu_and_custom_binary():
         ManagedServerConfig(runtime="ollama", model="m", port=9999, binary="/opt/ollama", gpu=True)
     )
     assert cmd2 == ["env", "OLLAMA_HOST=127.0.0.1:9999", "OLLAMA_KEEP_ALIVE=-1", "/opt/ollama", "serve"]
+
+
+# ---------------------------------------------------------------------------
+# The vLLM install runs from the filesystem root, never in the folder the person stands in
+# ---------------------------------------------------------------------------
+
+
+class _FakeInstaller:
+    """`subprocess.run` for the vLLM install: each call recorded with its keyword arguments, all succeed."""
+
+    def __init__(self):
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((list(cmd), kw))
+
+        class _R:
+            returncode = 0
+
+        return _R()
+
+
+def _install_vllm(monkeypatch, config_dir, uv):
+    fake = _FakeInstaller()
+    monkeypatch.setattr(server.subprocess, "run", fake)
+    monkeypatch.setattr(server, "which_outside_cwd", lambda _name: uv)
+    server.venv_vllm_bin(config_dir).parent.mkdir(parents=True)
+    server.venv_vllm_bin(config_dir).touch()
+    server.install_vllm_venv(config_dir, "vllm")
+    return fake.calls
+
+
+@pytest.mark.parametrize("uv", ["/opt/uv/bin/uv", None])
+def test_the_vllm_install_runs_from_the_filesystem_root_and_not_the_folder_the_person_stands_in(monkeypatch, tmp_path, uv):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    calls = _install_vllm(monkeypatch, tmp_path / "cfg", uv)
+    assert [kw.get("cwd", repo) for _, kw in calls] == ["/"] * 2
+
+
+def test_the_stdlib_venv_fallback_does_not_let_the_current_folder_supply_venv(monkeypatch, tmp_path):
+    (argv, _), _ = _install_vllm(monkeypatch, tmp_path / "cfg", None)
+    assert argv[argv.index("-m") + 1] == "venv" and {"-P", "-I"} & set(argv[: argv.index("-m")])
+
+
+def test_a_relative_config_dir_still_gets_its_vllm_venv_where_it_names_it(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (make, make_kw), (add, add_kw) = _install_vllm(monkeypatch, Path("cfg"), "/opt/uv/bin/uv")
+
+    def seen_by_the_child(path, kw):
+        return Path(os.getcwd(), kw.get("cwd") or "", path)
+
+    venv = tmp_path / "cfg" / "vllm" / "venv"
+    assert seen_by_the_child(make[-1], make_kw) == venv
+    assert seen_by_the_child(add[add.index("--python") + 1], add_kw) == venv / "bin" / "python"

@@ -542,7 +542,7 @@ def install_vllm_venv(config_dir: Path, package: str) -> str:
     Prefers uv (fast, `--torch-backend=auto` resolves the right CUDA torch);
     falls back to stdlib venv + pip.
     """
-    venv = server_dir(config_dir) / "venv"
+    venv = Path(os.path.abspath(server_dir(config_dir))) / "venv"  # absolute: the installers run from `/`, where a relative path points elsewhere
     server_dir(config_dir).mkdir(parents=True, exist_ok=True)
     uv = which_outside_cwd("uv")
     if uv:
@@ -552,7 +552,7 @@ def install_vllm_venv(config_dir: Path, package: str) -> str:
             install.append("--torch-backend=auto")
         _run_streaming(install)
     else:
-        _run_streaming([sys.executable, "-m", "venv", str(venv)])
+        _run_streaming([sys.executable, "-P", "-m", "venv", str(venv)])
         _run_streaming([str(venv / "bin" / "pip"), "install", package])
     bin_path = venv_vllm_bin(config_dir)
     if not bin_path.exists():
@@ -561,7 +561,8 @@ def install_vllm_venv(config_dir: Path, package: str) -> str:
 
 
 def _run_streaming(cmd: list[str]) -> None:
-    rc = subprocess.run(cmd).returncode
+    """Run an installer from `/`: the caller's folder would hand uv its uv.toml or pyproject.toml."""
+    rc = subprocess.run(cmd, cwd="/").returncode
     if rc != 0:
         raise RuntimeError(f"`{' '.join(cmd)}` failed (exit {rc})")
 

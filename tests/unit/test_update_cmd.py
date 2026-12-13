@@ -59,7 +59,7 @@ def test_upgrade_command_falls_back_to_pip(monkeypatch, tmp_path):
     venv.mkdir(parents=True)
     monkeypatch.setattr(update_cmd.sys, "prefix", str(venv))
     cmd = update_cmd._upgrade_command()
-    assert cmd[1:] == ["-m", "pip", "install", "--upgrade", "localharness"]
+    assert cmd[1:] == ["-P", "-m", "pip", "install", "--upgrade", "localharness"]
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +245,16 @@ def test_non_windows_still_runs_the_upgrade_in_this_process(monkeypatch):
     assert len(ran) == 1
     assert "capture_output" not in ran[0][1], "uv's progress must keep streaming to the terminal"
     assert "Upgraded to 0.13.1" in result.output
+
+
+def test_the_uv_upgrade_runs_from_the_filesystem_root_and_not_the_folder_the_person_stands_in(monkeypatch):
+    _pending_upgrade(monkeypatch, "linux")
+    _spy_popen(monkeypatch)
+    ran = _spy_run(monkeypatch)
+
+    runner.invoke(app, ["update"])
+
+    assert [kwargs.get("cwd") for _, kwargs in ran] == ["/"]
 
 
 def test_windows_falls_back_to_a_captured_run_and_forgives_a_locked_shim(monkeypatch):

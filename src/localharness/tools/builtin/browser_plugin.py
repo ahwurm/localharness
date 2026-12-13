@@ -77,8 +77,8 @@ def setup_help() -> str:
         cache = "Playwright's cache"
     return f"""\
 Browser needs Playwright's headless Chromium on this machine, from Playwright's CDN:
-  {sys.executable} -m playwright install --only-shell chromium        (about 100 MB, into {cache})
-  sudo {sys.executable} -m playwright install-deps chromium    (Linux libraries; apt only — else set browser.executable_path)"""
+  {sys.executable} -P -m playwright install --only-shell chromium        (about 100 MB, into {cache})
+  sudo {sys.executable} -P -m playwright install-deps chromium    (Linux libraries; apt only — else set browser.executable_path)"""
 
 
 def _revision(folder: Path) -> int:
@@ -130,7 +130,7 @@ async def _launch_rows(cfg: BrowserConfig) -> list[Check]:
                 Check(name="browser-sandbox", status="fail", detail=reason, hint=_SANDBOX_HINT)]
     detail, hint = {
         MISSING_LIBS: ("Host system is missing dependencies to run browsers",
-                       f"sudo {sys.executable} -m playwright install-deps chromium (apt only), "
+                       f"sudo {sys.executable} -P -m playwright install-deps chromium (apt only), "
                        "or set browser.executable_path to a system Chromium"),
         NOT_INSTALLED: (reason, _DOWNLOAD_HINT),
         NO_PROCESS_LIST: (reason, "browser_fetch stays off on a platform where the launch check cannot read the "
@@ -194,7 +194,7 @@ class BrowserPlugin(Plugin):
 
     def setup_action(self, ctx: PluginContext) -> list[Check]:
         """Playwright's own installer, inheriting this terminal so its progress shows."""
-        done = subprocess.run([sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"])
+        done = subprocess.run([sys.executable, "-P", "-m", "playwright", "install", "--only-shell", "chromium"])
         hint = "the download is Playwright's own; check the network, then run `localharness plugins enable browser` again"
         if done.returncode:
             return [Check(name="browser-binary", status="fail",
