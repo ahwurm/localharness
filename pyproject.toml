@@ -37,7 +37,9 @@ dependencies = [
     "tiktoken>=0.13.0",
     # <2: mcp 2.0.0 renamed streamablehttp_client -> streamable_http_client; unpinned fresh
     # installs crash on `start` (ImportError in tools/mcp.py). Raise only with a compat shim.
-    "mcp>=1.27.1,<2",
+    # >=1.30.0: the client fetched `$ref` URLs a server chose and followed a cross-origin redirect with
+    # the entry's headers (GHSA-rwrf-2pqf-9j8j, GHSA-5h93-6whr-6q8j).
+    "mcp>=1.30.0,<2",
     "huggingface_hub>=0.26",
     # Directly imported, previously only present because something else happened to pull them in:
     # numpy (bench/aggregator.py, via scipy today), anyio (core/bus.py + memory/history.py, via
@@ -115,7 +117,8 @@ mobile = [
 vision = [
     # Downscales an attached image that would cost more than context.max_image_tokens. Without
     # it the harness refuses that image with the number — never a silent resize or drop.
-    "pillow>=10,<13",
+    # >=13: 12.x reads and writes out of bounds while decoding a crafted image (GHSA-8g5g-8vmr-9782).
+    "pillow>=13,<14",
 ]
 # The browser plugin's headless Chromium driver. OPTIONAL: the browser itself is a separate download the plugin asks about.
 # The floor is the version the live reach test last passed; raise it only to a version that test passed on.
@@ -125,7 +128,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "mypy>=1.13",
-    "pillow>=10,<13",
+    "pillow>=13,<14",
 ]
 
 [project.scripts]

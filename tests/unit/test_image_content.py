@@ -4,6 +4,7 @@ Image bytes here are built in-test (header-exact PNG/GIF/WebP/JPEG) so the sniff
 against the format, not against a fixture someone could swap."""
 from __future__ import annotations
 
+import io
 import struct
 import zlib
 
@@ -104,6 +105,24 @@ def test_fit_to_tokens_downscales_with_pillow_and_names_the_source_size():
     assert c.part_tokens(small) <= 400
     assert small["_lh"]["downscaled_from"] == [1600, 900]
     assert small["_lh"]["width"] < 1600
+
+
+@pytest.mark.parametrize("fmt, mode, media", [("JPEG", "RGB", "image/jpeg"), ("PNG", "RGBA", "image/png"),
+                                              ("GIF", "P", "image/png")])
+def test_fit_to_tokens_downscales_a_jpeg_an_alpha_png_and_a_palette_gif_under_the_cap(fmt, mode, media):
+    Image = pytest.importorskip("PIL.Image")
+    gradient = Image.linear_gradient("L").resize((1600, 900))
+    source = Image.merge("RGBA", [gradient] * 4) if mode == "RGBA" else gradient.convert(mode)
+    raw = io.BytesIO()
+    source.save(raw, format=fmt)
+    part = c.image_part(raw.getvalue())
+    assert part["_lh"]["media_type"] == f"image/{fmt.lower()}" and c.part_tokens(part) > 400
+    small = c.fit_to_tokens(part, 400)
+    assert c.part_tokens(small) <= 400
+    assert (small["_lh"]["media_type"], small["_lh"]["downscaled_from"]) == (media, [1600, 900])
+    with Image.open(io.BytesIO(c.image_bytes(small))) as out:
+        out.load()
+        assert out.size == (small["_lh"]["width"], small["_lh"]["height"])
 
 
 def test_fit_to_tokens_refuses_explicitly_without_pillow(monkeypatch):

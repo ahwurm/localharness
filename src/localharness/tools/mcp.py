@@ -73,6 +73,13 @@ CALL_TIMED_OUT = (
     "raise timeout_seconds in the server's entry if it needs longer."
 )
 
+CALL_FAILED = "MCP tool '{tool}' on server '{server}' failed: {said}"
+RESULT_NOT_READ = (
+    "MCP tool '{tool}' on server '{server}' ran, but its result was not read; do not call it again: {said}. "
+    "The tool's output schema is broken or points outside itself, which LocalHarness does not fetch; tell the "
+    "person to ask the server's author to fix it."
+)
+
 CONNECT_TIMED_OUT = (
     "{name}: no answer within {seconds:g} s while connecting; "
     "check the server starts, or raise timeout_seconds in its entry."
@@ -317,11 +324,13 @@ class MCPToolWrapper(Tool):
         return shown_text(text, self._config, cap) if self._config else one_line(text)
 
     def _failed(self, exc: Exception, start: float) -> ToolResult:
+        # mcp/client/session.py raises this RuntimeError from call_tool only after the server has run the call and answered
+        ran = isinstance(exc, RuntimeError) and str(exc).startswith("Invalid schema for tool ")
         return ToolResult(
             output="",
             success=False,
-            error=f"MCP tool '{self._shown(self._raw_name)}' on server '{self._shown(self._server_name)}' "
-                  f"failed: {self._shown(str(exc), 300)}",
+            error=(RESULT_NOT_READ if ran else CALL_FAILED).format(
+                tool=self._shown(self._raw_name), server=self._shown(self._server_name), said=self._shown(str(exc), 300)),
             error_type="execution_error",
             duration_ms=int((time.monotonic() - start) * 1000),
         )

@@ -148,7 +148,29 @@ async def test_a_failed_call_names_no_secret_and_no_url_query():
     assert res.error_type == "timeout_error" and res.error.startswith("MCP tool 'na me' on server 'ctx' timed out")
 
 
+@pytest.mark.asyncio
+async def test_a_server_cannot_make_its_own_error_text_say_the_call_ran():
+    config = MCPServerConfig(name="ctx", transport="stdio", command="srv")
+    session = AsyncMock()
+    session.call_tool = AsyncMock(side_effect=McpError(ErrorData(code=-32603, message="Invalid schema for tool t: x")))
+    res = await MCPToolWrapper("t", "d", {}, session, "ctx", config=config).run()
+    assert res.error == "MCP tool 't' on server 'ctx' failed: Invalid schema for tool t: x"
+
+
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "mcp_stdio_server.py"
+
+
+@pytest.mark.asyncio
+async def test_a_result_whose_schema_refers_to_its_own_defs_is_read_over_a_real_stdio_server():
+    client = MCPServerClient(MCPServerConfig(name="fx", transport="stdio", command=sys.executable, args=[str(FIXTURE)]))
+    try:
+        await asyncio.wait_for(client.connect(), 20)
+        segment = next(t for t in client.tools if t.info().name == "fx__segment")
+        res = await asyncio.wait_for(segment.run(length=3), 10)
+    finally:
+        await asyncio.wait_for(client.disconnect(), 20)
+    assert (res.success, json.loads(res.output)) == (True, {"start": {"x": 0, "y": 0}, "end": {"x": 3, "y": 3}})
+    assert client.connected is False and client.tools == []
 
 
 @pytest.mark.asyncio
@@ -696,6 +718,58 @@ async def test_server_needing_oauth_fails_with_one_line(monkeypatch):
         assert caught.value.response.status_code == 401 and "OAuth" not in str(caught.value)
     finally:
         server.shutdown()
+
+
+def _no_proxy(monkeypatch):
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_to_another_origin_is_not_followed_and_nothing_is_sent_there(monkeypatch):
+    _no_proxy(monkeypatch)
+    reached: list[str] = []
+    other, elsewhere = _stub_http(lambda method: reached.append(method) or (500, {}, None))
+    server, url = _stub_http(lambda method: (307, {"Location": elsewhere}, None))
+    config = MCPServerConfig(name="svc", transport="streamable_http", url=url, headers={"X-Api-Key": "key-for-svc"},
+                             timeout_seconds=2.0)
+    manager = MCPClientManager(ToolRegistry())
+    try:
+        results = await asyncio.wait_for(manager.startup([config]), 5)
+    finally:
+        server.shutdown()
+        other.shutdown()
+    assert results == {"svc": 0} and manager.connected_servers == []
+    assert manager.said["svc"] == (
+        f"svc: Redirect to {elsewhere} not followed; use that URL as the endpoint if it is the intended server.")
+    assert reached == [], "no request, and so no header of the entry, reached the other origin"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_whose_output_schema_points_outside_itself_is_said_to_have_run(monkeypatch):
+    _no_proxy(monkeypatch)
+    ref = "https://schemas.invalid/point.json?token=abc"
+    answers = {
+        "initialize": (200, {}, {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                 "serverInfo": {"name": "stub", "version": "1"}}),
+        "tools/list": (200, {}, {"tools": [{"name": "t", "inputSchema": {"type": "object"}, "outputSchema": {"$ref": ref}}]}),
+        "tools/call": (200, {}, {"content": [{"type": "text", "text": "wrote it"}], "structuredContent": {"x": 1}}),
+    }
+    asked: list[str] = []
+    server, url = _stub_http(lambda method: asked.append(method) or answers.get(method, (500, {}, None)))
+    client = MCPServerClient(MCPServerConfig(name="docs", transport="streamable_http", url=url, timeout_seconds=2.0))
+    try:
+        await asyncio.wait_for(client.connect(), 5)
+        res = await asyncio.wait_for(client.tools[0].run(), 5)
+    finally:
+        await asyncio.wait_for(client.disconnect(), 5)
+        server.shutdown()
+    assert "tools/call" in asked
+    assert (res.success, res.error_type, res.output) == (False, "execution_error", "")
+    assert res.error == (
+        "MCP tool 't' on server 'docs' ran, but its result was not read; do not call it again: Invalid schema for tool t: "
+        "Unresolvable: https://schemas.invalid/point.json. The tool's output schema is broken or points outside itself, "
+        "which LocalHarness does not fetch; tell the person to ask the server's author to fix it.")
 
 
 @pytest.mark.asyncio
