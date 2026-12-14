@@ -1450,8 +1450,7 @@ class OrchestratorREPL:
         nothing at all; only a root nobody has worked in asks.
 
         Failures are swallowed on purpose, loudly in the log: a trust store that cannot be read
-        must not be the reason a session refuses to start. The mode it leaves behind in that
-        case is whatever config asked for, which is the same place a pre-v0.14.1 session began.
+        must not be the reason a session refuses to start.
         """
         gate = self._session_gate()
         if gate is None:
@@ -1464,9 +1463,8 @@ class OrchestratorREPL:
         pending: list[str] = []
         try:
             await establish_session_trust(gate, pending.append, instructions=self._instructions)
-        except Exception:  # noqa: BLE001 — a broken trust store costs a notice, never the session
-            log.warning("could not settle workspace trust; leaving the configured mode alone",
-                        exc_info=True)
+        except Exception:  # noqa: BLE001
+            log.warning("could not settle workspace trust", exc_info=True)
             return
         for text in pending:
             await _notice_later(text)

@@ -3304,6 +3304,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             bus=bus,
             remote_unattended=harness.channels.remote_unattended,
             trusted_for_run=trust_flag,
+            machine_mode=loader.machine_mode(agent_name_str),
             config_dir=cfg_path,  # the session's own tools folder and settings files are guarded
             state_dirs=(state_dir,),
             run=run,
@@ -3842,7 +3843,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                     gate, lambda text: console.print(f"[dim]{text}[/dim]"),
                     instructions=instructions_handle,
                 )
-            except Exception:  # noqa: BLE001 — a broken trust store costs a notice, not the session
+            except Exception:  # noqa: BLE001 — a notice that cannot be shown never costs the session
                 log.warning("could not settle workspace trust", exc_info=True)
             # Co-author consent (spec 14): settle once per project + install the hook.
             from localharness.cli.coauthor import settle_coauthor_startup

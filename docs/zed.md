@@ -79,6 +79,9 @@ further dialogs at all: the blacklist entries in the table above are parked as p
 instead, and the thread carries on without them. If a dialog does appear in Auto after the trust
 question, treat it as a defect worth reporting.
 
+A project whose own files set Trusted raises the same dialog the first time (a Trusted in your own
+config does not): a yes keeps Trusted, a no runs Guarded and says so only in Zed's agent server log.
+
 **Unattended** is the fifth entry in the picker: it turns every question into a yes (bar the
 saved-page asks), leaving only your deny patterns and the refusals that hold in every mode — the pre-v0.14 behaviour. A scheduled job sets it as `permissions.mode:
 unattended` in config; in Zed it is one click, for a session you are watching and have decided

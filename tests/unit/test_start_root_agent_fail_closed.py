@@ -51,12 +51,12 @@ def session_home(tmp_path: Path, monkeypatch, fake_home, *, agent: str | None) -
     return global_dir
 
 
-def record_session(monkeypatch) -> dict:
+def record_session(monkeypatch, answer: bool | None = True) -> dict:
     """Replace the REPL loop with a person's first two moves, and record what they would see.
 
-    The trust question is answered yes and recorded (`asked`), then `/mode` runs through the REPL's
-    own handler (`mode_line`). `mode` is the gate's mode after trust settled; `deny` is the running
-    loop's own deny list."""
+    The trust question is answered `answer` (None: nobody can be asked) and recorded (`asked`), then
+    `/mode` runs through the REPL's own handler (`mode_line`). `mode` is the gate's mode after trust
+    settled; `deny` is the running loop's own deny list."""
     seen: dict = {"ran": False, "asked": [], "mode": None, "mode_line": None, "deny": []}
 
     async def run(self):
@@ -66,12 +66,12 @@ def record_session(monkeypatch) -> dict:
 
         async def asker(request):
             seen["asked"].append(request.reason)
-            return SimpleNamespace(allowed=True)
+            return SimpleNamespace(allowed=answer)
 
         async def send(text, metadata=None):
             sent.append(text)
 
-        gate.asker = asker
+        gate.asker = None if answer is None else asker
         self._channel.send_message = send
         await self._establish_workspace_trust()
         await self._handle_mode_cmd("")

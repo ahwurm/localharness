@@ -430,6 +430,7 @@ class PermissionGate:
         owner_agent_id: Optional[str] = None,
         remote_unattended: bool = True,
         trusted_for_run: bool = False,
+        machine_mode: Optional[str] = None,
         config_dir: Optional[Path] = None,
         state_dirs: Iterable[Path] = (),
         run: Any = None,
@@ -478,6 +479,8 @@ class PermissionGate:
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
         the project counts as trusted for this run only and nothing is recorded. Read by
         cli/session_trust."""
+        self.machine_mode = machine_mode
+        """What your own files give this agent (`ConfigLoader.machine_mode`); None, not given, makes `trusted` ask."""
         self.config_dir = Path(config_dir) if config_dir is not None else None
         """The session's machine config folder as start resolved it (`--config-dir`,
         LOCALHARNESS_DIR): the tools folder and settings files the two self-extension rules guard.

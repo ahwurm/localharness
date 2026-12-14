@@ -1332,6 +1332,19 @@ class ConfigLoader:
             self._org_mode_cache = (ws or glob,)
         return self._org_mode_cache[0]
 
+    def machine_mode(self, stem: str) -> str:
+        """The mode the machine's own files give agent `stem`, the default when they give none."""
+        g_cfg, g_over, *_ = self._raw_config_sources()
+        return (_normalize_mode(self._global_agent_value(stem, "permissions", "mode"))
+                or _org_mode(g_over) or _org_mode(g_cfg) or DEFAULT_MODE)
+
+    def _hold_to_machine_mode(self, perms: dict, stem: str) -> None:
+        """The last word on the mode, after 5d: 5c sees no mode when a project file has none, and org_mode() never reads your agent file."""
+        floor = self.machine_mode(stem)
+        mode = _normalize_mode(perms.get("mode", DEFAULT_MODE))
+        if mode is not None and MODE_STRICTNESS[mode] < MODE_STRICTNESS[floor]:
+            perms["mode"] = floor
+
     def load_harness(self) -> HarnessConfig:
         if self._harness_cache is not None:
             return self._harness_cache
@@ -1988,6 +2001,8 @@ class ConfigLoader:
         perms = merged.get("permissions")
         if isinstance(perms, dict) and "mode" not in perms and self.org_mode() is not None:
             perms["mode"] = self.org_mode()
+        if self._local_dir is not None and isinstance(perms, dict):
+            self._hold_to_machine_mode(perms, path.stem)
 
         # 6. Validate merged dict
         line_map = _build_line_map(text)

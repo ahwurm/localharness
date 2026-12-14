@@ -20,9 +20,8 @@ Three ways a session gets past it, and only one of them is a prompt:
   Zed, as a message in Discord.
 
 A session that cannot ask and has no record runs ``guarded`` — fail closed, and record nothing,
-so the next interactive session in that directory still gets its one question. ``permissions.
-mode`` set to anything other than ``auto`` skips all of it: the person already said what they
-wanted, and ``unattended`` in config still bypasses everything exactly as it did before.
+so the next interactive session in that directory still gets its one question. Which modes ask is
+:func:`_asks`; ``unattended`` in config still bypasses everything exactly as it did before.
 """
 from __future__ import annotations
 
@@ -39,12 +38,7 @@ from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir
 log = logging.getLogger(__name__)
 
 TRUST_GATED_MODE = "auto"
-"""The only mode that asks this question.
-
-``auto`` is the mode whose safety rests on the answer. Every other mode was chosen explicitly —
-``guarded`` and ``read-only`` already ask or refuse, ``trusted`` and ``unattended`` are
-deliberate loosenings someone typed into a config — and asking a person to confirm a decision
-they just made is the fatigue this release exists to remove."""
+"""The mode that always asks this question; :func:`_asks` says when ``trusted`` does too."""
 
 UNTRUSTED_MODE = "guarded"
 """Where a "no", and a session that could not ask, land.
@@ -100,6 +94,11 @@ CANNOT_ASK_NOTICE = (
     "no trust record for this project and nobody can be asked: running guarded, which refuses what it "
     "would ask about. Pass --trust-project (it also starts the MCP servers the project names) or run "
     "localharness start here once."
+)
+
+COULD_NOT_SETTLE_NOTICE = (
+    "could not settle workspace trust (the cause is in the log): running {mode}. Pass --trust-project "
+    "(it also starts the MCP servers the project names) to trust this project for this run only."
 )
 
 TRUST_TOOL_NAME = "workspace"
@@ -175,8 +174,16 @@ async def establish_session_trust(
     recorded no, declines it for the session (``decline()``). With ``instructions=None`` every path behaves
     exactly as before, and a handle that fails never fails the trust answer.
     """
-    if getattr(gate, "mode", None) != TRUST_GATED_MODE:
+    if not _asks(gate):
         return getattr(gate, "mode", TRUST_GATED_MODE)
+    try:
+        return await _settle(gate, notice, instructions)
+    except Exception:  # noqa: BLE001 - a mode that waits for an answer cannot outlive a step that failed
+        log.warning("could not settle workspace trust; running %s", UNTRUSTED_MODE, exc_info=True)
+        return _decline(gate, notice, COULD_NOT_SETTLE_NOTICE)
+
+
+async def _settle(gate: Any, notice: Any, instructions: Any) -> str:
     if getattr(gate, "trusted_for_run", False):
         return gate.mode  # `--trust-project`: trusted for this run, nothing recorded
 
@@ -213,12 +220,22 @@ async def establish_session_trust(
         # are shown and asked about at the next start on a terminal.
         trust.record_trust(root, True, unseen_executables=True)
         _instructions_call(instructions, "set_state", "yes")
-        if trust.executables_snapshot(root / WORKSPACE_DIR_NAME):
-            _say(notice, NEXT_START_REVIEW_NOTICE)
+        try:
+            if trust.executables_snapshot(root / WORKSPACE_DIR_NAME):
+                _say(notice, NEXT_START_REVIEW_NOTICE)
+        except Exception:  # noqa: BLE001 - the yes is recorded; a reminder that cannot be worked out is not a reason to change the mode
+            log.warning("could not list what this project's config runs", exc_info=True)
         return gate.mode
     trust.record_trust(root, False)
     _instructions_call(instructions, "decline")
     return _decline(gate, notice, DECLINED_NOTICE)
+
+
+def _asks(gate: Any) -> bool:
+    """``trusted`` is looser than the ``guarded`` a no gives and a project can set it: ask unless your own config did (none given: asks)."""
+    mode = getattr(gate, "mode", None)
+    return mode == TRUST_GATED_MODE or (
+        mode == "trusted" and getattr(gate, "machine_mode", None) not in ("trusted", "unattended"))
 
 
 def _instructions_call(instructions: Any, method: str, *args: Any) -> None:
