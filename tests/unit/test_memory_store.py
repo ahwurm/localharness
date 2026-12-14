@@ -8,6 +8,7 @@ import pytest
 
 from localharness.core.bus import EventBus
 from localharness.core.events import Action, Observation, UserMessage
+from localharness.core.private_files import LinkRefused, link_refusal
 from localharness.memory.sqlite import Fact, FactQuery, MemoryContext, MemoryStore
 
 
@@ -51,6 +52,57 @@ async def test_open_creates_directories(tmp_path: Path):
     try:
         agent_dir = tmp_path / "agents" / "test-agent"
         assert agent_dir.is_dir()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_open_refuses_a_link_planted_at_memory_db_and_leaves_its_target_alone(tmp_path: Path):
+    import sqlite3
+
+    victim = tmp_path / "victim.db"
+    with sqlite3.connect(victim) as con:
+        con.execute("CREATE TABLE keep (x)")
+    con.close()
+    before = victim.read_bytes()
+    agent_dir = tmp_path / "agents" / "test-agent"
+    agent_dir.mkdir(parents=True)
+    (agent_dir / "memory.db").symlink_to(victim)
+    store = make_store(tmp_path)
+    try:
+        with pytest.raises(LinkRefused) as refused:
+            await store.open()
+    finally:
+        await store.close()
+    assert str(refused.value) == link_refusal(agent_dir / "memory.db", ", so memory is not opened")
+    assert victim.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_open_refuses_a_link_planted_at_history_jsonl_and_names_it(tmp_path: Path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    agent_dir = tmp_path / "agents" / "test-agent"
+    agent_dir.mkdir(parents=True)
+    (agent_dir / "history.jsonl").symlink_to(victim)
+    store = make_store(tmp_path)
+    try:
+        with pytest.raises(LinkRefused) as refused:
+            await store.open()
+    finally:
+        await store.close()
+    assert str(refused.value) == link_refusal(agent_dir / "history.jsonl", ", so memory is not opened")
+    assert victim.read_text() == "keep\n"
+
+
+@pytest.mark.asyncio
+async def test_open_works_when_the_agents_folder_is_itself_a_link(tmp_path: Path):
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "agents").symlink_to(tmp_path / "kept")
+    store = make_store(tmp_path)
+    await store.open()
+    try:
+        assert (tmp_path / "kept" / "test-agent" / "memory.db").is_file()
     finally:
         await store.close()
 

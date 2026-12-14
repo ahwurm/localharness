@@ -13,6 +13,7 @@ from localharness.core.agent_dir import (
     _legacy_adoption_is_pending,
     _migrate_legacy_root_agent_dir,
 )
+from localharness.core.private_files import link_refusal
 
 
 def test_migration_lives_in_core():
@@ -42,6 +43,19 @@ def test_migration_renames_the_legacy_root_dir(tmp_path):
         "agent_renamed", "default", "orchestrator")
     _migrate_legacy_root_agent_dir(tmp_path, "orchestrator")  # idempotent
     assert len((new / "history.jsonl").read_text().splitlines()) == 1
+
+
+def test_migration_does_not_append_through_a_link_planted_at_the_adopted_history_and_says_so(tmp_path, caplog):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    legacy = tmp_path / "agents" / "default"
+    legacy.mkdir(parents=True)
+    (legacy / "history.jsonl").symlink_to(victim)
+    with caplog.at_level("WARNING"):
+        _migrate_legacy_root_agent_dir(tmp_path, "orchestrator")
+    adopted = tmp_path / "agents" / "orchestrator" / "history.jsonl"
+    assert victim.read_text() == "keep\n" and adopted.is_symlink()
+    assert link_refusal(adopted) in caplog.text
 
 
 def test_migration_refuses_when_the_destination_exists_or_the_collision_marker_is_there(tmp_path):

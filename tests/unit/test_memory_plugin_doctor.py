@@ -80,6 +80,22 @@ def test_a_corrupt_database_fails(tmp_path, cache) -> None:
     assert row.status == "fail" and str(db) in row.detail and row.hint
 
 
+def test_a_link_at_memory_db_or_history_jsonl_fails_with_the_refusal(tmp_path, cache) -> None:
+    from localharness.core.private_files import link_refusal
+
+    (tmp_path / "victim").write_text("keep\n")
+    a, b = tmp_path / "agents" / "a", tmp_path / "agents" / "b"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    (a / "memory.db").symlink_to(tmp_path / "victim")
+    (b / "memory.db").write_bytes(b"never opened: the row stops at the link")
+    (b / "history.jsonl").symlink_to(tmp_path / "victim")
+    rows = _rows(tmp_path, "memory-db")
+    cost = ", so memory is not opened"
+    assert [(r.status, r.detail) for r in rows] == [
+        ("fail", link_refusal(a / "memory.db", cost)), ("fail", link_refusal(b / "history.jsonl", cost))]
+
+
 async def test_a_newer_schema_fails(tmp_path, cache) -> None:
     db = await _real_db(tmp_path)
     conn = sqlite3.connect(db)

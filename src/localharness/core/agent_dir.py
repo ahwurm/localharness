@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from pathlib import Path
 
-from localharness.core.private_files import private_opener
+from localharness.core.private_files import LinkRefused, private_opener
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Phase 33.1 (ORCH-02): one-time root-agent rename (default -> orchestrator)
@@ -70,5 +73,8 @@ def _migrate_legacy_root_agent_dir(base_dir: Path, agent_id: str) -> None:
         "from_agent_id": _LEGACY_ROOT_AGENT_ID,
         "to_agent_id": _ROOT_AGENT_ID,
     }
-    with open(new_dir / "history.jsonl", "a", encoding="utf-8", opener=private_opener) as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    try:
+        with open(new_dir / "history.jsonl", "a", encoding="utf-8", opener=private_opener) as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except LinkRefused as exc:
+        log.warning("the adoption note was not written: %s", exc)

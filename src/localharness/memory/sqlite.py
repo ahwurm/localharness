@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import aiosqlite
 
-from localharness.core.private_files import touch_private
+from localharness.core.private_files import LinkRefused, touch_private
 from localharness.memory.errors import (
     MemoryCorruptionError,
     MemoryVerifyError,
@@ -724,6 +724,12 @@ def _usage_columns(event: Any) -> dict[str, Any]:
     }
 
 
+def refused_link(agent_dir: Path) -> LinkRefused | None:
+    """The refusal for a link at the store's database or history: sqlite follows one, and the history append refuses one on every event."""
+    linked = next((p for p in (agent_dir / "memory.db", agent_dir / "history.jsonl") if p.is_symlink()), None)
+    return None if linked is None else LinkRefused(linked, ", so memory is not opened")
+
+
 class MemoryStore:
     """
     Three-tier persistent memory for a single agent.
@@ -838,6 +844,8 @@ class MemoryStore:
                 f"(the adoption is the store owner's to make), then this session can read it."
             )
         self._agent_dir.mkdir(parents=True, exist_ok=True)
+        if (refused := refused_link(self._agent_dir)) is not None:
+            raise refused
         touch_private(self._db_path)  # its -wal/-shm side files take this file's mode
         self._db = await aiosqlite.connect(str(self._db_path))
         try:

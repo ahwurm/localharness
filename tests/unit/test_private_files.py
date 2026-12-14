@@ -144,6 +144,54 @@ def test_private_opener_creates_0600(tmp_path, no_chmod):
     assert _mode(target) == 0o600
 
 
+def test_private_opener_appends_to_an_existing_file_and_inside_a_folder_that_is_itself_a_link(tmp_path):
+    from localharness.core.private_files import private_opener
+
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "agents").symlink_to(real)
+    for line in ("a\n", "b\n"):
+        with open(tmp_path / "agents" / "log.jsonl", "a", encoding="utf-8", opener=private_opener) as fh:
+            fh.write(line)
+    assert (real / "log.jsonl").read_text() == "a\nb\n"
+
+
+def test_private_opener_refuses_a_link_at_the_name_and_leaves_its_target_alone(tmp_path):
+    from localharness.core.private_files import LinkRefused, link_refusal, private_opener
+
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    link = tmp_path / "log.jsonl"
+    link.symlink_to(victim)
+    with pytest.raises(LinkRefused) as refused:
+        open(link, "a", encoding="utf-8", opener=private_opener)
+    assert refused.value.errno == errno.ELOOP and str(refused.value) == link_refusal(link)
+    assert victim.read_text() == "keep\n"
+
+
+def test_link_refusal_names_the_file_what_it_costs_and_what_to_do():
+    from localharness.core.private_files import link_refusal
+
+    assert link_refusal("/p/x.jsonl") == (
+        "/p/x.jsonl is a link and is not followed; remove the link, or link the folder instead")
+    assert (link_refusal("/p/x", ", so it is lost", "set y instead")
+            == "/p/x is a link and is not followed, so it is lost; set y instead")
+
+
+def test_write_private_bytes_refuses_a_link_at_the_name_and_leaves_its_target_alone(tmp_path):
+    from localharness.core.private_files import write_private_bytes
+
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep\n")
+    os.chmod(victim, 0o664)
+    link = tmp_path / "config.yaml"
+    link.symlink_to(victim)
+    with pytest.raises(OSError) as refused:
+        write_private_bytes(link, b"new\n")
+    assert refused.value.errno == errno.ELOOP
+    assert victim.read_bytes() == b"keep\n" and _mode(victim) == 0o664
+
+
 def test_readable_by_others_lists_open_files_below_the_root(tmp_path):
     from localharness.core.private_files import readable_by_others
 
@@ -242,10 +290,10 @@ async def test_memory_db_and_its_wal_are_born_private(tmp_path, no_chmod):
 
 
 def test_memory_md_is_born_private(tmp_path, no_chmod):
-    from localharness.memory.markdown import _atomic_write
+    from localharness.memory.markdown import MarkdownMemory
 
     path = tmp_path / "MEMORY.md"
-    _atomic_write(path, "# notes\n")
+    MarkdownMemory(path).regenerate("a1", "Agent", "role", "", None)
     assert _mode(path) == 0o600
 
 

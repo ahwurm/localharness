@@ -48,6 +48,7 @@ from localharness.agent.verdict import NAME_CLASSIFIED_TOOLS
 from localharness.cli.slash_commands import SlashCommand
 from localharness.core.artifacts import artifact_root
 from localharness.core.bus import EventBus
+from localharness.core.private_files import LinkRefused
 from localharness.plugins.api import (
     Check, MemorySlotPlugin, Plugin, PluginContext, PluginPaths, SessionInfo,
 )
@@ -200,7 +201,8 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
     async def fail(name: str, reason: str, exc: BaseException | None = None) -> None:
         result.failed[name] = reason
         result.warnings.append(f"plugin {name}: {reason}")
-        log.warning("plugin %s: %s — disabled for this session", name, reason, exc_info=exc)
+        if not isinstance(exc, LinkRefused):  # a file a person can fix: the summary line says it once, with no traceback
+            log.warning("plugin %s: %s — disabled for this session", name, reason, exc_info=exc)
         await disable(name)
 
     async def contained(name: str, stage: str, fn: Callable[..., Any], *args: Any) -> tuple[bool, Any]:
@@ -211,6 +213,8 @@ async def start_plugins(resolution: Resolution, *, bus: EventBus, registry: Tool
             return True, await _call(fn, *args)
         except _Refused as exc:
             reason, error = str(exc), None
+        except LinkRefused as exc:
+            reason, error = str(exc), exc
         except (Exception, SystemExit) as exc:  # noqa: BLE001 — PAPI-11: never fatal
             reason, error = f"{stage}() raised {_what(exc)}", exc
         finally:

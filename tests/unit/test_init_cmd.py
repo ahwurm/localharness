@@ -899,6 +899,23 @@ def test_init_keeps_a_child_ceiling_share_or_knob_that_differs(tmp_path):
     assert data["channels"]["unattended_max_actions"] == 40
 
 
+def test_init_rewrites_a_config_that_is_itself_a_link_through_the_link(tmp_path):
+    from localharness.cli.init_cmd import _write_harness
+    from localharness.config.models import HarnessConfig
+
+    kept = tmp_path / "dotfiles" / "config.yaml"
+    kept.parent.mkdir()
+    kept.write_text("old: 1\n")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").symlink_to(kept)
+
+    _write_harness(tmp_path / "config", HarnessConfig.model_validate(
+        {"version": "1", "provider": _WR06_PROVIDER}), True)
+
+    assert (tmp_path / "config" / "config.yaml").is_symlink()
+    assert "provider_type: ollama" in kept.read_text(encoding="utf-8")
+
+
 # IN-04: a re-init before the first upgraded start still clears init's values from old agent files.
 
 

@@ -18,7 +18,7 @@ from prompt_toolkit.buffer import Buffer, CompletionState
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.filters import Condition, has_completions
 from prompt_toolkit.formatted_text.utils import fragment_list_width
-from prompt_toolkit.history import FileHistory
+from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import ConditionalContainer, Float, FloatContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
@@ -54,7 +54,7 @@ from localharness.cli.theme import AGENT_HUES, ENTITY_STYLES, REPLY_LEAD, SITE_I
 from localharness.config.chords import ChordName
 from localharness.config.models import TerminalKeysConfig
 from localharness.core.bus import EventBus
-from localharness.core.private_files import touch_private
+from localharness.core.private_files import link_refusal, touch_private
 from localharness.core.caps import Caps, capped
 from localharness.core.run_folder import goes, is_private, kept_names
 from localharness.channels.input_router import FORCE_PREFIX
@@ -1230,7 +1230,8 @@ class TerminalChannel(ChannelAdapter):
         self._cannot_ask_notice = cannot_ask_notice
         self._console = Console(theme=TERMINAL_THEME, highlight=False)
         self._err_console = Console(stderr=True, theme=TERMINAL_THEME, highlight=False)
-        self._history: FileHistory | None = None
+        self._history: History | None = None
+        self._history_notice = ""
         self._history_file = history_file
         self._live: Live | None = None
         self._state: str = "IDLE"
@@ -1347,9 +1348,13 @@ class TerminalChannel(ChannelAdapter):
             )
         history_path = os.path.expanduser(self._history_file)
         os.makedirs(os.path.dirname(history_path), exist_ok=True)
-        touch_private(Path(history_path))  # what the user types is theirs alone (SEC-11)
-
-        self._history = FileHistory(history_path)
+        if Path(history_path).is_symlink():  # FileHistory reopens its path on every store: refuse a link before it gets the path
+            self._history_notice = link_refusal(history_path, ", so what you type is not saved",
+                                                "remove the link, or link the whole config folder instead")
+            self._history = InMemoryHistory()
+        else:
+            touch_private(Path(history_path))  # what the user types is theirs alone
+            self._history = FileHistory(history_path)
 
         self._action_handle = self.bus.subscribe(Action, self.on_action)
         self._observation_handle = self.bus.subscribe(Observation, self.on_observation)
@@ -1732,10 +1737,17 @@ class TerminalChannel(ChannelAdapter):
         except Exception:
             return []
 
+    def _say_history_notice(self) -> None:
+        """Said where a prompt first shows, so a one-shot run, which shows none, says nothing."""
+        if self._history_notice:
+            self._err_console.print(f"[warning]{escape(self._history_notice)}[/warning]")
+            self._history_notice = ""
+
     async def read_input(self, prompt: str = ">") -> str:
         """Read a line from the user inside a rounded input bubble. Raises ChannelStartError if not started."""
         if self._history is None:
             raise ChannelStartError("TerminalChannel.start() must be called before read_input()")
+        self._say_history_notice()
         async with self._output_lock:
             self._stop_thinking()
             self._close_burst()  # freeze any open counter before the input bubble draws
@@ -1788,6 +1800,7 @@ class TerminalChannel(ChannelAdapter):
         owns those policies. raw=True is load-bearing (rich ANSI is interpreted, not escaped)."""
         if self._history is None:
             raise ChannelStartError("TerminalChannel.start() must be called before start_input_box()")
+        self._say_history_notice()
         from prompt_toolkit.patch_stdout import patch_stdout
 
         # #49: the first prompt carries the guidance hint inside the box; consume it once.

@@ -31,6 +31,8 @@ import re
 from dataclasses import replace
 from typing import Any
 
+from localharness.core.private_files import LinkRefused, link_refusal, say_once
+
 log = logging.getLogger(__name__)
 
 ORIGIN_WORKSPACE = "workspace"
@@ -290,6 +292,8 @@ class RecallRouter:
     def _degraded_merge(self, ws_ctx: Any, exc: Exception) -> Any:
         """`both`, minus the half that failed: this project's own memory, its own injected ids
         and the division context, plus the one line that says the rest is missing."""
+        if isinstance(exc, LinkRefused):
+            say_once(link_refusal(exc.filename, ", so the machine-global memory is not read"))
         log.warning("machine-global memory unavailable, reading this project's only: %r", exc)
         md = f"{ws_ctx.agent_memory_md}\n\n{_GLOBAL_UNAVAILABLE}"
         return replace(
@@ -306,6 +310,8 @@ class RecallRouter:
         division context — both stores derive it from the same global_base_dir, so this is
         the same text the global store would have returned — and nothing else:
         substituting this project's facts would be the knob quietly reversing itself."""
+        if isinstance(exc, LinkRefused):
+            say_once(link_refusal(exc.filename, ", so the machine-global memory is not read"))
         log.warning("machine-global memory unavailable under recall_scope: global: %r", exc)
         ws_ctx = await self._primary.load_context(
             index_mode=index_mode, max_session_history=max_session_history, max_chars=max_chars

@@ -1306,6 +1306,16 @@ def test_load_compact_md_returns_none_when_empty(tmp_path):
     assert msg is None
 
 
+def test_the_compact_md_write_leaves_the_target_of_a_link_planted_at_compact_tmp_alone(tmp_path):
+    from localharness.agent.context import _write_compact_md
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "compact.tmp").symlink_to(victim)
+    _write_compact_md(tmp_path / "compact.md", "summary")
+    assert victim.read_text() == "keep\n"
+    assert not (tmp_path / "compact.md").is_symlink() and (tmp_path / "compact.md").read_text() == "summary"
+
+
 # ---------------------------------------------------------------------------
 # SCEN-04 plumbing: CompactionTriggered publication (Plan 12-01 Task 2)
 # ---------------------------------------------------------------------------

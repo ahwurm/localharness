@@ -94,6 +94,18 @@ def test_write_verification_ledger_keeps_and_flags(tmp_path, monkeypatch):
     assert sup["flags"] == []
 
 
+def test_write_verification_ledger_does_not_append_through_a_link_planted_at_its_name(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALHARNESS_VERIFICATION_LEDGER_DIR", str(tmp_path / "ledger"))
+    (tmp_path / "ledger").mkdir()
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "ledger" / "verification-ledger.jsonl").symlink_to(victim)
+    row = write_verification_ledger(run_id="r", claim="c", entity="e", source_url="u",
+                                    verdict={"verdict": "SUPPORTED"})
+    assert row["verdict"] == "SUPPORTED"  # a refused write never fails the run
+    assert victim.read_text() == "keep\n"
+
+
 def test_format_verifier_flag_is_compact():
     flag = format_verifier_flag("QNT added to S&P 500", "QNT",
                                 {"verdict": "WRONG_ENTITY", "evidence": "about SPCX"}, 4)

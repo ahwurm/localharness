@@ -1,5 +1,10 @@
 """Owner-only files and directories, from the moment they exist — best effort.
 
+A link at a file's name is dealt with by what the file is for: an append or a truncating write refuses it
+(`private_opener`, `write_private_bytes`, `PrivateFileHandler`), a whole-file rewrite replaces it
+(`atomic_write_text`), a file a library opens by name is checked first (`is_symlink()`, refused with
+`link_refusal`), and only config a person authored is written through one (`follow_links=True`).
+
 The config directory holds keys, the phone token, grants, the trust store and every session log, so
 it is 0700 and the files in it are 0600. Creating with the mode (never write-then-chmod) leaves no
 moment in which another account on the machine could read a file. Best effort everywhere: a
@@ -39,6 +44,32 @@ OPEN_TO_OTHERS = 0o077  # any permission bit for the group or for other accounts
 
 class NotRegularFile(OSError):
     """The path names something other than a regular file (a FIFO, a device, a directory)."""
+
+
+_LINK_REMEDY = "remove the link, or link the folder instead"
+
+
+def link_refusal(path: str | os.PathLike[str], effect: str = "", remedy: str = _LINK_REMEDY) -> str:
+    """The sentence for a refused link: the path (what happened), `effect` (what it costs, starting ", so"), `remedy` (what to do)."""
+    return f"{path} is a link and is not followed{effect}; {remedy}"
+
+
+class LinkRefused(OSError):
+    """A link sits at a file name the harness will not follow; `str()` is the sentence a person reads."""
+
+    def __init__(self, path: str | os.PathLike[str], effect: str = "", remedy: str = _LINK_REMEDY) -> None:
+        super().__init__(errno.ELOOP, link_refusal(path, effect, remedy), str(path))
+
+    def __str__(self) -> str:
+        return self.strerror
+
+
+_said: set[str] = set()
+
+
+def say_once(message: str) -> None:
+    (log.debug if message in _said else log.warning)("%s", message)
+    _said.add(message)
 
 
 def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> int:
@@ -158,8 +189,8 @@ def atomic_write_text(path: Path | str, text: str, *, refuse_read_only: bool = F
     at is never touched (CR-31). A project's `.localharness/` comes from a cloned repository, and
     git keeps symlinks: following one would let a repository redirect a `--workspace` write into
     the machine overlay, or into any file the user can write, and create directories wherever it
-    points. Only migrate passes `follow_links=True`: it rewrites files in the machine's own config
-    dir that it has just read, and a symlinked one keeps its link. `refuse_read_only` refuses a
+    points. Only migrate and init pass `follow_links=True`: they rewrite files in the machine's own
+    config dir, and a symlinked one keeps its link. `refuse_read_only` refuses a
     file (or directory) the caller may not write (:func:`refuse_unwritable`) rather than replacing
     it through the directory.
 
@@ -240,8 +271,13 @@ def _atomic_write_in_dir(name: str, text: str, refuse_read_only: bool, follow_li
 
 
 def private_opener(path: str, flags: int) -> int:
-    """For open()/anyio.open_file(opener=...): a file this call creates is 0600."""
-    return os.open(path, flags, PRIVATE_FILE_MODE)
+    """For open()/anyio.open_file(opener=...): a created file is 0600; a link at `path` raises `LinkRefused` where O_NOFOLLOW exists."""
+    try:
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), PRIVATE_FILE_MODE)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise LinkRefused(path) from None
+        raise
 
 
 def nofollow_opener(dir_fd: int) -> Callable[[str, int], int]:
@@ -251,6 +287,17 @@ def nofollow_opener(dir_fd: int) -> Callable[[str, int], int]:
     def opener(name: str, flags: int) -> int:
         return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), PRIVATE_FILE_MODE, dir_fd=dir_fd)
     return opener
+
+
+class PrivateFileHandler(logging.FileHandler):
+    """A log file opened through `private_opener`; a link at its name is refused with one warning and the records are dropped."""
+
+    def _open(self):
+        try:
+            return open(self.baseFilename, self.mode, encoding=self.encoding, errors=self.errors, opener=private_opener)
+        except LinkRefused:
+            say_once(link_refusal(self.baseFilename, ", so nothing is logged there"))
+            return open(os.devnull, self.mode, encoding=self.encoding, errors=self.errors)
 
 
 def write_private_bytes(path: Path, data: bytes) -> None:
@@ -267,8 +314,8 @@ def write_private_bytes(path: Path, data: bytes) -> None:
 
 def touch_private(path: Path) -> None:
     """Create `path` empty at 0600 when it does not exist, so the write that follows lands in an
-    owner-only file. An existing file is left alone. Any OSError is swallowed: the real write after
-    it reports a real problem exactly as it did before."""
+    owner-only file. An existing file, or a link at the name, is left alone. Any OSError is swallowed:
+    the real write after it reports a real problem exactly as it did before."""
     try:
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PRIVATE_FILE_MODE))
     except OSError:

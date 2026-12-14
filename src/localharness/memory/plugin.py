@@ -235,9 +235,12 @@ class MemoryPlugin(MemorySlotPlugin):
         MemoryStore.open() would create and migrate) and one `memory-embedding` row."""
         import sqlite3
 
-        from localharness.memory.sqlite import CURRENT_SCHEMA_VERSION
+        from localharness.memory.sqlite import CURRENT_SCHEMA_VERSION, refused_link
         rows: list[Check] = []
         for path in sorted((ctx.paths.state_dir / "agents").glob("*/memory.db")):
+            if (refused := refused_link(path.parent)) is not None:
+                rows.append(Check(name="memory-db", status="fail", detail=str(refused)))
+                continue
             try:
                 conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
                 try:

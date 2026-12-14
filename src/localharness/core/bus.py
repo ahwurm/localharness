@@ -25,7 +25,7 @@ import anyio
 import structlog
 
 from .events import AnyEvent, BaseEvent, deserialize_event
-from .private_files import private_opener
+from .private_files import LinkRefused, link_refusal, private_opener
 from .types import AgentID, EventSeq, SessionID
 
 log = structlog.get_logger(__name__)
@@ -69,6 +69,7 @@ class EventBus:
         self._history: list[AnyEvent] = []
         self._max_history: int = 10_000
         self._handler_timeout: float = handler_timeout_seconds
+        self._links_reported: set[str] = set()
         # _subscriptions: event_key -> list of wrapped async handlers
         self._subscriptions: dict[str, list[AsyncHandler]] = {}
         # persist_path for JSONL
@@ -87,8 +88,8 @@ class EventBus:
     # Publish
     # ------------------------------------------------------------------
 
-    async def publish(self, event: BaseEvent) -> AnyEvent:
-        """Assign seq, persist, deliver to subscribers. Returns sequenced event."""
+    async def publish(self, event: BaseEvent, *, strict: bool = False) -> AnyEvent:
+        """Assign seq, persist, deliver to subscribers. Returns sequenced event; with `strict` a failed append raises instead of being logged."""
         if event.seq is not None:
             raise ValueError(f"Event already published: seq={event.seq}")
 
@@ -104,11 +105,11 @@ class EventBus:
 
         # Persist to JSONL
         if self._persist_path is not None:
-            await self._append_jsonl(self._persist_path, sequenced)
+            await self._append_jsonl(self._persist_path, sequenced, strict)
             if sequenced.session_id is not None and self._session_dir is not None:
                 session_file = self._session_dir / f"{sequenced.session_id}.jsonl"
                 self._session_dir.mkdir(parents=True, exist_ok=True)
-                await self._append_jsonl(session_file, sequenced)
+                await self._append_jsonl(session_file, sequenced, strict)
 
         # Deliver to subscribers
         event_key = type(sequenced).__name__
@@ -116,14 +117,22 @@ class EventBus:
 
         return sequenced
 
-    async def _append_jsonl(self, path: Path, event: BaseEvent) -> None:
+    async def _append_jsonl(self, path: Path, event: BaseEvent, strict: bool) -> None:
         line = event.model_dump_json() + "\n"
         try:
             async with await anyio.open_file(str(path), "a", encoding="utf-8",
                                              opener=private_opener) as f:
                 await f.write(line)
         except Exception as exc:
-            log.error("persist_failed", event_id=event.id, seq=event.seq, path=str(path), error=str(exc))
+            if strict:
+                raise
+            error = str(exc)
+            if isinstance(exc, LinkRefused):
+                if str(path) in self._links_reported:
+                    return
+                self._links_reported.add(str(path))
+                error = link_refusal(path, ", so nothing is recorded there")
+            log.error("persist_failed", event_id=event.id, seq=event.seq, path=str(path), error=error)
 
     async def _deliver(self, event_key: str, event: AnyEvent) -> None:
         """Deliver event to all matching subscribers. Exceptions are isolated.

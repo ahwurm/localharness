@@ -5,9 +5,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from localharness.core.bus import EventBus, SubscriptionHandle
 from localharness.core.events import Action, Heartbeat, Observation, UserMessage
+from localharness.core.private_files import LinkRefused, link_refusal
 from localharness.core.types import AgentID, EventSeq, SessionID
 
 
@@ -379,6 +381,63 @@ async def test_per_session_jsonl(tmp_path: Path):
     data2 = json.loads(lines2[0])
     assert data1["session_id"] == "session-1"
     assert data2["session_id"] == "session-2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("planted", ["events.jsonl", "sessions/s.jsonl"], ids=["event log", "session log"])
+async def test_a_link_planted_at_a_log_is_not_appended_through(tmp_path: Path, planted: str):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    link = tmp_path / planted
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(victim)
+    bus = EventBus(persist_path=tmp_path / "events.jsonl")
+
+    with capture_logs() as logs:
+        published = await bus.publish(_action())
+
+    assert published.seq == 0
+    assert victim.read_text() == "keep\n"
+    (failed,) = [e for e in logs if e["event"] == "persist_failed"]
+    assert failed["path"] == str(link) and failed["error"] == link_refusal(link, ", so nothing is recorded there")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_log_is_reported_once_and_later_events_say_nothing(tmp_path: Path, capsys):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "events.jsonl").symlink_to(victim)
+    bus = EventBus(persist_path=tmp_path / "events.jsonl")
+
+    for _ in range(5):
+        await bus.publish(_action())
+
+    (line,) = capsys.readouterr().out.splitlines()
+    assert "persist_failed" in line and link_refusal(tmp_path / "events.jsonl", ", so nothing is recorded there") in line
+    assert victim.read_text() == "keep\n"
+
+
+@pytest.mark.asyncio
+async def test_a_strict_publish_raises_the_refusal_and_prints_nothing(tmp_path: Path, capsys):
+    (tmp_path / "events.jsonl").symlink_to(tmp_path / "victim")
+    bus = EventBus(persist_path=tmp_path / "events.jsonl")
+
+    with pytest.raises(LinkRefused):
+        await bus.publish(_action(), strict=True)
+
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.asyncio
+async def test_an_append_that_fails_for_another_reason_is_logged_on_every_event(tmp_path: Path):
+    (tmp_path / "events.jsonl").mkdir()
+    bus = EventBus(persist_path=tmp_path / "events.jsonl")
+
+    with capture_logs() as logs:
+        for _ in range(3):
+            await bus.publish(_action())
+
+    assert len([e for e in logs if e["event"] == "persist_failed"]) == 3
 
 
 # ---------------------------------------------------------------------------

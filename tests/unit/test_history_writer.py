@@ -63,6 +63,17 @@ async def test_append_creates_file(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_append_refuses_a_link_planted_at_the_history_name_and_leaves_its_target_alone(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    path = tmp_path / "history.jsonl"
+    path.symlink_to(victim)
+    with pytest.raises(MemoryWriteError):
+        await HistoryWriter(path).append(VALID_RECORD)
+    assert victim.read_text() == "keep\n"
+
+
+@pytest.mark.anyio
 async def test_append_and_read_all(tmp_path):
     path = tmp_path / "history.jsonl"
     writer = HistoryWriter(path)

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from localharness.core.private_files import link_refusal
 from localharness.memory.router import (
     ORIGIN_GLOBAL,
     ORIGIN_WORKSPACE,
@@ -770,6 +771,23 @@ async def test_a_corrupt_global_store_under_global_scope_substitutes_nothing(pai
     assert ctx.fact_count == 0
     assert ctx.injected_fact_ids == []
     assert ctx.division_md == DIVISION_TEXT, "the safety context went down with the store"
+
+    await router.close()
+
+
+async def test_a_link_at_the_machine_global_memory_is_told_to_the_person_once(pair, caplog) -> None:
+    link = pair.gl_dir / "agents" / AGENT / "memory.db"
+    link.unlink()
+    link.symlink_to(pair.gl_dir / "victim.db")
+    router = RecallRouter(pair.ws, make_store(pair.gl_dir, global_base=pair.gl_dir), scope=SCOPE_BOTH)
+
+    with caplog.at_level("WARNING"):
+        await router.load_context()
+        await router.load_context()
+
+    told = [r.getMessage() for r in caplog.records
+            if r.name == "localharness.core.private_files" and r.levelname == "WARNING"]
+    assert told == [link_refusal(link, ", so the machine-global memory is not read")]
 
     await router.close()
 

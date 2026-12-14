@@ -170,8 +170,28 @@ def test_atomic_write(tmp_path):
     mm = MarkdownMemory(tmp_path / "MEMORY.md")
     mm.regenerate("agent_01", "Test Agent", "role", "", None)
     # No .tmp file should remain after successful regenerate
-    tmp_file = tmp_path / "MEMORY.md.tmp"
-    assert not tmp_file.exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["MEMORY.md"]
     # The actual file should be valid
     content = mm.read()
     assert "# Memory:" in content
+
+
+def test_update_section_leaves_the_target_of_a_link_planted_at_memory_md_tmp_alone(tmp_path):
+    mm = MarkdownMemory(tmp_path / "MEMORY.md")
+    mm.regenerate("agent_01", "Test Agent", "role", "", None)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "MEMORY.md.tmp").symlink_to(victim)
+    mm.update_section("working_notes", "mine")
+    assert victim.read_text() == "keep\n"
+    assert mm.get_section("working_notes") == "mine" and not (tmp_path / "MEMORY.md").is_symlink()
+
+
+def test_regenerate_leaves_the_target_of_a_link_planted_at_memory_md_tmp_alone(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "MEMORY.md.tmp").symlink_to(victim)
+    mm = MarkdownMemory(tmp_path / "MEMORY.md")
+    mm.regenerate("agent_01", "Test Agent", "role", "", None)
+    assert victim.read_text() == "keep\n"
+    assert not (tmp_path / "MEMORY.md").is_symlink() and "# Memory:" in mm.read()

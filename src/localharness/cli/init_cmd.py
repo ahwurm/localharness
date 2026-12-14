@@ -38,7 +38,7 @@ from localharness.config.migrate import BACKUP_STAMP_FORMAT
 from localharness.config.overlay import atomic_write_overlay, load_overlay
 from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir, resolve_config_dir, run_only
 from localharness.config.redact import reveal, secret_values, validation_text
-from localharness.core.private_files import ensure_private_dir, touch_private, write_private_bytes
+from localharness.core.private_files import atomic_write_text, ensure_private_dir, touch_private, write_private_bytes
 from localharness.core.which import which_outside_cwd
 from localharness.config.models import (
     AutosenseConfig,
@@ -1490,8 +1490,8 @@ def _write_harness(config_path: Path, harness: HarnessConfig, memory_on: bool, *
     text = yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True)
     # Owner-only from its first byte: this file carries `provider.api_key` and the deny/ask policy
     # every session on this machine is gated by (a re-init over an older, wider file tightens it).
-    write_private_bytes(config_file,
-                        (text + ("" if memory_on else "memory:\n  enabled: false\n")).encode("utf-8"))
+    atomic_write_text(config_file, text + ("" if memory_on else "memory:\n  enabled: false\n"),
+                      refuse_read_only=True, follow_links=True, newline="")
     # #53: create the agents directory alongside the config. doctor names `init` as the remedy
     # for a missing agents dir, so init must actually create it (previously only `start` and
     # `doctor --fix` did, which left that remedy non-functional).

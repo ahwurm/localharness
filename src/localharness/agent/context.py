@@ -18,6 +18,7 @@ from localharness.agent.taint import under_downloads
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS
 from localharness.core.types import Message, is_harness_message, is_outside_reply, provider_messages, result_digest
 from localharness.core.content import content_image_tokens, drop_images, text_of, with_text
+from localharness.core.private_files import atomic_write_text
 
 
 def _text_only(messages: list[Message]) -> list[Message]:
@@ -2018,13 +2019,7 @@ def _writes_compact_md(path: Any) -> bool:
 
 def _write_compact_md(path: Path, content: str) -> None:
     """Atomically write content to compact.md."""
-    import os
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    from localharness.core.private_files import touch_private
-    touch_private(tmp)  # the replaced file keeps this one's mode
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(str(tmp), str(path))
+    atomic_write_text(path, content)
 
 
 def load_compact_md(compact_md_path: Path) -> Message | None:

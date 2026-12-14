@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from localharness.core.private_files import write_private_bytes
+from localharness.core.private_files import atomic_write_text
 from localharness.core.types import MessageProvenance, is_harness_message
 
 log = logging.getLogger(__name__)
@@ -99,7 +99,6 @@ def write_asleep(path: Path, resume: Resume, *, workspace: str) -> None:
     never half of either. `workspace` is the folder the server serves (its working directory),
     which is where the thread wakes. ASCII-escaped on purpose: a lone surrogate in a tool result
     must not be the reason a sleep fails and a thread is lost."""
-    path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "format": ASLEEP_FORMAT,
         "slept_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -111,9 +110,7 @@ def write_asleep(path: Path, resume: Resume, *, workspace: str) -> None:
         "conversation": list(resume.conversation),
         "turn": resume.turn,
     }
-    tmp = path.with_name(path.name + ".tmp")
-    write_private_bytes(tmp, json.dumps(record, ensure_ascii=True).encode("utf-8"))
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(record, ensure_ascii=True))
 
 
 def take_asleep(path: Path, *, workspace: str) -> Resume | None:

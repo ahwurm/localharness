@@ -339,6 +339,27 @@ async def test_a_long_call_or_one_with_a_code_fence_is_parked_and_sent_as_a_file
         await ch.stop()
 
 
+async def test_the_card_file_is_not_written_through_a_link_planted_at_its_name(fake, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    planted = tmp_path / "state" / "artifacts" / "approval-card" / "call-1.txt"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(victim)
+    ch, gate = await _held(fake, tmp_path, state_dir=tmp_path / "state")
+    try:
+        await _scheduled(fake, ch)
+        out = await _call(gate, {"command": "rm -rf ~/" + "a" * 2500})
+        assert out.pending is not None
+        before = len(fake.log)
+        await fake.react(fake.last_sent.id, 42, "🔎")
+        await _settle()
+        assert [r for r in fake.log[before:] if r[0] == "file"] == [("file", "c10042", "call-1.txt")]
+        assert fake.files[-1].text.startswith("All of #1\n")
+        assert victim.read_text() == "keep\n"
+    finally:
+        await ch.stop()
+
+
 async def test_the_whole_card_goes_out_as_plain_messages_when_there_is_no_state_dir(fake, tmp_path):
     ch, gate = await _held(fake, tmp_path)
     try:

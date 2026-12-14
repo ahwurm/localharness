@@ -18,6 +18,7 @@ from pydantic import SecretStr
 from localharness.cli import model_ops
 from localharness.config import trust
 from localharness.config.overlay import load_overlay
+from localharness.core.private_files import link_refusal
 from tests.unit.effort_support import PRIMARY_URL, harness_with
 
 PEER_URL = "http://127.0.0.1:9090/v1"
@@ -156,8 +157,6 @@ def test_no_key_or_peer_record_reaches_the_overlay(tmp_path, which):
 
 def test_unwritable_audit_log_warns_after_the_overlay_was_written(tmp_path):
     h = harness_with()
-    # The bus swallows an append failure but cannot make a log's parent under a regular file, which
-    # is the real failure that reaches persist_effort's own try/except.
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("x")
     h.org.audit_log_path = str(blocker / "audit.jsonl")
@@ -167,6 +166,20 @@ def test_unwritable_audit_log_warns_after_the_overlay_was_written(tmp_path):
     assert warning is not None and warning.startswith("persisted, but the audit log")
     assert load_overlay(tmp_path / "overrides.yaml") == {"server": {"effort": "low"}}
     assert h.server.effort == "low"
+
+
+def test_a_link_planted_at_the_audit_log_is_refused_and_the_person_is_told(tmp_path, capsys):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "audit.jsonl").symlink_to(victim)
+
+    warning = _persist(harness_with(), "low", tmp_path)
+
+    assert warning == ("persisted, but the audit log could not be written: "
+                       + link_refusal(tmp_path / "audit.jsonl", remedy="remove the link, or set org.audit_log_path to an absolute path instead"))
+    assert "persist_failed" not in capsys.readouterr().out
+    assert victim.read_text() == "keep\n"
+    assert load_overlay(tmp_path / "overrides.yaml") == {"server": {"effort": "low"}}
 
 
 def test_audit_record_follows_the_work_not_the_overlay(tmp_path):

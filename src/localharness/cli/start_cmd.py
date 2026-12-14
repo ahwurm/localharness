@@ -41,7 +41,7 @@ from localharness.cli.workspace import (
 )
 from localharness.config.effort import EFFORT_UNENFORCED_LINE
 from localharness.core import run_folder
-from localharness.core.private_files import touch_private
+from localharness.core.private_files import PrivateFileHandler, touch_private
 from localharness.core.which import which_outside_cwd
 from localharness.plugins.channels import (OWN_COMMAND, accepted_channels, channel_names,
                                            plugin_channel_names)
@@ -1349,8 +1349,7 @@ def _route_memory_logs_to_file(agent_dir: Path) -> logging.FileHandler:
     handler = next((h for h in mem_log.handlers if isinstance(h, logging.FileHandler)
                     and getattr(h, "baseFilename", None) == str(log_path)), None)
     if handler is None:
-        touch_private(log_path)
-        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler = PrivateFileHandler(log_path, encoding="utf-8")
         handler.setFormatter(
             logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
         )
@@ -1367,8 +1366,7 @@ def _route_context_logs(agent_dir: Path) -> logging.FileHandler:
     handler = next((h for h in ctx_log.handlers if isinstance(h, logging.FileHandler)
                     and getattr(h, "baseFilename", None) == str(log_path)), None)
     if handler is None:
-        touch_private(log_path)
-        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler = PrivateFileHandler(log_path, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
         ctx_log.addHandler(handler)
     ctx_log.setLevel(logging.DEBUG)

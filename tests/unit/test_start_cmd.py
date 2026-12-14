@@ -114,6 +114,27 @@ def test_routing_for_another_folder_closes_the_first_folders_handler(tmp_path):
         assert first.stream is None, "the first folder's file is closed"
 
 
+@pytest.mark.parametrize("route, file, name", [
+    ("_route_memory_logs_to_file", "memory.log", "localharness.memory"),
+    ("_route_context_logs", "context.log", "localharness.agent.context"),
+], ids=["memory.log", "context.log"])
+def test_a_link_planted_at_a_log_name_is_not_written_through_and_the_warning_names_it(tmp_path, caplog, route, file, name):
+    import logging
+
+    from localharness.cli import start_cmd
+    from localharness.core.private_files import link_refusal
+
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / file).symlink_to(victim)
+    with caplog.at_level(logging.WARNING):
+        handler = getattr(start_cmd, route)(tmp_path)  # conftest restores the shared logger afterwards
+        logging.getLogger(name).warning("a record")
+        handler.flush()
+    assert victim.read_text() == "keep\n"
+    assert link_refusal(tmp_path / file, ", so nothing is logged there") in caplog.text
+
+
 def test_memory_logs_routed_to_file_not_repl_console(tmp_path):
     """The real emitter behind #20: consolidation/mining use stdlib logging, and the
     interactive start path configures no handler, so their log.warning/exception records

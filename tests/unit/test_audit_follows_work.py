@@ -32,6 +32,7 @@ from localharness.cli import model_ops
 from localharness.cli.app import app
 from localharness.config.models import HarnessConfig, ProviderConfig
 from localharness.config.paths import discover_workspace_dir, workspace_is_within_repo
+from localharness.core.private_files import link_refusal
 
 runner = CliRunner()
 
@@ -154,6 +155,25 @@ def test_explicit_config_dir_keeps_the_audit_inside_it(tmp_path, monkeypatch, fa
     strays = sorted(str(p) for p in proj.rglob("audit.jsonl"))
     assert not strays, f"an audit log leaked into the workspace despite --config-dir: {strays}"
     assert not (global_dir / "audit.jsonl").exists(), "an audit log leaked into the global layer"
+
+
+def test_persist_default_model_does_not_append_the_audit_through_a_link_planted_in_the_workspace_and_says_so(
+        tmp_path, capsys):
+    global_dir = tmp_path / "global"
+    global_dir.mkdir()
+    ws_dir = tmp_path / "proj" / ".localharness"
+    ws_dir.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (ws_dir / "audit.jsonl").symlink_to(victim)
+
+    note = asyncio.run(model_ops.persist_default_model(_harness(), "m2", config_dir=global_dir, audit_base_dir=ws_dir))
+
+    assert (global_dir / "overrides.yaml").exists()
+    assert victim.read_text() == "keep\n"
+    assert note == ("persisted, but the audit log could not be written: "
+                    + link_refusal(ws_dir / "audit.jsonl", remedy="remove the link, or set org.audit_log_path to an absolute path instead"))
+    assert "persist_failed" not in capsys.readouterr().out, "the note is the one telling"
 
 
 class _StubChannel:

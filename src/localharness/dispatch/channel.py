@@ -52,6 +52,7 @@ from localharness.core.events import (
     TurnFailed,
 )
 from localharness.core.filelock import LockHeld, try_lock
+from localharness.core.private_files import atomic_write_text
 
 log = structlog.get_logger(__name__)
 
@@ -518,18 +519,13 @@ class DispatchChannel(ChannelAdapter):
                     await self._adapter.send(conversation, chunk)
             else:
                 path = artifact_root(self._state_dir, CARD_ARTIFACT_FOLDER) / f"{name}.txt"
-                await asyncio.to_thread(self._write_card, path, text)
+                await asyncio.to_thread(atomic_write_text, path, text)
                 try:
                     await self._adapter.send_file(conversation, path, "text/plain")
                 finally:
                     path.unlink(missing_ok=True)
         except Exception as e:  # noqa: BLE001 — a failed expand must never end the turn or the wait
             log.warning(f"{self.channel_id}_full_card_failed", error=repr(e))
-
-    @staticmethod
-    def _write_card(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
 
     async def _expand(self, which: Any, card: Any, fallback: str, name: str, conversation: Any) -> None:
         """🔎: the gate's whole card for a request or a parked number, or the brief card when no handle is installed."""

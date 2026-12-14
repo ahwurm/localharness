@@ -61,6 +61,17 @@ def test_the_file_is_owner_only_and_written_whole(tmp_path):
     assert take_asleep(path, workspace=HERE).gate_mode == "auto"
 
 
+def test_the_sleep_file_is_not_written_through_a_link_planted_at_asleep_json_tmp(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    path = asleep_path(tmp_path / "sessions")
+    path.parent.mkdir()
+    (path.parent / f"{ASLEEP_FILE}.tmp").symlink_to(victim)
+    write_asleep(path, _resume(), workspace=HERE)
+    assert victim.read_text() == "keep\n"
+    assert not path.is_symlink() and take_asleep(path, workspace=HERE) is not None
+
+
 def test_a_thread_wakes_only_in_the_folder_it_slept_in(tmp_path, caplog):
     path = asleep_path(tmp_path / "sessions")
     write_asleep(path, _resume(), workspace=HERE)

@@ -140,6 +140,23 @@ async def test_broken_store_open_empties_the_slot(tmp_path, monkeypatch):
     assert any("Memory: in-memory (no persistence)" in p for p in out["printed"]), out["printed"]
 
 
+async def test_links_planted_in_the_agent_folder_are_refused_and_the_start_says_which_once(tmp_path, monkeypatch, caplog):
+    from localharness.core.private_files import link_refusal
+
+    agent_dir = tmp_path / "agents" / baseline.AGENT
+    agent_dir.mkdir(parents=True)
+    victims = [tmp_path / f"victim-{name}" for name in ("memory.db", "memory.log", "context.log")]
+    for victim in victims:
+        victim.write_text("keep\n")
+        (agent_dir / victim.name.removeprefix("victim-")).symlink_to(victim)
+    out = await _run(tmp_path, monkeypatch, memory={"consolidation": {"enabled": False}})
+    assert "memory" in out["result"].failed and out["result"].slot.occupied is False
+    said = link_refusal(agent_dir / "memory.db", ", so memory is not opened")
+    told = [p for p in out["printed"] if said in p] + [r.getMessage() for r in caplog.records if said in r.getMessage()]
+    assert len(told) == 1 and f"plugin memory: {said}" in told[0] and "Traceback" not in caplog.text
+    assert [v.read_text() for v in victims] == ["keep\n"] * 3
+
+
 @pytest.mark.parametrize(("prefix", "target"), [
     ("session-start:", "localharness.memory.sqlite.MemoryStore.create_session"),
     ("session-accumulator:", "localharness.cli.session_accumulator.SessionAccumulator.open"),

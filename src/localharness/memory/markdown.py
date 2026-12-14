@@ -1,9 +1,8 @@
 """MEMORY.md file manager for LocalHarness agents."""
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from localharness.core.private_files import touch_private
+from localharness.core.private_files import atomic_write_text
 
 VALID_WRITABLE_SECTIONS = frozenset({"working_notes", "learned_behaviors"})
 
@@ -67,7 +66,7 @@ class MarkdownMemory:
         heading = _SECTION_HEADINGS[section_slug]
         current = self._path.read_text(encoding="utf-8")
         updated = _replace_section(current, heading, content)
-        _atomic_write(self._path, updated)
+        atomic_write_text(self._path, updated)
 
     def regenerate(
         self,
@@ -125,8 +124,7 @@ class MarkdownMemory:
             f"{session_body}\n"
         )
 
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(self._path, new_content)
+        atomic_write_text(self._path, new_content)
 
 
 # --- Internal helpers ---
@@ -174,11 +172,3 @@ def _replace_section(content: str, heading: str, new_body: str) -> str:
         before = content[:body_start]
 
     return before + new_body.strip() + "\n" + after
-
-
-def _atomic_write(path: Path, content: str) -> None:
-    """Write content to path atomically using tmp + os.replace."""
-    tmp_path = path.with_suffix(".md.tmp")
-    touch_private(tmp_path)  # the replaced file keeps this one's mode
-    tmp_path.write_text(content, encoding="utf-8")
-    os.replace(tmp_path, path)

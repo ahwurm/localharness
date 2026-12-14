@@ -36,6 +36,7 @@ from localharness.config.redact import secret_values, validation_text
 from localharness.config.trust import LAUNCH_KIND, LAUNCH_MODEL_KIND
 from localharness.core.bus import EventBus
 from localharness.core.events import ComponentMutated
+from localharness.core.private_files import LinkRefused
 from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
 from localharness.provider.units import (
     PRIMARY_TARGET, TARGET_NAME, in_flight_target, read_target, remove_target,
@@ -50,6 +51,13 @@ _AGENT_KEY = "agent"
 EFFORT_SESSION_ONLY_NOTE = (
     "effort applies to this session only (no active_endpoint record to persist it to)"
 )
+
+
+def _audit_note(exc: BaseException) -> str:
+    """What a switch tells the person when its audit row was not written; a link's remedy is the setting that names the file."""
+    if isinstance(exc, LinkRefused):
+        exc = LinkRefused(exc.filename, remedy="remove the link, or set org.audit_log_path to an absolute path instead")
+    return f"persisted, but the audit log could not be written: {exc}"
 
 
 def _validated(harness: Any, harness_overlay: dict) -> None:
@@ -262,10 +270,11 @@ async def persist_default_model(
                     after_value=model,
                     layer="user",
                     actor=actor,  # type: ignore[arg-type]
-                )
+                ),
+                strict=True,
             )
     except Exception as exc:  # noqa: BLE001 — the durable overlay write already succeeded
-        audit_warning = f"persisted, but the audit log could not be written: {exc}"
+        audit_warning = _audit_note(exc)
         return f"{adopt_warning}; {audit_warning}" if adopt_warning else audit_warning
     return adopt_warning
 
@@ -1635,10 +1644,11 @@ async def persist_effort(
                 layer="user",
                 actor="channel",
                 actor_detail=channel_id,
-            )
+            ),
+            strict=True,
         )
     except Exception as exc:  # noqa: BLE001 — the durable overlay write already succeeded
-        return f"persisted, but the audit log could not be written: {exc}"
+        return _audit_note(exc)
     return None
 
 

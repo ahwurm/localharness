@@ -257,6 +257,22 @@ async def test_a_failing_stage_disables_only_that_plugin(paths, case, caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_start_that_meets_a_link_is_reported_by_its_message_alone_and_once(paths, caplog):
+    from localharness.core.private_files import LinkRefused, link_refusal
+
+    resolution = _resolution(bundled=(
+        _plugin("bad", contributes=("bad_tool",),
+                start=_raises(LinkRefused("/p/memory.db", ", so memory is not opened"))),))
+
+    with caplog.at_level(logging.DEBUG):
+        result, _ = await _start(resolution, paths)
+
+    said = link_refusal("/p/memory.db", ", so memory is not opened")
+    assert result.failed == {"bad": said} and result.warnings == [f"plugin bad: {said}"]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING] and "Traceback" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_an_unconfigured_plugin_registers_nothing_and_names_the_missing_key(paths):
     log: list = []
     resolution = _resolution(bundled=(

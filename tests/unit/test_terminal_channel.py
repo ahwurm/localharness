@@ -1457,6 +1457,39 @@ async def test_the_cannot_ask_notice_prints_by_default_and_not_when_switched_off
     assert ("permission prompts are disabled on this channel" in err.getvalue()) is printed
 
 
+async def test_a_link_planted_at_the_history_name_is_not_written_through_and_the_prompt_says_so_once(
+        tmp_path, monkeypatch):
+    from rich.console import Console
+
+    from localharness.channels import terminal as terminal_mod
+    from localharness.channels.terminal import TerminalChannel
+    from localharness.core.bus import EventBus
+    from localharness.core.private_files import link_refusal
+
+    class _FakeApp:
+        async def run_async(self):
+            return "typed"
+
+    monkeypatch.setattr(terminal_mod, "_build_input_app", lambda *a, **k: _FakeApp())
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    link = tmp_path / ".repl_history"
+    link.symlink_to(victim)
+    ch = TerminalChannel(EventBus(), {}, history_file=str(link))
+    err = StringIO()
+    ch._err_console = Console(file=err, force_terminal=False, width=400)
+    await ch.start()
+    assert "is a link" not in err.getvalue(), "a one-shot run shows no prompt, so it says nothing"
+    await ch.read_input()
+    await ch.read_input()
+    ch._history.append_string("what I typed")
+    await ch.stop()
+
+    assert victim.read_text() == "keep\n"
+    said = link_refusal(link, ", so what you type is not saved", "remove the link, or link the whole config folder instead")
+    assert err.getvalue().count(said) == 1
+
+
 def _recording():
     from rich.console import Console
 

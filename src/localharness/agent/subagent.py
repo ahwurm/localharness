@@ -30,6 +30,7 @@ from localharness.config.models import (
     AgentConfig, BudgetConfig, ChildBudget, ChildrenBudgetConfig, PermissionConfig, ServerAgentConfig, ToolConfig,
 )
 from localharness.core.caps import capped
+from localharness.core.private_files import private_opener
 from localharness.core.run_folder import current, is_private
 from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES, INVALID_AGENT_NAME, DelegationArgError
 
@@ -1356,7 +1357,7 @@ def write_verification_ledger(*, run_id: str | None, claim: str, entity: str,
         "kept_in_report": True,
     }
     try:
-        with _verification_ledger_path().open("a", encoding="utf-8") as f:
+        with open(_verification_ledger_path(), "a", encoding="utf-8", opener=private_opener) as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:
         pass

@@ -1816,6 +1816,7 @@ class OrgConfig(BaseModel):
             "All events from all agents are also written here. "
             "A bare relative name (the default) resolves UNDER the config dir "
             "(default ~/.localharness/audit.jsonl); an absolute or ~ path is honored as-is. "
+            "A link at the file's own name is not followed, whichever way the path is given. "
             "Set to null to disable org-level audit log."
         ),
     )
