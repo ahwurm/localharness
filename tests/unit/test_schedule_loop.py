@@ -94,9 +94,10 @@ def polls(monkeypatch):
 
 
 @asynccontextmanager
-async def session(fake, keeper=None, *, held=(), raises=()):
-    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=("7",), ack="✅", owner="42")
-    await ch.start()
+async def session(fake, keeper=None, *, held=(), raises=(), channel=None):
+    ch = channel or build_dispatch_discord(EventBus(), allow=("42",), channels=("7",), ack="✅", owner="42")
+    if channel is None:
+        await ch.start()
     kwargs = {} if keeper is None else {"keeper": keeper}
     repl = OrchestratorREPL(
         orchestrator=types.SimpleNamespace(active_workflow=None), agent_loop=None,

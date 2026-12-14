@@ -491,6 +491,10 @@ class ChannelAdapter(ABC):
     def turn_ended(self) -> None:
         """The running turn ended."""
 
+    def sender_admitted(self) -> bool:
+        """Whether the sender of the line `read_input` last returned may still drive this session; the REPL drops a line that says no."""
+        return True
+
     @abstractmethod
     async def read_input(self, prompt: str = "> ") -> str:
         """

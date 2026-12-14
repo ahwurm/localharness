@@ -754,6 +754,8 @@ class OrchestratorREPL:
                         await self._await_turn_with_sigint(self._turn_task)
                     while self._bracket is not None:
                         await asyncio.sleep(0.05)
+                    if not getattr(self._channel, "sender_admitted", lambda: True)():
+                        continue  # a line can wait out a turn above; its sender may be removed meanwhile
                     bracket = await self._open_bracket("message")
                     task = await self._dispatch_input(user_input)
                     # Run as a task so a mid-turn Ctrl+C cancels the turn, not the session.

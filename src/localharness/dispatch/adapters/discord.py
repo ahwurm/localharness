@@ -99,7 +99,7 @@ class DiscordAdapter:
         self._client: Any = None
         self._client_task: asyncio.Task | None = None
         self._discord: Any = None
-        self._owner_dm: Any = None
+        self._owner_dms: dict[str, Any] = {}
 
     async def connect(self, on_message: OnMessage, on_reaction: OnReaction) -> None:
         """Log in and return once the gateway is ready. Refuses before any network: no discord.py,
@@ -177,10 +177,10 @@ class DiscordAdapter:
                 pass
 
     async def owner_conversation(self, owner_id: str) -> Any:
-        """The owner's direct messages, opened on first use and kept for the session."""
-        if self._owner_dm is None:
-            self._owner_dm = await (await self._client.fetch_user(int(owner_id))).create_dm()
-        return self._owner_dm
+        """The owner's direct messages, opened on first use for each owner id and kept for the session."""
+        if owner_id not in self._owner_dms:
+            self._owner_dms[owner_id] = await (await self._client.fetch_user(int(owner_id))).create_dm()
+        return self._owner_dms[owner_id]
 
     async def send(self, conversation: Any, text: str) -> Any:
         return await conversation.send(plain_links(text), suppress_embeds=True)

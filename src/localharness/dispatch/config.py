@@ -67,7 +67,9 @@ class DiscordSettings(BaseModel):
     @classmethod
     def _owner_is_allowed(cls, v: str, info: ValidationInfo) -> str:
         if v and v not in info.data.get("allow", []):
-            raise ValueError("owner must be one of dispatch.discord.allow")
+            raise ValueError("owner must be one of dispatch.discord.allow (to take the owner off the list, "
+                             "first set dispatch.discord.owner to an account that stays on it, "
+                             "or clear it when none stays)")
         return v
 
     def resolved_owner(self) -> str:

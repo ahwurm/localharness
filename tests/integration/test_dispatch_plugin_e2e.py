@@ -10,6 +10,7 @@ Per test:
   - test_workspace_layer_cannot_set_machine_keys     criterion 1: token/allow/channels are global-only
   - test_workspace_layer_cannot_widen_the_allowlist  criterion 1: a project cannot add a user
   - test_workspace_ack_applies                       criterion 1: ack IS layered
+  - test_an_account_removed_after_start_starts_no_turn  criterion 1: the machine's allow list is read again
   - test_disabled_dispatch_refuses_discord           criterion 3: tier 2, plugin off (real CLI)
   - test_missing_extra_refuses_with_install_line     criterion 3: tier 2, extra absent (pinned missing)
   - test_plugin_start_failure_never_falls_back       criterion 3: tier 3, start() raised
@@ -233,6 +234,26 @@ async def test_workspace_ack_applies(tmp_path, monkeypatch, printed, fake_home):
     assert ("react", f"m{hello.id}", "👀") in fake.log, fake.log
     assert not any(r[0] == "react" and r[2] == "✅" for r in fake.log), fake.log
     assert "ignoring dispatch.discord.ack" not in _summary(printed)
+
+
+async def test_an_account_removed_after_start_starts_no_turn(tmp_path, monkeypatch, printed):
+    from localharness.config.overlay import atomic_write_overlay
+    from localharness.dispatch.plugin import DispatchPlugin
+
+    fake = install_fake_discord(monkeypatch)
+    _extra(monkeypatch)
+    cfg = _global(tmp_path, monkeypatch, {**SETTINGS, "allow": ["42", "43"]})
+    real = DispatchPlugin.start
+
+    async def start(self, ctx):
+        await real(self, ctx)
+        atomic_write_overlay(tmp_path / "overrides.yaml", {"dispatch": {"discord": {"allow": ["42"]}}})
+    monkeypatch.setattr(DispatchPlugin, "start", start)
+
+    seen, _, ignored = await _drive(monkeypatch, fake, cfg, before=[(43, 7, "removed once the session was up")])
+    assert [e.content for e in seen] == ["hello"], seen
+    assert _sends(fake) == [("send", "c7", REPLY)], fake.log
+    _none_acked(fake, ignored)
 
 
 # --- criterion 3 -----------------------------------------------------------------------------------

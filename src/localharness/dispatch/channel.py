@@ -2,7 +2,7 @@
 
 Everything any chat platform would do the same way lives here: the inbound queue bridging the
 platform's push to the REPL's `read_input` pull, the allow-list (users, optionally conversations;
-the same user set gates reactions), the ack reaction at dequeue, reply routing to the originating
+the same user set gates reactions), the ack reaction when its turn starts, reply routing to the originating
 conversation, chunking at the adapter's `message_limit`, permission asks answered by reaction, the
 parked-call (pending) notices, silent tool activity, `send_error` and stop. Platform verbs live in
 one `ChatAdapter` per platform (`dispatch/adapters/`); this module never imports a platform SDK.
@@ -12,8 +12,10 @@ pending constants are copied verbatim (the message limit is now a parameter); th
 pinned by tests/integration/test_dispatch_discord_golden.py against both implementations.
 
 Config dict: `adapter` (ChatAdapter), `allow` (user ids, required to start), `channels`
-(conversation ids; empty = any), `ack` (emoji reacted at dequeue, default ✅; "" disables),
+(conversation ids; empty = any), `ack` (emoji reacted when a message's turn starts, default ✅; "" disables),
 `owner` (the user id a send with no message to answer goes to; "" = nobody),
+`live` (() -> (allow, channels, owner) | None: the settings as they read now, None when unusable; an account or
+conversation counts only when these and the start values both allow it; absent, the start values stand),
 `state_dir` (Path | None; read by the outbound attachment path),
 `config_dir` (Path | None; the session lock `<config_dir>/dispatch/<platform>.lock` is taken in
 start() and kept until the process ends; None takes none).
@@ -24,7 +26,7 @@ import asyncio
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, AsyncIterator, Awaitable, BinaryIO, Callable, Protocol
+from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, Protocol
 
 import structlog
 
@@ -334,6 +336,8 @@ class DispatchChannel(ChannelAdapter):
         self._channels: set[str] = {str(c) for c in config.get("channels", ()) if str(c).strip()}
         self._ack: str = config.get("ack", "✅")
         self._owner: str = str(config.get("owner") or "")
+        self._live: Callable[[], tuple[AbstractSet[str], AbstractSet[str], str] | None] = (
+            config.get("live") or (lambda: (self._allow, self._channels, self._owner)))
         self._state_dir = config.get("state_dir")
         self._config_dir = config.get("config_dir")
         self._lock: BinaryIO | None = None
@@ -404,9 +408,7 @@ class DispatchChannel(ChannelAdapter):
         image fetch, then empty — no text and no image."""
         if msg.is_bot:
             return
-        if msg.author_id not in self._allow:
-            return
-        if self._channels and msg.conversation_id not in self._channels:
+        if not self._admits(msg.author_id, msg.conversation_id):
             return
         if msg.load_images is not None:
             images, notes = await msg.load_images()
@@ -416,10 +418,26 @@ class DispatchChannel(ChannelAdapter):
             return
         await self._queue.put(msg)
 
+    def _admits(self, author: str, conversation: str | None = None) -> bool:
+        live = self._live()
+        if live is None:
+            return False
+        allow, channels, _ = live
+        return author in (self._allow & allow) and (
+            conversation is None or all(not scope or conversation in scope for scope in (self._channels, channels)))
+
+    def _owner_now(self) -> str:
+        live = self._live()
+        if live is None:
+            return ""
+        allow, _, owner = live
+        owner = owner if owner in self._allow else self._owner
+        return owner if owner in (self._allow & allow) else ""
+
     async def _on_reaction(self, user_id: str, message_id: int, emoji: str) -> None:
         # The allowlist is the SAME set that gates inbound messages — one definition of "who may
         # drive this session".
-        if str(user_id) not in self._allow:
+        if not self._admits(str(user_id)):
             return
         waiter = self._reaction_waiters.get(int(message_id or 0))
         if waiter is not None:
@@ -443,8 +461,15 @@ class DispatchChannel(ChannelAdapter):
         """Block until the next allowlisted message arrives; hold it for its turn; return its text."""
         if not self._ready.is_set():
             raise ChannelStartError("DispatchChannel.start() must be called before read_input()")
-        msg = self._slot = await self._queue.get()
+        msg = await self._queue.get()
+        while not self._admits(msg.author_id, msg.conversation_id):
+            msg = await self._queue.get()
+        self._slot = msg
         return (msg.text or "").strip() or " ".join(image_label(p) for p in msg.images)
+
+    def sender_admitted(self) -> bool:
+        msg = self._slot
+        return msg is None or self._admits(msg.author_id, msg.conversation_id)
 
     def take_images(self) -> list[dict]:
         images, self._images = self._images, []
@@ -485,13 +510,13 @@ class DispatchChannel(ChannelAdapter):
     def _owner_room(self) -> bool:
         return self._owner_sent < OWNER_MESSAGES
 
-    def _owner_reachable(self) -> bool:
-        return bool(self._owner and getattr(self._adapter, "owner_conversation", None)
+    def _owner_reachable(self, owner: str) -> bool:
+        return bool(owner and getattr(self._adapter, "owner_conversation", None)
                     and (self.background or self._turned))
 
     def can_notify(self) -> bool:
         return self._target() is not None or (
-            self._owner_reachable() and self._owner_room() and time.monotonic() >= self._lookup_retry_at)
+            self._owner_reachable(self._owner_now()) and self._owner_room() and time.monotonic() >= self._lookup_retry_at)
 
     def _pending_body(self, pending: Any, total: int) -> str:
         """The scheduled-run prefix, the head, the brief card, what a shell or code call hides, and how to answer."""
@@ -568,10 +593,11 @@ class DispatchChannel(ChannelAdapter):
 
     async def _owner_conversation(self) -> Any:
         """The owner's direct messages, or None when nobody may be written to first."""
-        if not self._owner_reachable() or time.monotonic() < self._lookup_retry_at:
+        owner = self._owner_now()
+        if not self._owner_reachable(owner) or time.monotonic() < self._lookup_retry_at:
             return None
         try:
-            return await asyncio.wait_for(self._adapter.owner_conversation(self._owner), OWNER_LOOKUP_TIMEOUT_S)
+            return await asyncio.wait_for(self._adapter.owner_conversation(owner), OWNER_LOOKUP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
             self._lookup_retry_at = time.monotonic() + OWNER_LOOKUP_BACKOFF_S
             self._owner_unreachable(e)
@@ -799,11 +825,7 @@ class DispatchChannel(ChannelAdapter):
     async def notice_on_first_contact(
         self, text: str, on_delivered: Callable[[], None] | None
     ) -> None:
-        """Send the line to the conversation of the message being answered, then run the receipt.
-
-        `_current_msg` is only ever set from the allowlist-gated queue, so a send to it reaches a
-        person who is allowed to drive this session. With no current message, or when the send
-        raises, the text is kept for the next message turn and nothing is called."""
+        """Send the line to the conversation of the message being answered, then run the receipt."""
         if self._current_msg is not None:
             try:
                 await self._send_or_raise(text)

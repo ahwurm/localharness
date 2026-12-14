@@ -2,16 +2,21 @@
 allowlisted chat messages, replies posted back.
 
 Off by default; needs the `dispatch` install extra (discord.py). plugins/builtin.py imports this
-module for every `--help`, `doctor` and `plugins list`, so at module level it imports only the
-plugin API and its own settings; the channel core and the adapters are imported inside the methods
-(importing anything under localharness.channels runs channels/__init__.py, which pulls in
+module for every `--help`, `doctor` and `plugins list`, so at module level it imports no chat SDK
+and nothing under localharness.channels; the channel core and the adapters are imported inside the
+methods (importing anything under localharness.channels runs channels/__init__.py, which pulls in
 prompt_toolkit). start() opens no network: the gateway connects when the REPL starts the channel.
 The settings are the only source of the Discord token, allow-list, channels and ack."""
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import structlog
+
+from localharness.core.private_files import open_regular
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.plugins.api import Availability, Check, Plugin, PluginContext, PluginManifest, SetupField
 
@@ -19,16 +24,69 @@ if TYPE_CHECKING:
     from localharness.channels.base import ChannelAdapter
     from localharness.core.bus import EventBus
 
+log = structlog.get_logger(__name__)
+
 NOT_CONFIGURED_HINT = ("localharness plugins enable dispatch --set discord.token=… "
                        "--set discord.allow=<your user id>")
 OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner, so nothing is sent first: "
                    "localharness plugins enable dispatch --set discord.owner=<id>")
+UNREADABLE_LINE = ("discord: the dispatch.discord settings in {files} cannot be read or are not valid, so until "
+                   "they are this session answers nobody, you included. Save a fixed file (no restart needed); "
+                   "`localharness doctor` names most causes, and the `error=` on this line the rest.")
+SETTINGS_CAP = 1 << 20
 
 
 def _effective(ctx: PluginContext) -> DiscordSettings:
     """The Discord settings of this context (a context without a DispatchConfig has the defaults)."""
     cfg = ctx.config if isinstance(ctx.config, DispatchConfig) else DispatchConfig()
     return cfg.discord
+
+
+def _stamp(path: str) -> tuple[int, int, int, int] | None:
+    """What differs after the file is edited, replaced or made readable again."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
+
+
+def _layer(path: str) -> dict:
+    """One settings file's `dispatch` section; a link is followed, as at start."""
+    import yaml
+    try:
+        with os.fdopen(open_regular(path), "rb") as fh:
+            raw = fh.read(SETTINGS_CAP + 1)
+    except FileNotFoundError:
+        return {}
+    if len(raw) > SETTINGS_CAP:
+        raise ValueError(f"over {SETTINGS_CAP} bytes")
+    return (yaml.safe_load(raw.decode("utf-8")) or {}).get("dispatch") or {}
+
+
+def _live_access(files: tuple[str, str]) -> Callable[[], tuple[frozenset[str], frozenset[str], str] | None]:
+    from localharness.config.overlay import deep_merge
+    seen: tuple | None = None
+    access = said = None
+
+    def live():
+        nonlocal seen, access, said
+        stamp = tuple(map(_stamp, files))
+        if stamp != seen:
+            seen = stamp
+            try:
+                section = deep_merge(*map(_layer, files))
+                s = DispatchConfig.model_validate({k: v for k, v in section.items() if k != "enabled"}).discord
+                access, said = (frozenset(s.allow), frozenset(s.channels), s.resolved_owner()), None
+            except Exception as exc:  # noqa: BLE001 — unusable settings admit nobody; the type only, a message can quote a value
+                access = None
+                seen = None if isinstance(exc, OSError) else stamp  # a failure of the moment is tried again; bad bytes stay bad until the file changes
+                if said != stamp:
+                    said = stamp
+                    log.warning(UNREADABLE_LINE.format(files=" and ".join(files)), error=type(exc).__name__)
+        return access
+
+    return live
 
 
 class DispatchPlugin(Plugin):
@@ -85,6 +143,7 @@ class DispatchPlugin(Plugin):
 
     def make_channel(self, name: str, bus: EventBus) -> ChannelAdapter:
         """The channel for `name`, built from the settings start() resolved."""
+        from localharness.config.loader import ConfigLoader
         from localharness.dispatch.adapters import ADAPTERS, load_adapter
         if name not in ADAPTERS:
             raise ValueError(f"dispatch has no {name!r} adapter (it has: {', '.join(ADAPTERS)})")
@@ -94,9 +153,11 @@ class DispatchPlugin(Plugin):
         from localharness.dispatch.channel import DispatchChannel
         s = self._settings
         adapter: Any = load_adapter(name)(token=s.token.get_secret_value())
+        files = ConfigLoader(config_dir=self._config_dir).plugin_layer_files()[:2]
         return DispatchChannel(bus, {"adapter": adapter, "allow": set(s.allow), "channels": set(s.channels),
                                      "ack": s.ack, "owner": s.resolved_owner(),
-                                     "state_dir": self._state_dir, "config_dir": self._config_dir})
+                                     "state_dir": self._state_dir, "config_dir": self._config_dir,
+                                     "live": _live_access(files)})
 
     def doctor(self, ctx: PluginContext) -> list[Check]:
         """Configured or not, from the settings (doctor runs without start()). Never the token, and
