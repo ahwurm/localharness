@@ -72,6 +72,52 @@ def test_the_sleep_file_is_not_written_through_a_link_planted_at_asleep_json_tmp
     assert not path.is_symlink() and take_asleep(path, workspace=HERE) is not None
 
 
+def test_a_link_at_the_sleep_file_is_not_woken_from_and_a_fifo_is_absent(tmp_path, caplog):
+    import os
+    import threading
+
+    from localharness.core.private_files import link_refusal
+
+    elsewhere = asleep_path(tmp_path / "elsewhere")
+    write_asleep(elsewhere, _resume(), workspace=HERE)  # a whole, valid sleeping record
+    path = asleep_path(tmp_path / "sessions")
+    path.parent.mkdir()
+    path.symlink_to(elsewhere)
+    with caplog.at_level("WARNING"):
+        assert take_asleep(path, workspace=HERE) is None and sleeping_sitting(path) is None
+    assert [r.getMessage() for r in caplog.records] == [
+        link_refusal(path, ", so the thread that slept there is not woken")]
+    assert elsewhere.is_file() and path.is_symlink()
+    path.unlink()
+    os.mkfifo(path)
+    for read in (lambda: take_asleep(path, workspace=HERE), lambda: sleeping_sitting(path)):
+        out: list = []
+        worker = threading.Thread(target=lambda r=read: out.append(r()), daemon=True)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive(), "a FIFO blocked the wake"
+        assert out == [None]
+
+
+def test_a_thread_over_the_wake_cap_keeps_its_words_and_loses_its_pictures(tmp_path, monkeypatch, caplog):
+    from localharness.cli import session_resume
+    from localharness.core.content import image_part, text_part
+    from tests.unit.test_image_content import png_bytes
+
+    picture = image_part(png_bytes(1, 1) + b"0" * 10_000)
+    conversation = ({"role": "user", "content": [text_part("look at this"), picture]},
+                    {"role": "assistant", "content": "a cat"})
+    monkeypatch.setattr(session_resume, "READ_CAP", 6_000)
+    path = asleep_path(tmp_path / "sessions")
+    with caplog.at_level("WARNING"):
+        write_asleep(path, _resume(conversation=conversation), workspace=HERE)
+
+    assert path.stat().st_size <= 6_000 and "pictures are dropped" in caplog.text
+    woken = take_asleep(path, workspace=HERE)
+    assert woken is not None and woken.conversation[1] == conversation[1]
+    assert woken.conversation[0]["content"].startswith("look at this\n[image dropped to fit the context window:")
+
+
 def test_a_thread_wakes_only_in_the_folder_it_slept_in(tmp_path, caplog):
     path = asleep_path(tmp_path / "sessions")
     write_asleep(path, _resume(), workspace=HERE)

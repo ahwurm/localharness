@@ -492,6 +492,19 @@ async def test_the_history_list_is_newest_first_titled_by_the_first_user_message
     assert rows[1]["size_bytes"] == old.stat().st_size
 
 
+async def test_the_history_list_skips_the_links_a_clone_names_and_still_answers(tmp_path):
+    bus, _, _, client = await _stack(tmp_path)
+    await bus.publish(UserMessage(agent_id="a", session_id="s1", content="hello phone", channel="mobile"))
+    (tmp_path / "sessions" / "zero.jsonl").symlink_to("/dev/zero")
+    (tmp_path / "sessions" / "gone.jsonl").symlink_to(tmp_path / "nowhere")
+    (tmp_path / "sessions" / "copy.jsonl").symlink_to(tmp_path / "sessions" / "s1.jsonl")
+
+    for url in ("/api/sessions", "/api/sessions?q=hello"):
+        got = await client.get(url, headers=BEARER)
+        assert got.status_code == 200
+        assert [(r["session_id"], r["title"]) for r in got.json()["sessions"]] == [("s1", "hello phone")]
+
+
 async def test_worker_session_logs_are_hidden_from_the_drawer_and_search(tmp_path):
     """A subagent's transcript is a session log too (`_ParentIdBus` stamps `parent_id` on
     every event it publishes), but it is not a chat: it never holds a `UserMessage`, so it

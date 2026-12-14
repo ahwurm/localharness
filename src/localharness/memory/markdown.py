@@ -1,10 +1,15 @@
 """MEMORY.md file manager for LocalHarness agents."""
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from localharness.core.private_files import atomic_write_text
+from localharness.core.content import MAX_REFERENCE_BYTES
+from localharness.core.private_files import READ_CAP, atomic_write_text, read_capped_text
 
 VALID_WRITABLE_SECTIONS = frozenset({"working_notes", "learned_behaviors"})
+
+_UNTOUCHED = ", so it is neither read nor rewritten"
+_NOT_LOADED = ", so it is not loaded into the prompt"
 
 _SECTION_HEADINGS = {
     "identity": "Identity",
@@ -30,10 +35,13 @@ class MarkdownMemory:
         return self._path.exists()
 
     def read(self) -> str:
-        """Read full file content. Returns empty string if file does not exist."""
-        if not self._path.exists():
-            return ""
-        return self._path.read_text(encoding="utf-8")
+        """The content the prompt may inline: empty when the file is absent, refused or over `MAX_REFERENCE_BYTES`."""
+        effect = _UNTOUCHED if self._path.is_symlink() else _NOT_LOADED  # a link is said in the rewriters' words, so it is said once
+        return read_capped_text(self._path, MAX_REFERENCE_BYTES, effect=effect) or ""
+
+    def _read_to_rewrite(self) -> str | None:
+        """A bad byte raises, so it is never written back as U+FFFD."""
+        return read_capped_text(self._path, READ_CAP, effect=_UNTOUCHED, errors="strict")
 
     def get_section(self, section_slug: str) -> str:
         """
@@ -61,10 +69,10 @@ class MarkdownMemory:
                 f"Section {section_slug!r} is not writable. "
                 f"Valid: {sorted(VALID_WRITABLE_SECTIONS)}"
             )
-        if not self._path.exists():
+        current = self._read_to_rewrite()
+        if current is None:
             raise FileNotFoundError(f"MEMORY.md not found: {self._path}")
         heading = _SECTION_HEADINGS[section_slug]
-        current = self._path.read_text(encoding="utf-8")
         updated = _replace_section(current, heading, content)
         atomic_write_text(self._path, updated)
 
@@ -81,15 +89,13 @@ class MarkdownMemory:
         Creates the file if it does not exist.
         """
         # Preserve mutable sections from existing file
-        existing_working_notes = ""
-        existing_learned_behaviors = ""
-        existing_session_lines = ""
-
-        if self._path.exists():
-            existing = self._path.read_text(encoding="utf-8")
-            existing_working_notes = _extract_section(existing, "Working Notes")
-            existing_learned_behaviors = _extract_section(existing, "Learned Behaviors")
-            existing_session_lines = _extract_section(existing, "Session History")
+        existing = self._read_to_rewrite()
+        if existing is None and os.path.lexists(self._path):
+            return  # refused and said so: it mirrors the database, so what is there is not replaced
+        existing = existing or ""
+        existing_working_notes = _extract_section(existing, "Working Notes")
+        existing_learned_behaviors = _extract_section(existing, "Learned Behaviors")
+        existing_session_lines = _extract_section(existing, "Session History")
 
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

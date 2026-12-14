@@ -1,6 +1,8 @@
 """Tests for MarkdownMemory MEMORY.md manager."""
 import pytest
 from pathlib import Path
+from localharness.core.content import MAX_REFERENCE_BYTES
+from localharness.core.private_files import link_refusal
 from localharness.memory.markdown import MarkdownMemory, VALID_WRITABLE_SECTIONS
 
 
@@ -195,3 +197,74 @@ def test_regenerate_leaves_the_target_of_a_link_planted_at_memory_md_tmp_alone(t
     mm.regenerate("agent_01", "Test Agent", "role", "", None)
     assert victim.read_text() == "keep\n"
     assert not (tmp_path / "MEMORY.md").is_symlink() and "# Memory:" in mm.read()
+
+
+def test_a_link_at_memory_md_is_not_read_into_memory(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("## Working Notes\n\nSECRET\n")
+    (tmp_path / "MEMORY.md").symlink_to(victim)
+    mm = MarkdownMemory(tmp_path / "MEMORY.md")
+    assert mm.read() == "" and mm.get_section("working_notes") == ""
+
+
+def test_a_link_at_memory_md_is_left_as_it_is_and_said_so_once(tmp_path, caplog):
+    victim = tmp_path / "victim"
+    victim.write_text("## Working Notes\n\nthe person's notes\n")
+    (tmp_path / "MEMORY.md").symlink_to(victim)
+    mm = MarkdownMemory(tmp_path / "MEMORY.md")
+    with caplog.at_level("WARNING"):
+        mm.regenerate("agent_01", "Test Agent", "role", "a fact", None)
+        mm.regenerate("agent_01", "Test Agent", "role", "a fact", None)
+        with pytest.raises(FileNotFoundError):
+            mm.update_section("working_notes", "mine")
+        assert mm.read() == ""
+    assert (tmp_path / "MEMORY.md").is_symlink() and victim.read_text() == "## Working Notes\n\nthe person's notes\n"
+    assert [r.getMessage() for r in caplog.records] == [
+        link_refusal(tmp_path / "MEMORY.md", ", so it is neither read nor rewritten")]
+
+
+def test_memory_md_over_the_prompt_bound_is_not_returned_by_read_and_said_so_once(tmp_path, caplog):
+    path = tmp_path / "MEMORY.md"
+    path.write_bytes(b"## Working Notes\n\n" + b"x" * MAX_REFERENCE_BYTES)
+    mm = MarkdownMemory(path)
+    with caplog.at_level("WARNING"):
+        assert mm.read() == "" and mm.get_section("working_notes") == ""
+    assert [r.getMessage() for r in caplog.records] == [
+        f"{path} is longer than {MAX_REFERENCE_BYTES} bytes, so it is not loaded into the prompt; shorten or remove it"]
+
+
+def test_memory_md_grown_past_the_prompt_bound_is_still_rewritten_and_keeps_its_working_notes(tmp_path):
+    path = tmp_path / "MEMORY.md"
+    path.write_text("## Working Notes\n\nkeep this\n\n## Session History\n\n" + "- a session\n" * 20_000, encoding="utf-8")
+    assert path.stat().st_size > MAX_REFERENCE_BYTES
+    mm = MarkdownMemory(path)
+    mm.regenerate("agent_01", "Test Agent", "role", "a fact", "- today: a new session")
+    mm.update_section("learned_behaviors", "and this")
+    text = path.read_text(encoding="utf-8")
+    assert all(kept in text for kept in ("keep this", "a fact", "- today: a new session", "and this"))
+
+
+def test_memory_md_over_the_cap_the_harness_reads_back_is_neither_read_nor_rewritten(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("localharness.memory.markdown.READ_CAP", 1000)
+    path = tmp_path / "MEMORY.md"
+    path.write_bytes(b"## Working Notes\n\n" + b"x" * 1000)
+    before = path.read_bytes()
+    mm = MarkdownMemory(path)
+    with caplog.at_level("WARNING"):
+        mm.regenerate("agent_01", "Test Agent", "role", "a fact", None)
+        with pytest.raises(FileNotFoundError):
+            mm.update_section("working_notes", "mine")
+    assert path.read_bytes() == before
+    assert [r.getMessage() for r in caplog.records] == [
+        f"{path} is longer than 1000 bytes, so it is neither read nor rewritten; shorten or remove it"]
+
+
+def test_memory_md_that_is_not_utf8_is_never_rewritten_with_the_bad_byte_replaced(tmp_path):
+    path = tmp_path / "MEMORY.md"
+    path.write_bytes(b"## Working Notes\n\ncaf\xe9\n")
+    mm = MarkdownMemory(path)
+    with pytest.raises(UnicodeDecodeError):
+        mm.regenerate("agent_01", "Test Agent", "role", "a fact", None)
+    with pytest.raises(UnicodeDecodeError):
+        mm.update_section("working_notes", "mine")
+    assert path.read_bytes() == b"## Working Notes\n\ncaf\xe9\n" and "caf�" in mm.read()

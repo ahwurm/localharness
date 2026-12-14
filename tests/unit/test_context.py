@@ -1316,6 +1316,42 @@ def test_the_compact_md_write_leaves_the_target_of_a_link_planted_at_compact_tmp
     assert not (tmp_path / "compact.md").is_symlink() and (tmp_path / "compact.md").read_text() == "summary"
 
 
+def test_load_compact_md_reads_nothing_through_a_link_and_calls_a_fifo_absent(tmp_path):
+    import os
+    import threading
+
+    from localharness.agent.context import load_compact_md
+    victim = tmp_path / "victim"
+    victim.write_text("SECRET environment\n")
+    (tmp_path / "linked.md").symlink_to(victim)
+    os.mkfifo(tmp_path / "fifo.md")
+    for name in ("linked.md", "fifo.md"):
+        out: list = []
+        worker = threading.Thread(target=lambda n=name: out.append(load_compact_md(tmp_path / n)), daemon=True)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive(), f"{name} blocked the load"
+        assert out == [None], name
+
+
+def test_load_compact_md_says_what_a_refusal_costs_and_reads_what_is_under_the_bound_as_before(tmp_path, caplog):
+    from localharness.agent.context import load_compact_md
+    from localharness.core.content import MAX_REFERENCE_BYTES
+    from localharness.core.private_files import link_refusal
+    victim = tmp_path / "victim"
+    victim.write_text("SECRET environment\n")
+    (tmp_path / "linked.md").symlink_to(victim)
+    (tmp_path / "long.md").write_bytes(b"x" * (MAX_REFERENCE_BYTES + 1))
+    (tmp_path / "ok.md").write_bytes(b"  kept \xff\r\nlines  \n")
+    cost = ", so your last session's summary is not loaded"
+    with caplog.at_level("WARNING"):
+        assert load_compact_md(tmp_path / "linked.md") is None and load_compact_md(tmp_path / "long.md") is None
+    assert [r.getMessage() for r in caplog.records] == [
+        link_refusal(tmp_path / "linked.md", cost),
+        f"{tmp_path / 'long.md'} is longer than {MAX_REFERENCE_BYTES} bytes{cost}; shorten or remove it"]
+    assert load_compact_md(tmp_path / "ok.md")["content"] == "[Prior Session Context]\nkept \ufffd\nlines"
+
+
 # ---------------------------------------------------------------------------
 # SCEN-04 plumbing: CompactionTriggered publication (Plan 12-01 Task 2)
 # ---------------------------------------------------------------------------

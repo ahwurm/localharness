@@ -19,6 +19,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from localharness.core.private_files import READ_CAP, read_capped
+
 _CLOSERS = frozenset({"TurnCompleted", "TurnFailed"})
 
 
@@ -93,10 +95,10 @@ def read_new_windows(
         if size <= start:
             continue
         try:
-            with open(path, "rb") as fh:
-                fh.seek(start)
-                raw = fh.read()
+            raw = read_capped(path, READ_CAP, offset=start, chunk=True, effect=", so memory does not learn from it")
         except OSError:
+            continue
+        if raw is None:
             continue
 
         turn_count_before = marks.get(f"{name}#turns", 0)

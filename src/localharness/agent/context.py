@@ -17,8 +17,8 @@ from typing import Any, Literal, NamedTuple
 from localharness.agent.taint import under_downloads
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS
 from localharness.core.types import Message, is_harness_message, is_outside_reply, provider_messages, result_digest
-from localharness.core.content import content_image_tokens, drop_images, text_of, with_text
-from localharness.core.private_files import atomic_write_text
+from localharness.core.content import MAX_REFERENCE_BYTES, content_image_tokens, drop_images, text_of, with_text
+from localharness.core.private_files import atomic_write_text, read_capped_text
 
 
 def _text_only(messages: list[Message]) -> list[Message]:
@@ -2022,13 +2022,13 @@ def _write_compact_md(path: Path, content: str) -> None:
     atomic_write_text(path, content)
 
 
+_NOT_LOADED = ", so your last session's summary is not loaded"
+
+
 def load_compact_md(compact_md_path: Path) -> Message | None:
     """Load compact.md from disk and return as a system message, or None if not found."""
-    if compact_md_path.exists():
-        content = compact_md_path.read_text(encoding="utf-8").strip()
-        if content:
-            return {"role": "system", "content": f"[Prior Session Context]\n{content}"}
-    return None
+    content = (read_capped_text(compact_md_path, MAX_REFERENCE_BYTES, effect=_NOT_LOADED) or "").strip()
+    return {"role": "system", "content": f"[Prior Session Context]\n{content}"} if content else None
 
 
 def render_summarizer_input(messages: list, max_input_chars: int | None = None) -> str:

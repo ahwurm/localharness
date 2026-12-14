@@ -27,6 +27,7 @@ import pytest
 
 from localharness.memory.config import MemoryArchivalConfig, MemoryConsolidationConfig
 from localharness.core.bus import EventBus
+from localharness.core.private_files import link_refusal
 from localharness.memory import consolidation
 from localharness.memory import resonance as res
 from localharness.memory.consolidation import (
@@ -120,6 +121,33 @@ def test_windows_close_on_completion_and_marks_advance(tmp_path: Path):
         fh.write(json.dumps({"event_type": "TurnCompleted", "session_id": "s1"}) + "\n")
     windows3, _ = read_new_windows(agent_dir / "sessions", marks)
     assert len(windows3) == 1 and "still typing" in windows3[0].text()
+
+
+def test_a_link_at_a_session_ledger_is_not_read(tmp_path: Path, caplog):
+    agent_dir = tmp_path / "agents" / "orchestrator"
+    elsewhere = _write_session(tmp_path / "elsewhere", "s1", [[{"event_type": "UserMessage", "content": "secret words"}]])
+    (agent_dir / "sessions").mkdir(parents=True)
+    (agent_dir / "sessions" / "s1.jsonl").symlink_to(elsewhere)
+    with caplog.at_level("WARNING"):
+        windows, marks = read_new_windows(agent_dir / "sessions", {})
+    assert windows == [] and marks == {}
+    assert [r.getMessage() for r in caplog.records] == [
+        link_refusal(agent_dir / "sessions" / "s1.jsonl", ", so memory does not learn from it")]
+
+
+def test_a_ledger_longer_than_the_cap_is_read_a_chunk_at_a_time_and_nothing_is_skipped(tmp_path: Path, monkeypatch):
+    from localharness.memory import streams
+
+    agent_dir = tmp_path / "agents" / "orchestrator"
+    path = _write_session(agent_dir, "s1", [
+        [{"event_type": "UserMessage", "content": f"turn number {i}"}] for i in range(6)])
+    monkeypatch.setattr(streams, "READ_CAP", path.stat().st_size // 6 * 5 // 2)  # two whole turns and a piece
+    seen: list[str] = []
+    marks: dict[str, int] = {}
+    for _ in range(6):
+        windows, marks = read_new_windows(agent_dir / "sessions", marks)
+        seen += [w.text() for w in windows]
+    assert seen == [f"turn number {i}" for i in range(6)]
 
 
 def test_windows_max_bound_defers_the_tail(tmp_path: Path):

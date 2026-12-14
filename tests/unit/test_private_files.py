@@ -755,3 +755,79 @@ def test_open_regular_refuses_fifo_directory_and_device_symlink(tmp_path):
         assert len(outcome) == 1 and isinstance(outcome[0], NotRegularFile)
     with pytest.raises(FileNotFoundError):
         open_regular(tmp_path / "absent")
+
+
+def test_open_regular_with_nofollow_refuses_a_link_at_the_name_and_follows_one_above_it(tmp_path):
+    from localharness.core.private_files import open_regular
+
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "f").write_text("x")
+    (tmp_path / "ln").symlink_to(tmp_path / "real" / "f")
+    (tmp_path / "dir").symlink_to(tmp_path / "real")
+    os.close(open_regular(tmp_path / "ln"))  # a plain open still follows
+    os.close(open_regular(tmp_path / "dir" / "f", nofollow=True))
+    with pytest.raises(OSError) as refused:
+        open_regular(tmp_path / "ln", nofollow=True)
+    assert refused.value.errno == errno.ELOOP
+
+
+def test_read_capped_reads_a_regular_file_exactly_from_an_offset_and_calls_a_missing_one_absent(tmp_path, caplog):
+    from localharness.core.private_files import READ_CAP, read_capped
+
+    path = tmp_path / "f"
+    path.write_bytes(b"0123456789")
+    absent = ", so it is treated as absent"
+    assert read_capped(path, READ_CAP, effect=absent) == b"0123456789"
+    assert read_capped(path, READ_CAP, effect=absent, offset=4) == b"456789"
+    assert read_capped(path, 10, effect=absent) == b"0123456789"
+    assert (read_capped(path, 4, effect=absent, chunk=True) == b"0123"
+            and read_capped(path, 4, effect=absent, offset=8, chunk=True) == b"89")
+    assert (read_capped(tmp_path / "absent", READ_CAP, effect=absent) is None
+            and read_capped(path / "below", READ_CAP, effect=absent) is None)
+    assert not caplog.records
+
+
+def test_read_capped_text_translates_newlines_as_read_text_does_and_replaces_a_bad_byte(tmp_path):
+    from localharness.core.private_files import read_capped_text
+
+    path = tmp_path / "f"
+    absent = ", so it is treated as absent"
+    path.write_bytes(b"a\r\nb\rc\n")
+    assert read_capped_text(path, 100, effect=absent) == path.read_text(encoding="utf-8") == "a\nb\nc\n"
+    path.write_bytes(b"ok \xff\n")
+    assert read_capped_text(path, 100, effect=absent) == "ok \ufffd\n"
+
+
+def test_read_capped_refuses_a_link_a_fifo_a_folder_and_a_long_file_and_names_each_once(tmp_path, caplog):
+    import logging
+    import threading
+
+    from localharness.core.private_files import link_refusal, read_capped
+
+    (tmp_path / "victim").write_text("secret\n")
+    (tmp_path / "link").symlink_to(tmp_path / "victim")
+    (tmp_path / "zero").symlink_to("/dev/zero")
+    os.mkfifo(tmp_path / "fifo")
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "long").write_bytes(b"x" * 11)
+    plain = "is not a regular file, so it is treated as absent; remove it"
+    said = {"link": link_refusal(tmp_path / "link", ", so it is treated as absent"),
+            "zero": link_refusal(tmp_path / "zero", ", so it is treated as absent"),
+            "fifo": f"{tmp_path / 'fifo'} {plain}", "folder": f"{tmp_path / 'folder'} {plain}",
+            "long": f"{tmp_path / 'long'} is longer than 10 bytes, so it is treated as absent; shorten or remove it"}
+
+    def promptly(name):
+        out: list = []
+        worker = threading.Thread(
+            target=lambda: out.append(read_capped(tmp_path / name, 10, effect=", so it is treated as absent")),
+            daemon=True)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive(), f"read_capped blocked on {name}"
+        return out[0]
+
+    with caplog.at_level(logging.DEBUG):
+        for name in said:
+            assert promptly(name) is None and promptly(name) is None
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == list(said.values())
+    assert [r.levelno for r in caplog.records].count(logging.DEBUG) == len(said)

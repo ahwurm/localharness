@@ -1,9 +1,12 @@
 """Owner-only files and directories, from the moment they exist — best effort.
 
 A link at a file's name is dealt with by what the file is for: an append or a truncating write refuses it
-(`private_opener`, `write_private_bytes`, `PrivateFileHandler`), a whole-file rewrite replaces it
-(`atomic_write_text`), a file a library opens by name is checked first (`is_symlink()`, refused with
-`link_refusal`), and only config a person authored is written through one (`follow_links=True`).
+(`private_opener`, `write_private_bytes`, `PrivateFileHandler`), a read refuses it (`read_capped`,
+`read_capped_text`, and `open_regular(nofollow=True)` where a read streams), a whole-file rewrite replaces it
+(`atomic_write_text`) unless the rewrite keeps part of what the file held, in which case the refused read
+leaves it as it is (MEMORY.md), a file a library opens by name is checked first (`is_symlink()`, refused with
+`link_refusal`), and only config a person authored is written through one (`follow_links=True`). A read's cap
+is `MAX_REFERENCE_BYTES` for text bound for the prompt and `READ_CAP` for anything else the harness reads back.
 
 The config directory holds keys, the phone token, grants, the trust store and every session log, so
 it is 0700 and the files in it are 0600. Creating with the mode (never write-then-chmod) leaves no
@@ -72,7 +75,7 @@ def say_once(message: str) -> None:
     _said.add(message)
 
 
-def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> int:
+def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None, nofollow: bool = False) -> int:
     """The one opener for a file the harness will READ and whose type it does not trust.
 
     A plain `open()` on a FIFO blocks before any check can run, and a symlink to a device hands back
@@ -84,15 +87,15 @@ def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> 
     A missing or unreadable path raises its own OSError, left as it is.
 
     With `dir_fd` the path is a name inside that directory and the open adds `O_NOFOLLOW`, so a link
-    planted at the name is refused (ELOOP) rather than followed."""
+    planted at the name is refused (ELOOP) rather than followed. `nofollow` does the same for a plain
+    path: the last name is not followed, a link in a folder above it still is."""
     if os.name == "nt":  # no FIFOs, no controlling terminal: only the type check below applies
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     else:
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
-    if dir_fd is not None:
-        fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
-    else:
-        fd = os.open(path, flags)
+    if dir_fd is not None or nofollow:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise NotRegularFile(errno.EINVAL, "not a regular file", str(path))
@@ -132,6 +135,37 @@ def read_private_text(name: str, *, dir_fd: int, cap: int, pattern: "re.Pattern[
     except UnicodeDecodeError:
         return None
     return text if pattern.fullmatch(text) else None
+
+
+READ_CAP = 128 << 20
+
+
+def read_capped(path: str | os.PathLike[str], cap: int, *, effect: str, offset: int = 0, chunk: bool = False) -> bytes | None:
+    """The bytes of `path` from `offset`, or None when it is absent or refused (said once, with `effect`); `chunk` takes the first `cap` bytes of a longer file instead of refusing it."""
+    try:
+        with os.fdopen(open_regular(path, nofollow=True), "rb") as fh:
+            fh.seek(offset)
+            data = fh.read(cap + 1)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except NotRegularFile:
+        why = f"{path} is not a regular file{effect}; remove it"
+    except OSError as exc:
+        if exc.errno != errno.ELOOP:
+            raise
+        why = link_refusal(path, effect)
+    else:
+        if chunk or len(data) <= cap:
+            return data[:cap]
+        why = f"{path} is longer than {cap} bytes{effect}; shorten or remove it"
+    say_once(why)
+    return None
+
+
+def read_capped_text(path: str | os.PathLike[str], cap: int, *, effect: str, errors: str = "replace") -> str | None:
+    """`read_capped` decoded as UTF-8, newlines translated as `Path.read_text` does; a bad byte becomes U+FFFD, or raises with `errors="strict"`."""
+    data = read_capped(path, cap, effect=effect)
+    return None if data is None else data.decode("utf-8", errors=errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def refuse_unwritable(path: Path) -> None:

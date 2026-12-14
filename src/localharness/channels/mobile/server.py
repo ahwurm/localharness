@@ -30,6 +30,7 @@ import asyncio
 import base64
 import binascii
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -47,6 +48,7 @@ from starlette.routing import Route
 from localharness.config import session_presence
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
 from localharness.core.events import ARTIFACT_ID_RE, ARTIFACT_MIMES
+from localharness.core.private_files import open_regular
 
 from . import auth, push
 from .channel import MobileChannel
@@ -1046,7 +1048,7 @@ class MobileServer:
                 if not base.is_dir():
                     return [], None
                 files = sorted(base.glob("*.jsonl"),
-                               key=lambda p: p.stat().st_mtime, reverse=True)
+                               key=lambda p: p.lstat().st_mtime, reverse=True)
             rows: list[dict] = []
             # No files[:SESSION_LIST_CAP] pre-slice: worker logs are skipped below for the
             # cost of one parsed line each, and pre-slicing would let them eat drawer slots.
@@ -1057,7 +1059,8 @@ class MobileServer:
                 match: Optional[str] = None
                 worker: Optional[bool] = None  # decided by the first parseable event only
                 try:
-                    with path.open(encoding="utf-8", errors="replace") as fh:
+                    # a clone names these files
+                    with os.fdopen(open_regular(path, nofollow=True), encoding="utf-8", errors="replace") as fh:
                         for lineno, raw in enumerate(fh):
                             if not q and lineno >= TITLE_SCAN_LINES:
                                 break

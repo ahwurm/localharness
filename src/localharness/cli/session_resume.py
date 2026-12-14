@@ -36,7 +36,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from localharness.core.private_files import atomic_write_text
+from localharness.core.content import drop_images
+from localharness.core.private_files import READ_CAP, atomic_write_text, read_capped
 from localharness.core.types import MessageProvenance, is_harness_message
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ ASLEEP_FILE = "asleep.json"
 scan ever lists it)."""
 
 ASLEEP_FORMAT = 1
+_NOT_WOKEN = ", so the thread that slept there is not woken"
 MAX_TURN = 1_000_000
 SLEEP_ACTION: tuple[str, str] = ("sleep", "")
 """`Resume.action` for a thread that slept, next to `("enable" | "disable", plugin)`."""
@@ -110,7 +112,15 @@ def write_asleep(path: Path, resume: Resume, *, workspace: str) -> None:
         "conversation": list(resume.conversation),
         "turn": resume.turn,
     }
-    atomic_write_text(path, json.dumps(record, ensure_ascii=True))
+    text = json.dumps(record, ensure_ascii=True)
+    if len(text) > READ_CAP:
+        log.warning("the sleeping thread is %d bytes, over the %d the wake takes, so its pictures are dropped",
+                    len(text), READ_CAP)
+        record["conversation"] = [
+            {**m, "content": drop_images(m["content"])} if isinstance(m.get("content"), list) else m
+            for m in record["conversation"]]
+        text = json.dumps(record, ensure_ascii=True)
+    atomic_write_text(path, text)
 
 
 def take_asleep(path: Path, *, workspace: str) -> Resume | None:
@@ -121,9 +131,8 @@ def take_asleep(path: Path, *, workspace: str) -> Resume | None:
     shared when no project has its own). A file that cannot be read as a thread is moved aside
     (`asleep.json.corrupt`) and logged, and the session starts fresh: a guess at a conversation is
     worse than none, and leaving the file in place would fail every wake the same way."""
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
+    raw = read_capped(path, READ_CAP, effect=_NOT_WOKEN)
+    if raw is None:
         return None
     try:
         resume, slept_in = _parse(json.loads(raw))
@@ -178,8 +187,9 @@ def sleeping_sitting(path: Path) -> str | None:
     """The sitting id of the thread asleep at `path`, or None — never raises: the drawer asks this
     about every delete, and a missing or unreadable file is simply "nothing is asleep"."""
     try:
-        _, _ = _parse(json.loads(path.read_bytes()))
-        return json.loads(path.read_bytes())["previous_sitting_id"]
+        record = json.loads(read_capped(path, READ_CAP, effect=_NOT_WOKEN) or b"")
+        _parse(record)
+        return record["previous_sitting_id"]
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
