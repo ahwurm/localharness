@@ -362,6 +362,7 @@ async def test_a_public_fetch_is_unchanged_and_pinned(monkeypatch):
     assert request.headers["host"] == "example.com"
     assert request.extensions["sni_hostname"] == "example.com"
     assert request.headers["user-agent"] == web_tool._UA
+    assert request.headers["accept-encoding"] == "gzip, deflate"
     assert request.extensions["timeout"] == {"connect": 20.0, "read": 20.0, "write": 20.0, "pool": 20.0}
 
 

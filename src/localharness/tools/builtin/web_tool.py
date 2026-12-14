@@ -41,6 +41,11 @@ FETCH_MAX_CHARS = 20000      # hard ceiling regardless of caller request
 # HTML/text exceeds any article; the cap is surfaced in the retained page, never silent.
 FETCH_MAX_BODY_BYTES = max(100_000, int(os.environ.get("LOCALHARNESS_FETCH_MAX_BODY_BYTES", "4000000")))
 _UA = "Mozilla/5.0 (compatible; LocalHarness/0.1; +https://localharness.dev)"
+# httpx picks a decoder from the REPLY's Content-Encoding, so the server chooses which library reads its bytes, and
+# brotli and zstandard are whatever the environment holds; a second coding multiplies what one read can expand to.
+_DECODABLE = frozenset({"", "gzip", "deflate", "identity"})
+_CODING_REFUSED = ("web_fetch decodes only gzip and deflate and asked for those; the server sent {coding}. "
+                   "Do not fetch this URL again; try another source.")
 
 # Opt-in self-hosted metasearch: set LOCALHARNESS_SEARXNG_URL to a SearXNG /search endpoint to
 # route web_search through it. Unset (the OSS default) keeps keyless DuckDuckGo.
@@ -86,13 +91,16 @@ async def _get_hop(hop: "netguard.Hop") -> tuple[Optional[str], list[bytes], boo
             # applies the environment's proxies itself (it does so only when `transport is None`):
             # check() decided, once. trust_env stays on for SSL_CERT_FILE / SSL_CERT_DIR.
             transport = _TRANSPORT if _TRANSPORT is not None else httpx.AsyncHTTPTransport(proxy=hop.proxy)
-            async with httpx.AsyncClient(transport=transport, follow_redirects=False,
-                                         timeout=20.0, headers={"User-Agent": _UA}) as client:
+            async with httpx.AsyncClient(transport=transport, follow_redirects=False, timeout=20.0,
+                                         headers={"User-Agent": _UA, "Accept-Encoding": "gzip, deflate"}) as client:
                 async with client.stream("GET", target, headers=headers,
                                          extensions=extensions) as resp:
                     if resp.is_redirect:
                         return resp.headers["location"], [], False, "", ""
                     resp.raise_for_status()
+                    coding = resp.headers.get("content-encoding", "").strip().lower()
+                    if coding not in _DECODABLE:
+                        raise httpx.DecodingError(_CODING_REFUSED.format(coding=repr(coding[:20])))
                     chunks: list[bytes] = []
                     total, capped = 0, False
                     async for chunk in resp.aiter_bytes():
