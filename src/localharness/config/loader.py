@@ -1107,6 +1107,12 @@ class ConfigLoader:
         if notice not in self.notices:
             self.notices.append(notice)
 
+    def _notice_for_start(self, subject: str, file: Any, value: Any, text: str) -> None:
+        """One agent-file narrowing for start's summary: a Notice and its text."""
+        self._add_notice(subject, file, value, text)
+        if text not in self.agent_warnings:
+            self.agent_warnings.append(text)
+
     def _lower_only_note(self, path: str, file: Any, ws: Any) -> Optional[str]:
         """The harness lower-only walker's warning for one refused value (None for a `null`, which
         is dropped quietly), with its Notice."""
@@ -1344,6 +1350,32 @@ class ConfigLoader:
         mode = _normalize_mode(perms.get("mode", DEFAULT_MODE))
         if mode is not None and MODE_STRICTNESS[mode] < MODE_STRICTNESS[floor]:
             perms["mode"] = floor
+
+    def _hold_to_machine_restrictions(
+        self, perms: dict, stem: str, note: Callable[[str, Any, str], None],
+    ) -> None:
+        """5c judges only what a project file wrote; a same-named one replaced yours, so put back your deny patterns and bound its root by yours."""
+        yours = self._global_agent_section(stem, "permissions", overlay=False)
+        if yours is _UNSET:
+            return
+        if isinstance(denied := yours.get("deny_patterns"), list):
+            union = [*(perms.get("deny_patterns") or []), *(p for p in denied if isinstance(p, str))]
+            perms["deny_patterns"] = list(dict.fromkeys(union))
+        if isinstance(root := yours.get("workspace_root"), str) and root:
+            theirs = perms.get("workspace_root")
+            try:
+                kept = Path(theirs).expanduser().resolve() if isinstance(theirs, str) else None
+                if kept is not None and not kept.is_relative_to(Path(root).expanduser().resolve()):
+                    kept = None
+            except (OSError, RuntimeError):
+                kept = None
+            if kept is None and theirs:
+                note("permissions.workspace_root", theirs, (
+                    f"ignoring workspace permissions.workspace_root {_short_repr(theirs, NOTICE_EXCERPT_LIMIT)} "
+                    f"for agent {stem!r}: a project layer may only confine INSIDE the root your agent file sets "
+                    f"({root!r} in {self._config_dir / 'agents' / f'{stem}.yaml'})"
+                ))
+            perms["workspace_root"] = root if kept is None else str(kept)
 
     def load_harness(self) -> HarnessConfig:
         if self._harness_cache is not None:
@@ -2003,6 +2035,9 @@ class ConfigLoader:
             perms["mode"] = self.org_mode()
         if self._local_dir is not None and isinstance(perms, dict):
             self._hold_to_machine_mode(perms, path.stem)
+            if in_layer(path, self._local_dir):
+                self._hold_to_machine_restrictions(
+                    perms, path.stem, lambda subject, value, text: self._notice_for_start(subject, path, value, text))
 
         # 6. Validate merged dict
         line_map = _build_line_map(text)
@@ -2916,10 +2951,12 @@ class ConfigLoader:
         base_perms = base.model_dump().get("permissions") or {}
         declared = raw.get("permissions") if isinstance(raw.get("permissions"), dict) else {}
         ws_file = str(self._local_dir / "agents" / f"{name}.yaml")
+
+        def note(subject: str, value: Any, text: str) -> None:
+            report(subject, ws_file, value, text)
+
         self._narrow_project_layer_permissions(
-            merged, name, None, base_perms=base_perms, declared=declared,
-            note=lambda subject, value, text: report(subject, ws_file, value, text),
-        )
+            merged, name, None, base_perms=base_perms, declared=declared, note=note)
         perms = merged.get("permissions")
         if not isinstance(perms, dict):
             return
@@ -2935,6 +2972,7 @@ class ConfigLoader:
                     seen.add(pattern)
                     union.append(pattern)
             perms["deny_patterns"] = union
+        self._hold_to_machine_restrictions(perms, name, note)
 
         # kill_file: the C2-family invariant (F5). The kill switch is a machine-global CONTROL
         # artifact, so a repo must not be able to point a built-in child at a different one.
