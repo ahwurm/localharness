@@ -1535,10 +1535,13 @@ def _skipped_agent_file(f: Path, exc: Exception) -> None:
     )
 
 
-def _warn_agent_problems(problems: list) -> None:
-    """Warn the project-layer agent files that do not load, after discover_agents' parse warnings."""
+def _warn_agent_problems(problems: list, opened: str, named: bool) -> None:
+    """Warn of project agent files that do not load and of misnamed agent files of yours, after discover_agents' parse warnings."""
     from localharness.config.loader import PROBLEM_LINE_CAP, problem_lines
-    shown = [p for p in problems if p.origin == "project" and not p.loads and p.kind != "parse"]
+    usual_root = named or opened in ("orchestrator", "default")
+    shown = [p for p in problems if p.kind != "parse" and (
+        (p.origin == "project" and not p.loads)
+        or (p.origin == "machine" and (p.path.stem == opened or (p.loads and not usual_root))))]
     for line in problem_lines(shown, PROBLEM_LINE_CAP):
         err_console.print("[yellow]⚠ " + escape(line) + "[/yellow]", soft_wrap=True)
 
@@ -1546,7 +1549,7 @@ def _warn_agent_problems(problems: list) -> None:
 def _migrate_legacy_root_agent_yaml(agents_dir: Path) -> None:
     """Phase 33.1 (ORCH-01/03): one-time root-agent rename on the global agents dir —
     agents/default.yaml -> agents/orchestrator.yaml with the name: field REWRITTEN
-    (a bare file rename is not enough: discovery reads the name: key, and the legacy
+    (a bare file rename is not enough: the loaded agent takes its name from the name: key, and the legacy
     file carries name: default). The MemoryStore data directory migrates separately
     inside MemoryStore.open() (Phase 33.1 plan 01).
 
@@ -2097,8 +2100,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
 
     _ensure_packaged_tools(cfg_path)
 
-    # Discover agents (migrate the legacy root-agent YAML first so discovery reads the
-    # rewritten name: field, not the stale name: default — Phase 33.1 ORCH-01/03)
+    # Discover agents (migrate the legacy root-agent YAML first)
     # The rename WRITES (creates orchestrator.yaml, unlinks default.yaml). It migrates the
     # mint-scaffolded ROOT agent, which stays global by phase 39's carve-out, so it names the
     # GLOBAL layer explicitly and can never be handed a workspace agents dir — a project folder
@@ -2171,8 +2173,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     # read-only agent ran auto), deny patterns, workspace_root, budget, MCP servers, memory and
     # context settings. No fallback is kept, because no legitimate path reaches this line without
     # a file: every agent here was read from one (discovered, or minted just above), and
-    # `--agent <name>` with no file already stopped at "not found". A not-found error here means a
-    # file whose `name:` is not its file name — still that file's settings, still refused.
+    # `--agent <name>` with no file already stopped at "not found".
     agent_name_str: str = selected_data.get("name", "orchestrator")
     try:
         agent_config = loader.load_agent(agent_name_str)
@@ -3195,7 +3196,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.orchestrator.router import AgentCreationFlow
         from localharness.orchestrator.cards import AgentCardRegistry
         card_registry = AgentCardRegistry(loader=loader, root_name=agent_config.name)
-        _warn_agent_problems(card_registry.refresh())
+        _warn_agent_problems(card_registry.refresh(), agent_name_str, bool(agent_name))
         orchestrator = AgentCreationFlow(card_registry=card_registry)
 
         # --- 9a. Project instructions (spec 17; D-48, D-67, D-69) ---

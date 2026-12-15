@@ -714,7 +714,7 @@ def test_a_markup_lookalike_file_name_prints_literally_through_both_printers(tmp
     monkeypatch.setattr(sc, "err_console", Console(file=out, width=500))
     x, y = tmp_path / "[\x1b/red]x.yaml", tmp_path / "[\x1b/red]y.yaml"
     sc._skipped_agent_file(x, ConfigParseError(str(x), 1, 1, "bad"))
-    sc._warn_agent_problems([AgentProblem(y, "project", "invalid-name", INVALID_AGENT_NAME, "rename the file")])
+    sc._warn_agent_problems([AgentProblem(y, "project", "invalid-name", INVALID_AGENT_NAME, "rename the file")], "orchestrator", False)
     text = out.getvalue()
     assert "[/red]x.yaml" in text and "[/red]y.yaml" in text and "\x1b" not in text
 
@@ -724,10 +724,10 @@ def test_start_caps_project_problem_lines_with_the_pointer(tmp_path, monkeypatch
 
     errs = _capture_err_console(monkeypatch)
     problem = lambda i: AgentProblem(tmp_path / f"a{i}.yaml", "project", "validation", "capabilities: bad", "edit the file")
-    sc._warn_agent_problems([problem(i) for i in range(25)])
+    sc._warn_agent_problems([problem(i) for i in range(25)], "orchestrator", False)
     assert len(errs) == 21 and "...and 5 more; run localharness agent list" in errs[-1]
     errs.clear()
-    sc._warn_agent_problems([problem(0)])
+    sc._warn_agent_problems([problem(0)], "orchestrator", False)
     assert len(errs) == 1 and "...and" not in errs[0]
 
 
@@ -740,7 +740,7 @@ def test_start_warns_only_project_problems_that_do_not_load(tmp_path, monkeypatc
         AgentProblem(tmp_path / "b.yaml", "machine", "validation", "r", "f"),
         AgentProblem(tmp_path / "c.yaml", "project", "mismatch", "r", "f"),
         AgentProblem(tmp_path / "d.yaml", "project", "parse", "r", "f"),
-    ])
+    ], "orchestrator", False)
     assert len(errs) == 1 and "a.yaml" in errs[0]
 
 

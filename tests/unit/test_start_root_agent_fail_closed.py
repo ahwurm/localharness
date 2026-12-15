@@ -124,24 +124,22 @@ async def test_a_typo_in_the_root_agent_file_refuses_start(tmp_path, monkeypatch
     assert f"{ROOT}.yaml" in err and "permisions" in err and "(line 4)" in err, err
 
 
-async def test_an_agent_file_the_loader_cannot_find_by_name_refuses_start(
+async def test_an_agent_file_whose_name_is_not_its_file_name_starts_as_its_file_name_keeping_its_mode_and_deny_patterns(
     tmp_path, monkeypatch, fake_home, capsys
 ):
-    """No fallback is kept for "not found" either. `start` only reaches the load with an agent read
-    from a file (discovered, or minted a line earlier), so not-found means a file whose `name:` is
-    not its file name — and a bare config would drop that file's mode just the same."""
     renamed = READ_ONLY_AGENT.replace("name: orchestrator", "name: helper")
     session_home(tmp_path, monkeypatch, fake_home, agent=renamed)
     seen = record_session(monkeypatch)
 
-    assert await refused(seen) == 1
-    assert not seen["ran"]
+    await _drive()
+
+    assert seen["mode"] == "read-only" and "bash(sentinel-agent-deny *)" in seen["deny"], seen
     err = " ".join(capsys.readouterr().err.split())
-    assert "helper" in err and "helper.yaml" in err, err
+    assert "orchestrator.yaml: name: 'helper' ignored; orchestrator.yaml is agent 'orchestrator'" in err, err
 
 
 async def test_a_valid_read_only_agent_still_starts_read_only(tmp_path, monkeypatch, fake_home):
-    """The control for the three refusals: the same agent file with no leftover starts, runs
+    """The control for the two refusals: the same agent file with no leftover starts, runs
     `read-only`, keeps its deny pattern, and asks no trust question (not `auto`)."""
     session_home(tmp_path, monkeypatch, fake_home, agent=READ_ONLY_AGENT)
     seen = record_session(monkeypatch)

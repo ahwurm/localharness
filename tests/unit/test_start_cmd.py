@@ -1960,7 +1960,7 @@ async def test_agent_flag_default_redirects_to_orchestrator(tmp_path, monkeypatc
 # ---------------------------------------------------------------------------
 # Phase 33.1 (ORCH-01/03): the one-time root-agent YAML migration helper.
 # agents/default.yaml -> agents/orchestrator.yaml with name: rewritten (a bare rename
-# is not enough — discovery reads the name: key). Idempotent + crash-safe + collision-safe.
+# is not enough — the loaded agent takes its name from the name: key). Idempotent + crash-safe + collision-safe.
 # ---------------------------------------------------------------------------
 
 def test_migrate_legacy_root_yaml_renames_and_rewrites_name(tmp_path):

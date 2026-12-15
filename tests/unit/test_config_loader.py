@@ -650,8 +650,9 @@ def test_a_project_agent_file_named_by_path_cannot_be_loaded_as_a_machine_agent(
     _write_yaml(ws / "agents" / "aaa.yaml", {"name": by_path, "role": "r"})
     loader = ConfigLoader(config_dir=machine, local_config_dir=ws)
     assert loader.load_agent("evil").permissions.budget.max_actions == 30
+    assert loader.discover_agents()[0]["name"] == "aaa"
     with pytest.raises(ConfigNotFoundError) as refused:
-        loader.load_agent(loader.discover_agents()[0]["name"])
+        loader.load_agent(by_path)
     assert str(refused.value.__cause__) == INVALID_AGENT_NAME
     assert "Searched" not in str(refused.value)
 

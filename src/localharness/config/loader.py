@@ -3088,13 +3088,12 @@ class ConfigLoader:
 
     @staticmethod
     def read_agent_file(path: Path) -> dict:
-        """One agent file as a dict, `name` defaulted to the stem; a parse error carries no snippet."""
+        """One agent file as a dict, `name` its stem whatever the file says; a parse error carries no snippet."""
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         except yaml.YAMLError as exc:
             raise _parse_error(path, exc) from None
-        if "name" not in data:
-            data["name"] = path.stem
+        data["name"] = path.stem
         return data
 
     def discover_agents(
