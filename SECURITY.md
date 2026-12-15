@@ -59,7 +59,7 @@ An in-project `.localharness/` sets only what changes agent behaviour inside the
 
 ### Machine-level-only settings
 
-A project's value for a setting that decides where a request or credential goes, what the harness launches or imports, which outside file it writes or what your own keys do is ignored with a warning; only your machine-level `config.yaml` or `overrides.yaml` sets it, and your global config is trusted as it is. All of them:
+A project's value for a setting that decides where a request or credential goes, what the harness launches or imports, which outside file it writes or what your own keys do is ignored with a warning; only your machine-level `config.yaml` or `overrides.yaml` sets it. All of them:
 
 - `provider.base_url`, `provider.api_key`, `extra_endpoints`, `active_endpoint`, `pending_preset`, `server`, `autosense`, `effort_budget`, `terminal.keys`, `org.audit_log_path`, `org.hooks`, `org.enforce_capability_floor`, `org.web_fetch_allow_private`, `org.default_effort`, `channels.remote_unattended`, `channels.unattended_max_actions`, `instructions.max_ratio`, `instructions.children`, `proposer.base_url`, `proposer.api_key`, `image.comfyui_url`, `image.workflow`, `mobile.public_url`, `dispatch.discord.token`, `dispatch.discord.allow`, `dispatch.discord.channels`
 - `dispatch.discord.owner`
@@ -82,7 +82,7 @@ A project may make an agent's `permissions.budget.max_actions` and `max_duration
 Every tool call of every agent, subagents included, passes one decision function before it runs: code, not a model's judgment. `run --disposable-machine` answers every ask or no-answer refusal here yes, except on the harness's own entries.
 
 - **`Agent says`** is the one model-written line on a held call (no verdict reads its `purpose` argument) and can be wrong or steered by text the agent read.
-- **Trust question:** `auto`, and `trusted` unless your global config gives `trusted` or `unattended`, ask once per workspace; a record at the session's root or any folder above it answers, so a yes for `$HOME` covers every repository under it (delete the entry to be asked again). A yes loads the project's `.localharness/` config and runs its calls under that mode, a "no" runs `guarded`, as does a session that cannot ask, or that no person at a terminal started, with no record, recording nothing.
+- **Trust question:** `auto`, and `trusted` or `unattended` unless your global config gives either (not when a project's file replaces the agent file that gives it), ask once per workspace; a record at the session's root or any folder above it answers, so a yes for `$HOME` covers every repository under it (delete the entry to be asked again). A yes loads the project's `.localharness/` config and runs its calls under that mode, a "no" runs `guarded`, as does a session that cannot ask, or that no person at a terminal started, with no record, recording nothing.
 - **A repository can only tighten the session mode:** a mode looser than your global config gives that agent is ignored; its `grants.yaml` is never read; it can still add agents with more tools and MCP servers, which start only in a project you trusted, whatever the mode; a project's file for one of your agents keeps your agent file's `deny_patterns` and `workspace_root` (its own root counts only inside yours) but replaces its role and `tools`.
 
 **Modes** (`permissions.mode` or `/mode`; most permissive first):

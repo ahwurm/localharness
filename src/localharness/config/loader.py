@@ -1344,6 +1344,14 @@ class ConfigLoader:
         return (_normalize_mode(self._global_agent_value(stem, "permissions", "mode"))
                 or _org_mode(g_over) or _org_mode(g_cfg) or DEFAULT_MODE)
 
+    def vouched_mode(self, stem: str) -> Optional[str]:
+        """Your agent file's mode vouches for your own definition of the agent, not for a project's file that replaces it."""
+        yours = self._global_agent_section(stem, "permissions", overlay=False)
+        winner = self.agent_file(stem)
+        if winner and winner.origin != "machine" and isinstance(yours, dict) and _normalize_mode(yours.get("mode")):
+            return None
+        return self.machine_mode(stem)
+
     def _hold_to_machine_mode(self, perms: dict, stem: str) -> None:
         """The last word on the mode, after 5d: 5c sees no mode when a project file has none, and org_mode() never reads your agent file."""
         floor = self.machine_mode(stem)

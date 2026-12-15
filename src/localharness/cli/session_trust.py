@@ -21,7 +21,7 @@ Three ways a session gets past it, and only one of them is a prompt:
 
 A session that cannot ask and has no record runs ``guarded`` — fail closed, and record nothing,
 so the next interactive session in that directory still gets its one question. Which modes ask is
-:func:`_asks`; ``unattended`` in config still bypasses everything exactly as it did before.
+:func:`_asks`.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir
 log = logging.getLogger(__name__)
 
 TRUST_GATED_MODE = "auto"
-"""The mode that always asks this question; :func:`_asks` says when ``trusted`` does too."""
+"""The mode that always asks this question; :func:`_asks` says which others do."""
 
 UNTRUSTED_MODE = "guarded"
 """Where a "no", and a session that could not ask, land.
@@ -62,6 +62,17 @@ TRUST_QUESTION_WITH_INSTRUCTIONS = (
 file (``CLAUDE.md``, ``AGENTS.md`` or ``.localharness/INSTRUCTIONS.md``). Its yes creates no
 ``.localharness/``, so the clause rides here exactly as it rides ``OFFER_PROMPT``: a yes makes the
 file usable, a no declines it for the session. Never a second question."""
+
+TRUST_QUESTION_UNATTENDED = (
+    "Trust this workspace? LocalHarness will load its .localharness config and run tools here "
+    "without asking, dangerous actions included: this agent is unattended."
+)
+"""`TRUST_QUESTION` for an ``unattended`` agent, which has no stop for dangerous actions."""
+
+TRUST_QUESTION_UNATTENDED_WITH_INSTRUCTIONS = (
+    "Trust this workspace? LocalHarness will load its .localharness config and its {name}, and "
+    "run tools here without asking, dangerous actions included: this agent is unattended."
+)
 
 TRUST_QUESTION_DETAIL = (
     "Answering yes records {root} and this is not asked here again. Answering no runs this "
@@ -211,9 +222,10 @@ async def _settle(gate: Any, notice: Any, instructions: Any) -> str:
         # interactive session in this directory still gets its one question.
         return _decline(gate, notice, CANNOT_ASK_NOTICE)
 
+    plain, with_name = ((TRUST_QUESTION_UNATTENDED, TRUST_QUESTION_UNATTENDED_WITH_INSTRUCTIONS)
+                        if gate.mode == "unattended" else (TRUST_QUESTION, TRUST_QUESTION_WITH_INSTRUCTIONS))
     name = getattr(getattr(instructions, "state", None), "name", None)
-    question = (TRUST_QUESTION_WITH_INSTRUCTIONS.format(name=name)
-                if isinstance(name, str) and name else TRUST_QUESTION)
+    question = with_name.format(name=name) if isinstance(name, str) and name else plain
     answer = await gate.asker(_request(root, question))
     if getattr(answer, "allowed", False):
         # This question never shows the server list, so its Yes approves no server (R18): they
@@ -232,10 +244,10 @@ async def _settle(gate: Any, notice: Any, instructions: Any) -> str:
 
 
 def _asks(gate: Any) -> bool:
-    """``trusted`` is looser than the ``guarded`` a no gives and a project can set it: ask unless your own config did (none given: asks)."""
+    """``trusted`` and ``unattended`` are looser than the ``guarded`` a no gives and a project can set them: ask unless your own files vouch for the mode (none given: asks)."""
     mode = getattr(gate, "mode", None)
     return mode == TRUST_GATED_MODE or (
-        mode == "trusted" and getattr(gate, "machine_mode", None) not in ("trusted", "unattended"))
+        mode in ("trusted", "unattended") and getattr(gate, "vouched_mode", None) not in ("trusted", "unattended"))
 
 
 def _instructions_call(instructions: Any, method: str, *args: Any) -> None:

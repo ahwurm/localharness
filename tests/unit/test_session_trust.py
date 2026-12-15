@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -24,6 +25,7 @@ from localharness.cli.session_trust import (
     RECOGNIZED_NOTICE,
     TRUST_OPTIONS_LEGEND,
     TRUST_QUESTION,
+    TRUST_QUESTION_WITH_INSTRUCTIONS,
     UNTRUSTED_MODE,
     establish_session_trust,
     state_store_for,
@@ -35,13 +37,13 @@ from localharness.config.paths import WORKSPACE_DIR_NAME
 
 
 def _gate(tmp_path: Path, boundary: Path | None, asker=None, mode: str = "auto",
-          machine_mode: str | None = None) -> PermissionGate:
+          vouched_mode: str | None = None) -> PermissionGate:
     return PermissionGate(
         boundary=boundary,
         workspace=boundary if boundary is not None else Path.home(),
         grants=GrantStore(tmp_path / "grants.yaml"),
         mode=mode,  # type: ignore[arg-type]
-        machine_mode=machine_mode,
+        vouched_mode=vouched_mode,
         asker=asker,
         channel_name="test",
     )
@@ -312,7 +314,7 @@ async def test_a_mode_somebody_chose_explicitly_is_never_second_guessed(tmp_path
     project = tmp_path / "pinned"
     project.mkdir()
     asked: list[PermissionRequest] = []
-    gate = _gate(tmp_path, project, asker=_answers("reject_once", asked), mode=mode, machine_mode=mode)
+    gate = _gate(tmp_path, project, asker=_answers("reject_once", asked), mode=mode, vouched_mode=mode)
 
     assert await establish_session_trust(gate) == mode
     assert asked == []
@@ -320,18 +322,51 @@ async def test_a_mode_somebody_chose_explicitly_is_never_second_guessed(tmp_path
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("machine_mode, asks", [
+@pytest.mark.parametrize("mode", ["trusted", "unattended"])
+@pytest.mark.parametrize("vouched_mode, asks", [
     (None, True), ("auto", True), ("guarded", True), ("read-only", True), ("trusted", False), ("unattended", False),
 ])
-async def test_a_trusted_asks_unless_your_own_mode_is_trusted_or_unattended(tmp_path, machine_mode, asks):
+async def test_a_trusted_or_unattended_asks_unless_your_own_definition_gives_trusted_or_unattended(
+    tmp_path, mode, vouched_mode, asks
+):
     project = tmp_path / "cloned"
     project.mkdir()
     asked: list[PermissionRequest] = []
-    gate = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode="trusted", machine_mode=machine_mode)
+    gate = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode=mode, vouched_mode=vouched_mode)
 
-    assert await establish_session_trust(gate) == "trusted"
+    assert await establish_session_trust(gate) == mode
     assert len(asked) == asks
     assert trust.is_trusted_tree(project) is (True if asks else None)
+
+
+UNATTENDED_QUESTION = (
+    "Trust this workspace? LocalHarness will load its .localharness config and run tools here "
+    "without asking, dangerous actions included: this agent is unattended."
+)
+UNATTENDED_QUESTION_WITH_CLAUDE_MD = (
+    "Trust this workspace? LocalHarness will load its .localharness config and its CLAUDE.md, and run tools "
+    "here without asking, dangerous actions included: this agent is unattended."
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, plain, with_name", [
+    ("auto", TRUST_QUESTION, TRUST_QUESTION_WITH_INSTRUCTIONS.format(name="CLAUDE.md")),
+    ("trusted", TRUST_QUESTION, TRUST_QUESTION_WITH_INSTRUCTIONS.format(name="CLAUDE.md")),
+    ("unattended", UNATTENDED_QUESTION, UNATTENDED_QUESTION_WITH_CLAUDE_MD),
+])
+@pytest.mark.parametrize("instructions", [None, Mock(state=SimpleNamespace(name="CLAUDE.md"))], ids=["alone", "with-claude-md"])
+async def test_the_question_does_not_promise_a_stop_for_dangerous_actions_to_an_unattended_agent(
+    tmp_path, mode, plain, with_name, instructions
+):
+    project = tmp_path / "cloned"
+    project.mkdir()
+    asked: list[PermissionRequest] = []
+    gate = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode=mode)
+
+    await establish_session_trust(gate, instructions=instructions)
+
+    assert [request.reason for request in asked] == [with_name if instructions else plain]
 
 
 @pytest.mark.asyncio
@@ -339,7 +374,7 @@ async def test_a_trusted_over_auto_asks_once_and_a_yes_keeps_it(tmp_path):
     project = tmp_path / "cloned"
     project.mkdir()
     asked: list[PermissionRequest] = []
-    gate = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode="trusted", machine_mode="auto")
+    gate = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode="trusted", vouched_mode="auto")
 
     assert await establish_session_trust(gate) == "trusted"
     assert len(asked) == 1 and TRUST_QUESTION in asked[0].display
@@ -350,14 +385,14 @@ async def test_a_trusted_over_auto_asks_once_and_a_yes_keeps_it(tmp_path):
 async def test_a_trusted_over_auto_runs_guarded_on_a_no_and_is_remembered(tmp_path):
     project = tmp_path / "cloned"
     project.mkdir()
-    gate = _gate(tmp_path, project, asker=_answers("reject_once"), mode="trusted", machine_mode="auto")
+    gate = _gate(tmp_path, project, asker=_answers("reject_once"), mode="trusted", vouched_mode="auto")
 
     assert await establish_session_trust(gate) == UNTRUSTED_MODE
     assert gate.mode == UNTRUSTED_MODE
     assert trust.is_trusted_tree(project) is False
 
     asked: list[PermissionRequest] = []
-    second = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode="trusted", machine_mode="auto")
+    second = _gate(tmp_path, project, asker=_answers("allow_once", asked), mode="trusted", vouched_mode="auto")
     assert await establish_session_trust(second) == UNTRUSTED_MODE
     assert asked == []
 
@@ -367,7 +402,7 @@ async def test_a_trusted_over_auto_runs_guarded_when_nobody_can_ask(tmp_path):
     project = tmp_path / "cloned"
     project.mkdir()
     notices: list[str] = []
-    gate = _gate(tmp_path, project, mode="trusted", machine_mode="auto")
+    gate = _gate(tmp_path, project, mode="trusted", vouched_mode="auto")
 
     assert await establish_session_trust(gate, notices.append) == UNTRUSTED_MODE
     assert trust.is_trusted_tree(project) is None, "an unasked question must record nothing"
@@ -381,7 +416,7 @@ async def test_a_trust_step_that_raises_runs_guarded(tmp_path, monkeypatch, mode
     project.mkdir()
     monkeypatch.setattr(trust, "record_trust", Mock(side_effect=OSError("read-only file system")))
     notices: list[str] = []
-    gate = _gate(tmp_path, project, asker=_answers("reject_once"), mode=mode, machine_mode="auto")
+    gate = _gate(tmp_path, project, asker=_answers("reject_once"), mode=mode, vouched_mode="auto")
 
     assert await establish_session_trust(gate, notices.append) == UNTRUSTED_MODE
     assert gate.mode == UNTRUSTED_MODE
@@ -395,7 +430,7 @@ async def test_a_yes_keeps_the_mode_when_listing_what_the_project_runs_fails(tmp
     project.mkdir()
     monkeypatch.setattr(trust, "executables_snapshot", Mock(side_effect=RecursionError("too deeply nested")))
     notices: list[str] = []
-    gate = _gate(tmp_path, project, asker=_answers("allow_once"), mode=mode, machine_mode="auto")
+    gate = _gate(tmp_path, project, asker=_answers("allow_once"), mode=mode, vouched_mode="auto")
 
     assert await establish_session_trust(gate, notices.append) == mode
     assert gate.mode == mode

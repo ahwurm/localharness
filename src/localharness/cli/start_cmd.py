@@ -3305,7 +3305,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             bus=bus,
             remote_unattended=harness.channels.remote_unattended,
             trusted_for_run=trust_flag,
-            machine_mode=loader.machine_mode(agent_name_str),
+            vouched_mode=loader.vouched_mode(agent_name_str),
             config_dir=cfg_path,  # the session's own tools folder and settings files are guarded
             state_dirs=(state_dir,),
             run=run,
