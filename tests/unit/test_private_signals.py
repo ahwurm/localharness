@@ -33,6 +33,12 @@ CHILD = textwrap.dedent('''
     guard = interrupt.install(("SIGTERM", "SIGHUP"), lambda: end(run))
     ready = lambda: print("ready", flush=True)
 
+    class NoSignalHandlers(asyncio.SelectorEventLoop):
+        def add_signal_handler(self, *args):
+            raise NotImplementedError
+
+        remove_signal_handler = add_signal_handler
+
     async def main():
         task = asyncio.current_task()
         guard.repl(task)
@@ -58,7 +64,7 @@ CHILD = textwrap.dedent('''
             ready()
             input()
         else:
-            asyncio.run(main())
+            asyncio.run(main(), loop_factory=NoSignalHandlers if sys.argv[3:] else None)
     except asyncio.CancelledError:
         pass
     finally:
@@ -68,13 +74,13 @@ CHILD = textwrap.dedent('''
 
 
 @contextmanager
-def child(tmp_path, mode):
+def child(tmp_path, mode, *loop):
     script = tmp_path / "child.py"
     script.write_text(CHILD)
     cfg = tmp_path / "cfg"
     cfg.mkdir()
     (cfg / "config.yaml").write_text("{}")
-    proc = subprocess.Popen([sys.executable, str(script), str(cfg), mode], stdin=subprocess.PIPE,
+    proc = subprocess.Popen([sys.executable, str(script), str(cfg), mode, *loop], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:
         assert select.select([proc.stdout], [], [], 20)[0], "child never said ready"
@@ -127,6 +133,15 @@ def test_a_blocked_executor_thread_is_cut_by_the_deadline_which_ends_the_run(tmp
         code, _ = finish(proc)
         assert code == 128 + signal.SIGTERM and time.monotonic() - start < 10
         assert runs(cfg) == []
+
+
+@pytest.mark.parametrize("mode, status, said", [
+    ("wedged-stage", -signal.SIGTERM, "teardown continued"), ("wedged-thread", 128 + signal.SIGTERM, "")])
+def test_a_loop_that_takes_no_signal_handlers_as_on_windows_ends_the_run_the_same_way(tmp_path, mode, status, said):
+    with child(tmp_path, mode, "no-signal-handlers") as (proc, cfg):
+        proc.send_signal(signal.SIGTERM)
+        code, out = finish(proc)
+        assert (code, out.strip()) == (status, said) and runs(cfg) == []
 
 
 def test_a_hangup_set_to_ignore_is_left_alone(tmp_path):

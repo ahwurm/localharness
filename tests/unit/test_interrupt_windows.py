@@ -1,60 +1,33 @@
+"""A loop that takes no signal handlers, as every loop on Windows: the guard binds Python's own."""
+from __future__ import annotations
 
 import asyncio
 import signal
 
-from localharness.core.interrupt import Guard
+from localharness.core import interrupt
+
+TERM = signal.SIGTERM
 
 
-def test_guard_uses_python_signal_handlers_when_asyncio_does_not_support_them(
-    monkeypatch,
-):
-    guard = Guard([signal.SIGTERM], lambda: None)
-    loop = asyncio.new_event_loop()
-    calls = []
+def test_each_state_binds_its_own_handler_and_restore_puts_the_first_one_back():
+    def unsupported(*args):
+        raise NotImplementedError
 
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
-    monkeypatch.setattr(
-        loop,
-        "add_signal_handler",
-        lambda *args: (_ for _ in ()).throw(NotImplementedError()),
-    )
-    monkeypatch.setattr(
-        signal,
-        "signal",
-        lambda signum, handler: calls.append((signum, handler)),
-    )
-
-    try:
-        guard.repl(loop.create_future())
+    async def states(guard):
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler = loop.remove_signal_handler = unsupported
+        guard.repl(asyncio.current_task())
+        repl = signal.getsignal(TERM)
         guard.teardown()
+        teardown = signal.getsignal(TERM)
+        guard.idle()
+        return repl, teardown, signal.getsignal(TERM)
 
-        assert len(calls) == 2
-        assert all(signum == signal.SIGTERM for signum, _ in calls)
-        assert calls[0][1] != guard._on_idle_signal
-        assert calls[1][1].__defaults__[0] == guard._first
-    finally:
-        loop.close()
-
-
-def test_guard_cleanup_handles_unsupported_asyncio_signal_removal(monkeypatch):
-    guard = Guard([signal.SIGTERM], lambda: None)
-    loop = asyncio.new_event_loop()
-
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
-    monkeypatch.setattr(
-        loop,
-        "add_signal_handler",
-        lambda *args: (_ for _ in ()).throw(NotImplementedError()),
-    )
-    monkeypatch.setattr(
-        loop,
-        "remove_signal_handler",
-        lambda *args: (_ for _ in ()).throw(NotImplementedError()),
-    )
-    monkeypatch.setattr(signal, "signal", lambda *args: None)
-
+    before = signal.getsignal(TERM)
+    guard = interrupt.install(("SIGTERM",), lambda: None)
     try:
-        guard.repl(loop.create_future())
-        guard.restore()
+        repl, teardown, idle = asyncio.run(states(guard))
     finally:
-        loop.close()
+        guard.restore()
+    assert idle == guard._on_idle_signal and len({before, repl, teardown, idle}) == 4
+    assert signal.getsignal(TERM) is before

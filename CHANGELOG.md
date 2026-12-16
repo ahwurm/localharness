@@ -6,6 +6,10 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`localharness run` and `localharness start --private` start on Windows** — both stopped with `NotImplementedError` before the first turn: no event loop on Windows takes a signal handler, and the guard that ends a run on a signal asked the loop for one. On such a loop the guard now sets Python's own handler, so a Ctrl-C during `run` ends the run through its teardown (contributed by @radoslavrussev-del, #181).
+  - Not run on Windows here: the tests send real signals on Linux to a session whose event loop refuses signal handlers as the Windows ones do. CI is Linux only.
+
 ### Security
 - **A `division:` or an agent `name:` that is a path is refused** — `division:` is the name of a file in `divisions/`, no folder and no `.yaml`, and an agent's `name:` is its file name: no `/`, not `.` or `..`, no control character. You see `division (line N): must be a name, not a path` or `Config for '<name>' not found: the file name is the agent name`; write the plain name. A cloned repository's agent file could name a path and have its own file read as the machine's, which let it loosen the mode, the budgets and the kill file. A division you named `My_Team` or `ops.v2` loads as before.
 - **The web researcher starts only the search verifier** — its `agent` tool refuses any other name with `you may delegate only to search-verifier, not '<name>'`, shown as a red `agent <name> — FAILED` line; the researcher is told to finish without it. Text on a fetched page could make it start `explore` or one of your own agents. The main agent still starts any agent: ask it to start one with what the researcher returned.
