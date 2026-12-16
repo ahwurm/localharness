@@ -19,10 +19,12 @@ sets the speed.
 - **Experts spilled by accident are the failure to watch.** A window too large for the card
   pushed the experts of 4 layers to the host and halved Qwen4-35B-A3B's decode, from 260 to
   128 tok/s, and the harness did not flag it.
-- **Two engines.** llama.cpp, which the harness launches, and
-  [Strata](../runtimes/strata.md), a third-party engine for these models. On Qwen4-35B-A3B's
-  GGUF files Strata decoded faster than llama.cpp. The harness launches Strata only for Swift
-  Flash-Next.
+- **Three engines.** llama.cpp, which the harness launches;
+  [Strata](../runtimes/strata.md), a third-party engine for these models; and
+  [Basalt](https://github.com/jesdga95/basalt), a third-party engine for NVIDIA Blackwell
+  cards that runs its own pack of a model. On Qwen4-35B-A3B's GGUF files Strata decoded faster
+  than llama.cpp, and Basalt on its own pack decoded faster than both. The harness launches
+  Strata only for Swift Flash-Next, and attaches to a Basalt server started by hand.
 
 ## Measured
 
@@ -33,11 +35,13 @@ second for one stream at a 64k window (32k in the last row), with the range in b
 |---|---|---|---|---|---|---|
 | [Qwen4-35B-A3B](qwen4-35b-a3b.md) | llama.cpp, MTP drafting | `UD-Q4_K_XL`, 36 GB | 64k to 256k | 260 (247–275) | launched by it, from a pinned record | 2026-12-11 |
 | | Strata, MTP drafting | the same | 64k to 256k | 398 (348–444), once warm | attached by hand | 2026-12-11 |
+| | Basalt, DFlash 2 drafting | its own NVFP4 pack, 34 GB | 64k to 256k | 569 (451–716) | attached by hand | 2026-12-15 |
 | [Swift Qwen3.8 Flash-Next](swift-qwen3.8-flash-next.md) | Strata, MTP drafting | `IQ3_XXS`, 76 GB | 64k to 256k | 244 (205–289) | launched by it | 2026-12-03 |
 | | llama.cpp, experts in RAM | the same | 32k | 23.8 (22.0–27.6), agent tasks | launched by it | Oct 2026 |
 
-The two rows of a model are one set of weights on two engines. Rows for different models are
-not ranked against each other.
+The llama.cpp and Strata rows of a model are one set of weights on two engines; the Basalt
+row is its own quantization of the same model. Rows for different models are not ranked
+against each other.
 
 ## Older, started by hand
 

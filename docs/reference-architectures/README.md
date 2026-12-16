@@ -69,8 +69,9 @@ measured. Those three pages are kept short.
   block of `~/.localharness/config.yaml`, as shown for [llama.cpp](../runtimes/llamacpp.md),
   [Ollama](../runtimes/ollama.md) and [LM Studio](../runtimes/lmstudio.md). vLLM's commands are
   on the [DGX Spark](dgx-spark.md) and [Mac mini](mac-mini.md) pages, and
-  [Strata](../runtimes/strata.md) is set up from `/model`. Which runtime is validated where is
-  in the [README](../../README.md#supported-runtimes).
+  [Strata](../runtimes/strata.md) is set up from `/model`. A
+  [Basalt](qwen4-35b-a3b.md#on-basalt) server is started by hand and attached with `init`.
+  Which runtime is validated where is in the [README](../../README.md#supported-runtimes).
 - A run with nobody watching is covered in [docs/run.md](../run.md) and
   [SECURITY.md](../../SECURITY.md).
 

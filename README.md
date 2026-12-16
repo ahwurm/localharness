@@ -50,7 +50,7 @@ Agents are YAML. A project's agents live in its `.localharness/agents/` and your
 
 ## Supported runtimes
 
-Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission gate and plugins are the same on all four. Every runtime is reached through one OpenAI-compatible client, and `init` can attach to an endpoint that is already running. Live-validated means run on the [DGX Spark](docs/reference-architectures/dgx-spark.md) reference machine; recorded bench runs exist for vLLM only. Strata is a fifth, narrower case: a third-party server for one model family (Swift Qwen3.8 Flash-Next) that the harness offers only for that model's files, launching an install you confirmed; it is validated with the `IQ3_XXS` GGUF build.
+Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission gate and plugins are the same on all four. Every runtime is reached through one OpenAI-compatible client, and `init` can attach to an endpoint that is already running. Live-validated means run on the [DGX Spark](docs/reference-architectures/dgx-spark.md) reference machine; recorded bench runs exist for vLLM only. Strata is a fifth, narrower case: a third-party server for one model family (Swift Qwen3.8 Flash-Next) that the harness offers only for that model's files, launching an install you confirmed; it is validated with the `IQ3_XXS` GGUF build. Basalt is a sixth, attach-only case: a third-party engine for NVIDIA Blackwell GPUs that you start yourself and the harness attaches to; it is validated with Qwen4-35B-A3B's NVFP4 pack.
 
 | Runtime | Harness starts the server | Tool calling | Token counting | Live-validated |
 |---|---|---|---|---|
@@ -59,6 +59,7 @@ Point it at vLLM, llama.cpp, Ollama or LM Studio; the agents, tools, permission 
 | **Ollama** | spawns `ollama serve` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
 | **LM Studio** | drives headless `lms` | native | exact with the `exact-tokenizer` extra, else estimated | CPU round-trip |
 | **Strata** | launches the install you confirmed | native | estimated | RTX 5090 workstation: Swift Flash-Next `IQ3_XXS` launched by the harness at 205–289 tok/s, mean 244; Qwen4-35B-A3B `UD-Q4_K_XL` attached by hand at 348–444 tok/s, mean 398 ([reference](docs/reference-architectures/moe.md)) |
+| **Basalt** | no: you start it, the harness attaches | native | exact | RTX 5090 workstation: Qwen4-35B-A3B NVFP4 pack attached by hand at 451–716 tok/s, mean 569 ([reference](docs/reference-architectures/qwen4-35b-a3b.md#on-basalt)) |
 
 A session with no temperature set sends none, so the server's sampling defaults apply; pin one on the server (llama-server's `--temp`, vLLM's `--generation-config`). Setup: [llama.cpp](docs/runtimes/llamacpp.md), [Ollama](docs/runtimes/ollama.md), [LM Studio](docs/runtimes/lmstudio.md), [Strata](docs/runtimes/strata.md), vLLM ([reference architectures](docs/reference-architectures/README.md)); the code is [the provider layer](src/localharness/provider/).
 
