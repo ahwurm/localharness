@@ -97,12 +97,26 @@ class Guard:
 
     def _use(self, handler: Callable[[int], None]) -> None:
         for n in self._signums:
-            self._loop.add_signal_handler(n, handler, n)
+            try:
+                self._loop.add_signal_handler(n, handler, n)
+            except NotImplementedError:
+                # Some event loops (notably Windows Proactor) do not
+                # support asyncio signal handlers. Python's handler
+                # runs on the main thread and preserves signal delivery.
+                signal.signal(
+                    n,
+                    lambda signum, _frame, callback=handler: callback(signum),
+                )
 
     def _drop_loop_handlers(self) -> None:
         if self._loop is not None and not self._loop.is_closed():
             for n in self._signums:
-                self._loop.remove_signal_handler(n)
+                try:
+                    self._loop.remove_signal_handler(n)
+                except (NotImplementedError, RuntimeError, ValueError):
+                    # Unsupported by this event loop; Python-level
+                    # handlers are restored by idle() or restore().
+                    pass
         self._loop = None
 
     def idle(self) -> None:
