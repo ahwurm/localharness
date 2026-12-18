@@ -1793,7 +1793,7 @@ REPLY_PANEL_NEEDLES = (
     f"goes back to the root with its tools for as many rounds as the session's review level allows (`/review`: "
     f"{_ONE_TO_TEN[LIMITS['revisions.reply'].default]} by default, none at `off`, at most {_ONE_TO_TEN[LIMITS['revisions.reply'].ceiling]} checks at `max`)",
     "the root cannot dispute a finding, and only a check of its fix clears a blocker",
-    "the last round is announced and its answer is delivered whatever the critics say",
+    "every fix is checked again, the last one included",
     "for which the closing sentence is the only bound",
     "The first blocking finding is carried as `TaskComplete.finding`")
 
@@ -2171,7 +2171,7 @@ def test_metaharness_doc_bites():
                       "| 3 actions, 1 minute | 24 actions, 11 minutes | 24 actions, 10 minutes |"),
                      ("| the default plus 2, `reply` 10 |", "| the default plus 3, `reply` 10 |"),
                      ("`reply` 1 |", "`reply` 2 |"), ("| the default plus 2, `reply` 10 |", "| the default plus 2, `reply` 9 |"),
-                     ("| 1 check→fix cycle per turn (`/review`) |", "| 2 check→fix cycle per turn (`/review`) |"),
+                     ("| 1 fix per turn, checked again (`/review`) |", "| 2 fix per turn, checked again (`/review`) |"),
                      ("`checking reply · 2 critics", "`checking reply · 3 critics"), ("`checking 2/2 · factual`", "`checking 2/2 · jtbd`")):
         assert len(check_metaharness_doc(_swap(page, old, new))) == 1, old
 
