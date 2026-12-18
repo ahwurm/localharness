@@ -282,7 +282,7 @@ def trail(task: str, messages: Iterable[dict[str, Any]], rounds: list[int], verd
 
 
 def open_points(findings: Iterable[Finding]) -> list[str]:
-    """The items still under the pass score, each in the critic's own words without its id or score."""
+    """The items still under the line, each in the critic's own words without its id or score."""
     rows = []
     for f in findings:
         if f.tag != "NOTE":
@@ -493,7 +493,7 @@ def read_moves(reply: str, open_ids: dict[str, str]) -> tuple[str, tuple[str, ..
 
 
 def revision_request(findings: Iterable[Finding], last: bool, card: str = "", compose: str = "") -> str:
-    """The harness message that sends a blocked draft back to the root: the score card, the items under the pass score, the three moves, then the compose request on the last round."""
+    """The harness message that sends a blocked draft back to the root: the score card, the items under the line, the three moves, then the compose request on the last round."""
     findings = tuple(findings)
     below = tuple(f for f in findings if f.tag != "NOTE") or findings
     return "\n".join((f"Your last reply did not pass review. {card}".strip(), fence(below), _MOVES,
