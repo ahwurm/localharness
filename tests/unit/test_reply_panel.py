@@ -371,6 +371,16 @@ async def test_table_a_fix_whose_check_passes_ends_fixed_at_every_level_and_revi
     assert chan.sent == ["Composed.", "◆ reply revised and read again · /task show reply"]
 
 
+async def test_table_a_second_fix_whose_check_passes_ends_fixed(bus):
+    panel = panel_of({"factual": [answered(BLOCKER), answered(BLOCKER), NONE]}, level=3)
+    llm = Llm(["Draft.", "Fix 1.", "Fix 2.", "Composed."])
+    session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
+    assert panel.calls.count("factual") == 3 and len(llm.requests) == 4 and summary == "Composed."
+    assert len(findings_messages(session.messages)) == 2 and len(compose_messages(session.messages)) == 1
+    (done,) = events(bus, TaskComplete)
+    assert (done.verdict, done.ending) == ("pass", "fixed")
+
+
 async def test_table_the_first_check_passes_and_the_pass_line_follows_the_reply(bus):
     panel = panel_of()
     llm = Llm(["Draft.", "Composed."])
@@ -676,12 +686,14 @@ async def test_table_a_channel_that_shows_no_review_rows_gets_the_unproven_line_
 async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before_it_and_ends_unread(bus, monkeypatch, way):
     answers = {"factual": [answered(BLOCKER), answered("")] if way == "unreadable" else [answered(BLOCKER)]}
     panel = panel_of(answers, level=1)
-    checks, real, waiting = [], panel.run, asyncio.Event()
+    checks, cuts, real, waiting = [], [], panel.run, asyncio.Event()
 
     async def run(unit, inputs):
         checks.append(inputs.draft)
         if len(checks) == 2 and way in ("cut", "stop"):
             waiting.set()
+            if way == "cut":
+                cuts[-1].reschedule(asyncio.get_running_loop().time())
             await asyncio.sleep(30)
         if len(checks) == 2 and way == "fails":
             raise RuntimeError("boom")
@@ -710,7 +722,7 @@ async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before
         monkeypatch.setattr(Session, "budget_minutes", lambda self: 11.0 if time_is_up else 0.0)
         monkeypatch.setattr("localharness.agent.loop._TURN_DEPTH", contextvars.ContextVar("depth", default=1))
     if way == "cut":
-        monkeypatch.setattr("localharness.agent.loop.BudgetTracker.cut", lambda self, session: asyncio.timeout(0.05))
+        monkeypatch.setattr("localharness.agent.loop.BudgetTracker.cut", lambda self, session: cuts.append(asyncio.timeout(None)) or cuts[-1])
     if way == "stop":
         task = asyncio.create_task(turn(loop))
         await waiting.wait()
