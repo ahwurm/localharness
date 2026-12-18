@@ -100,16 +100,16 @@ def test_review_sets_the_session_level_saves_it_per_project_and_says_so(tmp_path
     assert (level == CEILING) == ("until it passes, up to 10 checks" in text)
 
 
-def test_review_one_names_the_default_and_the_unrechecked_last_fix(tmp_path):
+def test_review_one_names_the_default_and_that_its_fix_is_checked(tmp_path):
     repl, _, channel = repl_at(tmp_path, level=3)
     run(repl._handle_review_cmd("1"))
-    assert "check, then fix (default)" in channel.sent[0][0]
+    assert "check, fix once, check the fix (default)" in channel.sent[0][0]
 
 
 def test_review_show_prints_the_level_and_what_it_does_and_changes_nothing(tmp_path):
     repl, revisions, channel = repl_at(tmp_path, level=3)
     run(repl._handle_review_cmd("show"))
-    assert channel.sent == [("review: 3 — check and fix, three times", INFO)]
+    assert channel.sent == [("review: 3 — up to three fixes, each checked", INFO)]
     assert revisions["reply"] == 3 and saved(tmp_path) == -1
 
 
