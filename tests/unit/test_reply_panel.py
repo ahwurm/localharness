@@ -361,18 +361,24 @@ async def test_table_a_reply_blocked_at_level_one_is_fixed_once_checked_once_mor
 async def test_table_a_fix_whose_check_passes_ends_fixed_at_every_level_and_revised_and_read_again_follows(bus, level):
     panel = panel_of({"factual": [answered(BLOCKER), NONE]}, level=level)
     llm = Llm(["Draft.", "Fix 1.", "Composed."])
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert panel.calls == ["jtbd", "factual", "jtbd", "factual"] and len(llm.requests) == 3 and summary == "Composed."
     assert len(findings_messages(session.messages)) == 1 and len(compose_messages(session.messages)) == 1
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending) == ("pass", "fixed")
+    assert chan.sent == ["Composed.", "◆ reply revised and read again · /task show reply"]
 
 
 async def test_table_the_first_check_passes_and_the_pass_line_follows_the_reply(bus):
     panel = panel_of()
     llm = Llm(["Draft.", "Composed."])
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert panel.calls == ["jtbd", "factual"] and len(llm.requests) == 2 and summary == "Composed."
+    assert chan.sent == ["Composed.", "◆ reply pass · /task show reply"]
     assert findings_messages(session.messages) == [] and len(compose_messages(session.messages)) == 1
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending) == ("pass", None)
@@ -453,8 +459,11 @@ async def test_table_the_model_asks_the_person_and_asks_you_follows_the_reply(bu
     ask = "Question for you: may I install nmap?"
     panel = panel_of({"factual": [A1]})
     llm = Llm(["Draft reply.", ask])
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert summary == ask and len(llm.requests) == 2 and panel.calls == ["jtbd", "factual"]
+    assert chan.sent == [ask, "◆ reply asks you · /task show reply"]
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, done.blockers) == ("blocked", "asked", 1)
     assert compose_messages(session.messages) == []
@@ -473,11 +482,14 @@ async def test_table_the_model_asks_the_person_and_asks_you_follows_the_reply(bu
 async def test_table_a_first_check_that_does_not_come_back_ends_unreviewed_and_its_line_follows(bus):
     panel = panel_of({"factual": [answered("")]})
     llm = Llm(["Hello there."])
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert summary == "Hello there." and len(llm.requests) == 1
     assert findings_messages(session.messages) == [] and compose_messages(session.messages) == []
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, done.finding) == ("unreviewed", None, "critic factual returned nothing readable")
+    assert chan.sent == ["Hello there.", reply_line(done)[1]] and chan.sent[1].startswith("◆ reply unreviewed · /task show reply")
 
 
 @pytest.mark.parametrize("answers, verdict, calls", [({}, "pass", 2), ({"factual": [answered("")]}, "unreviewed", 1)])
@@ -632,6 +644,34 @@ async def test_cancel_during_a_critic_prints_no_turn_cancelled_and_acp_answers_e
     assert chan.sent == []
 
 
+class QuietChan(Chan):
+    shows_working = False
+
+
+async def test_table_a_channel_that_shows_no_review_rows_gets_the_unproven_line_after_the_reply(bus):
+    def quiet(b):
+        chan = QuietChan()
+        b.subscribe(TaskComplete, chan.on_task_complete)
+        return chan
+
+    chan = quiet(bus)
+    await turn(loop_of(Llm(["Draft.", "Fix 1.", "Composed."]), bus, panel_of({"factual": [A2]}), fetched=True))
+    assert chan.sent == ["Composed.", UNPROVEN]
+
+    other = type(bus)()
+    chan = quiet(other)
+    await turn(loop_of(Llm(["Draft.", "Fixed reply."]), other, panel_of({"factual": [A1, answered("")]}), fetched=True))
+    (done,) = events(other, TaskComplete)
+    assert done.ending == "unread"
+    assert chan.sent[0] == "Fixed reply." and chan.sent[1].startswith("◆ reply · unproven (not re-read): use nmap") and len(chan.sent) == 2
+
+    for answers, drafts in (([A1, NONE], ["Draft.", "Fix 1.", "Composed."]), (None, ["Draft.", "Question for you: may I install nmap?"])):
+        later = type(bus)()
+        chan = quiet(later)
+        await turn(loop_of(Llm(drafts), later, panel_of({"factual": answers or [A1]}), fetched=True))
+        assert chan.sent == [drafts[-1]]
+
+
 @pytest.mark.parametrize("way", ["time", "cut", "stop", "fails", "unreadable", "off"])
 async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before_it_and_ends_unread(bus, monkeypatch, way):
     answers = {"factual": [answered(BLOCKER), answered("")] if way == "unreadable" else [answered(BLOCKER)]}
@@ -654,6 +694,8 @@ async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before
     time_is_up = []
     panel.run = run
     llm = Llm(["Draft reply.", "Fixed reply."])
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     generate = llm.stream_complete
 
     async def fix(messages=None, tools=None, on_token=None, **kw):
@@ -681,6 +723,9 @@ async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before
     assert (done.verdict, done.blockers, done.ending, done.summary) == ("blocked", 1, "unread", "Fixed reply.")
     assert done.finding.startswith("the reply cites a real line")
     assert compose_messages(session.messages) == [] and session.pending_fix is None
+    assert len(chan.sent) == 2 and chan.sent[1] == "Fixed reply."
+    assert chan.sent[0].startswith("◆ reply · unproven (not re-read): the reply cites a real line")
+    assert chan.sent[0].endswith(" · say fix, or /task show reply")
 
 
 async def test_cancel_before_the_final_generation_returns_cancels_the_turn_as_before(bus):
