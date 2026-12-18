@@ -1792,7 +1792,7 @@ REPLY_PANEL_NEEDLES = (
     "cut to 120 characters and encrypted to the device",
     f"goes back to the root with its tools for as many rounds as the session's review level allows (`/review`: "
     f"{_ONE_TO_TEN[LIMITS['revisions.reply'].default]} by default, none at `off`, at most {_ONE_TO_TEN[LIMITS['revisions.reply'].ceiling]} checks at `max`)",
-    f"`{_source_constant(_PANEL, 'CLAIMS_LABEL')}`", "never clear a blocker",
+    "the root cannot dispute a finding, and only a check of its fix clears a blocker",
     "the last round is announced and its answer is delivered whatever the critics say",
     "for which the closing sentence is the only bound",
     "The first blocking finding is carried as `TaskComplete.finding`")

@@ -147,7 +147,6 @@ class Session:
     review_rounds: int = 0
     reviewed: tuple | None = None
     pending_fix: tuple | None = None
-    disputes: tuple[str, ...] = ()
     truncated_tool_calls: int = 0  # #77: tool calls suppressed for output-ceiling truncation
     # #152: one corrective nudge per turn is spent on a degenerate (one-line-repeated) candidate
     # answer; the next degenerate reply fails the turn instead of shipping the repetition.
@@ -2891,19 +2890,17 @@ class AgentLoop:
                     continue
 
                 from localharness.channels.base import REVIEW_OFF
-                from localharness.orchestrator.task_flow.panel import open_ids, read_moves, revision_request
+                from localharness.orchestrator.task_flow.panel import ASKS, revision_request
                 from localharness.orchestrator.task_flow.record import at_max
                 panel, level = self.reply_panel, self._review_level()
                 if session.pending_fix is not None:
                     verdict, finding, blockers, notes, findings, draft = session.pending_fix
                     session.pending_fix = None
-                    content, session.disputes, asked = read_moves(content or "", open_ids(findings))
                     content = content or draft
-                    if asked:
+                    if content.lstrip().startswith(ASKS):
                         session.reviewed = ("blocked", finding, blockers, notes, findings, "asked")
                     else:
-                        opened = sum(f.tag != "NOTE" for f in findings)
-                        panel.say_moves(opened - len(session.disputes), len(session.disputes), session.review_rounds)
+                        panel.say_moves(sum(f.tag != "NOTE" for f in findings), session.review_rounds)
                 off = panel is not None and level == 0 and session.reviewed is None
                 if panel is None or level == 0 or session.reviewed is not None or budget.grace_until is not None:
                     summary = _clean_summary(_format_completion_summary(session, content))
@@ -3472,7 +3469,7 @@ class AgentLoop:
                     brief=reply_brief(task, paths, handles, provenance_note(summary, sources), "\n".join(checks), steps), draft=summary,
                     turns=tuple(typed_turns(session.messages)), draft_handle=draft_handle,
                     handles=(*handles, *([draft_handle] if draft_handle else ())),
-                    critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits), disputes=session.disputes,
+                    critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits),
                 )
                 async with cut:
                     result = await panel.run(Unit("reply", "panel"), inputs)

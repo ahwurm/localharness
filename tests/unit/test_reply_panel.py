@@ -20,7 +20,7 @@ from localharness.config.models import AgentConfig
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.core.caps import Caps
 from localharness.core.events import Action, TaskComplete
-from localharness.orchestrator.task_flow.panel import CLAIMS_LABEL, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
+from localharness.orchestrator.task_flow.panel import _MOVES, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
 from localharness.cli.repl import OrchestratorREPL
 from localharness.orchestrator.task_flow.record import LIMITS as ROWS, Limits, Unit, limited
 from tests.unit.test_subagent_children import FakeLoop, config_child, make_runner
@@ -341,7 +341,7 @@ async def test_a_blocked_reply_at_level_one_gets_one_fix_and_the_fix_is_the_repl
     asked = found["content"]
     assert found["role"] == "user" and FENCE_LABEL in asked and FENCE_CLOSE in asked
     assert "Draft reply." not in asked and "README.md:41" in asked
-    assert "Disputed <id>" in asked and "Question for you:" in asked
+    assert _MOVES in asked and "Question for you:" in asked
     assert "This is the last round" in asked and "- You looked at *.zzz" in asked and "Worth double-checking:" in asked
     assert compose_messages(session.messages) == []
     (done,) = events(bus, TaskComplete)
@@ -356,8 +356,8 @@ async def test_level_three_checks_and_fixes_three_times_and_only_the_last_fix_is
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert len(llm.requests) == 4 and panel.calls.count("factual") == 3
     assert ["This is the last round" in m["content"] for m in findings_messages(session.messages)] == [False, False, True]
-    assert spoken == [("fixing 1 · disputing 0", "1/3"), ("fixing 1 · disputing 0", "2/3"),
-                      ("fixing 1 · disputing 0", "3/3 · last round")]
+    assert spoken == [("fixing 1", "1/3"), ("fixing 1", "2/3"),
+                      ("fixing 1", "3/3 · last round")]
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, summary) == ("blocked", "fixed", "Fix 3.")
     assert compose_messages(session.messages) == []
@@ -380,7 +380,7 @@ async def test_max_runs_ten_checks_and_nine_fixes_with_no_stall_exit_then_delive
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert panel.calls.count("factual") == 10 and len(llm.requests) == 11 and len(findings_messages(session.messages)) == 9
     assert all("This is the last round" not in m["content"] for m in findings_messages(session.messages))
-    assert spoken[0] == ("fixing 1 · disputing 0", "1/max") and spoken[-1] == ("fixing 1 · disputing 0", "9/max")
+    assert spoken[0] == ("fixing 1", "1/max") and spoken[-1] == ("fixing 1", "9/max")
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, done.summary) == ("blocked", None, "Composed.")
     assert len(compose_messages(session.messages)) == 1
@@ -399,7 +399,7 @@ async def test_level_off_runs_no_critic_streams_live_and_publishes_unreviewed(bu
     assert reply_line(done) is None
 
 
-async def test_a_dispute_of_an_open_item_reaches_the_next_check_fenced_and_never_the_draft(bus):
+async def test_a_fix_reply_is_checked_whole_and_the_round_asks_for_the_work(bus):
     briefs = []
 
     async def run_child(config, task, **kw):
@@ -408,16 +408,17 @@ async def test_a_dispute_of_an_open_item_reaches_the_next_check_fenced_and_never
 
     panel = Panel(run_child, at_level(2))
     spoken = said_by_root(panel)
-    fix = "Fixed reply.\nDisputed A1: which nmap printed nothing\nDisputed Z9: not open\n"
+    fix = "Fixed reply.\nDisputed A1: which nmap printed nothing"
     session, summary = await turn(loop_of(Llm(["Draft reply.", fix, "Composed."]), bus, panel, fetched=True))
+    (found,) = findings_messages(session.messages)
+    assert _MOVES in found["content"] and "Question for you:" in found["content"] and "Disputed <id>" not in found["content"]
     second = [t for n, t in briefs if n == "factual"][1]
-    assert CLAIMS_LABEL in second and "A1 factual: use nmap" in second and "which nmap printed nothing" in second
-    assert "Z9" not in second and "Disputed" not in second and "Fixed reply." in second
-    assert CLAIMS_LABEL not in [t for n, t in briefs if n == "factual"][0]
-    assert spoken == [("fixing 0 · disputing 1", "1/2")] and summary == "Composed."
+    assert "Disputed A1: which nmap printed nothing" in second and "the reply under review" in second
+    assert all("the root's claims" not in t for _, t in briefs)
+    assert spoken == [("fixing 1", "1/2")] and summary == "Composed."
 
 
-async def test_a_fix_turn_that_is_only_dispute_lines_checks_the_draft_it_answers(bus):
+async def test_a_fix_round_that_returns_nothing_leaves_the_draft_as_the_reply_that_is_read_and_delivered(bus):
     seen = []
     panel = panel_of({"factual": [A1]})
     real = panel.run
@@ -427,8 +428,8 @@ async def test_a_fix_turn_that_is_only_dispute_lines_checks_the_draft_it_answers
         return await real(unit, inputs)
 
     panel.run = spy
-    _, summary = await turn(loop_of(Llm(["Draft reply.", "Disputed A1: it is installed"]), bus, panel, fetched=True))
-    assert seen == ["Draft reply."] and summary == "Draft reply."
+    _, summary = await turn(loop_of(Llm(["Draft reply.", "CONFIRMED"]), bus, panel, fetched=True))
+    assert set(seen) == {"Draft reply."} and summary == "Draft reply."
 
 
 async def test_a_question_in_a_fix_turn_ends_review_and_the_same_text_in_a_first_draft_is_reviewed(bus):
@@ -445,6 +446,11 @@ async def test_a_question_in_a_fix_turn_ends_review_and_the_same_text_in_a_first
     panel = panel_of()
     _, summary = await turn(loop_of(Llm([ask, "Composed."]), other, panel, fetched=True))
     assert panel.calls == ["jtbd", "factual"] and events(other, TaskComplete)[0].verdict == "pass"
+
+    later = type(bus)()
+    panel = panel_of({"factual": [A1]}, level=2)
+    await turn(loop_of(Llm(["Draft reply.", f"Fixed reply. {ask}", "Fixed again."]), later, panel, fetched=True))
+    assert panel.calls.count("factual") == 2
 
 
 @pytest.mark.parametrize("answers, verdict, calls", [({}, "pass", 2), ({"factual": [answered("")]}, "unreviewed", 1)])
@@ -1500,7 +1506,7 @@ def test_the_reply_brief_closes_with_the_confirm_line_with_or_without_files():
         assert brief.splitlines()[-1].startswith("Confirm what the reply says from the steps, files and handles above;")
 
 
-async def test_jtbd_reads_the_turns_steps_checks_and_disputes_on_a_reply_and_the_draft_alone_on_a_stage_panel():
+async def test_jtbd_reads_the_turns_steps_and_checks_on_a_reply_and_the_draft_alone_on_a_stage_panel():
     seen = {}
 
     async def child(config, task, **kw):
@@ -1508,10 +1514,10 @@ async def test_jtbd_reads_the_turns_steps_checks_and_disputes_on_a_reply_and_the
         return NONE
 
     brief = reply_brief("ask", ["/w/a.md"], ["h1"], "", "Keep every scene.", "- You wrote a.md")
-    inputs = PanelInputs(brief, draft="the draft", turns=((1, "ask"),), disputes=("A1 x — disputed: y",), critics=("jtbd",))
+    inputs = PanelInputs(brief, draft="the draft", turns=((1, "ask"),), critics=("jtbd",))
     await Panel(child, LIMITS).run(Unit("reply", "panel"), inputs)
     text = seen["jtbd"][0]
-    for needle in ("You wrote a.md", "Keep every scene.", "/w/a.md", "h1", "A1 x — disputed: y", "the reply under review"):
+    for needle in ("You wrote a.md", "Keep every scene.", "/w/a.md", "h1", "the reply under review"):
         assert needle in text
     assert text.index("the person's typed turns") < text.index("the current jtbd.md") < text.index("Today is")
     await Panel(child, LIMITS).run(Unit("plan", "panel"), PanelInputs("PLANBRIEF", draft="the plan", turns=((1, "ask"),), critics=("jtbd",)))
