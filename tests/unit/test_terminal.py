@@ -135,3 +135,13 @@ async def test_reply_line_follows_the_reply_on_the_terminal_with_its_mark():
     lines = [line.strip() for line in out.getvalue().splitlines() if line.strip()]
     assert lines[-1] == "◆ reply with caveats · 2 blockers · /task show reply"
     assert any("the answer" in line for line in lines[:-1])
+
+
+def test_reply_line_without_rows_keeps_only_the_endings_that_went_out_unchecked():
+    from localharness.channels.base import reply_line
+
+    for kw in (dict(verdict="pass", notes=2), dict(verdict="pass", ending="fixed", blockers=1),
+               dict(verdict="blocked", ending="asked", blockers=1, finding="x")):
+        assert reply_line(completed(**kw), False) is None and reply_line(completed(**kw)) is not None
+    for kw in (dict(verdict="blocked", blockers=2, finding="x"), dict(verdict="unreviewed", finding="no answer")):
+        assert reply_line(completed(**kw), False) == reply_line(completed(**kw)) is not None

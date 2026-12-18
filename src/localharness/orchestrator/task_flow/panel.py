@@ -298,26 +298,29 @@ _COMPOSE_LAST = ("This is the last round: no critic reads your next answer, and 
                  "that answer is the final reply the person reads. Write it now.")
 _COMPOSE_PATH = (" Open with two to four sentences in your own words on how you got here: the job as you understood "
                  "it, what you looked at or ran, any change of course, and what checking it made you correct. Then give "
-                 "the answer, keeping its facts as they are. When points are still open, your last line must start "
-                 "\"Worth double-checking:\" and name each in plain words.")
-_COMPOSE_FORM = (" They asked for a length or a form: the reply is only the answer, in exactly that form, keeping its "
-                 "facts as they are; say nothing about how you got there.")
+                 "the answer, keeping its facts as they are.")
+_COMPOSE_POINTS = (" When points are still open, your last line must start \"Worth double-checking:\" and name each "
+                 "in plain words.")
+_ANSWER_ONLY = " keeping its facts as they are; say nothing about how you got there."
+_COMPOSE_BARE = " Give only the answer, in the form your instructions set," + _ANSWER_ONLY
+_COMPOSE_FORM = " They asked for a length or a form: the reply is only the answer, in exactly that form," + _ANSWER_ONLY
 _COMPOSE = (" Talk to the person as \"you\": no scores, reviewer names, item ids, apologies, talk of a review panel, "
             "and never call the answer corrected or revised.")
 _FORM = re.compile(r"\b(in (one|two|three|four|five|a few|[0-9]+) (sentences?|lines?|words?|bullets?|paragraphs?)"
                    r"|one[- ]liner|one line|briefly|tl;?dr|in a sentence|in a word)\b", re.I)
 
 
-def compose_request(path: str, findings: Iterable[Finding], job: str = "", last: bool = False, request: str = "", kept: str = "") -> str:
+def compose_request(path: str, findings: Iterable[Finding], job: str = "", last: bool = False, request: str = "", kept: str = "", opening: bool = True) -> str:
     """The harness message that asks the root to deliver its reviewed answer in its own words; an ask that names a length or form gets the answer alone."""
     if _FORM.search(request):
         message = (_COMPOSE_LAST if last else _COMPOSE_HEAD) + _COMPOSE_FORM + _COMPOSE
         return message + (f" {KEPT_ASK}\n\n{kept_block(kept)}" if kept else "")
-    blocks = [(_COMPOSE_LAST if last else _COMPOSE_HEAD) + _COMPOSE_PATH + _COMPOSE]
-    if job:
-        blocks.append(_data("the job as the session understands it", job[:Caps.BLOCK]))
-    if path:
-        blocks.append(_data("what this turn did", path[:Caps.BLOCK]))
+    blocks = [(_COMPOSE_LAST if last else _COMPOSE_HEAD) + (_COMPOSE_PATH if opening else _COMPOSE_BARE) + _COMPOSE_POINTS + _COMPOSE]
+    if opening:
+        if job:
+            blocks.append(_data("the job as the session understands it", job[:Caps.BLOCK]))
+        if path:
+            blocks.append(_data("what this turn did", path[:Caps.BLOCK]))
     if points := open_points(findings):
         blocks.append(_data("points that may still be open", "\n".join(f"- {p}" for p in points)[:Caps.BLOCK]))
     if kept:
@@ -556,6 +559,8 @@ class Panel:
         self._parts: tuple[str, str, str, str] | None = None
         self._phase: str | None = None
         self._reply = False
+        self.reply_rows = True
+        self.reply_opening = True
         self.jtbd_stood = False
         self.stop = ""
         self.announce: Callable[[str], Awaitable[None]] | None = None
@@ -655,9 +660,12 @@ class Panel:
         """The line that tells the person what the root did with the open items, and which cycle of the level it is."""
         level = self.limits.revisions["reply"]
         tail = f"{cycle}/{review_label(level)}" + (" · last round" if level < LIMITS["revisions.reply"].ceiling and cycle == level else "")
-        if self.emit:
-            with suppress(Exception):
-                self.emit("root", f"fixing {fixing} · disputing {disputing}", (), tail)
+        with suppress(Exception):
+            self._send("root", f"fixing {fixing} · disputing {disputing}", tail, reply=True)
+
+    def _send(self, name: str, line: str, tail: str, reply: bool) -> None:
+        if self.emit and (self.reply_rows or not reply):
+            self.emit(name, line, (), tail)
 
     def _say(self, name: str, one: Parsed) -> None:
         """The critic's findings, or its pass, as lines the person sees as they land."""
@@ -666,10 +674,10 @@ class Panel:
         try:
             for f in one.findings:
                 if f.tag != "NOTE":
-                    self.emit(name, f"{f.tag.lower()} {f.rule}", (), " — to 9: ".join(p for p in (f.evidence, f.fix) if p))
+                    self._send(name, f"{f.tag.lower()} {f.rule}", " — to 9: ".join(p for p in (f.evidence, f.fix) if p), reply=self._reply)
             notes = sum(f.tag == "NOTE" for f in one.findings)
             if one.clean or not any(f.tag != "NOTE" for f in one.findings):
-                self.emit(name, "pass", (), f"{notes} note{'s' * (notes != 1)}" if notes else "")
+                self._send(name, "pass", f"{notes} note{'s' * (notes != 1)}" if notes else "", reply=self._reply)
         except Exception:
             log.warning("a critic line failed", exc_info=True)
 
@@ -726,7 +734,7 @@ class Panel:
         if job and self.emit and unit.boundary == "reply" and inputs.turns:
             tail = f"turn {inputs.turns[-1][0]}"
             try:
-                self.emit("job", f"now: {job.lstrip('# ')[:Caps.LINE - len(f'◆ job now:  · {tail}')]}", (), tail)
+                self._send("job", f"now: {job.lstrip('# ')[:Caps.LINE - len(f'◆ job now:  · {tail}')]}", tail, reply=True)
             except Exception:
                 log.warning("the job line failed", exc_info=True)
         verdict = verdict or run.verdict

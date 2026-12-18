@@ -3868,3 +3868,33 @@ def test_an_agents_colour_is_read_from_its_file_once_and_is_none_without_one():
     assert [colour(n) for n in ("gsd-planner", "gsd-planner", "plain", "ghost", "ghost")] == ["cyan", "cyan", None, None, None]
     assert [colour(n) for n in ("../../etc/x", "a/b", "Design Critic", "")] == [None] * 4
     assert asked == ["gsd-planner", "plain", "ghost"]
+
+
+def test_the_panel_shows_review_rows_unless_the_channel_says_it_does_not():
+    from types import SimpleNamespace
+
+    from localharness.cli.start_cmd import _wire_reply_panel
+    from tests.unit.test_task_flow_panel import LIMITS, Panel, sequenced
+
+    llm = SimpleNamespace(stream_snapshot=lambda: None)
+    for channel, shown in ((SimpleNamespace(shows_review_rows=False), False), (SimpleNamespace(shows_review_rows=True), True),
+                           (SimpleNamespace(), True)):
+        panel = Panel(sequenced({}), LIMITS)
+        _wire_reply_panel(channel, llm, panel)
+        assert panel.reply_rows is shown
+
+
+def test_the_channels_note_joins_the_pairs_the_loop_holds_and_a_channel_without_one_adds_nothing():
+    from types import SimpleNamespace
+
+    from localharness.cli.start_cmd import _wire_prompt_note
+    from localharness.dispatch.channel import DispatchChannel
+    from tests.unit.test_instructions_channels import FakeChatAdapter
+
+    loop = SimpleNamespace(plugin_context=(("demo", "text"),))
+    _wire_prompt_note(SimpleNamespace(channel_id="terminal"), loop)
+    assert loop.plugin_context == (("demo", "text"),)
+    adapter = FakeChatAdapter()
+    adapter.render_note = "note"
+    _wire_prompt_note(DispatchChannel(object(), {"adapter": adapter}), loop)
+    assert loop.plugin_context == (("demo", "text"), (adapter.platform, "note"))

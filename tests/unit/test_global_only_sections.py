@@ -462,7 +462,24 @@ def test_task_flow_a_value_exactly_at_a_floor_or_a_ceiling_earns_no_note() -> No
     {"executor": {"actions": 1.5, "minutes": 5}},
     {"explorer": {"actions": 5, "minutes": "soon"}},
     {"flow_cap_minutes": "long"},
+    {"reply_opening": "maybe"},
+    {"reply_opening": [True]},
 ])
 def test_task_flow_a_structurally_invalid_value_is_refused(given) -> None:
     with pytest.raises(ValidationError):
         TaskFlowConfig(**given)
+
+
+def test_task_flow_reply_opening_is_on_by_default_and_takes_a_bool() -> None:
+    assert TaskFlowConfig().reply_opening is True
+    assert TaskFlowConfig(reply_opening=False).reply_opening is False
+
+
+def test_a_workspace_agent_file_cannot_turn_the_reply_opening_off(layers) -> None:
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "deployer.yaml", _agent())
+    _write_yaml(ws / "agents" / "deployer.yaml", _agent(task_flow={"reply_opening": False}))
+
+    cfg, loader = _load(global_dir, ws)
+
+    assert cfg.task_flow.reply_opening is True and len(_notes(loader)) == 1

@@ -16,7 +16,7 @@ from localharness.config.loader import ConfigLoader
 from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
-from localharness.dispatch.channel import PENDING_RESOLVED_LINES, PERMISSION_REACTIONS
+from localharness.dispatch.channel import PENDING_RESOLVED_LINES, PERMISSION_REACTIONS, InboundMessage
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
@@ -875,3 +875,178 @@ async def test_denial_line_is_sanitized(fake):
         assert "\x1b" not in line[2] and "‮" not in line[2]
     finally:
         await ch.stop()
+
+
+def _completed(parent_id=None, **kw):
+    from localharness.core.events import TaskComplete
+
+    return TaskComplete(agent_id="default", session_id="s", parent_id=parent_id, success=True, summary="the reply",
+                        duration_seconds=1.0, iterations=1, **kw)
+
+
+async def test_a_scheduled_reply_that_passes_review_spends_one_of_the_owners_four_messages(fake):
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.on_task_complete(_completed(verdict="pass", notes=2))
+        assert _unprompted(fake) == [("send", "c10042", "the reply")]
+        for _ in range(3):
+            await ch.send_message("more")
+        assert _unprompted(fake) == [("send", "c10042", "the reply")] + [("send", "c10042", "more")] * 3
+        ch.turn_ended()
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.on_task_complete(_completed(verdict="blocked", blockers=1, finding="x"))
+        assert [r[2] for r in _unprompted(fake)[-2:]] == ["the reply", "◆ reply with caveats · 1 blocker · /task show reply"]
+    finally:
+        await ch.stop()
+
+
+async def _settle():
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+async def test_typing_starts_after_the_ack_on_an_answered_turn_and_ends_with_the_turn(fake):
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=["7"], ack="✅", owner="42")
+    await ch.start()
+    try:
+        await fake.deliver(fake.message(42, 7, "hello"))
+        await read_turn(ch)
+        await _settle()
+        assert [r[0] for r in fake.log if r[0] in ("react", "send")] == ["react"]
+        assert fake.typing_log == [("c7", "start")]
+        ch.turn_ended()
+        await _settle()
+        assert fake.typing_log == [("c7", "start"), ("c7", "stop")]
+        ch.turn_ended()
+    finally:
+        await ch.stop()
+
+
+async def test_typing_never_starts_on_a_scheduled_turn(fake):
+    ch = await _channel(fake)
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await _settle()
+        assert fake.typing_log == [] and ch._typing is None
+    finally:
+        await ch.stop()
+
+
+async def test_stop_ends_typing_and_a_failed_typing_call_is_swallowed(fake):
+    ch = await _channel(fake)
+    await _answered_turn(fake, ch)
+    await _settle()
+    assert fake.typing_log == [("c7", "start")]
+    await ch.stop()
+    await _settle()
+    assert fake.typing_log[-1] == ("c7", "stop") and ch._typing is None
+
+    ch = await _channel(fake)
+    ch._adapter.typing = lambda conversation: (_ for _ in ()).throw(RuntimeError("403"))
+    try:
+        await _answered_turn(fake, ch)
+        await _settle()
+        assert ch._typing.done() and ch._typing.exception() is None
+        ch.turn_ended()
+    finally:
+        await ch.stop()
+
+
+async def test_typing_is_off_while_a_permission_card_waits_and_back_after(fake):
+    from tests.unit.test_channel_permission_asks import _request
+
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        await _settle()
+        task = asyncio.ensure_future(ch.ask_permission(_request()))
+        await _settle()
+        assert fake.typing_log == [("c7", "start"), ("c7", "stop")] and ch._typing is None
+        card = ch._reaction_waiters
+        card[next(iter(card))].put_nowait("✅")
+        assert (await asyncio.wait_for(task, 5.0)).kind == "allow_once"
+        await _settle()
+        assert fake.typing_log[-1] == ("c7", "start") and ch._typing is not None
+        ch.turn_ended()
+        await _settle()
+        assert fake.typing_log[-1] == ("c7", "stop")
+    finally:
+        await ch.stop()
+
+
+async def test_a_card_that_ends_after_the_turn_does_not_bring_typing_back(fake):
+    from tests.unit.test_channel_permission_asks import _request
+
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        await _settle()
+        task = asyncio.ensure_future(ch.ask_permission(_request()))
+        await _settle()
+        ch.turn_ended()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await _settle()
+        assert ch._typing is None and fake.typing_log == [("c7", "start"), ("c7", "stop")]
+    finally:
+        await ch.stop()
+
+
+async def test_an_adapter_without_typing_starts_nothing():
+    from localharness.dispatch.channel import DispatchChannel
+
+    adapter = FakeChatAdapter()
+    ch = DispatchChannel(EventBus(), {"adapter": adapter, "allow": ["42"], "owner": "42"})
+    await ch.start()
+    try:
+        await adapter.on_message(InboundMessage(
+            author_id="42", conversation_id="7", text="hi", is_bot=False, handle="h", conversation="c7"))
+        await ch.read_input()
+        await ch.turn_started("message")
+        assert ch._typing is None and ch.prompt_note == ""
+        ch.turn_ended()
+    finally:
+        await ch.stop()
+
+
+def test_the_discord_adapter_carries_its_rendering_note_and_the_channel_hands_it_on(fake):
+    from localharness.dispatch.adapters.discord import DiscordAdapter
+
+    note = DiscordAdapter.render_note
+    assert "Discord" in note and "2000 characters" in note and "Do not use tables" in note
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=["7"], ack="")
+    assert ch.prompt_note == note
+
+
+async def test_typing_stops_when_the_roots_reply_is_sent_and_a_childs_completion_leaves_it(fake):
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        await _settle()
+        await ch.on_task_complete(_completed("parent-sess", verdict="pass"))
+        await _settle()
+        assert fake.typing_log == [("c7", "start")] and ch._typing is not None
+        await ch.on_task_complete(_completed(verdict="pass"))
+        await _settle()
+        assert fake.typing_log == [("c7", "start"), ("c7", "stop")] and ch._typing is None
+        assert _posts(fake, "c7")[-1][2] == "the reply"
+        ch.turn_ended()
+    finally:
+        await ch.stop()
+
+
+async def test_a_pending_ask_that_unwinds_after_stop_starts_no_typing(fake):
+    from tests.unit.test_channel_permission_asks import _request
+
+    ch = await _channel(fake)
+    await _answered_turn(fake, ch)
+    await _settle()
+    task = asyncio.ensure_future(ch.ask_permission(_request()))
+    await _settle()
+    await ch.stop()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    await _settle()
+    assert ch._typing is None and fake.typing_log == [("c7", "start"), ("c7", "stop")]

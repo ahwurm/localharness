@@ -166,6 +166,18 @@ async def test_a_reply_written_with_no_tool_call_goes_as_written_without_the_pan
     assert [a.content for a in tool_less(bus)] == ["Hello there."]
 
 
+async def test_the_panels_opening_switch_decides_whether_the_compose_request_asks_for_one(bus):
+    texts = []
+    for opening in (True, False):
+        panel = panel_of()
+        panel.reply_opening = opening
+        llm = Streaming([gen("Looking.", call=True), gen("Done.")])
+        session, _ = await turn(loop_of(llm, bus, panel, await glob_registry(), evidence=None))
+        texts.append(compose_message(session.messages))
+    assert "on how you got here" in texts[0] and "on how you got here" not in texts[1]
+    assert "Give only the answer, in the form your instructions set" in texts[1]
+
+
 async def test_a_turn_that_called_a_tool_runs_the_panel_with_the_critics_its_calls_sensed(bus):
     panel = panel_of()
     llm = Streaming([gen("Looking.", call=True), gen("Done.")])

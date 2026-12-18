@@ -106,3 +106,22 @@ def test_plugin_text_counts_in_the_fixed_prompt_and_floor(bus):
     estimate = loaded._ctx._token_counter.estimate_messages([{"role": "system", "content": loaded._plugin_sections()}])
     assert added > 0 and abs(added - estimate) <= 16
     assert loaded.floor() >= bare.floor()
+
+
+@pytest.mark.asyncio
+async def test_the_channels_note_reaches_the_prompt_and_a_channel_without_one_adds_nothing(bus):
+    from types import SimpleNamespace
+
+    from localharness.cli.start_cmd import _wire_prompt_note
+    from localharness.dispatch.adapters.discord import DiscordAdapter
+    from localharness.dispatch.channel import DispatchChannel
+
+    loop, llm = _plain(bus, plugin_context=(("demo", "Always check skills."),))
+    before = loop.fixed_tokens()
+    _wire_prompt_note(SimpleNamespace(channel_id="terminal"), loop)
+    assert DiscordAdapter.render_note not in loop._plugin_sections() and loop.fixed_tokens() == before
+    _wire_prompt_note(DispatchChannel(bus, {"adapter": DiscordAdapter(token="t")}), loop)
+    assert DiscordAdapter.render_note in loop._plugin_sections() and "Always check skills." in loop._plugin_sections()
+    assert loop.fixed_tokens() > before
+    await loop.run_turn("hi")
+    assert DiscordAdapter.render_note in llm.roles[0]

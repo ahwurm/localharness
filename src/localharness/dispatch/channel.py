@@ -113,7 +113,10 @@ OnReaction = Callable[[str, int, str], Awaitable[None]]
 
 class ChatAdapter(Protocol):
     """The platform verbs. `platform` becomes the channel's `channel_id` (history rows, trust
-    records and ask-rate keys carry it), `title` is the human name in the start banner."""
+    records and ask-rate keys carry it), `title` is the human name in the start banner.
+
+    `typing(conversation)`, optional and read with `getattr`, returns an async context manager that shows
+    the bot typing there while it is held."""
 
     platform: str
     title: str
@@ -126,6 +129,14 @@ class ChatAdapter(Protocol):
     async def edit(self, handle: Any, text: str) -> None: ...
     async def reply(self, handle: Any, text: str) -> Any: ...
     async def send_file(self, conversation: Any, path: Any, mime: str) -> Any: ...
+
+
+async def _hold_typing(typing: Callable[[Any], Any], conversation: Any) -> None:
+    try:
+        async with typing(conversation):
+            await asyncio.Event().wait()
+    except Exception:  # noqa: BLE001 — a failed typing call must never touch the turn
+        pass
 
 
 def _chunk(text: str, limit: int) -> list[str]:
@@ -320,6 +331,14 @@ class DispatchChannel(ChannelAdapter):
     bare_mode_command = True
     """PRD §3.4: no slash convention in chat, so a bare `mode <name>` is the mode command."""
 
+    shows_review_rows = False
+
+    _typing: asyncio.Task | None = None
+
+    @property
+    def prompt_note(self) -> str:
+        return getattr(self._adapter, "render_note", "")
+
     _full_card = None
     """Set by the REPL to the gate's `full_card`: what 🔎 sends."""
 
@@ -451,6 +470,8 @@ class DispatchChannel(ChannelAdapter):
 
     async def stop(self) -> None:
         self._unsubscribe()
+        self._ready.clear()
+        self._untype()
         # Reaction waiters outlive the turn that staged them, so shutdown is the only thing that
         # ends them. Left running they would keep a closed session's tasks alive.
         for notice in list(self._pending_notices.values()):
@@ -494,9 +515,27 @@ class DispatchChannel(ChannelAdapter):
             except Exception:  # noqa: BLE001 — a failed reaction must never drop the turn
                 pass
         await self._deliver_first_contact()
+        self._type()
 
     def turn_ended(self) -> None:
         self._current_msg = self._parked = self._due = None
+        self._untype()
+
+    async def on_task_complete(self, event: Any) -> None:
+        if not getattr(event, "parent_id", None):
+            self._untype()
+        await super().on_task_complete(event)
+
+    def _type(self) -> None:
+        typing, target = getattr(self._adapter, "typing", None), self._target()
+        if typing is not None and target is not None and self._typing is None and self._ready.is_set():
+            self._typing = asyncio.get_running_loop().create_task(_hold_typing(typing, target))
+
+    def _untype(self) -> bool:
+        typed, self._typing = self._typing, None
+        if typed is not None:
+            typed.cancel()
+        return typed is not None
 
     def _target(self) -> Any:
         """The conversation the running turn answers, and the only one a question may be posted in."""
@@ -634,6 +673,7 @@ class DispatchChannel(ChannelAdapter):
         self._reaction_waiters[int(sent.id)] = waiter
         confirm: Any = None  # the always-confirm message, once ♾️ was tapped
         asked_at = time.monotonic()
+        typed = self._untype()
         try:
             for emoji in (e for e in options if card is not None or e != EXPAND_REACTION):
                 try:
@@ -670,6 +710,8 @@ class DispatchChannel(ChannelAdapter):
             self._reaction_waiters.pop(int(sent.id), None)
             if confirm is not None:
                 self._reaction_waiters.pop(int(confirm.id), None)
+            if typed:
+                self._type()
 
     async def _send_always_confirm(self, conversation: Any) -> Any:
         """Post :data:`PERMISSION_ALWAYS_CONFIRM` beside the question; None when the post fails,

@@ -6,6 +6,16 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`task_flow.reply_opening: false` gives only the answer** — a reviewed reply no longer opens on how it was reached, whatever the request said, and the open points still end it on a `Worth double-checking:` line. Without it nothing changes (default `true`), and a request that names a length or a form already got the answer alone. It applies on every channel, does nothing with the review off, and a project's agent file cannot set it: it is machine-level like the rest of `task_flow`.
+- **Discord shows the bot typing while it answers a message** — from the moment it takes the message (after the ✅) until the reply is sent, and not while a permission question waits for you. A scheduled run shows nothing, since nobody asked.
+- **The model is told what Discord renders** — a Discord session's prompt carries a short note (short and plain replies, `**bold**`, `*italic*`, code, `-` lists and `>` quotes, no tables, 2000 characters a message) with the plugin text, as plain advice and not policy. Other channels get none.
+  - Not run against a real Discord server: the typing call, the markup the note lists and the note's effect on replies are checked against a fake `discord` module only.
+
+### Changed
+- **On Discord a reply's review rows are no longer sent** — the critic lines, `◆ root fixing … · disputing …`, `◆ job now: …` and `◆ reply pass · …` / `◆ reply revised · …` / `◆ reply asks you · …` stay out of the chat; the reply arrives alone. A line follows a reply only when its review ended blocked with no round left (`◆ reply with caveats · …`) or unreviewed (`◆ reply unreviewed · …`); a reply revised on its last round is not read again (on any channel) and on Discord is followed by no line, its open points being in the reply's own closing `Worth double-checking:` line. A plan's and a step's critic lines, a task's own rows and a child's failure line are still sent, and `/task show reply` typed in the chat returns the review of the latest reply there, in four or five messages (read from the code, not run against a real Discord server). A scheduled reply that passes now costs one of the owner's four messages, not the whole of it. The terminal, the phone and ACP send what they sent.
+  - Not run against a real Discord server: the dispatch tests drive the channel through a fake `discord` module.
+
 ### Fixed
 - **`localharness run` and `localharness start --private` start on Windows** — both stopped with `NotImplementedError` before the first turn: no event loop on Windows takes a signal handler, and the guard that ends a run on a signal asked the loop for one. On such a loop the guard now sets Python's own handler, so a Ctrl-C during `run` ends the run through its teardown (contributed by @radoslavrussev-del, #181).
   - Not run on Windows here: the tests send real signals on Linux to a session whose event loop refuses signal handlers as the Windows ones do. CI is Linux only.

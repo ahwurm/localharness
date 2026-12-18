@@ -96,11 +96,13 @@ def notice(subject: str, state: str, commands: Sequence[str], tail: str = "", li
 REVIEW_OFF = "review is off"
 
 
-def reply_line(event: Any) -> str | None:
-    """The line after a root reply the panel judged: the verdict, how many blockers or notes, and the command that shows them; None for a child, a reply no panel read, review turned off, or the person's own stop."""
+def reply_line(event: Any, rows: bool = True) -> str | None:
+    """The line after a root reply the panel judged: the verdict, how many blockers or notes, and the command that shows them; None for a child, a reply no panel read, review turned off, or the person's own stop; with `rows` False also None for a reply the review passed, revised or asked about."""
     verdict = event.verdict
     if (getattr(event, "parent_id", None) or verdict is None
             or (verdict == "unreviewed" and event.finding in ("", REVIEW_OFF))):
+        return None
+    if not rows and (event.ending in ("asked", "fixed") or verdict == "pass"):
         return None
     commands = ("/task show reply",)
     if event.ending == "asked":
@@ -223,6 +225,8 @@ class ChannelAdapter(ABC):
     """
 
     channel_id: str  # must be set as class attribute in subclasses
+
+    shows_review_rows = True
 
     stop_word = ""
     """What the person says to stop a turn here; a reply panel's status text ends `<word> delivers it unchecked`."""
@@ -573,7 +577,7 @@ class ChannelAdapter(ABC):
             content=event.summary,
             agent_id=event.agent_id,
         )
-        if line := reply_line(event):
+        if line := reply_line(event, self.shows_review_rows):
             await self.send_notice(line)
         await self.send_told(event)
 

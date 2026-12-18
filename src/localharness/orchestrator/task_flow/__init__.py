@@ -34,6 +34,7 @@ class TaskFlow:
         self.unit: tuple[str, int] | None = None
         self.busy = self.model_opened = False
         self.reply_panel.emit = emit
+        self.reply_panel.reply_opening = config.task_flow.reply_opening
         self.reply_panel.on_delivered = self.settle_close
 
     def open(self, objective: str, turn: int) -> Record:

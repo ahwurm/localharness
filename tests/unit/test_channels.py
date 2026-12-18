@@ -124,3 +124,47 @@ def test_a_step_is_three_or_more_lines_of_mid_turn_text_from_the_agent_the_perso
     event = Action(agent_id="orchestrator", session_id="s1", parent_id=parent, action_type="llm_response",
                    content=content, has_tool_calls=tools)
     assert is_step(event) is step
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shows, kw, sent", [
+    (False, dict(verdict="pass", notes=2), False),
+    (False, dict(verdict="pass"), False),
+    (False, dict(verdict="pass", ending="fixed", blockers=1), False),
+    (False, dict(verdict="blocked", ending="asked", blockers=1, finding="x"), False),
+    (False, dict(verdict="blocked", blockers=2, finding="x"), True),
+    (False, dict(verdict="unreviewed", finding="the critics did not answer"), True),
+    (True, dict(verdict="pass", notes=2), True),
+    (True, dict(verdict="pass", ending="fixed", blockers=1), True),
+    (True, dict(verdict="blocked", ending="asked", blockers=1, finding="x"), True),
+    (True, dict(verdict="unreviewed", finding="the critics did not answer"), True),
+])
+async def test_a_channel_that_hides_review_rows_closes_only_a_reply_that_went_out_unchecked(shows, kw, sent):
+    from localharness.channels.base import ChannelAdapter
+    from localharness.core.events import TaskComplete
+
+    lines = []
+
+    class _Chan(ChannelAdapter):
+        shows_review_rows = shows
+        async def read_input(self): return None
+        async def send_message(self, content, agent_id=None, **kw): pass
+        async def send_error(self, error, detail=None, agent_id=None, **kw): pass
+        async def send_streaming(self, *a, **kw): pass
+        async def send_tool_call(self, *a, **kw): pass
+        async def send_tool_result(self, *a, **kw): pass
+        async def send_notice(self, line, metadata=None): lines.append(line)
+        async def start(self): pass
+        async def stop(self): pass
+
+    await _Chan(bus=object(), config=object()).on_task_complete(TaskComplete(
+        agent_id="default", session_id="s", parent_id=None, success=True, summary="the answer",
+        duration_seconds=1.0, iterations=1, **kw))
+    assert bool(lines) is sent
+
+
+def test_the_base_channel_shows_review_rows_and_dispatch_does_not():
+    from localharness.channels.base import ChannelAdapter
+    from localharness.dispatch.channel import DispatchChannel
+
+    assert ChannelAdapter.shows_review_rows is True and DispatchChannel.shows_review_rows is False

@@ -74,9 +74,15 @@ def _wire_reply_panel(channel: Any, llm: Any, panel: Any) -> None:
     if panel is None:
         return
     panel.stop = getattr(channel, "stop_word", "")
+    panel.reply_rows = getattr(channel, "shows_review_rows", True)
     panel.announce = getattr(channel, "panel_started", None)
     if hasattr(channel, "progress_source"):
         channel.progress_source = with_status_text(llm.stream_snapshot, panel)
+
+
+def _wire_prompt_note(channel: Any, loop: Any) -> None:
+    if note := getattr(channel, "prompt_note", ""):
+        loop.plugin_context = (*loop.plugin_context, (channel.channel_id, note))
 
 
 def _task_sink(channel: Any, flow: Any) -> Callable[[str, str, tuple, str], None]:
@@ -3666,6 +3672,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             from localharness.cli.model_switch import short_label
             channel.model_source = lambda: short_label(llm.config.model)  # footer model chip, swap-safe
         _wire_reply_panel(channel, llm, agent_loop.reply_panel)
+        _wire_prompt_note(channel, agent_loop)
         flow_sink.append(_task_sink(channel, flow))
         if resume is None:
             try:

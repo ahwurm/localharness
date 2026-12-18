@@ -1122,6 +1122,15 @@ def make_flow(tmp_path, answers=None, cap=None, bus=None, messages=TYPED):
     return flow, script, rows, excluded
 
 
+@pytest.mark.parametrize("given, held", [({}, True), ({"reply_opening": False}, False)])
+def test_the_flow_hands_its_reply_panel_the_opening_switch(tmp_path, given, held):
+    flow, *_ = make_flow(tmp_path)
+    config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(**given))
+    other = TaskFlow(run_config_child=flow.run_config_child, emit=flow.emit, exclude=flow.exclude,
+                     docs=flow.docs, config=config, root_tools=ROOT_TOOLS)
+    assert other.reply_panel.reply_opening is held
+
+
 async def test_flow_tracer_one_new_call_files_decisions_reviews_it_and_names_the_next_unit(tmp_path):
     flow, script, rows, excluded = make_flow(tmp_path)
     flow.open("fix login", 1)

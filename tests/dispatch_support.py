@@ -56,6 +56,7 @@ class FakeDiscord:
 
     def __init__(self) -> None:
         self.log: list[Record] = []
+        self.typing_log: list[tuple[str, str]] = []
         self.client: Any = None
         self.files: list[Any] = []
         self.fail_edits = False
@@ -187,6 +188,20 @@ class _FakeChannel:
         msg = _FakeMessage(self._fake, self._fake._id(), self, content, author)
         self._fake._last_sent = msg
         return msg
+
+    def typing(self) -> _Typing:
+        return _Typing(self._fake, f"c{self.id}")
+
+
+class _Typing:
+    def __init__(self, fake: FakeDiscord, target: str) -> None:
+        self._fake, self._target = fake, target
+
+    async def __aenter__(self) -> None:
+        self._fake.typing_log.append((self._target, "start"))
+
+    async def __aexit__(self, *exc: Any) -> None:
+        self._fake.typing_log.append((self._target, "stop"))
 
 
 class _FakeMessage:

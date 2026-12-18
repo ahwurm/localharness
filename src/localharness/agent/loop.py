@@ -3331,7 +3331,7 @@ class AgentLoop:
             path = ""
         job = panel.docs.read_session("jtbd.md").strip() if panel.docs else ""
         kept = kept_line(run, self._project_root()) if (run := self._own_private_run()) is not None else ""
-        return compose_request(path, findings, job, last, task, kept)
+        return compose_request(path, findings, job, last, task, kept, panel.reply_opening)
 
     @property
     def _gate_family(self) -> Callable[[str], str | None] | None:

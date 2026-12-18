@@ -1631,6 +1631,9 @@ class TaskFlowConfig(BaseModel):
     flow_cap_minutes: float | None = Field(
         default=None, gt=0,
         description="Wall-clock minutes one flow may run; held within the limits table.")
+    reply_opening: bool = Field(
+        default=True,
+        description="Whether a reviewed reply opens on how it was reached; false gives only the answer.")
 
 
 AgentConfig.model_rebuild()

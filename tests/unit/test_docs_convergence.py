@@ -2113,6 +2113,7 @@ def _metaharness_settings() -> dict[str, tuple[str, str, str]]:
         "`critics`": (_budget(critic.floor), _budget(critic.default), _budget(critic.ceiling)),
         **{f"`{k}`": (_budget(LIMITS[k].floor), _budget(LIMITS[k].default), _budget(LIMITS[k].ceiling)) for k in ("executor", "explorer")},
         "`flow_cap_minutes`": (f"{flow.floor:g}", f"{flow.default:g}", f"{flow.ceiling:g}"),
+        "`reply_opening`": ("none", f"`{str(TaskFlowConfig.model_fields['reply_opening'].default).lower()}`", "none"),
     }
 
 

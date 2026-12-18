@@ -93,6 +93,10 @@ class DiscordAdapter:
     platform = "discord"
     title = "Discord"
     message_limit = 2000  # Discord's hard per-message character cap
+    render_note = (
+        "Your replies are read in Discord, often on a phone. Keep them short and plain. Discord shows **bold**, "
+        "*italic*, `code`, fenced code, `-` lists and `>` quotes. Do not use tables, and use a heading only in a "
+        "long reply. A message holds 2000 characters; a longer reply is split.")
 
     def __init__(self, token: str) -> None:
         self._token = token
@@ -187,6 +191,9 @@ class DiscordAdapter:
 
     async def react(self, message: Any, emoji: str) -> None:
         await message.add_reaction(emoji)
+
+    def typing(self, conversation: Any) -> Any:
+        return conversation.typing()
 
     async def edit(self, handle: Any, text: str) -> None:
         await handle.edit(content=plain_links(text), suppress=True)

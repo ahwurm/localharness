@@ -297,6 +297,7 @@ The launched server's environment is your shell's minus the runtime's own settin
 ### A paired phone or Discord account
 
 - **A paired phone or an allowlisted Discord account drives the agent as you would at the terminal** (turns, permission questions, `unattended`, "always"), so it is as powerful as a shell on this machine: guard the pairing and the allow list like a shell login. `/image`, `/plugins` and `/mcp` run only at the terminal.
+- **On Discord a reply's review rows are not sent;** only a blocked or unreviewed ending gets a line, and `/task show reply` reads the review.
 - **`channels.remote_unattended` is the boundary** (`true` by default): at `false` the phone and Discord are refused `unattended`, "always" and a cold launch or managed restart. A session that cannot put the launch question (Discord, or one locked as below) is refused one whatever the setting.
 - **An interactive terminal and Zed, not launched by the agent, are never limited;** a `--no-input`, piped or agent-launched session is locked like the phone, "launched by the agent" being read from the `LOCALHARNESS_COMMIT` marker.
 - **A session on a remote channel that no person at a terminal started is locked whatever this setting says:** its mode can only be made stricter and no grant is recorded.
