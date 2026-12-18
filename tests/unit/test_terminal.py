@@ -103,6 +103,13 @@ def test_reply_line_of_an_unread_reply_says_it_was_not_re_read_before_the_reply(
     assert reply_line(completed(verdict="blocked", ending="unread", finding="x").model_copy(update={"parent_id": "r"})) == (None, None)
 
 
+def test_an_unread_ending_is_unproven_even_when_its_finding_is_empty():
+    from localharness.channels.base import reply_line
+
+    line, after = reply_line(completed(verdict="unreviewed", ending="unread", finding="", blockers=1))
+    assert after is None and line.startswith("◆ reply · unproven (not re-read)")
+
+
 def test_reply_line_of_a_finding_that_tries_to_open_a_second_harness_line_stays_one_line():
     from localharness.channels.base import reply_line
 

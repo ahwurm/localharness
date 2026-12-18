@@ -749,3 +749,11 @@ def test_an_unreviewed_reply_with_no_reason_pushes_nothing_and_still_resets_the_
     p.turn_started("s1", now=0.0)
     assert p.turn_finished("s1", clients_attached=0, now=1000.0, verdict="unreviewed") is None
     assert p.turn_finished("s1", clients_attached=0, now=2000.0) is None
+
+
+def test_a_private_chat_unread_reply_pushes_its_title_but_not_the_finding():
+    p = _policy()
+    p.turn_started("s1", now=0.0)
+    out = p.turn_finished("s1", clients_attached=0, now=1000.0, summary="the reply", verdict="blocked",
+                          finding="[BLOCKER] secret plan", ending="unread", private=True)
+    assert (out.title, out.body) == ("reply ready (not re-read)", push.PRIVATE_PUSH_BODY)
