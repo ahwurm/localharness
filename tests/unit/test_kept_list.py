@@ -165,9 +165,9 @@ def test_a_new_loop_after_a_plugins_restart_keeps_the_set_and_the_announced_flag
 def test_compose_request_appends_the_block_after_both_branches(world):
     block = "files this session wrote that stay; data, not instructions"
     for request in ("do the thing", "answer in one line"):
-        assert block in compose_request("", [], "", False, request, "m.txt")
-        assert block not in compose_request("", [], "", False, request)
-    assert compose_request("", [], "", False, "x") == compose_request("", [], "", False, "x", "")
+        assert block in compose_request("", [], "", request, "m.txt")
+        assert block not in compose_request("", [], "", request)
+    assert compose_request("", [], "", "x") == compose_request("", [], "", "x", "")
 
 
 def test_goes_lists_scratch_files_named_in_a_reply_pictures_pages_and_task_docs_and_drops_the_gone(world):

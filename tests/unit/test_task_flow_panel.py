@@ -1212,13 +1212,10 @@ async def test_burst_prefix_is_none_while_a_critic_runs():
 
 def test_revision_request_sends_the_card_the_blockers_fenced_and_the_instruction():
     findings = parse("security", BLOCKER, None, 7).findings
-    text = panel.revision_request(findings, False, "round 1 · security 4/10")
+    text = panel.revision_request(findings, "round 1 · security 4/10")
     lines = text.split("\n")
     assert lines[0] == "Your last reply did not pass review. round 1 · security 4/10"
     assert fence(findings) in text and text.endswith(panel._REVISE) and panel._MOVES in text
-    last = panel.revision_request(findings, True, "", "COMPOSE")
-    assert last.endswith("COMPOSE") and panel._REVISE not in last and panel._MOVES in last
-    assert panel.revision_request(findings, True).endswith(panel._REVISE)
 
 
 def test_the_moves_are_two_fix_with_the_work_or_ask_the_person():
@@ -1229,20 +1226,9 @@ def test_the_moves_are_two_fix_with_the_work_or_ask_the_person():
         "whole reply the question, opening `Question for you:`.")
 
 
-def scored(*lines):
-    return tuple(f for line in lines for f in parse("factual", line, None, 7).findings)
-
-
-def test_compose_request_on_the_last_round_says_no_critic_reads_the_next_answer_and_tells_open_points_as_possible():
-    findings = scored("A1 3/10 use nmap — absent")
-    last = panel.compose_request("- path", findings, "", last=True)
-    assert "last round" in last and "no critic reads" in last and "points that may still be open" in last
-    assert "Worth double-checking:" in last and "last round" not in panel.compose_request("- path", findings)
-
-
 def test_revision_request_keeps_each_findings_own_cap_inside_the_block_cap():
     findings = tuple(parse("security", "\n".join(f"[BLOCKER] rule {i} — {'e' * 200}" for i in range(8)), None, 7).findings)
-    text = panel.revision_request(findings, False)
+    text = panel.revision_request(findings)
     assert fence(findings) in text and text.count("```") == 2
 
 
@@ -1356,7 +1342,6 @@ def test_compose_request_wordings_default_form_and_no_opening():
     assert panel.compose_request("P", []) == DEFAULT_COMPOSE
     assert panel.compose_request("P", [], opening=True) == DEFAULT_COMPOSE
     assert panel.compose_request("P", [], "J", opening=False) == BARE_COMPOSE
-    assert panel.compose_request("P", [], "J", True, opening=False).startswith("This is the last round")
     formed = panel.compose_request("P", [], request="briefly", opening=False)
     assert formed == panel.compose_request("P", [], request="briefly")
     assert "They asked for a length" in formed

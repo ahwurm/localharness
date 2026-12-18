@@ -51,7 +51,7 @@ def test_every_critic_carries_the_shared_contract_and_the_reply_floor_is_jtbd():
 def test_revision_sends_the_card_and_only_the_items_under_the_line():
     low = Finding("BLOCKER", "A1 4/10 ask", "seen", False, "jtbd", 4, "do it")
     ok = Finding("NOTE", "B1 9/10 other", "fine", False, "jtbd", 9, "")
-    text = revision_request((low, ok), False, "round 1 · jtbd 4/10")
+    text = revision_request((low, ok), "round 1 · jtbd 4/10")
     assert "round 1 · jtbd 4/10" in text and "to 9: do it" in text and "B1 9/10" not in text
     assert FENCE_CLOSE in text and "do the work and show the result" in text
 
@@ -140,7 +140,7 @@ def _inputs():
 def test_a_revision_carries_warnings_with_the_blockers():
     block = Finding("BLOCKER", "A1 2/10 ask", "seen", False, "jtbd", 2, "do it")
     warn = Finding("WARNING", "B1 6/10 side", "seen", False, "jtbd", 6, "tidy")
-    text = revision_request((block, warn), False)
+    text = revision_request((block, warn))
     assert "A1 2/10" in text and "B1 6/10" in text and "never mention the review" in text
 
 

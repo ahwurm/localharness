@@ -332,45 +332,57 @@ def compose_messages(messages):
     return [m for m in messages if isinstance(m.get("_lh"), dict) and m["_lh"].get("subtype") == "compose"]
 
 
-async def test_a_blocked_reply_at_level_one_gets_one_fix_and_the_fix_is_the_reply_the_person_reads(bus):
-    llm = Streaming([gen("Looking.", call=True), gen("Draft reply."), gen("Fixed reply.")])
-    panel = panel_of({"factual": [answered(BLOCKER), NONE]})
+async def test_table_a_reply_blocked_at_level_one_is_fixed_once_checked_once_more_and_says_unproven_first(bus):
+    llm = Streaming([gen("Looking.", call=True), gen("Draft reply."), gen("Fixed reply."), gen("Composed reply.")])
+    panel = panel_of({"factual": [answered(BLOCKER)]})
     session, summary = await turn(loop_of(llm, bus, panel, await glob_registry(), evidence=None, fetched=True))
-    assert len(llm.requests) == 3 and llm.requests[2]["tools"] and panel.calls == ["jtbd", "factual"]
+    assert len(llm.requests) == 4 and llm.requests[2]["tools"]
+    assert panel.calls == ["jtbd", "factual", "jtbd", "factual"]
     (found,) = findings_messages(session.messages)
     asked = found["content"]
     assert found["role"] == "user" and FENCE_LABEL in asked and FENCE_CLOSE in asked
     assert "Draft reply." not in asked and "README.md:41" in asked
-    assert _MOVES in asked and "Question for you:" in asked
-    assert "This is the last round" in asked and "- You looked at *.zzz" in asked and "Worth double-checking:" in asked
-    assert compose_messages(session.messages) == []
+    assert _MOVES in asked and "Question for you:" in asked and "Worth double-checking:" not in asked
+    (composed,) = compose_messages(session.messages)
+    assert session.messages.index(found) < session.messages.index(composed)
+    assert "- You looked at *.zzz" in composed["content"] and "Worth double-checking:" in composed["content"]
     (done,) = events(bus, TaskComplete)
-    assert (done.verdict, done.ending, done.summary, summary) == ("blocked", "fixed", "Fixed reply.", "Fixed reply.")
+    assert (done.verdict, done.ending, done.summary, summary) == ("blocked", None, "Composed reply.", "Composed reply.")
     assert (done.blockers, done.notes) == (1, 0) and session.review_rounds == 1
 
 
-async def test_level_three_checks_and_fixes_three_times_and_only_the_last_fix_is_asked_to_retell(bus):
+@pytest.mark.parametrize("level", [1, 3, LIMITS_ROW.ceiling])
+async def test_table_a_fix_whose_check_passes_ends_fixed_at_every_level_and_revised_and_read_again_follows(bus, level):
+    panel = panel_of({"factual": [answered(BLOCKER), NONE]}, level=level)
+    llm = Llm(["Draft.", "Fix 1.", "Composed."])
+    session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
+    assert panel.calls == ["jtbd", "factual", "jtbd", "factual"] and len(llm.requests) == 3 and summary == "Composed."
+    assert len(findings_messages(session.messages)) == 1 and len(compose_messages(session.messages)) == 1
+    (done,) = events(bus, TaskComplete)
+    assert (done.verdict, done.ending) == ("pass", "fixed")
+
+
+async def test_table_the_first_check_passes_and_the_pass_line_follows_the_reply(bus):
+    panel = panel_of()
+    llm = Llm(["Draft.", "Composed."])
+    session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
+    assert panel.calls == ["jtbd", "factual"] and len(llm.requests) == 2 and summary == "Composed."
+    assert findings_messages(session.messages) == [] and len(compose_messages(session.messages)) == 1
+    (done,) = events(bus, TaskComplete)
+    assert (done.verdict, done.ending) == ("pass", None)
+
+
+async def test_level_three_fixes_three_times_checks_each_fix_and_composes_once(bus):
     panel = panel_of({"factual": [answered(BLOCKER)]}, level=3)
     spoken = said_by_root(panel)
-    llm = Llm(["Draft.", "Fix 1.", "Fix 2.", "Fix 3."])
+    llm = Llm(["Draft.", "Fix 1.", "Fix 2.", "Fix 3.", "Composed."])
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
-    assert len(llm.requests) == 4 and panel.calls.count("factual") == 3
-    assert ["This is the last round" in m["content"] for m in findings_messages(session.messages)] == [False, False, True]
+    assert len(llm.requests) == 5 and panel.calls.count("factual") == 4 and len(findings_messages(session.messages)) == 3
     assert spoken == [("fixing 1", "1/3"), ("fixing 1", "2/3"),
                       ("fixing 1", "3/3 · last round")]
     (done,) = events(bus, TaskComplete)
-    assert (done.verdict, done.ending, summary) == ("blocked", "fixed", "Fix 3.")
-    assert compose_messages(session.messages) == []
-
-
-async def test_a_check_that_passes_ends_review_through_the_compose_step_at_any_level(bus):
-    panel = panel_of({"factual": [answered(BLOCKER), NONE]}, level=3)
-    llm = Llm(["Draft.", "Fix 1.", "Composed."])
-    session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
-    assert len(llm.requests) == 3 and summary == "Composed." and len(compose_messages(session.messages)) == 1
-    assert panel.calls == ["jtbd", "factual", "jtbd", "factual"]
-    (done,) = events(bus, TaskComplete)
-    assert (done.verdict, done.ending) == ("pass", None)
+    assert (done.verdict, done.ending, summary) == ("blocked", None, "Composed.")
+    assert len(compose_messages(session.messages)) == 1
 
 
 async def test_max_runs_ten_checks_and_nine_fixes_with_no_stall_exit_then_delivers_with_caveats(bus):
@@ -379,7 +391,6 @@ async def test_max_runs_ten_checks_and_nine_fixes_with_no_stall_exit_then_delive
     llm = Llm([*(f"Reply {n}." for n in range(1, 11)), "Composed."])
     session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
     assert panel.calls.count("factual") == 10 and len(llm.requests) == 11 and len(findings_messages(session.messages)) == 9
-    assert all("This is the last round" not in m["content"] for m in findings_messages(session.messages))
     assert spoken[0] == ("fixing 1", "1/max") and spoken[-1] == ("fixing 1", "9/max")
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, done.summary) == ("blocked", None, "Composed.")
@@ -432,7 +443,7 @@ async def test_a_fix_round_that_returns_nothing_leaves_the_draft_as_the_reply_th
     assert set(seen) == {"Draft reply."} and summary == "Draft reply."
 
 
-async def test_a_question_in_a_fix_turn_ends_review_and_the_same_text_in_a_first_draft_is_reviewed(bus):
+async def test_table_the_model_asks_the_person_and_asks_you_follows_the_reply(bus):
     ask = "Question for you: may I install nmap?"
     panel = panel_of({"factual": [A1]})
     llm = Llm(["Draft reply.", ask])
@@ -450,7 +461,17 @@ async def test_a_question_in_a_fix_turn_ends_review_and_the_same_text_in_a_first
     later = type(bus)()
     panel = panel_of({"factual": [A1]}, level=2)
     await turn(loop_of(Llm(["Draft reply.", f"Fixed reply. {ask}", "Fixed again."]), later, panel, fetched=True))
-    assert panel.calls.count("factual") == 2
+    assert panel.calls.count("factual") == 3
+
+
+async def test_table_a_first_check_that_does_not_come_back_ends_unreviewed_and_its_line_follows(bus):
+    panel = panel_of({"factual": [answered("")]})
+    llm = Llm(["Hello there."])
+    session, summary = await turn(loop_of(llm, bus, panel, fetched=True))
+    assert summary == "Hello there." and len(llm.requests) == 1
+    assert findings_messages(session.messages) == [] and compose_messages(session.messages) == []
+    (done,) = events(bus, TaskComplete)
+    assert (done.verdict, done.ending, done.finding) == ("unreviewed", None, "critic factual returned nothing readable")
 
 
 @pytest.mark.parametrize("answers, verdict, calls", [({}, "pass", 2), ({"factual": [answered("")]}, "unreviewed", 1)])
@@ -490,14 +511,14 @@ async def test_action_a_draft_rejected_by_the_baton_gate_is_published_at_its_exi
 
 
 async def test_action_a_blocked_draft_is_dropped_and_the_delivered_reply_is_published_once_after_the_verdict(bus):
-    panel, llm = blocked_then(NONE, llm_replies=(("Draft reply.", (100, 10)), ("Fixed reply.", (40, 5))))
+    panel, llm = blocked_then(NONE, llm_replies=(("Draft reply.", (100, 10)), ("Fixed reply.", (40, 5)), ("Composed reply.", (30, 4))))
     loop = loop_of(llm, bus, panel, fetched=True)
     session, _ = await turn(loop)
     (action,) = tool_less(bus)
-    assert (action.content, action.prompt_tokens, action.completion_tokens) == ("Fixed reply.", 40, 5)
+    assert (action.content, action.prompt_tokens, action.completion_tokens) == ("Composed reply.", 30, 4)
     (done,) = events(bus, TaskComplete)
-    assert action.seq < done.seq and (done.verdict, done.ending) == ("blocked", "fixed")
-    assert session.input_tokens >= 140
+    assert action.seq < done.seq and (done.verdict, done.ending) == ("pass", "fixed")
+    assert session.input_tokens >= 170
 
 
 async def test_action_a_draft_rejected_at_the_sentinel_reprompt_and_at_the_repetition_return_is_published_once(bus):

@@ -2918,18 +2918,14 @@ class AgentLoop:
                     ending = None
                     if verdict == "blocked" and session.review_rounds < (level - 1 if at_max(level) else level):
                         session.review_rounds += 1
-                        last = not at_max(level) and session.review_rounds == level
                         session.pending_fix = (verdict, finding, blockers, notes, findings, summary)
-                        if last:
-                            warnings = sum(f.tag == "WARNING" for f in findings)
-                            session.reviewed = (verdict, finding, blockers, warnings, findings, "fixed")
                         if held:
                             held.pop()
-                        compose = self._compose(session, task, verdict, findings, last=True) if last else ""
-                        session.push(harness_message(revision_request(findings, last, panel.card, compose), "critic_findings"))
+                        session.push(harness_message(revision_request(findings, panel.card), "critic_findings"))
                         continue
                     if verdict in ("pass", "blocked"):
-                        session.reviewed = (verdict, finding, blockers, notes, findings, None)
+                        session.reviewed = (verdict, finding, blockers, notes, findings,
+                                            "fixed" if verdict == "pass" and session.review_rounds else None)
                         if held:
                             held.pop()
                         session.push(harness_message(self._compose(session, task, verdict, findings), "compose"))
@@ -3318,7 +3314,7 @@ class AgentLoop:
     def _review_level(self) -> int:
         return self.reply_panel.limits.revisions["reply"] if self.reply_panel is not None else 0
 
-    def _compose(self, session: Session, task: str, verdict: str, findings: tuple, last: bool = False) -> str:
+    def _compose(self, session: Session, task: str, verdict: str, findings: tuple) -> str:
         from localharness.orchestrator.task_flow.panel import compose_request, trail
         panel = self.reply_panel
         try:
@@ -3328,7 +3324,7 @@ class AgentLoop:
             path = ""
         job = panel.docs.read_session("jtbd.md").strip() if panel.docs else ""
         kept = kept_line(run, self._project_root()) if (run := self._own_private_run()) is not None else ""
-        return compose_request(path, findings, job, last, task, kept, panel.reply_opening)
+        return compose_request(path, findings, job, task, kept, panel.reply_opening)
 
     @property
     def _gate_family(self) -> Callable[[str], str | None] | None:

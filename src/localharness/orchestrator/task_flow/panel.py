@@ -292,8 +292,6 @@ def open_points(findings: Iterable[Finding]) -> list[str]:
 
 
 _COMPOSE_HEAD = "The review is done. Write your final reply to the person now, without tools."
-_COMPOSE_LAST = ("This is the last round: no critic reads your next answer, and once you have made the fixes above "
-                 "that answer is the final reply the person reads. Write it now.")
 _COMPOSE_PATH = (" Open with two to four sentences in your own words on how you got here: the job as you understood "
                  "it, what you looked at or ran, any change of course, and what checking it made you correct. Then give "
                  "the answer, keeping its facts as they are.")
@@ -308,12 +306,12 @@ _FORM = re.compile(r"\b(in (one|two|three|four|five|a few|[0-9]+) (sentences?|li
                    r"|one[- ]liner|one line|briefly|tl;?dr|in a sentence|in a word)\b", re.I)
 
 
-def compose_request(path: str, findings: Iterable[Finding], job: str = "", last: bool = False, request: str = "", kept: str = "", opening: bool = True) -> str:
+def compose_request(path: str, findings: Iterable[Finding], job: str = "", request: str = "", kept: str = "", opening: bool = True) -> str:
     """The harness message that asks the root to deliver its reviewed answer in its own words; an ask that names a length or form gets the answer alone."""
     if _FORM.search(request):
-        message = (_COMPOSE_LAST if last else _COMPOSE_HEAD) + _COMPOSE_FORM + _COMPOSE
+        message = _COMPOSE_HEAD + _COMPOSE_FORM + _COMPOSE
         return message + (f" {KEPT_ASK}\n\n{kept_block(kept)}" if kept else "")
-    blocks = [(_COMPOSE_LAST if last else _COMPOSE_HEAD) + (_COMPOSE_PATH if opening else _COMPOSE_BARE) + _COMPOSE_POINTS + _COMPOSE]
+    blocks = [_COMPOSE_HEAD + (_COMPOSE_PATH if opening else _COMPOSE_BARE) + _COMPOSE_POINTS + _COMPOSE]
     if opening:
         if job:
             blocks.append(_data("the job as the session understands it", job[:Caps.BLOCK]))
@@ -463,12 +461,11 @@ _MOVES = ("Take each item above as one of two moves. Fix it: do the work and sho
 _REVISE = "Then answer with the revised reply, written to the person: never mention the review or apologise for the draft."
 
 
-def revision_request(findings: Iterable[Finding], last: bool, card: str = "", compose: str = "") -> str:
-    """The harness message that sends a blocked draft back to the root: the score card, the items under the line, the two moves, then the compose request on the last round."""
+def revision_request(findings: Iterable[Finding], card: str = "") -> str:
+    """The harness message that sends a blocked draft back to the root: the score card, the items under the line, the two moves."""
     findings = tuple(findings)
     below = tuple(f for f in findings if f.tag != "NOTE") or findings
-    return "\n".join((f"Your last reply did not pass review. {card}".strip(), fence(below), _MOVES,
-                      compose if last and compose else _REVISE))
+    return "\n".join((f"Your last reply did not pass review. {card}".strip(), fence(below), _MOVES, _REVISE))
 
 
 def reply_brief(request: str, paths: Iterable[str] = (), handles: Iterable[str] = (), provenance: str = "",
