@@ -139,13 +139,14 @@ def test_bound_of_every_unit_at_the_defaults_is_computed_from_the_table():
     assert minutes("step", "execute", 1) == minutes("step", "revise", 1) == executor
     assert minutes("step", "panel", 1) == len(STAGES["step"].floor) * critic
     assert minutes("task", "panel") == len(STAGES["task"].floor) * critic
-    assert minutes("reply", "panel", sensed=("factual",)) == (len(STAGES["reply"].floor) + 1) * STAGES["reply"].revisions * critic
+    assert minutes("reply", "panel", sensed=("factual",)) == (len(STAGES["reply"].floor) + 1) * (STAGES["reply"].revisions + 1) * critic
 
 
-def test_reply_minutes_are_the_level_times_one_panel_and_nothing_at_off():
-    panel = lambda level: unit_minutes(Unit("reply", "panel"), limited(SimpleNamespace(revisions={"reply": level}))[0])  # noqa: E731
-    one = panel(1)
-    assert [panel(n) for n in (0, 2, 3, 10)] == [0, 2 * one, 3 * one, 10 * one]
+def test_reply_minutes_count_one_check_more_than_the_level_ten_at_max_and_none_at_off():
+    limits = limited(SimpleNamespace(revisions={"reply": 1}))[0]
+    one = panel_minutes(panel_critics("reply", limits), limits)
+    minutes = lambda level: unit_minutes(Unit("reply", "panel"), limited(SimpleNamespace(revisions={"reply": level}))[0])  # noqa: E731
+    assert [minutes(n) for n in (0, 1, 2, 3, 10)] == [0, 2 * one, 3 * one, 4 * one, 10 * one]
 
 
 def test_review_labels_and_levels_derive_from_the_row_and_round_trip():

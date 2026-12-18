@@ -188,7 +188,8 @@ def unit_minutes(unit: Unit, limits: Limits, sensed: tuple[str, ...] = ()) -> fl
         return limits.explorer.minutes
     if unit.kind in ("execute", "revise"):
         return limits.executor.minutes
-    panels = limits.revisions["reply"] if unit.boundary == "reply" else 1
+    level = limits.revisions["reply"]
+    panels = (level if at_max(level) or level == 0 else level + 1) if unit.boundary == "reply" else 1
     return panels * panel_minutes(panel_critics(unit.boundary, limits, sensed), limits)
 
 
