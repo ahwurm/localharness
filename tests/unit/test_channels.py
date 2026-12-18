@@ -146,7 +146,7 @@ async def test_a_channel_that_hides_review_rows_closes_only_a_reply_that_went_ou
     lines = []
 
     class _Chan(ChannelAdapter):
-        shows_review_rows = shows
+        shows_working = shows
         async def read_input(self): return None
         async def send_message(self, content, agent_id=None, **kw): pass
         async def send_error(self, error, detail=None, agent_id=None, **kw): pass
@@ -163,8 +163,30 @@ async def test_a_channel_that_hides_review_rows_closes_only_a_reply_that_went_ou
     assert bool(lines) is sent
 
 
-def test_the_base_channel_shows_review_rows_and_dispatch_does_not():
+def test_the_base_channel_shows_working_and_dispatch_does_not():
     from localharness.channels.base import ChannelAdapter
     from localharness.dispatch.channel import DispatchChannel
 
-    assert ChannelAdapter.shows_review_rows is True and DispatchChannel.shows_review_rows is False
+    assert ChannelAdapter.shows_working is True and DispatchChannel.shows_working is False
+
+
+def _failed(parent_id):
+    from localharness.core.events import TurnFailed
+
+    return TurnFailed(agent_id="web-researcher", session_id="s", parent_id=parent_id, reason="budget_exceeded",
+                      detail="private detail", iterations=2, duration_seconds=1.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shows", [False, True])
+async def test_a_childs_failure_line_is_sent_only_where_the_working_shows_and_a_roots_always(shows, caplog):
+    chan, sent, errors = _capture_chan()
+    chan.shows_working = shows
+    with caplog.at_level("INFO", logger="localharness.channels.base"):
+        await chan.on_turn_failed(_failed("parent-sess"))
+    assert bool(sent) is shows and errors == []
+    logged = [r.getMessage() for r in caplog.records if "web-researcher" in r.getMessage()]
+    assert logged == ([] if shows else ["subagent web-researcher failed (budget_exceeded) after 2 iterations"])
+    assert "private detail" not in caplog.text
+    await chan.on_turn_failed(_failed(None))
+    assert len(errors) == 1

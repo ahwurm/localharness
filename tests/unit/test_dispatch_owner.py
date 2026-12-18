@@ -1050,3 +1050,20 @@ async def test_a_pending_ask_that_unwinds_after_stop_starts_no_typing(fake):
     await asyncio.gather(task, return_exceptions=True)
     await _settle()
     assert ch._typing is None and fake.typing_log == [("c7", "start"), ("c7", "stop")]
+
+
+async def test_a_childs_failure_in_a_scheduled_turn_spends_none_of_the_owners_messages(fake):
+    from localharness.core.events import TurnFailed
+
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc))
+        await ch.on_turn_failed(TurnFailed(agent_id="web-researcher", session_id="s", parent_id="p",
+                                           reason="budget_exceeded", detail="", iterations=2, duration_seconds=1.0))
+        assert _unprompted(fake) == [] and ch._owner_sent == 0
+        for _ in range(4):
+            await ch.send_message("x")
+        assert _unprompted(fake) == [("send", "c10042", "x")] * 4
+    finally:
+        await ch.stop()

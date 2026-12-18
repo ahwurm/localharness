@@ -331,7 +331,7 @@ class DispatchChannel(ChannelAdapter):
     bare_mode_command = True
     """PRD §3.4: no slash convention in chat, so a bare `mode <name>` is the mode command."""
 
-    shows_review_rows = False
+    shows_working = False
 
     _typing: asyncio.Task | None = None
 

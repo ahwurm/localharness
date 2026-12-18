@@ -3870,14 +3870,14 @@ def test_an_agents_colour_is_read_from_its_file_once_and_is_none_without_one():
     assert asked == ["gsd-planner", "plain", "ghost"]
 
 
-def test_the_panel_shows_review_rows_unless_the_channel_says_it_does_not():
+def test_the_panel_shows_working_unless_the_channel_says_it_does_not():
     from types import SimpleNamespace
 
     from localharness.cli.start_cmd import _wire_reply_panel
     from tests.unit.test_task_flow_panel import LIMITS, Panel, sequenced
 
     llm = SimpleNamespace(stream_snapshot=lambda: None)
-    for channel, shown in ((SimpleNamespace(shows_review_rows=False), False), (SimpleNamespace(shows_review_rows=True), True),
+    for channel, shown in ((SimpleNamespace(shows_working=False), False), (SimpleNamespace(shows_working=True), True),
                            (SimpleNamespace(), True)):
         panel = Panel(sequenced({}), LIMITS)
         _wire_reply_panel(channel, llm, panel)

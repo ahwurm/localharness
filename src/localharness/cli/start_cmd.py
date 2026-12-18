@@ -74,7 +74,7 @@ def _wire_reply_panel(channel: Any, llm: Any, panel: Any) -> None:
     if panel is None:
         return
     panel.stop = getattr(channel, "stop_word", "")
-    panel.reply_rows = getattr(channel, "shows_review_rows", True)
+    panel.reply_rows = getattr(channel, "shows_working", True)
     panel.announce = getattr(channel, "panel_started", None)
     if hasattr(channel, "progress_source"):
         channel.progress_source = with_status_text(llm.stream_snapshot, panel)

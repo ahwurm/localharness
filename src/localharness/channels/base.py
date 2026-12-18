@@ -226,7 +226,7 @@ class ChannelAdapter(ABC):
 
     channel_id: str  # must be set as class attribute in subclasses
 
-    shows_review_rows = True
+    shows_working = True
 
     stop_word = ""
     """What the person says to stop a turn here; a reply panel's status text ends `<word> delivers it unchecked`."""
@@ -577,7 +577,7 @@ class ChannelAdapter(ABC):
             content=event.summary,
             agent_id=event.agent_id,
         )
-        if line := reply_line(event, self.shows_review_rows):
+        if line := reply_line(event, self.shows_working):
             await self.send_notice(line)
         await self.send_told(event)
 
@@ -606,6 +606,9 @@ class ChannelAdapter(ABC):
                 await self.send_wrapup_reply(event)
             return
         if getattr(event, "parent_id", None):
+            if not self.shows_working:
+                log.info("subagent %s failed (%s) after %s iterations", event.agent_id, event.reason, event.iterations)
+                return
             await self.send_message(
                 f"⚠️ subagent {event.agent_id} failed ({event.reason}) after "
                 f"{event.iterations} iterations — continuing with partial results",
