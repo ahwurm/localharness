@@ -1794,6 +1794,7 @@ REPLY_PANEL_NEEDLES = (
     f"{_ONE_TO_TEN[LIMITS['revisions.reply'].default]} by default, none at `off`, at most {_ONE_TO_TEN[LIMITS['revisions.reply'].ceiling]} checks at `max`)",
     "the root cannot dispute a finding, and only a check of its fix clears a blocker",
     "every fix is checked again, the last one included",
+    "a reply still blocked, or a fix nobody checked, goes out with a line that says what is unproven",
     "for which the closing sentence is the only bound",
     "The first blocking finding is carried as `TaskComplete.finding`")
 
