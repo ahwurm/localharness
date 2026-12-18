@@ -2898,7 +2898,6 @@ class AgentLoop:
                     content = content or draft
                     if content.lstrip().startswith(ASKS):
                         session.reviewed = ("blocked", finding, blockers, notes, findings, "asked")
-                        session.pending_fix = None
                     else:
                         panel.say_moves(sum(f.tag != "NOTE" for f in findings), session.review_rounds)
                 off = panel is not None and level == 0 and session.reviewed is None and session.pending_fix is None
