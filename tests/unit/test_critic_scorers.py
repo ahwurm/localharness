@@ -1,6 +1,7 @@
 """Critics as scorers: the score line, the stall rule, the round index, and provenance."""
 from __future__ import annotations
 
+import inspect
 import json
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 from localharness.agent.subagent import DelegationResult, provenance_note
 from localharness.orchestrator.task_flow.filer import Docs
+from localharness.orchestrator.task_flow import panel as panel_module
 from localharness.orchestrator.task_flow.panel import (Finding, Panel, PanelInputs, PanelRun, load_critic, parse,
                                                        revision_request, FENCE_CLOSE)
 from localharness.orchestrator.task_flow.record import LIMITS, STAGES, Unit, limited, pass_line
@@ -170,3 +172,9 @@ def test_the_compose_request_carries_the_job_the_path_and_the_open_points_in_pla
     assert "Count the devices on the wifi" in text and "- You ran ip" in text
     assert "- the list has 7, the reply says 6" in text and "tone" not in text and "2/10" not in text
     assert "points still open" not in compose_request("", (note,))
+
+
+def test_the_line_is_a_required_argument_and_the_old_constants_are_gone():
+    for fn in (parse, panel_module.run_critic):
+        assert inspect.signature(fn).parameters["passing"].default is inspect.Parameter.empty
+    assert not hasattr(panel_module, "PASS_SCORE") and not hasattr(panel_module, "BLOCK_SCORE")

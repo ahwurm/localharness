@@ -2086,7 +2086,9 @@ CRITIC_NAMES = tuple(sorted(p.stem for p in (SRC / "assets" / "critics").glob("*
 METAHARNESS_NEEDLES = (
     "a quality signal, never a security one", "not a barrier", "global files only", "begins with no task",
     "A reply the model wrote without using a tool goes to you as written", "Each critic's findings print as they land",
-    "A reply panel prints no bound", f"{_FACT_CRITICS} also holds {_WEB_PAIR}")
+    "A reply panel prints no bound", f"{_FACT_CRITICS} also holds {_WEB_PAIR}",
+    "scoring under 7 is a blocker, and under 8 with the review level at `max`",
+    "scores under 7 (under 8 with the review level at `max`); a `?` passes")
 _REVISIONS = {b: LIMITS[f"revisions.{b}"] for b in STAGES if f"revisions.{b}" in LIMITS}
 _REVISION_ORDER = [*(b for b in _REVISIONS if b != "reply"), "reply"]
 
