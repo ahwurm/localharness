@@ -1788,8 +1788,8 @@ REPLY_PANEL_NEEDLES = (
     "a poisoned file can as easily make a critic answer `NONE` as object",
     f"`{_source_constant(_PANEL, 'FENCE_LABEL')}`", f"`{_source_constant(_PANEL, 'FENCE_CLOSE')}`",
     "the same class as the laundered influence above",
-    "the first blocking finding reaches a paired phone's lock screen as the push body",
-    "cut to 120 characters and encrypted to the device",
+    "the first open point reaches a paired phone's lock screen as the push body",
+    "cut to 60 characters and encrypted to the device",
     f"goes back to the root with its tools for as many rounds as the session's review level allows (`/review`: "
     f"{_ONE_TO_TEN[LIMITS['revisions.reply'].default]} by default, none at `off`, at most {_ONE_TO_TEN[LIMITS['revisions.reply'].ceiling]} checks at `max`)",
     "the root cannot dispute a finding, and only a check of its fix clears a blocker",
