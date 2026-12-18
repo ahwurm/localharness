@@ -15,6 +15,8 @@ from localharness.orchestrator.task_flow.panel import (Finding, Panel, PanelInpu
 from localharness.orchestrator.task_flow.record import LIMITS, STAGES, Unit, limited, pass_line
 from localharness.config.models import TaskFlowConfig
 
+MAX = LIMITS["revisions.reply"].ceiling
+
 
 def test_score_lines_parse_into_items_with_a_fix_and_block_under_the_line():
     raw = ("A1 4/10 the three chapters — ch3 absent from the draft — to 9: present chapter 3\n"
@@ -102,14 +104,16 @@ def test_a_primary_or_security_item_under_the_line_blocks_and_any_other_under_it
     assert not warned.clean and Panel._settle(Panel(None, limited(TaskFlowConfig())[0]), _inputs(), [warned], True).verdict == "pass"
 
 
-MAX = LIMITS["revisions.reply"].ceiling
-
-
 @pytest.mark.parametrize("level, line, score, tag", [
     (1, 7, 7, "NOTE"), (2, 7, 7, "NOTE"), (3, 7, 7, "NOTE"), (MAX, 8, 7, "BLOCKER"), (MAX, 8, 8, "NOTE")])
 def test_a_primary_item_at_seven_is_a_note_below_max_and_a_blocker_at_max(level, line, score, tag):
     assert pass_line(level) == line
     assert parse("jtbd", f"A1 {score}/10 parser — seen\nSCORE {score}/10", None, pass_line(level)).findings[0].tag == tag
+
+
+@pytest.mark.parametrize("level, tag", [(1, "NOTE"), (3, "NOTE"), (MAX, "BLOCKER")])
+def test_a_security_item_at_seven_is_a_note_below_max_and_a_blocker_at_max(level, tag):
+    assert parse("security", "B1 7/10 token in log — a.py:3\nSCORE 7/10", None, pass_line(level)).findings[0].tag == tag
 
 
 def test_a_secondary_item_at_seven_is_a_warning_at_max():
@@ -130,7 +134,6 @@ async def test_the_dial_sets_the_line_the_panel_tags_a_critics_answer_by(critic,
 
 
 def _inputs():
-    from localharness.orchestrator.task_flow.panel import PanelInputs
     return PanelInputs(brief="b")
 
 
