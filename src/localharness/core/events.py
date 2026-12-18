@@ -213,8 +213,10 @@ class TaskComplete(BaseEvent):
     )
     blockers: int = Field(default=0, description="Blockers the reply panel found; 0 at a task unit or with no panel.")
     notes: int = Field(default=0, description="Warnings and notes the reply panel found; 0 at a task unit or with no panel.")
-    ending: Optional[Literal["fixed", "asked"]] = Field(
-        default=None, description="How a blocked reply ended: its last fix shipped unchecked, or the root asked the person; None otherwise."
+    ending: Optional[Literal["fixed", "asked", "unread"]] = Field(
+        default=None,
+        description="How a reviewed reply ended: fixed, a check passed after a fix; asked, the root asked the person; "
+                    "unread, a fix's check did not come back, so the check before it stands; None otherwise.",
     )
     scratch_files: tuple[str, ...] = Field(
         default=(), description="Scratch files this reply names that the turn made, relative to the scratch folder; empty with no scratch."
