@@ -99,7 +99,7 @@ The phone buzzes for exactly two things:
 - **A turn finished while you were away.** Only if nothing is watching — with the page open and
   visible you get no notification — and only for a turn longer than the measured median, because
   a turn you could have stood and waited for is not news. When the critics blocked the reply, the
-  notification says so and carries the first blocking finding; your own stop sends no notification.
+  notification is titled `reply ready (unproven)` and carries the first open point; your own stop sends no notification.
 - **Something needs you:** a parked call, a blocking permission question, or the harness's own
   "stuck, needs a human" signal.
 

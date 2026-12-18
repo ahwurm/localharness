@@ -719,7 +719,7 @@ async def test_one_fan_out_opens_one_client_not_one_per_device(tmp_path):
 @pytest.mark.parametrize("verdict,finding,title,body", [
     ("pass", "", "reply ready", "the reply"),
     ("unreviewed", "no revision", "reply ready (unchecked)", "the reply"),
-    ("blocked", "[BLOCKER] x", "reply ready (caveats)", "[BLOCKER] x"),
+    ("blocked", "[BLOCKER] x", "reply ready (unproven)", "[BLOCKER] x"),
     (None, "", "turn finished", "the reply"),
 ])
 def test_a_finishing_turn_is_titled_from_the_replys_verdict(verdict, finding, title, body):
@@ -733,7 +733,7 @@ def test_a_finishing_turn_is_titled_from_the_replys_verdict(verdict, finding, ti
     ("blocked", "[BLOCKER] x", "fixed", "reply ready (revised)", "the reply"),
     ("blocked", "[BLOCKER] x", "asked", "reply needs your answer", "the reply"),
     ("unreviewed", "review is off", None, "reply ready (unchecked)", "the reply"),
-    ("blocked", "[BLOCKER] x", None, "reply ready (caveats)", "[BLOCKER] x"),
+    ("blocked", "[BLOCKER] x", None, "reply ready (unproven)", "[BLOCKER] x"),
     ("blocked", "[BLOCKER] x", "unread", "reply ready (not re-read)", "[BLOCKER] x"),
 ])
 def test_a_finishing_turn_is_titled_from_how_the_reply_ended(verdict, finding, ending, title, body):
@@ -749,6 +749,15 @@ def test_an_unreviewed_reply_with_no_reason_pushes_nothing_and_still_resets_the_
     p.turn_started("s1", now=0.0)
     assert p.turn_finished("s1", clients_attached=0, now=1000.0, verdict="unreviewed") is None
     assert p.turn_finished("s1", clients_attached=0, now=2000.0) is None
+
+
+@pytest.mark.parametrize("ending", [None, "unread"])
+def test_a_blocked_replys_push_body_is_the_item_not_the_readers_evidence(ending):
+    p = _policy()
+    p.turn_started("s1", now=0.0)
+    out = p.turn_finished("s1", clients_attached=0, now=1000.0, summary="the reply", verdict="blocked",
+                          finding="the parser drops the last row — rows.csv:41 has 9 lines, the reply says 8", ending=ending)
+    assert out.body == "the parser drops the last row"
 
 
 def test_a_private_chat_unread_reply_pushes_its_title_but_not_the_finding():

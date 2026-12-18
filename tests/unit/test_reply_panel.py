@@ -1296,9 +1296,9 @@ async def test_push_pass_is_titled_reply_ready_with_the_summary_cut_at_120(tmp_p
     assert [(p.title, p.body) for p in recorder.sent] == [("reply ready", "x" * 120)]
 
 
-async def test_push_blocked_carries_the_finding_cut_at_120(tmp_path):
+async def test_push_blocked_carries_the_item_cut_at_60(tmp_path):
     _, _, recorder = await finished_turn(tmp_path, "blocked", "[BLOCKER] " + "y" * 300)
-    assert [(p.title, p.body) for p in recorder.sent] == [("reply ready (caveats)", ("[BLOCKER] " + "y" * 300)[:120])]
+    assert [(p.title, p.body) for p in recorder.sent] == [("reply ready (unproven)", ("[BLOCKER] " + "y" * 300)[:60])]
 
 
 async def test_push_unreviewed_with_a_reason_is_titled_unchecked_and_carries_the_summary(tmp_path):
@@ -1329,7 +1329,7 @@ async def test_push_a_childs_task_complete_never_sets_the_verdict_and_the_next_r
     await bus.publish(TurnCompleted(session_id="s1", agent_id="orchestrator", iterations=1, elapsed_tokens=9,
                                     duration_seconds=TURN_PUSH_MIN_S + 30, summary="later"))
     await channel.flush_push()
-    assert [p.title for p in recorder.sent] == ["reply ready (caveats)", "turn finished"]
+    assert [p.title for p in recorder.sent] == ["reply ready (unproven)", "turn finished"]
 
 
 async def test_the_delivered_verdict_reaches_the_panels_on_delivered_hook(bus):

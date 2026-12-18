@@ -33,6 +33,7 @@ from urllib.parse import urlencode, urlparse
 
 import structlog
 
+from localharness.channels.base import finding_item
 from localharness.channels.mobile import auth
 
 log = structlog.get_logger(__name__)
@@ -58,7 +59,7 @@ a phone earns its notifications being switched off — and then the permission b
 nobody, which is the failure §5.5 exists to prevent.
 """
 
-REPLY_TITLES = {"pass": "reply ready", "unreviewed": "reply ready (unchecked)", "blocked": "reply ready (caveats)",
+REPLY_TITLES = {"pass": "reply ready", "unreviewed": "reply ready (unchecked)", "blocked": "reply ready (unproven)",
                 "fixed": "reply ready (revised)", "asked": "reply needs your answer", "unread": "reply ready (not re-read)"}
 
 PRIVATE_PUSH_BODY = "Open the app to see it."
@@ -396,7 +397,7 @@ class PushPolicy:
         shown = None if private else session_id
         return Push(
             title=REPLY_TITLES.get(ending or verdict, "turn finished"),
-            body=PRIVATE_PUSH_BODY if private else (finding if verdict == "blocked" and ending in (None, "unread") and finding else summary) or f"{int(elapsed)}s of work is waiting for you.",
+            body=PRIVATE_PUSH_BODY if private else (finding_item(finding) if verdict == "blocked" and ending in (None, "unread") else "") or summary or f"{int(elapsed)}s of work is waiting for you.",
             tag=f"{CLASS_TURN_FINISHED}:{'private' if private else session_id or ''}",
             badge=len(state.outstanding),
             data={

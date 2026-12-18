@@ -96,13 +96,18 @@ def notice(subject: str, state: str, commands: Sequence[str], tail: str = "", li
 REVIEW_OFF = "review is off"
 
 
+def finding_item(finding: str) -> str:
+    """The first open point of a finding: what comes before the first ` — `, 60 characters."""
+    return finding.split(" — ")[0][:60]
+
+
 def reply_line(event: Any, rows: bool = True) -> tuple[str | None, str | None]:
     """The (before, after) lines of a root reply the panel judged: what is unproven goes before it, the verdict after; with `rows` False everything goes after and a pass, a revision or a question gets none."""
     verdict = event.verdict
     if getattr(event, "parent_id", None):
         return None, None
     if event.ending == "unread" or (verdict == "blocked" and event.ending is None):
-        item = event.finding.split(" — ")[0][:60]
+        item = finding_item(event.finding)
         more = f" (+{event.blockers - 1} more)" if event.blockers > 1 else ""
         state = "unproven (not re-read)" if event.ending == "unread" else "unproven"
         line = notice("reply", "", (), f"{state}: {item}{more} · say fix, or /task show reply", limit=None)
