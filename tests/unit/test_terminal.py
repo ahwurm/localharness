@@ -108,8 +108,12 @@ def test_an_unread_ending_is_unproven_even_when_its_finding_is_empty():
 
     assert reply_line(completed(verdict="unreviewed", ending="unread", finding="", blockers=1)) == \
         ("◆ reply · unproven (not re-read) · say fix, or /task show reply", None)
-    assert reply_line(completed(verdict="blocked", finding=" — x", blockers=2)) == \
+    assert reply_line(completed(verdict="blocked", finding=" — x", blockers=1)) == \
         ("◆ reply · unproven · say fix, or /task show reply", None)
+    assert reply_line(completed(verdict="blocked", finding=" — x", blockers=3)) == \
+        ("◆ reply · unproven (+2 more) · say fix, or /task show reply", None)
+    assert reply_line(completed(verdict="unreviewed", ending="unread", finding="", blockers=3)) == \
+        ("◆ reply · unproven (not re-read) (+2 more) · say fix, or /task show reply", None)
 
 
 def test_reply_line_of_a_finding_that_tries_to_open_a_second_harness_line_stays_one_line():
