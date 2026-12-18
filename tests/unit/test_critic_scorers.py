@@ -53,7 +53,7 @@ def test_revision_sends_the_card_and_only_the_items_under_the_line():
     ok = Finding("NOTE", "B1 9/10 other", "fine", False, "jtbd", 9, "")
     text = revision_request((low, ok), False, "round 1 · jtbd 4/10")
     assert "round 1 · jtbd 4/10" in text and "to 9: do it" in text and "B1 9/10" not in text
-    assert FENCE_CLOSE in text and "keep the rest as it is" in text
+    assert FENCE_CLOSE in text and "do the work and show the result" in text
 
 
 def _run(score: int) -> PanelRun:
