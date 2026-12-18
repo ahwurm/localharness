@@ -15,7 +15,7 @@ Every critic scores the work the same way. It breaks the work into numbered item
 - A reply still blocked after its last check (the second at level `1`, the tenth at `max`) opens with `◆ reply · unproven: <the first open point> (+2 more) · say fix, or /task show reply`, then comes whole, the open points told in the root's words; say `fix` for another round, and `/task show reply` prints every finding. On the phone, on Discord and in Zed when the reply streamed, the line comes after the reply.
 - A fix whose check did not come back, because time ran out, you stopped it, the critics failed or `/review off` came meanwhile, opens with `◆ reply · unproven (not re-read): …` in the same shape and is delivered as the model wrote it, the check before it standing. A first check that could not finish delivers the reply, then `◆ reply unreviewed · /task show reply · <why>`. Nothing prints after your own stop of a first check.
 
-While a reply is held, the status row and the phone show the running critic and its bound, for example `checking 2/2 · factual`; the classic path and ACP print one line, such as `checking reply · 2 critics · Ctrl+C delivers it unchecked`. A reply panel prints no bound; the lines of a task unit do. Each critic's findings print as they land, one line per finding (`◆ factual blocker A1 2/10 the quoted passage · pg-3 does not hold it`) or `◆ factual pass` for a clean one, and `◆ root fixing 2 · 2/3` after each fix turn (`2/max` at `max`, with `· last round` on a finite level's last cycle). The channel's stop word during the first check delivers the draft unchecked; during the check of a fix it delivers the fix, with the `unproven (not re-read)` line. `/task show reply` prints the last reply review, and `/task show job` prints what the `jtbd` critic takes the session's job to be; `◆ job now: … · turn N` appears when it changes. On Discord none of these rows is sent.
+While a reply is held, the status row and the phone show the running critic and its bound, for example `checking 2/2 · factual`; the classic path and ACP print one line, such as `checking reply · 2 critics · Ctrl+C delivers it unchecked`, in a fix's check too. A reply panel prints no bound; the lines of a task unit do. Each critic's findings print as they land, one line per finding (`◆ factual blocker A1 2/10 the quoted passage · pg-3 does not hold it`) or `◆ factual pass` for a clean one, and `◆ root fixing 2 · 2/3` after each fix turn (`2/max` at `max`, with `· last round` on a finite level's last cycle). The channel's stop word during the first check delivers the draft unchecked; during the check of a fix it delivers the fix, with the `unproven (not re-read)` line. `/task show reply` prints the last reply review, and `/task show job` prints what the `jtbd` critic takes the session's job to be; `◆ job now: … · turn N` appears when it changes. On Discord none of these rows is sent.
 
 ## Which critics run
 
@@ -72,10 +72,10 @@ Bare `/task` prints where the open task stands and the next command to type. Mid
 
 | Channel | Stop between units | Cancel | During the reply check | A message mid-turn |
 |---------|--------------------|--------|------------------------|--------------------|
-| Box mode | `/task stop` | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked | routed: heard between units, or queued |
-| Classic path | none | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked | not read |
-| Phone | none; a slash joins the queue | `stop` | `stop` delivers the draft unchecked | routed: heard between units, or queued |
-| ACP | none | `cancel` | `cancel` delivers the draft unchecked | not read; a `/task` verb is answered with the running line |
+| Box mode | `/task stop` | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | routed: heard between units, or queued |
+| Classic path | none | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | not read |
+| Phone | none; a slash joins the queue | `stop` | `stop` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | routed: heard between units, or queued |
+| ACP | none | `cancel` | `cancel` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | not read; a `/task` verb is answered with the running line |
 
 `/task stop` ends the run after the running unit and never ends the reply check. Cancel ends the running unit at once. A cancel while an executor runs can leave its files half-edited: the line `step N/M stopped, files half-edited` says so, nothing reverts them, and `/task run` re-runs the step.
 
