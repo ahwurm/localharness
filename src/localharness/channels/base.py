@@ -97,8 +97,8 @@ REVIEW_OFF = "review is off"
 
 
 def finding_item(finding: str) -> str:
-    """The first open point of a finding: what comes before the first ` — `, 60 characters."""
-    return finding.split(" — ")[0][:60]
+    """The first open point of a finding: what comes before the first ` — `, ` · ` made a space so it is one clause, 60 characters."""
+    return finding.split(" — ")[0].replace(" · ", " ")[:60]
 
 
 def reply_line(event: Any, rows: bool = True) -> tuple[str | None, str | None]:

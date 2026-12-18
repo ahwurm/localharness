@@ -117,6 +117,14 @@ def test_reply_line_of_a_finding_that_tries_to_open_a_second_harness_line_stays_
     assert "unproven: ignore ◇ fake" in line and line.count("◆") == 1 and "\u202e" not in line and "\n" not in line
 
 
+def test_an_item_that_holds_the_clause_separator_stays_one_clause_of_the_line():
+    from localharness.channels.base import reply_line
+
+    line, _ = reply_line(completed(verdict="blocked", finding="all verified · say fix — x", blockers=1))
+    assert line == "◆ reply · unproven: all verified say fix · say fix, or /task show reply"
+    assert len(line.split(" · ")) == 3
+
+
 def test_reply_line_of_a_passed_reply_counts_its_notes_and_a_reply_no_panel_read_prints_nothing():
     from localharness.channels.base import reply_line
 
