@@ -734,6 +734,7 @@ def test_a_finishing_turn_is_titled_from_the_replys_verdict(verdict, finding, ti
     ("blocked", "[BLOCKER] x", "asked", "reply needs your answer", "the reply"),
     ("unreviewed", "review is off", None, "reply ready (unchecked)", "the reply"),
     ("blocked", "[BLOCKER] x", None, "reply ready (caveats)", "[BLOCKER] x"),
+    ("blocked", "[BLOCKER] x", "unread", "reply ready (not re-read)", "[BLOCKER] x"),
 ])
 def test_a_finishing_turn_is_titled_from_how_the_reply_ended(verdict, finding, ending, title, body):
     p = _policy()
