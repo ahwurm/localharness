@@ -281,12 +281,16 @@ def trail(task: str, messages: Iterable[dict[str, Any]], rounds: list[int], verd
     return "\n".join(f"- {line}" for line in lines)
 
 
+def _item(rule: str) -> str:
+    return _ITEM.sub("", rule).strip(' "')
+
+
 def open_points(findings: Iterable[Finding]) -> list[str]:
     """The items still under the line, each in the critic's own words without its id or score."""
     rows = []
     for f in findings:
         if f.tag != "NOTE":
-            item = _ITEM.sub("", f.rule).strip(' "')
+            item = _item(f.rule)
             rows.append(max((item, f.evidence), key=len))
     return list(dict.fromkeys(rows))[:4]
 
@@ -709,4 +713,4 @@ class Panel:
             self.rounds.append(len(names))
         first = next((f for f in run.findings if f.tag == "BLOCKER"), None)
         return PanelResult(verdict, run.findings, run.blockers, run.finished, draft,
-                           finding_text(first._replace(rule=_ITEM.sub("", first.rule).strip(' "'))) if first and verdict == "blocked" else "", job)
+                           finding_text(first._replace(rule=_item(first.rule))) if first and verdict == "blocked" else "", job)
