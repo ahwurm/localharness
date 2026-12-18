@@ -1651,18 +1651,16 @@ async def test_serve_takes_the_flow():
     assert "task_flow" in inspect.signature(AcpChannel.serve).parameters
 
 
-async def test_reply_line_follows_a_blocked_reply_whether_or_not_the_answer_streamed(tmp_path):
-    from localharness.channels.base import reply_line
-
+async def test_an_unproven_line_comes_before_a_reply_acp_sends_and_after_one_that_streamed(tmp_path):
     blocked = _complete("The answer is 42.", verdict="blocked", finding="the cache never invalidates", blockers=2)
+    line = "◆ reply · unproven: the cache never invalidates (+1 more) · say fix, or /task show reply"
     ch = _speaking(tmp_path)
     await ch.on_task_complete(blocked)
-    assert ch._conn.texts == ["The answer is 42.", reply_line(blocked)]
-    assert reply_line(blocked) == "◆ reply with caveats · 2 blockers · /task show reply"
+    assert ch._conn.texts == [line, "The answer is 42."]
     ch = _speaking(tmp_path)
     await ch._on_token("The answer is 42.")
     await ch.on_task_complete(blocked)
-    assert ch._conn.texts == ["The answer is 42.", reply_line(blocked)]
+    assert ch._conn.texts == ["The answer is 42.", line]
 
 
 async def test_reply_line_is_silent_for_a_child_an_empty_finding_and_a_reply_no_panel_read(tmp_path):

@@ -706,6 +706,13 @@ async def test_the_finding_is_the_first_blocker_sanitised_and_cut():
     assert 0 < len(result.finding) <= Caps.FINDING and "\n" not in result.finding
 
 
+async def test_the_finding_opens_with_the_items_own_words_without_its_id_or_score():
+    raw = "[BLOCKER] A1 3/10 use nmap — it is not installed"
+    result = await Panel(sequenced({"security": [answered(raw)]}), LIMITS).run(REPLY, draft_inputs())
+    assert result.finding.startswith("use nmap — it is not installed")
+    assert "A1" not in result.finding and "3/10" not in result.finding
+
+
 async def test_the_finding_is_the_first_blocker_in_panel_order_and_empty_unless_blocked():
     answers = {"security": [answered("[WARNING] a w — seen")], "jtbd": [answered("[BLOCKER] job drift — turn 1 asked for login")]}
     result = await Panel(sequenced(answers), LIMITS).run(REPLY, PanelInputs("d", turns=JOB, critics=("security", "jtbd")))

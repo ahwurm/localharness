@@ -96,29 +96,33 @@ def notice(subject: str, state: str, commands: Sequence[str], tail: str = "", li
 REVIEW_OFF = "review is off"
 
 
-def reply_line(event: Any, rows: bool = True) -> str | None:
-    """The line after a root reply the panel judged: the verdict, how many blockers or notes, and the command that shows them; None for a child, a reply no panel read, review turned off, or the person's own stop; with `rows` False also None for a reply the review passed, revised or asked about."""
+def reply_line(event: Any, rows: bool = True) -> tuple[str | None, str | None]:
+    """The (before, after) lines of a root reply the panel judged: what is unproven goes before it, the verdict after; with `rows` False everything goes after and a pass, a revision or a question gets none."""
     verdict = event.verdict
-    if (getattr(event, "parent_id", None) or verdict is None
-            or (verdict == "unreviewed" and event.finding in ("", REVIEW_OFF))):
-        return None
+    if getattr(event, "parent_id", None):
+        return None, None
+    if event.ending == "unread" or (verdict == "blocked" and event.ending is None):
+        item = event.finding.split(" — ")[0][:60]
+        more = f" (+{event.blockers - 1} more)" if event.blockers > 1 else ""
+        state = "unproven (not re-read)" if event.ending == "unread" else "unproven"
+        line = notice("reply", "", (), f"{state}: {item}{more} · say fix, or /task show reply", limit=None)
+        return (line, None) if rows else (None, line)
+    if verdict is None or (verdict == "unreviewed" and event.finding in ("", REVIEW_OFF)):
+        return None, None
     if not rows and (event.ending in ("asked", "fixed") or verdict == "pass"):
-        return None
+        return None, None
     commands = ("/task show reply",)
     if event.ending == "asked":
-        return notice("reply", "asks you", commands, "")
+        return None, notice("reply", "asks you", commands, "")
     if event.ending == "fixed":
-        n = event.blockers + event.notes
-        return notice("reply", f"revised · {n} point{'s' * (n != 1)} raised", commands, "")
-    if verdict == "blocked":
-        return notice("reply", f"with caveats · {event.blockers} blocker{'s' * (event.blockers != 1)}", commands, "")
+        return None, notice("reply", "revised and read again", commands, "")
     if verdict == "pass":
-        return notice("reply", f"pass · {event.notes} note{'s' * (event.notes != 1)}" if event.notes else "pass", commands, "")
+        return None, notice("reply", f"pass · {event.notes} note{'s' * (event.notes != 1)}" if event.notes else "pass", commands, "")
     room = Caps.LINE - len(notice("reply", verdict, commands, "x")) + 1
     tail = one_line(event.finding)
     if len(tail) > room:
         tail = tail[:max(room - 1, 0)] + "…"
-    return notice("reply", verdict, commands, tail)
+    return None, notice("reply", verdict, commands, tail)
 
 
 _TASK_FOLDER = re.compile(r"t[0-9]+")
@@ -573,12 +577,15 @@ class ChannelAdapter(ABC):
         before the parent's actual answer)."""
         if getattr(event, "parent_id", None):
             return
+        before, after = reply_line(event, self.shows_working)
+        if before:
+            await self.send_notice(before)
         await self.send_message(
             content=event.summary,
             agent_id=event.agent_id,
         )
-        if line := reply_line(event, self.shows_working):
-            await self.send_notice(line)
+        if after:
+            await self.send_notice(after)
         await self.send_told(event)
 
     _told = False

@@ -327,6 +327,8 @@ def said_by_root(panel):
 
 
 A1 = answered("A1 3/10 use nmap — it is not installed")
+A2 = answered("A1 3/10 use nmap — it is not installed\nA2 4/10 quote the line — README.md:41 does not say that")
+UNPROVEN = "◆ reply · unproven: use nmap (+1 more) · say fix, or /task show reply"
 
 
 def compose_messages(messages):
@@ -335,7 +337,9 @@ def compose_messages(messages):
 
 async def test_table_a_reply_blocked_at_level_one_is_fixed_once_checked_once_more_and_says_unproven_first(bus):
     llm = Streaming([gen("Looking.", call=True), gen("Draft reply."), gen("Fixed reply."), gen("Composed reply.")])
-    panel = panel_of({"factual": [answered(BLOCKER)]})
+    panel = panel_of({"factual": [A2]})
+    chan = Chan()
+    bus.subscribe(TaskComplete, chan.on_task_complete)
     session, summary = await turn(loop_of(llm, bus, panel, await glob_registry(), evidence=None, fetched=True))
     assert len(llm.requests) == 4 and llm.requests[2]["tools"]
     assert panel.calls == ["jtbd", "factual", "jtbd", "factual"]
@@ -349,7 +353,8 @@ async def test_table_a_reply_blocked_at_level_one_is_fixed_once_checked_once_mor
     assert "- You looked at *.zzz" in composed["content"] and "Worth double-checking:" in composed["content"]
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.ending, done.summary, summary) == ("blocked", None, "Composed reply.", "Composed reply.")
-    assert (done.blockers, done.notes) == (1, 0) and session.review_rounds == 1
+    assert (done.blockers, done.notes) == (2, 0) and session.review_rounds == 1
+    assert chan.sent == [UNPROVEN, "Composed reply."]
 
 
 @pytest.mark.parametrize("level", [1, 3, LIMITS_ROW.ceiling])
@@ -408,7 +413,7 @@ async def test_level_off_runs_no_critic_streams_live_and_publishes_unreviewed(bu
     assert llm.requests[0]["on_token"] is on_token and log
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.finding, done.ending) == ("unreviewed", REVIEW_OFF, None)
-    assert reply_line(done) is None
+    assert reply_line(done) == (None, None)
 
 
 async def test_a_fix_reply_is_checked_whole_and_the_round_asks_for_the_work(bus):

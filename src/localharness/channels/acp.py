@@ -1281,10 +1281,16 @@ class AcpChannel(ChannelAdapter):
         """
         if getattr(event, "parent_id", None):
             return
-        if not self._streamed_this_turn:
+        before, after = reply_line(event)
+        if self._streamed_this_turn:
+            if line := before or after:
+                await self.send_notice(line)
+        else:
+            if before:
+                await self.send_notice(before)
             await self.send_message(event.summary)
-        if line := reply_line(event):
-            await self.send_notice(line)
+            if after:
+                await self.send_notice(after)
         await self.send_told(event)
 
     async def send_wrapup_reply(self, event: TurnFailed, text: str | None = None) -> None:

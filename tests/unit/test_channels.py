@@ -163,6 +163,38 @@ async def test_a_channel_that_hides_review_rows_closes_only_a_reply_that_went_ou
     assert bool(lines) is sent
 
 
+async def test_the_base_handler_sends_an_unproven_line_before_the_reply_and_a_quiet_channel_after_it():
+    from localharness.channels.base import ChannelAdapter
+    from localharness.core.events import TaskComplete
+
+    def chan(shows, sent):
+        class _Chan(ChannelAdapter):
+            shows_working = shows
+            async def read_input(self): return None
+            async def send_message(self, content, agent_id=None, **kw): sent.append(content)
+            async def send_error(self, error, detail=None, agent_id=None, **kw): pass
+            async def send_streaming(self, *a, **kw): pass
+            async def send_tool_call(self, *a, **kw): pass
+            async def send_tool_result(self, *a, **kw): pass
+            async def send_notice(self, line, metadata=None): sent.append(line)
+            async def start(self): pass
+            async def stop(self): pass
+        return _Chan(bus=object(), config=object())
+
+    def done(**kw):
+        return TaskComplete(agent_id="default", session_id="s", parent_id=None, success=True, summary="the answer",
+                            duration_seconds=1.0, iterations=1, **kw)
+
+    line = "◆ reply · unproven: x · say fix, or /task show reply"
+    sent = []
+    await chan(True, sent).on_task_complete(done(verdict="blocked", blockers=1, finding="x"))
+    await chan(True, sent).on_task_complete(done(verdict="pass"))
+    assert sent == [line, "the answer", "the answer", "◆ reply pass · /task show reply"]
+    sent = []
+    await chan(False, sent).on_task_complete(done(verdict="blocked", blockers=1, finding="x"))
+    assert sent == ["the answer", line]
+
+
 def test_the_base_channel_shows_working_and_dispatch_does_not():
     from localharness.channels.base import ChannelAdapter
     from localharness.dispatch.channel import DispatchChannel

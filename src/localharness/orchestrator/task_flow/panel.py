@@ -709,4 +709,4 @@ class Panel:
             self.rounds.append(len(names))
         first = next((f for f in run.findings if f.tag == "BLOCKER"), None)
         return PanelResult(verdict, run.findings, run.blockers, run.finished, draft,
-                           finding_text(first) if first and verdict == "blocked" else "", job)
+                           finding_text(first._replace(rule=_ITEM.sub("", first.rule).strip(' "'))) if first and verdict == "blocked" else "", job)

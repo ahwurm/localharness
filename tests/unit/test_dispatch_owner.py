@@ -897,7 +897,7 @@ async def test_a_scheduled_reply_that_passes_review_spends_one_of_the_owners_fou
         ch.turn_ended()
         await ch.turn_started("schedule", due=datetime.now(timezone.utc))
         await ch.on_task_complete(_completed(verdict="blocked", blockers=1, finding="x"))
-        assert [r[2] for r in _unprompted(fake)[-2:]] == ["the reply", "◆ reply with caveats · 1 blocker · /task show reply"]
+        assert [r[2] for r in _unprompted(fake)[-2:]] == ["the reply", "◆ reply · unproven: x · say fix, or /task show reply"]
     finally:
         await ch.stop()
 

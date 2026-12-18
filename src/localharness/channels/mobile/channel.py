@@ -820,7 +820,8 @@ class MobileChannel(ChannelAdapter):
             if root:
                 self._reply_verdict = (event.verdict, event.finding, event.ending)
                 self.kept = tuple(event.kept)
-                if line := reply_line(event):
+                before, after = reply_line(event)
+                if line := before or after:
                     self.push(Notice(session_id=self.session_id, text=line, style="system.info"))
                 if line := told_line(event.scratch_files, phone=True, tail=not self._told):
                     self._told = True

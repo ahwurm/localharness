@@ -821,7 +821,7 @@ async def test_status_tick_text_carries_the_panels_text_and_typing_waits_while_a
     assert channel.status_frame().text.endswith("stop delivers it unchecked")
 
 
-async def test_reply_line_a_blocked_or_unreviewed_reply_pushes_its_line_after_the_reply_frame(tmp_path):
+async def test_an_unproven_or_unreviewed_line_is_pushed_after_the_reply_frame(tmp_path):
     from localharness.channels.base import reply_line
     from localharness.core.events import TaskComplete
 
@@ -837,9 +837,10 @@ async def test_reply_line_a_blocked_or_unreviewed_reply_pushes_its_line_after_th
     await bus.publish(blocked)
     rows = _drain(client)
     assert [r[0] for r in rows] == ["TaskComplete", "Notice"]
-    assert rows[1][2]["text"] == reply_line(blocked) == "◆ reply with caveats · 2 blockers · /task show reply"
+    assert rows[1][2]["text"] == reply_line(blocked)[0] == \
+        "◆ reply · unproven: the cache never invalidates (+1 more) · say fix, or /task show reply"
     await bus.publish(done(verdict="unreviewed", finding="the critics ran out of time"))
-    assert _notices(client) == [reply_line(done(verdict="unreviewed", finding="the critics ran out of time"))]
+    assert _notices(client) == [reply_line(done(verdict="unreviewed", finding="the critics ran out of time"))[1]]
     for quiet in (done(verdict="unreviewed", finding=""), done(),
                   done(verdict="blocked", finding="x", parent_id="child")):
         await bus.publish(quiet)
