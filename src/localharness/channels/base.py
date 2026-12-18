@@ -110,7 +110,8 @@ def reply_line(event: Any, rows: bool = True) -> tuple[str | None, str | None]:
         item = finding_item(event.finding)
         more = f" (+{event.blockers - 1} more)" if event.blockers > 1 else ""
         state = "unproven (not re-read)" if event.ending == "unread" else "unproven"
-        line = notice("reply", "", (), f"{state}: {item}{more} · say fix, or /task show reply", limit=None)
+        what = f"{state}: {item}{more}" if item.strip() else state
+        line = notice("reply", "", (), f"{what} · say fix, or /task show reply", limit=None)
         return (line, None) if rows else (None, line)
     if verdict is None or (verdict == "unreviewed" and event.finding in ("", REVIEW_OFF)):
         return None, None
