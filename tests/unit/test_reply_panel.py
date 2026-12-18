@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -626,14 +627,55 @@ async def test_cancel_during_a_critic_prints_no_turn_cancelled_and_acp_answers_e
     assert chan.sent == []
 
 
-async def test_cancel_during_the_review_of_the_second_answer_delivers_it_unreviewed(bus):
-    gate = Gate(blocks_on=2, first=answered(BLOCKER))
-    task, loop, llm = await cancelled_during_a_critic(bus, gate, ("Draft reply.", "Fixed reply."), level=2)
-    session, summary = await task
-    assert summary == "Fixed reply." and session.messages[-1]["content"] == "Fixed reply."
+@pytest.mark.parametrize("way", ["time", "cut", "stop", "fails", "unreadable", "off"])
+async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before_it_and_ends_unread(bus, monkeypatch, way):
+    answers = {"factual": [answered(BLOCKER), answered("")] if way == "unreadable" else [answered(BLOCKER)]}
+    panel = panel_of(answers, level=1)
+    checks, real, waiting = [], panel.run, asyncio.Event()
+
+    async def run(unit, inputs):
+        checks.append(inputs.draft)
+        if len(checks) == 2 and way in ("cut", "stop"):
+            waiting.set()
+            await asyncio.sleep(30)
+        if len(checks) == 2 and way == "fails":
+            raise RuntimeError("boom")
+        try:
+            return await real(unit, inputs)
+        finally:
+            if way == "time":
+                time_is_up.append(True)
+
+    time_is_up = []
+    panel.run = run
+    llm = Llm(["Draft reply.", "Fixed reply."])
+    generate = llm.stream_complete
+
+    async def fix(messages=None, tools=None, on_token=None, **kw):
+        if way == "off" and llm.requests:
+            panel.limits.revisions["reply"] = 0
+        return await generate(messages, tools, on_token)
+
+    llm.stream_complete = fix
+    loop = loop_of(llm, bus, panel, fetched=True)
+    if way == "time":
+        monkeypatch.setattr(loop, "_resolve_max_minutes", lambda: (10.0, None))
+        monkeypatch.setattr(Session, "budget_minutes", lambda self: 11.0 if time_is_up else 0.0)
+        monkeypatch.setattr("localharness.agent.loop._TURN_DEPTH", contextvars.ContextVar("depth", default=1))
+    if way == "cut":
+        monkeypatch.setattr("localharness.agent.loop.BudgetTracker.cut", lambda self, session: asyncio.timeout(0.05))
+    if way == "stop":
+        task = asyncio.create_task(turn(loop))
+        await waiting.wait()
+        loop.stop_turn(task)
+        session, summary = await task
+    else:
+        session, summary = await turn(loop)
+    assert summary == "Fixed reply." and len(llm.requests) == 2 and len(checks) == (1 if way in ("time", "off") else 2)
     (done,) = events(bus, TaskComplete)
-    assert (done.verdict, done.finding) == ("unreviewed", "")
-    assert [a.content for a in tool_less(bus)] == ["Fixed reply."]
+    assert (done.verdict, done.blockers, done.ending, done.summary) == ("blocked", 1, "unread", "Fixed reply.")
+    assert done.finding.startswith("the reply cites a real line")
+    assert compose_messages(session.messages) == [] and session.pending_fix is None
 
 
 async def test_cancel_before_the_final_generation_returns_cancels_the_turn_as_before(bus):

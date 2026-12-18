@@ -2895,16 +2895,17 @@ class AgentLoop:
                 panel, level = self.reply_panel, self._review_level()
                 if session.pending_fix is not None:
                     verdict, finding, blockers, notes, findings, draft = session.pending_fix
-                    session.pending_fix = None
                     content = content or draft
                     if content.lstrip().startswith(ASKS):
                         session.reviewed = ("blocked", finding, blockers, notes, findings, "asked")
+                        session.pending_fix = None
                     else:
                         panel.say_moves(sum(f.tag != "NOTE" for f in findings), session.review_rounds)
-                off = panel is not None and level == 0 and session.reviewed is None
+                off = panel is not None and level == 0 and session.reviewed is None and session.pending_fix is None
                 if panel is None or level == 0 or session.reviewed is not None or budget.grace_until is not None:
                     summary = _clean_summary(_format_completion_summary(session, content))
                     verdict, finding, blockers, notes, _, ending = session.reviewed or (
+                        (*session.pending_fix[:5], "unread") if session.pending_fix else
                         ("unreviewed", REVIEW_OFF, 0, 0, (), None) if off else (None, "", 0, 0, (), None))
                 else:
                     try:
@@ -2924,12 +2925,17 @@ class AgentLoop:
                         session.push(harness_message(revision_request(findings, panel.card), "critic_findings"))
                         continue
                     if verdict in ("pass", "blocked"):
+                        session.pending_fix = None
                         session.reviewed = (verdict, finding, blockers, notes, findings,
                                             "fixed" if verdict == "pass" and session.review_rounds else None)
                         if held:
                             held.pop()
                         session.push(harness_message(self._compose(session, task, verdict, findings), "compose"))
                         continue
+                    if session.pending_fix:
+                        verdict, finding, blockers, notes = session.pending_fix[:4]
+                        ending = "unread"
+                session.pending_fix = None
                 if held:
                     await asyncio.shield(self._bus.publish(held.pop().model_copy(update={"content": summary})))
                 await self._bus.publish(TaskComplete(
