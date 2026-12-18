@@ -1641,11 +1641,11 @@ class OrchestratorREPL:
 
     @staticmethod
     def _review_phrase(level: int) -> str:
-        from localharness.orchestrator.task_flow.record import LIMITS
+        from localharness.orchestrator.task_flow.record import LIMITS, at_max
         row = LIMITS["revisions.reply"]
         times = {1: "check, then fix", 2: "check and fix, twice", 3: "check and fix, three times"}
         phrase = ("send the draft as written" if level <= row.floor
-                  else f"check and fix until it passes, up to {row.ceiling} checks" if level >= row.ceiling
+                  else f"check and fix until it passes, up to {row.ceiling} checks" if at_max(level)
                   else times.get(level, f"check and fix, {level} times"))
         return phrase + " (default)" * (level == row.default)
 

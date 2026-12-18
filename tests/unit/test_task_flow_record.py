@@ -31,6 +31,7 @@ from localharness.orchestrator.task_flow.record import (
     Need,
     Row,
     Unit,
+    at_max,
     boundary_of,
     can_revise,
     clear_turn,
@@ -47,6 +48,7 @@ from localharness.orchestrator.task_flow.record import (
     open_task,
     panel_critics,
     panel_minutes,
+    pass_line,
     pointed,
     precondition,
     printed_bound,
@@ -152,6 +154,13 @@ def test_review_labels_and_levels_derive_from_the_row_and_round_trip():
     assert [review_label(n) for n in (row.floor, 1, 2, 3, row.ceiling)] == list(REVIEW_LEVELS)
     assert [review_level(t) for t in REVIEW_LEVELS] == [row.floor, 1, 2, 3, row.ceiling]
     assert [review_level(t) for t in ("", "bogus", "-1", "11", "1.5", "²")] == [None] * 6
+
+
+def test_the_line_is_seven_and_eight_at_max_and_review_label_asks_the_same_definition():
+    row = LIMITS["revisions.reply"]
+    assert [pass_line(n) for n in (row.floor, 1, 2, 3, row.ceiling - 1, row.ceiling)] == [7] * 5 + [8]
+    assert [at_max(n) for n in (row.floor, 1, row.ceiling - 1, row.ceiling)] == [False, False, False, True]
+    assert all((review_label(n) == "max") == at_max(n) for n in range(row.floor, row.ceiling + 1))
 
 
 def test_bound_of_a_three_step_task_sums_the_units_the_table_names():

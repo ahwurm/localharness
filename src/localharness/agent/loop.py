@@ -2892,8 +2892,8 @@ class AgentLoop:
 
                 from localharness.channels.base import REVIEW_OFF
                 from localharness.orchestrator.task_flow.panel import open_ids, read_moves, revision_request
-                from localharness.orchestrator.task_flow.record import LIMITS
-                panel, level, top = self.reply_panel, self._review_level(), LIMITS["revisions.reply"].ceiling
+                from localharness.orchestrator.task_flow.record import at_max
+                panel, level = self.reply_panel, self._review_level()
                 if session.pending_fix is not None:
                     verdict, finding, blockers, notes, findings, draft = session.pending_fix
                     session.pending_fix = None
@@ -2919,9 +2919,9 @@ class AgentLoop:
                                 update={"content": _clean_summary(_format_completion_summary(session, content))})))
                         raise
                     ending = None
-                    if verdict == "blocked" and session.review_rounds < (level if level < top else top - 1):
+                    if verdict == "blocked" and session.review_rounds < (level - 1 if at_max(level) else level):
                         session.review_rounds += 1
-                        last = level < top and session.review_rounds == level
+                        last = not at_max(level) and session.review_rounds == level
                         session.pending_fix = (verdict, finding, blockers, notes, findings, summary)
                         if last:
                             warnings = sum(f.tag == "WARNING" for f in findings)

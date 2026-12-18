@@ -22,7 +22,7 @@ from localharness.core.caps import Caps
 from localharness.core.content import text_of
 from localharness.core.events import DELEGATION_WORDS, DelegationStatus
 from localharness.orchestrator.task_flow.filer import FENCE_RUN, Refused, flat, render_section
-from localharness.orchestrator.task_flow.record import (LIMITS, Limits, Unit, limited, panel_critics,
+from localharness.orchestrator.task_flow.record import (LIMITS, Limits, Unit, at_max, limited, panel_critics,
                                                         panel_minutes, pass_line, printed_bound, review_label)
 
 if TYPE_CHECKING:
@@ -658,7 +658,7 @@ class Panel:
     def say_moves(self, fixing: int, disputing: int, cycle: int) -> None:
         """The line that tells the person what the root did with the open items, and which cycle of the level it is."""
         level = self.limits.revisions["reply"]
-        tail = f"{cycle}/{review_label(level)}" + (" · last round" if level < LIMITS["revisions.reply"].ceiling and cycle == level else "")
+        tail = f"{cycle}/{review_label(level)}" + (" · last round" if not at_max(level) and cycle == level else "")
         with suppress(Exception):
             self._send("root", f"fixing {fixing} · disputing {disputing}", tail, reply=True)
 

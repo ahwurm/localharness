@@ -71,7 +71,7 @@ def pass_line(level: int) -> int:
 
 def review_label(level: int) -> str:
     row = LIMITS["revisions.reply"]
-    return "off" if level <= row.floor else "max" if level >= row.ceiling else str(level)
+    return "off" if level <= row.floor else "max" if at_max(level) else str(level)
 
 
 def review_level(text: str) -> int | None:
