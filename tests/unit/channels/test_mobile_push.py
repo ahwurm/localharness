@@ -734,7 +734,7 @@ def test_a_finishing_turn_is_titled_from_the_replys_verdict(verdict, finding, ti
     ("blocked", "[BLOCKER] x", "asked", "reply needs your answer", "the reply"),
     ("unreviewed", "review is off", None, "reply ready (unchecked)", "the reply"),
     ("blocked", "[BLOCKER] x", None, "reply ready (unproven)", "[BLOCKER] x"),
-    ("blocked", "[BLOCKER] x", "unread", "reply ready (not re-read)", "[BLOCKER] x"),
+    ("blocked", "[BLOCKER] x", "unread", "reply ready (unproven, not re-read)", "[BLOCKER] x"),
 ])
 def test_a_finishing_turn_is_titled_from_how_the_reply_ended(verdict, finding, ending, title, body):
     p = _policy()
@@ -765,4 +765,4 @@ def test_a_private_chat_unread_reply_pushes_its_title_but_not_the_finding():
     p.turn_started("s1", now=0.0)
     out = p.turn_finished("s1", clients_attached=0, now=1000.0, summary="the reply", verdict="blocked",
                           finding="[BLOCKER] secret plan", ending="unread", private=True)
-    assert (out.title, out.body) == ("reply ready (not re-read)", push.PRIVATE_PUSH_BODY)
+    assert (out.title, out.body) == ("reply ready (unproven, not re-read)", push.PRIVATE_PUSH_BODY)

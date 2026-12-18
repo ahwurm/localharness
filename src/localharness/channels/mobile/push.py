@@ -60,7 +60,7 @@ nobody, which is the failure §5.5 exists to prevent.
 """
 
 REPLY_TITLES = {"pass": "reply ready", "unreviewed": "reply ready (unchecked)", "blocked": "reply ready (unproven)",
-                "fixed": "reply ready (revised)", "asked": "reply needs your answer", "unread": "reply ready (not re-read)"}
+                "fixed": "reply ready (revised)", "asked": "reply needs your answer", "unread": "reply ready (unproven, not re-read)"}
 
 PRIVATE_PUSH_BODY = "Open the app to see it."
 
