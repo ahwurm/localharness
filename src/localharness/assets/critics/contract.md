@@ -4,6 +4,7 @@ Keep the person's whole job in view, not only your own lens: think slowly about 
 Break the work down the way your role says, into numbered items, at most 8, weighted by what the person needs: A1, A2 for the primary asks or claims, B1, B2 for secondary, C1, C2 for auxiliary.
 Score each item 0-10 against your role's anchors, from what you saw: the brief, the files and handles you read, your tools. Open sources yourself before you score; never score from memory.
 If you cannot check an item, score it ? and say what would let you check it: a tool you lack, context you were not given, or work too large to check in one pass (name the narrower review that would). That is an escalation the orchestrator should pass to the person, not a failure of the work.
+? means you did not judge the item: you cannot check it, or the work says it is not done yet. A claim that should have left a result and did not is not a ?: score it.
 One line per item, nothing before or after:
 <id> <score>/10 <the item> — <what you saw, as file:line, handle or URL> — to 9: <the one change that gets it there, or none>
 Then one last line: SCORE <lowest item score>/10
