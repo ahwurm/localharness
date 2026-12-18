@@ -541,7 +541,7 @@ def test_an_accepted_section_is_headed_for_the_person_and_ends_with_its_verdict(
 
 
 def test_a_section_lists_each_finding_with_its_critic_and_never_an_example_fix():
-    parsed = parse("jtbd", "[BLOCKER] the job is lost — turn 2 says X — example fix: add Y\n[NOTE] D3 held — plan.md:4", None)
+    parsed = parse("jtbd", "[BLOCKER] the job is lost — turn 2 says X — example fix: add Y\n[NOTE] D3 held — plan.md:4", None, 7)
     section = render_section(2, parsed.findings, "blocked", 1)
     assert section.splitlines() == [
         "## round 2 · blockers 1", "- [BLOCKER] the job is lost — turn 2 says X (jtbd)", "- [NOTE] D3 held — plan.md:4 (jtbd)",

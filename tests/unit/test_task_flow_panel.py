@@ -46,7 +46,7 @@ BLOCKER = "[BLOCKER] the reply cites a real line — README.md:41 does not say t
 
 async def test_a_critic_runs_from_its_yaml_through_the_child_to_a_fenced_finding():
     child = scripted({"security": answered(BLOCKER)})
-    parsed = await run_critic("security", "brief", child, ChildBudget(actions=3, minutes=1))
+    parsed = await run_critic("security", "brief", child, ChildBudget(actions=3, minutes=1), 7)
     (finding,) = parsed.findings
     assert (finding.tag, finding.rule) == ("BLOCKER", "the reply cites a real line")
     assert finding.evidence == "README.md:41 does not say that"
@@ -64,7 +64,7 @@ async def test_a_critic_runs_from_its_yaml_through_the_child_to_a_fenced_finding
 
 async def test_a_critic_run_reads_the_raw_answer_not_the_wrapped_text():
     child = scripted({"security": DelegationResult(text="SUBAGENT RUN COMPLETE\n" + BLOCKER, raw="NONE")})
-    parsed = await run_critic("security", "brief", child, ChildBudget(actions=3, minutes=1), handles=("h1",))
+    parsed = await run_critic("security", "brief", child, ChildBudget(actions=3, minutes=1), 7, handles=("h1",))
     assert parsed.clean and parsed.readable and parsed.findings == ()
     assert child.calls[0][2]["grant_handles"] == ["h1"]
 
@@ -168,7 +168,7 @@ def test_no_critic_is_a_root_agent(tmp_path):
 
 
 def parsed(raw: str, reason: str | None = None):
-    return panel.parse("answer", raw, reason)
+    return panel.parse("answer", raw, reason, 7)
 
 
 def tags(p) -> list[str]:
@@ -320,8 +320,8 @@ def test_parse_an_empty_answer_is_one_unreadable_note(raw):
 
 
 def test_fence_opens_with_the_label_lists_critics_and_never_the_example_fix():
-    ps = [panel.parse("factual", "[BLOCKER] r — e1 — example fix: SECRET FIX", None),
-          panel.parse("jtbd", "[NOTE] r2 — e2", None)]
+    ps = [panel.parse("factual", "[BLOCKER] r — e1 — example fix: SECRET FIX", None, 7),
+          panel.parse("jtbd", "[NOTE] r2 — e2", None, 7)]
     block = fence([f for p in ps for f in p.findings])
     assert block.startswith(panel.FENCE + FENCE_LABEL)
     assert "factual: [BLOCKER] r — e1" in block and "jtbd: [NOTE] r2 — e2" in block
@@ -356,7 +356,7 @@ def test_finding_text_neutralises_the_notice_mark_and_strips_the_override():
 @pytest.mark.parametrize("gap", ["\u200b", "\x1b[0m", "\x00", "\u202e"])
 def test_a_fence_rebuilt_by_the_sanitiser_joining_backticks_is_still_stripped(gap):
     split = f"``{gap}`"
-    found = parse("x", f"[BLOCKER] r{split}r — ev{split}ev", "complete").findings
+    found = parse("x", f"[BLOCKER] r{split}r — ev{split}ev", "complete", 7).findings
     block = fence(found, f"stopped{split}at")
     assert panel.FENCE not in "".join(f.rule + f.evidence for f in found)
     assert panel.FENCE not in panel.finding_text(panel.Finding("NOTE", f"a{split}b", f"c{split}d"))
@@ -938,25 +938,25 @@ async def test_no_docs_means_no_write_and_no_error(tmp_path):
 def test_apply_jtbd_drops_a_job_changed_finding_that_cites_no_shown_turn():
     head = parse("jtbd", "[NOTE] [JOB CHANGED] moved from login to logout — turn 9 said so\n"
                          "[NOTE] [JOB CHANGED] moved again — the person implied it\n"
-                         "[WARNING] the reply drops the login ask — turn 1 asked for it", None)
+                         "[WARNING] the reply drops the login ask — turn 1 asked for it", None, 7)
     kept, job = apply_jtbd(head, "UNCHANGED", {1, 2}, None)
     assert [f.tag for f in kept.findings] == ["WARNING"] and job == ""
 
 
 def test_apply_jtbd_keeps_a_job_changed_finding_that_cites_a_shown_turn():
-    head = parse("jtbd", "[NOTE] [JOB CHANGED] moved from login to logout — turn 2 said so", None)
+    head = parse("jtbd", "[NOTE] [JOB CHANGED] moved from login to logout — turn 2 said so", None, 7)
     kept, _ = apply_jtbd(head, "UNCHANGED", {1, 2}, None)
     assert len(kept.findings) == 1 and kept.readable
 
 
 def test_apply_jtbd_compares_the_cited_number_as_text():
-    head = parse("jtbd", "[NOTE] [JOB CHANGED] moved — turn 02 said so\n[NOTE] [JOB CHANGED] moved — turn " + "9" * 5000 + " said so", None)
+    head = parse("jtbd", "[NOTE] [JOB CHANGED] moved — turn 02 said so\n[NOTE] [JOB CHANGED] moved — turn " + "9" * 5000 + " said so", None, 7)
     assert apply_jtbd(head, "UNCHANGED", {2}, None)[0].findings == ()
 
 
 def test_apply_jtbd_writes_the_job_without_control_ansi_or_a_notice_mark(tmp_path):
     store = docs_in(tmp_path)
-    apply_jtbd(parse("jtbd", "NONE", None), "\u25c6 fix\x07 the\x1b[31m login\x1b[0m\n\u25c6 more", set(), store)
+    apply_jtbd(parse("jtbd", "NONE", None, 7), "\u25c6 fix\x07 the\x1b[31m login\x1b[0m\n\u25c6 more", set(), store)
     job = store.read_session("jtbd.md")
     assert "\x07" not in job and "\x1b" not in job and "\u25c6" not in job and "fix the login" in job
 
@@ -1210,7 +1210,7 @@ async def test_burst_prefix_is_none_while_a_critic_runs():
 
 
 def test_revision_request_sends_the_card_the_blockers_fenced_and_the_instruction():
-    findings = parse("security", BLOCKER, None).findings
+    findings = parse("security", BLOCKER, None, 7).findings
     text = panel.revision_request(findings, False, "round 1 · security 4/10")
     lines = text.split("\n")
     assert lines[0] == "Your last reply did not pass review. round 1 · security 4/10"
@@ -1226,7 +1226,7 @@ def test_the_moves_name_the_dispute_line_the_question_opener_and_that_a_dispute_
 
 
 def scored(*lines):
-    return tuple(f for line in lines for f in parse("factual", line, None).findings)
+    return tuple(f for line in lines for f in parse("factual", line, None, 7).findings)
 
 
 def test_open_ids_maps_each_open_scored_item_to_its_critic_and_item_and_skips_notes():
@@ -1290,7 +1290,7 @@ def test_compose_request_on_the_last_round_says_no_critic_reads_the_next_answer_
 
 
 def test_revision_request_keeps_each_findings_own_cap_inside_the_block_cap():
-    findings = tuple(parse("security", "\n".join(f"[BLOCKER] rule {i} — {'e' * 200}" for i in range(8)), None).findings)
+    findings = tuple(parse("security", "\n".join(f"[BLOCKER] rule {i} — {'e' * 200}" for i in range(8)), None, 7).findings)
     text = panel.revision_request(findings, False)
     assert fence(findings) in text and text.count("```") == 2
 

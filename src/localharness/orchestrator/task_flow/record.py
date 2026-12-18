@@ -61,6 +61,14 @@ LIMITS: dict[str, Limit] = {
 REVIEW_LEVELS = ("off", "1", "2", "3", "max")
 
 
+def at_max(level: int) -> bool:
+    return level >= LIMITS["revisions.reply"].ceiling
+
+
+def pass_line(level: int) -> int:
+    return 8 if at_max(level) else 7
+
+
 def review_label(level: int) -> str:
     row = LIMITS["revisions.reply"]
     return "off" if level <= row.floor else "max" if level >= row.ceiling else str(level)
