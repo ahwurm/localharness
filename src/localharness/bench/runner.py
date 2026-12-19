@@ -303,10 +303,12 @@ async def execute_one_run(
     finally:
         # vars(), not getattr: a test's stub loop (MagicMock) would answer any getattr with a mock.
         _own = getattr(loop, "__dict__", {})
-        task_docs_missing = _task_docs_missing(_own.get("_flow"), scen.task_docs)
-        await _stop_bench_memory(_own.get("_plugin_result"), _own.get("_plugin_tmp"))
-        if _own.get("_flow_dir") is not None:
-            shutil.rmtree(_own["_flow_dir"], ignore_errors=True)
+        try:
+            task_docs_missing = _task_docs_missing(_own.get("_flow"), scen.task_docs)
+            await _stop_bench_memory(_own.get("_plugin_result"), _own.get("_plugin_tmp"))
+        finally:
+            if _own.get("_flow_dir") is not None:
+                shutil.rmtree(_own["_flow_dir"], ignore_errors=True)
 
     latency_total = (scen.limits.max_latency_s if timed_out else time.monotonic() - t_start)
     counts = {
@@ -757,9 +759,15 @@ def _task_docs_missing(flow: Any, docs: dict[str, str]) -> int:
             return None
         return None
 
+    def found(name: str, pattern: str) -> bool:
+        try:
+            return bool((got := text(name)) and re.search(pattern, got))
+        except re.error:
+            return False
+
     if flow is None:
         return len(docs)
-    return sum(not (got := text(name)) or not re.search(pattern, got) for name, pattern in docs.items())
+    return sum(not found(name, pattern) for name, pattern in docs.items())
 
 
 # -------------------------------------------------------------------------

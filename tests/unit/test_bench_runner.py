@@ -1520,6 +1520,19 @@ async def test_task_open_and_check_removes_the_state_dir_on_a_run_and_on_an_erro
 
 
 @pytest.mark.asyncio
+async def test_a_task_docs_pattern_the_run_cannot_use_counts_as_missing_and_the_flow_folder_still_goes(mock_llm_client, tmp_path, monkeypatch):
+    import tempfile
+    from localharness.bench import runner as bench_runner
+
+    scen = _train_scenario("27_task_open_and_check.yaml").model_copy(update={"task_docs": {"t1.md": "("}})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    llm = mock_llm_client(_open_and_check_queue(mock_llm_client))
+    completed = await bench_runner.execute_one_run(scen, "m", tmp_path / "r.jsonl", llm)
+    assert completed.success is False and not list(tmp_path.glob("bench-flow-*"))
+
+
+@pytest.mark.asyncio
 async def test_a_task_prompt_goes_to_the_model_as_one_turn_and_the_flow_ends_it():
     from types import SimpleNamespace
     from localharness.bench.runner import _run_prompt
@@ -1559,6 +1572,7 @@ async def test_task_docs_missing_reads_the_spine_and_the_readers_review_the_runs
         flow.docs.append_session("task-review.md", render_section(1, (), "pass", 0, "check"))
         assert _task_docs_missing(flow, docs) == 0
         assert _task_docs_missing(flow, {"t1.md": "no such words"}) == 1
+        assert _task_docs_missing(flow, {"t1.md": "(", "task-review.md": "(?m)^check$"}) == 1
         assert _task_docs_missing(flow, {"plan.md": "x", "../t1.md": "orders", "step-1-review.md": "x"}) == 3
         if os.name != "nt":
             tasks = flow.spine.path.parent

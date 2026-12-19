@@ -296,3 +296,10 @@ def test_corpus_loads_all_fixtures():
 def test_task_docs_defaults_to_empty():
     from localharness.bench.schema import ScenarioSpec
     assert ScenarioSpec.model_fields["task_docs"].default_factory() == {}
+
+
+def test_a_task_docs_pattern_that_does_not_compile_is_a_load_error_naming_its_key():
+    from localharness.bench.schema import ScenarioSpec
+    with pytest.raises(ValidationError, match="t1.md"):
+        ScenarioSpec(**_minimal_kwargs(task_docs={"task-review.md": "check", "t1.md": "("}))
+    assert ScenarioSpec(**_minimal_kwargs(task_docs={"t1.md": r"add\.py"})).task_docs == {"t1.md": r"add\.py"}

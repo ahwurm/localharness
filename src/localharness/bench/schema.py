@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_yaml import parse_yaml_raw_as
 
 from localharness.core.events import BudgetSpec
@@ -222,6 +222,16 @@ class ScenarioSpec(BaseModel):
         default_factory=list,
         description="Optional info-only metadata. NOT sentinel-enforced."
     )
+
+    @field_validator("task_docs")
+    @classmethod
+    def _task_docs_compile(cls, docs: dict[str, str]) -> dict[str, str]:
+        for name, pattern in docs.items():
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"task_docs[{name!r}]: {pattern!r} is not a regex ({exc})") from None
+        return docs
 
     @model_validator(mode="after")
     def _validate_category(self) -> "ScenarioSpec":
