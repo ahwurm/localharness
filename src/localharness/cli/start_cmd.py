@@ -1697,17 +1697,23 @@ def _auto_migrate_deny_defaults(config_file: Path) -> None:
             f"; rewrote {path} (backup at {backup})" for path, backup in zip(exc.written, exc.backups))
         config_written = config_file in exc.written
         failed = {path for path, _ in exc.failures}
-        blocked = [str(s.path) for s in plan.sidecars if s.path in failed
+        blocked = [s.path for s in plan.sidecars if s.path in failed
                    and any(f"task_flow.{key}" in s.task_flow for key in _migrate.RETIRED_TASK_FLOW_KEYS)]
+        closing = [
+            (f"the agents {path} applies to" if path.parent == config_file.parent else str(path))
+            + " will not load until you delete its retired task_flow key, or make it writable "
+            "and run 'localharness config migrate'"
+            for path in blocked
+        ]
+        if not blocked or failed - set(blocked):
+            closing.append("Run 'localharness config migrate' to finish")
+        closing.append("continuing; config.yaml was updated" if config_written
+                       else "continuing with the current config")
         err_console.print(
             "[yellow]⚠[/yellow]  " + escape(f"Could not finish updating the config: {exc}{written}")
             + _migration_clauses(plan, config_file, frozenset(exc.written),
                                  nulls_held=exc.nulls_held) + ". "
-            + "Run 'localharness config migrate' to finish; "
-            + ("continuing; config.yaml was updated" if config_written
-               else "continuing with the current config")
-            + (escape(f", but no agent {' or '.join(blocked)} sets will load until its retired task_flow key is deleted.")
-               if blocked else "."),
+            + escape("; ".join(closing) + "."),
             soft_wrap=True,
         )
         return

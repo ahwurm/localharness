@@ -993,8 +993,9 @@ def test_task_flow_in_a_file_that_cannot_be_written_stays_and_the_receipt_is_not
         out = _start_receipt(cfg)
         err = " ".join(capsys.readouterr().err.split())
         assert err.count("Could not finish updating the config") == 1 and str(agent) in err
-        assert err.endswith(f"continuing with the current config, but no agent {agent} sets will load "
-                            "until its retired task_flow key is deleted.")
+        assert err.endswith(f"{agent} will not load until you delete its retired task_flow key, or make it "
+                            "writable and run 'localharness config migrate'; continuing with the current config.")
+        assert "to finish" not in err
         assert TASK_FLOW_DROPPED not in out and TASK_FLOW_DROPPED not in err
         assert agent.read_bytes() == before and list((tmp_path / "agents").glob("scout.yaml.bak-*")) == []
         assert [s.path for s in load_plan(cfg)[1].sidecars] == [agent]
@@ -1004,6 +1005,56 @@ def test_task_flow_in_a_file_that_cannot_be_written_stays_and_the_receipt_is_not
         assert str(refused.value).count(RETIRED_KEY_HINT) == len(RETIRED_TASK_FLOW_KEYS)
     finally:
         agent.chmod(0o644)
+
+
+def test_task_flow_several_files_that_cannot_be_written_are_each_named_in_one_warning(tmp_path, capsys):
+    import os
+
+    import pytest
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes a read-only file")
+    cfg = _current_config(tmp_path)
+    agents = [_agent_with_task_flow(tmp_path, name, RETIRED_TASK_FLOW) for name in ("scout", "writer")]
+    for agent in agents:
+        agent.chmod(0o444)
+    try:
+        _start_receipt(cfg)
+        err = " ".join(capsys.readouterr().err.split())
+        assert err.count("Could not finish updating the config") == 1 and "to finish" not in err
+        for agent in agents:
+            assert (f"{agent} will not load until you delete its retired task_flow key, or make it writable "
+                    "and run 'localharness config migrate'") in err
+        assert err.count("will not load") == 2 and err.endswith("; continuing with the current config.")
+    finally:
+        for agent in agents:
+            agent.chmod(0o644)
+
+
+def test_task_flow_overrides_that_cannot_be_written_names_the_agents_it_applies_to(tmp_path, capsys):
+    import os
+
+    import pytest
+
+    from localharness.config.loader import ConfigLoader, ConfigValidationError
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes a read-only file")
+    cfg = _current_config(tmp_path)
+    _agent_with_task_flow(tmp_path, "scout", {"reply_opening": False})
+    overrides = _overrides_with_task_flow(tmp_path, RETIRED_TASK_FLOW)
+    overrides.chmod(0o444)
+    try:
+        _start_receipt(cfg)
+        err = " ".join(capsys.readouterr().err.split())
+        assert err.count("Could not finish updating the config") == 1 and "to finish" not in err
+        assert err.endswith(f"the agents {overrides} applies to will not load until you delete its retired "
+                            "task_flow key, or make it writable and run 'localharness config migrate'; "
+                            "continuing with the current config.")
+        with pytest.raises(ConfigValidationError):
+            ConfigLoader(config_dir=tmp_path, local_config_dir=None).load_agent("scout")
+    finally:
+        overrides.chmod(0o644)
 
 
 def test_task_flow_a_file_that_cannot_be_written_and_loads_anyway_keeps_the_shared_sentence(tmp_path, capsys):
