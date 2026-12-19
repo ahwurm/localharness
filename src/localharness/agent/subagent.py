@@ -2154,7 +2154,7 @@ def make_explore_agent_runner(
             window=window,
             depth=child_depth,
             max_subagent_depth=max_subagent_depth,
-            available_agents=available_agents,
+            available_agents=declared,
             delegatees=declared,
             # parent_store stays dropped deliberately: model-driven granting is a root-only capability by design.
             config_dir=config_dir,

@@ -5,12 +5,14 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from localharness.agent.permissions import PermissionEvaluator
 from localharness.cli.start_cmd import _start_async
 from localharness.config.loader import ConfigLoader
 from localharness.config.models import AgentConfig
 from localharness.orchestrator.cards import AgentCardRegistry, ListedAgents
 from localharness.tools.builtin.agent_tool import AGENT_ARGS, BUILTIN_AGENT_NAMES, AgentTool
 from localharness.tools.mcp import server_agent
+from localharness.tools.registry import ToolRegistry
 from tests.unit.test_project_agents import _agent, _layers, _write
 from tests.unit.test_start_cmd import _capture_start_console, _stub_start_boundaries
 from tests.unit.test_start_floor import _capture_agent
@@ -218,3 +220,233 @@ async def test_a_call_of_the_agent_tool_by_a_root_with_an_empty_list_is_the_regi
     assert loop._refusal(call) is None
     assert (await loop._tools.dispatch("agent", args, "solo", "", loop._config.tools)).success
     assert seen == ["a-b"]
+
+
+def _runner(subagent, **kw):
+    return subagent.make_explore_agent_runner(
+        llm=object(), bus=object(), base_registry=ToolRegistry(),
+        permission_evaluator=PermissionEvaluator(), get_parent_session_id=lambda: "sid",
+        depth=0, max_subagent_depth=2, **kw)
+
+
+def _only(*names):
+    return lambda name: f"you may delegate only to {', '.join(names)}, not {name!r}. Retry with one of those, or finish without delegating."
+
+
+async def test_the_nested_runner_of_a_built_in_that_may_delegate_is_given_its_own_list_and_never_the_roots(monkeypatch):
+    from localharness.agent import subagent
+
+    registry = AgentCardRegistry()
+    registry.register_from_config(AgentConfig(name="a-b", role="r"))
+    names = ["web-researcher", "a-b"]
+    runner = _runner(subagent, available_agents=ListedAgents(registry, names), delegatees=names)
+    nested: list[dict] = []
+    tools: list = []
+    real = subagent.make_explore_agent_runner
+
+    def record(**kw):
+        nested.append(kw)
+        return real(**kw)
+
+    async def web(task, **kw):
+        tools.append(kw["child_agent_tool"])
+        return "[web research] ok"
+
+    monkeypatch.setattr(subagent, "make_explore_agent_runner", record)
+    monkeypatch.setattr(subagent, "dispatch_web_subagent", web)
+    await runner("web-researcher", "research x")
+    (kw,) = nested
+    assert kw["delegatees"] == ["search-verifier"] and kw["available_agents"] == ["search-verifier"]
+    assert tools[0]._available_agents == ["search-verifier"]
+
+
+async def test_a_listed_web_researcher_can_still_call_search_verifier_and_only_it(monkeypatch):
+    from localharness.agent import subagent
+    from localharness.tools.builtin.agent_tool import DelegationArgError
+
+    refused: list[str] = []
+
+    async def web(task, **kw):
+        tool = kw["child_agent_tool"]
+        out = await tool._agent_runner("search-verifier", "claim: x")
+        with pytest.raises(DelegationArgError) as err:
+            await tool._agent_runner("explore", "x")
+        refused.append(str(err.value))
+        return out
+
+    async def verifier(task, **kw):
+        return "[search-verifier] verdict=SUPPORTED"
+
+    monkeypatch.setattr(subagent, "dispatch_web_subagent", web)
+    monkeypatch.setattr(subagent, "dispatch_search_verifier_subagent", verifier)
+    runner = _runner(subagent, available_agents=["web-researcher"], delegatees=["web-researcher"])
+    assert await runner("web-researcher", "research x") == "[search-verifier] verdict=SUPPORTED"
+    assert refused == [_only("search-verifier")("explore")]
+
+
+async def test_a_built_in_that_may_not_delegate_is_given_no_agent_tool_whatever_the_root_lists(monkeypatch):
+    from localharness.agent import subagent
+
+    given: list = []
+
+    async def spy(task, **kw):
+        given.append(kw["child_agent_tool"])
+        return "ok"
+
+    monkeypatch.setattr(subagent, "dispatch_explore_subagent", spy)
+    monkeypatch.setattr(subagent, "dispatch_search_verifier_subagent", spy)
+    runner = _runner(subagent, delegatees=["explore", "search-verifier"])
+    await runner("explore", "t")
+    await runner("search-verifier", "t")
+    assert given == [None, None]
+    assert subagent.NON_LEAF_AGENTS == {"web-researcher": ["search-verifier"]}
+
+
+async def test_a_config_child_reads_delegates_and_holds_no_agent_tool_either_way(monkeypatch, tmp_path):
+    from localharness.agent.subagent import _config_child_allowed, dispatch_config_subagent
+    from localharness.config.models import BudgetConfig, PermissionConfig, ToolConfig
+    from tests.unit.test_capabilities import _builtin_registry
+    from tests.unit.test_subagent_narrowing import install_fake_loop
+
+    monkeypatch.setenv("LOCALHARNESS_VERIFICATION_LEDGER_DIR", str(tmp_path / "ledger"))
+    base = await _builtin_registry()
+    assert base.has("agent")
+    children = []
+    for extra in ({"delegates": ["x"]}, {}):
+        cfg = AgentConfig(name="cfg", role="r", tools=ToolConfig(add=["read", "agent"]),
+                          permissions=PermissionConfig(budget=BudgetConfig()), **extra)
+        loops = install_fake_loop(monkeypatch)
+        await dispatch_config_subagent(
+            "t", agent_config=cfg, llm=object(), bus=object(), base_registry=base, parent_session_id="p",
+            permission_evaluator=PermissionEvaluator())
+        child = loops[-1]
+        shown = set(child.tool_registry.get_tools_for_agent("cfg", "", child.config.tools))
+        assert not child.tool_registry.has("agent") and "agent" not in shown
+        assert "agent" not in _config_child_allowed(cfg)
+        children.append((child, shown, _config_child_allowed(cfg)))
+    (with_key, shown_a, allowed_a), (without, shown_b, allowed_b) = children
+    assert shown_a == shown_b and allowed_a == allowed_b
+    assert with_key.config.delegates == ["x"] and without.config.delegates is None
+
+
+async def test_with_a_list_set_an_agent_file_a_built_in_and_an_mcp_servers_agent_each_have_to_be_on_it_to_be_called(
+    monkeypatch,
+):
+    from localharness.agent import subagent
+    from localharness.agent.subagent import DelegationResult
+    from localharness.tools.builtin.agent_tool import DelegationArgError
+
+    registry = AgentCardRegistry()
+    for cfg in (AgentConfig(name="a-b", role="r"), AgentConfig(name="c-d", role="r"),
+                server_agent("ctx", ["ctx__a"]), server_agent("other", ["other__x"])):
+        registry.register_generated(cfg)
+    ran: list[str] = []
+
+    async def config(task, **kw):
+        ran.append(kw["agent_config"].name)
+        return DelegationResult("done", raw="done")
+
+    async def explore(task, **kw):
+        ran.append("explore")
+        return "ok"
+
+    monkeypatch.setattr(subagent, "dispatch_config_subagent", config)
+    monkeypatch.setattr(subagent, "dispatch_explore_subagent", explore)
+    names = ["explore", "a-b", "mcp-ctx"]
+    runner = _runner(subagent, load_agent=registry.load, available_agents=ListedAgents(registry, names),
+                     delegatees=names)
+    for name in ("explore", "a-b", "a_b", "mcp-ctx"):
+        await runner(name, "t")
+    assert ran == ["explore", "a-b", "a-b", "mcp-ctx"]
+    only = _only(*names)
+    for name in ("cruncher", "web-researcher", "c-d", "mcp-other", "mcp_other"):
+        with pytest.raises(DelegationArgError) as err:
+            await runner(name, "t")
+        assert str(err.value) == only(name)
+    assert len(ran) == 4
+    open_runner = _runner(subagent, load_agent=registry.load, delegatees=None)
+    await open_runner("c-d", "t")
+    await open_runner("mcp-other", "t")
+    assert ran[4:] == ["c-d", "mcp-other"]
+    assert set(ListedAgents(registry, names)) == set(names) and not {"cruncher", "web-researcher", "c-d"} & set(
+        ListedAgents(registry, names))
+
+    registry.register_generated(AgentConfig(name="late-one", role="r"))
+    registry.register_generated(server_agent("late", ["late__x"]))
+    view = ListedAgents(registry, names)
+    assert {"late-one", "mcp-late"} <= set(registry) and not {"late-one", "mcp-late"} & set(view)
+    before = len(ran)
+    for name in ("late-one", "mcp-late"):
+        with pytest.raises(DelegationArgError) as err:
+            await runner(name, "t")
+        assert str(err.value) == only(name)
+    assert len(ran) == before
+    await open_runner("late-one", "t")
+    await open_runner("mcp-late", "t")
+    await _runner(subagent, load_agent=registry.load, delegatees=["late-one"])("late-one", "t")
+    assert ran[before:] == ["late-one", "mcp-late", "late-one"]
+
+
+async def test_a_listed_name_resolves_to_the_agent_file_of_that_name_the_projects_where_only_a_project_has_one(
+    tmp_path, monkeypatch
+):
+    from localharness.agent import subagent
+    from localharness.agent.subagent import DelegationResult
+
+    loader, machine, project = _layers(tmp_path)
+    _write(project, "helper", {**_agent("helper"), "role": "the project's helper"})
+    registry = AgentCardRegistry(loader=loader)
+    roles: list[str] = []
+
+    async def config(task, **kw):
+        roles.append(kw["agent_config"].role)
+        return DelegationResult("done", raw="done")
+
+    monkeypatch.setattr(subagent, "dispatch_config_subagent", config)
+    listed = _runner(subagent, load_agent=registry.load, delegatees=["helper"])
+    await listed("helper", "t")
+    _write(machine, "helper", {**_agent("helper"), "role": "the machine's helper"})
+    await listed("helper", "t")
+    await _runner(subagent, load_agent=registry.load, delegatees=None)("helper", "t")
+    assert roles == ["the project's helper"] * 3
+
+
+@pytest.mark.parametrize("delegatees", [["a-b"], []])
+async def test_the_harness_runs_the_critics_whatever_the_list_says(monkeypatch, delegatees):
+    from localharness.agent import subagent
+    from localharness.agent.subagent import DelegationResult
+    from localharness.orchestrator.task_flow.panel import load_critic
+    from localharness.tools.builtin.agent_tool import DelegationArgError
+
+    ran: list[str] = []
+
+    async def config(task, **kw):
+        ran.append(kw["agent_config"].name)
+        return DelegationResult("done", raw="done")
+
+    monkeypatch.setattr(subagent, "dispatch_config_subagent", config)
+    runner = _runner(subagent, delegatees=delegatees)
+    await runner.run_config_child(load_critic("security"), "t")
+    assert ran == ["security"]
+    with pytest.raises(DelegationArgError):
+        await runner("security", "t")
+    assert ran == ["security"]
+
+
+async def test_deny_patterns_still_match_the_name_as_written_and_the_list_adds_none(tmp_path, monkeypatch):
+    from localharness.config.models import PermissionConfig
+    from localharness.core.types import ToolCall
+
+    permissions = PermissionConfig(deny_patterns=["agent(web-researcher)"])
+
+    def denied(name):
+        return PermissionEvaluator().evaluate(ToolCall(name="agent", arguments={"agent_id": name, "task": "t"}), permissions).denied
+
+    assert not denied("web_researcher") and denied("web-researcher")
+    (tmp_path / "listed").mkdir()
+    (tmp_path / "plain").mkdir()
+    listed, _, _ = await _start(tmp_path / "listed", monkeypatch, {"delegates": ["a-b"]}, "a-b")
+    plain, _, _ = await _start(tmp_path / "plain", monkeypatch, {}, "a-b")
+    patterns = listed._config.permissions.deny_patterns
+    assert patterns == plain._config.permissions.deny_patterns and patterns
+    assert not any(p.startswith("agent(") for p in patterns)
