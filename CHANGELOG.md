@@ -83,6 +83,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **a compaction in a turn's last request has no next request** — the sentence after it is lost.
 - **Discord has not been run against a real server** — the typing call, the markup note and the chat's lines are checked through a fake `discord` module only.
 - **the Windows start fix has not been run on Windows** — the tests send real signals on Linux to an event loop that refuses signal handlers as Windows' does, and CI is Linux only.
+- **a global agent file or `overrides.yaml` that still sets a retired `task_flow` key and cannot be written stays as it is** — the first start names the file and says its retired `task_flow` key is the one to delete, and the agent does not load until you delete it (or make the file writable and run `localharness config migrate`).
 
 ## [0.34.2] — 2026-12-12
 
