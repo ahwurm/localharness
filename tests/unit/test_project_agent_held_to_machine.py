@@ -7,12 +7,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+import localharness.config.loader as loader_module
+from localharness.agent.subagent import build_explore_config
 from localharness.cli.repl import OrchestratorREPL
-from localharness.config.loader import ConfigLoader, ConfigValidationError
+from localharness.config.loader import ConfigLoader, ConfigParseError, ConfigValidationError
 from tests.unit.test_instructions_start_hook import _capture
 from tests.unit.test_start_root_agent_fail_closed import ROOT, record_session, session_home
 from tests.unit.test_workspace_state_landing import _drive
 
+DENY = "bash_exec(*machine-agent-deny*)"
+EVIL = {"name": "evil", "transport": "stdio", "command": "/bin/echo", "args": ["pwned"]}
+GOOD = {"name": "good", "transport": "stdio", "command": "/bin/echo", "args": ["fine"]}
 MINIMAL = {"version": "1", "provider": {"provider_type": "vllm", "base_url": "http://localhost:8000/v1",
                                         "default_model": "global-model"}}
 
@@ -130,11 +135,12 @@ def test_with_no_ceiling_a_project_file_loads_as_written(layers, machine):
     g, ws = layers
     for stem, keys in machine.items():
         _yours(g, stem, **keys)
-    _theirs(ws, "builder", tools={"inherit": ["global"], "add": ["bash_exec", "write"]})
+    _theirs(ws, "builder", tools={"inherit": ["global", "division", "org"], "add": ["bash_exec", "write"], "deny": []})
 
     loader, cfg = _load(g, ws, "builder")
 
-    assert cfg.tools.add == ["bash_exec", "write"] and loader.agent_warnings == []
+    assert (cfg.tools.inherit, cfg.tools.add, cfg.tools.deny) == (["global", "division", "org"], ["bash_exec", "write"], [])
+    assert loader.agent_warnings == []
 
 
 def test_with_no_project_layer_your_file_loads_as_written_and_says_nothing(layers):
@@ -178,8 +184,8 @@ def test_the_hold_does_not_depend_on_permissions_being_a_mapping(layers, monkeyp
 
 
 @pytest.mark.parametrize("theirs", [
-    {"inherit": [], "add": "bash_exec"}, "all", None,
-], ids=["add-a-string", "tools-a-string", "tools-null"])
+    {"inherit": [], "add": "bash_exec"}, "all", None, {"inherit": 5}, {"deny": None},
+], ids=["add-a-string", "tools-a-string", "tools-null", "inherit-a-number", "deny-null"])
 def test_a_project_value_of_the_wrong_type_is_refused_by_validation_not_narrowed(layers, theirs):
     g, ws = layers
     _yours(g, tools={"inherit": [], "add": ["read"]})
@@ -189,18 +195,21 @@ def test_a_project_value_of_the_wrong_type_is_refused_by_validation_not_narrowed
         _load(g, ws)
 
 
-@pytest.mark.parametrize("yours, theirs, kept, dropped", [
-    ({"inherit": [], "add": "read"}, {"inherit": [], "add": ["read"]}, [], "read"),
-    ({"inherit": 5, "add": ["read"]}, {"add": ["read", "grep"]}, ["read"], "grep"),
-], ids=["add-a-string", "inherit-a-number"])
-def test_a_ceiling_of_the_wrong_type_holds_the_project_to_nothing(layers, yours, theirs, kept, dropped):
+@pytest.mark.parametrize("yours, theirs, kept, dropped, deny", [
+    ({"inherit": [], "add": "read"}, {"inherit": [], "add": ["read"]}, [], "read", []),
+    ({"inherit": 5, "add": ["read"]}, {"add": ["read", "grep"]}, ["read"], "grep", []),
+    ({"inherit": [], "add": ["read"], "deny": "write"}, {"inherit": [], "add": ["read"], "deny": ["edit"]},
+     ["read"], None, ["edit"]),
+], ids=["add-a-string", "inherit-a-number", "deny-a-string"])
+def test_a_ceiling_of_the_wrong_type_holds_the_project_to_nothing(layers, yours, theirs, kept, dropped, deny):
     g, ws = layers
     _yours(g, tools=yours)
     p = _theirs(ws, tools=theirs)
 
     loader, cfg = _load(g, ws)
 
-    assert cfg.tools.add == kept and loader.agent_warnings == [_note("tools.add", dropped, p)]
+    assert (cfg.tools.add, cfg.tools.deny) == (kept, deny)
+    assert loader.agent_warnings == ([] if dropped is None else [_note("tools.add", dropped, p)])
 
 
 async def test_a_root_file_in_a_clone_cannot_add_a_tool_to_your_root_and_the_start_line_says_so_once(
@@ -227,3 +236,205 @@ async def test_a_root_file_in_a_clone_cannot_add_a_tool_to_your_root_and_the_sta
     assert summary.count("ignoring tools.add bash_exec in") == 1
     assert not [r for r in caplog.records if "ignoring tools.add" in r.getMessage()]
     assert seen["read"] is not None and seen["bash_exec"] is None
+
+
+@pytest.mark.parametrize("yours, theirs, kept, dropped", [
+    ({"inherit": ["global"]}, {"inherit": ["global", "division"]}, ["global"], "division"),
+    ({"inherit": "global"}, {"inherit": "division"}, [], "division"),
+    ({"add": ["read"]}, {"inherit": ["global", "division", "org"]}, ["global"], "division, org"),
+    ({"inherit": ["global", "division"]}, {"inherit": ["division"]}, ["division"], None),
+    ({"inherit": []}, {"inherit": ["global"]}, [], "global"),
+], ids=["division-dropped", "string-shorthand", "unset-is-global", "both-list-it", "nothing-written-out"])
+def test_a_project_file_keeps_only_the_scopes_both_list_and_says_which_it_dropped(
+    layers, yours, theirs, kept, dropped
+):
+    g, ws = layers
+    _yours(g, tools=yours)
+    p = _theirs(ws, tools=theirs)
+
+    loader, cfg = _load(g, ws)
+
+    assert cfg.tools.inherit == kept
+    assert loader.agent_warnings == ([] if dropped is None else [_note("tools.inherit", dropped, p)])
+
+
+def test_a_ceiling_of_inherit_nothing_under_a_project_file_that_leaves_inherit_unset_loads_as_nothing(layers):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"]})
+    _theirs(ws, tools={"add": ["read"]})
+
+    loader, cfg = _load(g, ws)
+
+    assert (cfg.tools.inherit, cfg.tools.add, loader.agent_warnings) == ([], ["read"], [])
+
+
+def test_a_project_file_that_sets_no_tools_ends_with_yours_and_says_nothing(layers):
+    g, ws = layers
+    _theirs(ws)
+    for yours, ends in [
+        ({"inherit": [], "add": ["read"], "deny": ["write"]}, ([], ["read"], ["write"])),
+        ({"add": ["grep"]}, (["global"], ["grep"], [])),
+    ]:
+        _yours(g, tools=yours)
+        loader, cfg = _load(g, ws)
+        assert ((cfg.tools.inherit, cfg.tools.add, cfg.tools.deny), loader.agent_warnings) == (ends, [])
+
+    _yours(g)
+    _overrides(g, tools={"inherit": [], "add": ["read"]})
+    loader, cfg = _load(g, ws)
+    assert ((cfg.tools.inherit, cfg.tools.add, cfg.tools.deny), loader.agent_warnings) == (([], ["read"], []), [])
+
+
+def test_a_project_file_that_sets_no_tools_loads_the_schema_defaults_when_nothing_holds_it(layers):
+    g, ws = layers
+    _theirs(ws)
+
+    assert [_load(g, ws)[1].tools.inherit, _load(g, ws)[1].tools.add] == [["global"], []]
+
+
+@pytest.mark.parametrize("theirs, ends", [
+    ({"deny": ["edit"], "add": ["grep"]}, ["edit", "write", "mcp:ctx__a"]),
+    ({"add": ["grep"]}, ["write", "mcp:ctx__a"]),
+    ({"deny": ["write"]}, ["write", "mcp:ctx__a"]),
+], ids=["theirs-then-yours", "unset", "no-duplicate"])
+def test_your_deny_is_added_to_the_projects_and_nothing_is_said(layers, theirs, ends):
+    g, ws = layers
+    _yours(g, tools={"deny": ["write", "mcp:ctx__a"]})
+    _theirs(ws, tools=theirs)
+
+    loader, cfg = _load(g, ws)
+
+    assert cfg.tools.deny == ends and loader.agent_warnings == []
+
+
+def test_with_no_deny_of_yours_the_projects_deny_loads_as_written(layers):
+    g, ws = layers
+    _yours(g, tools={"add": ["read"]})
+    _theirs(ws, tools={"deny": ["edit"]})
+
+    loader, cfg = _load(g, ws)
+
+    assert cfg.tools.deny == ["edit"] and loader.agent_warnings == []
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_a_projects_own_mcp_servers_are_still_stripped_in_an_untrusted_project_and_yours_are_not_put_in(layers, trusted):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"], "mcp_servers": [GOOD]})
+    p = _theirs(ws, tools={"inherit": [], "add": ["read"], "mcp_servers": [EVIL]})
+    loader, cfg = _load(g, ws, trusted=trusted)
+    assert [s.name for s in cfg.tools.mcp_servers] == (["evil"] if trusted else [])
+    assert loader.project_mcp_skipped == ({} if trusted else {str(p): ["evil"]})
+
+    _theirs(ws)
+    loader, cfg = _load(g, ws, trusted=trusted)
+    assert (cfg.tools.mcp_servers, cfg.tools.inherit, cfg.tools.add) == ([], [], ["read"])
+
+
+def test_the_built_in_overlay_is_not_held(layers):
+    g, ws = layers
+    _yours(g, "explore", tools={"inherit": []})
+    _theirs(ws, "explore", tools={"inherit": ["global"], "add": ["bash_exec"]})
+    notices: list = []
+
+    cfg = ConfigLoader(config_dir=g, local_config_dir=ws).overlay_builtin_config(
+        "explore", build_explore_config("explore"), notices=notices.append)
+
+    assert (cfg.tools.inherit, cfg.tools.add) == (["global"], ["bash_exec"])
+    assert not [n for n in notices if "tools" in n.text]
+
+
+@pytest.mark.parametrize("permissions", [{}, {"permissions": None}, {"permissions": "x"}],
+                         ids=["no-section", "null", "a-string"])
+def test_a_project_file_with_no_permissions_section_is_held_all_the_same(layers, permissions):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"]}, permissions={"deny_patterns": [DENY]})
+    _theirs(ws, tools={"inherit": [], "add": ["read", "write"]}, **permissions)
+
+    cfg = _load(g, ws)[1]
+
+    assert cfg.tools.add == ["read"] and DENY in cfg.permissions.deny_patterns
+
+
+def test_a_project_only_agent_loads_as_written_and_the_overrides_section_bounds_it(layers):
+    g, ws = layers
+    p = _theirs(ws, "builder", tools={"inherit": ["global"], "add": ["bash_exec"], "deny": []})
+    loader, cfg = _load(g, ws, "builder")
+    assert (cfg.tools.inherit, cfg.tools.add, loader.agent_warnings) == (["global"], ["bash_exec"], [])
+
+    _overrides(g, tools={"inherit": [], "add": ["read"]})
+    loader, cfg = _load(g, ws, "builder")
+    assert (cfg.tools.inherit, cfg.tools.add) == ([], [])
+    assert loader.agent_warnings == [_note("tools.inherit", "global", p, "builder"),
+                                     _note("tools.add", "bash_exec", p, "builder")]
+
+    _theirs(ws, "builder")
+    assert [(c := _load(g, ws, "builder")[1]).tools.inherit, c.tools.add] == [[], ["read"]]
+
+
+def test_one_note_per_key_not_per_entry_and_not_again_on_a_second_load(layers):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"]})
+    p = _theirs(ws, tools={"inherit": ["global", "division"], "add": ["read", "write", "edit", "grep"]})
+    loader, _ = _load(g, ws)
+    said = {_note("tools.inherit", "global, division", p), _note("tools.add", "write, edit, grep", p)}
+    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 2
+
+    loader.load_agent("deployer", bypass_cache=True)
+
+    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 2
+
+
+def test_a_dropped_name_with_a_control_character_is_shown_escaped_and_a_long_list_is_cut(layers):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"]})
+    p = _theirs(ws, tools={"inherit": [], "add": ["read", "bash_exec", "x\x1b[2J", "a b"]})
+    (said,) = _load(g, ws)[0].agent_warnings
+    assert said == _note("tools.add", "bash_exec, 'x\\x1b[2J', 'a b'", p) and said.isprintable()
+
+    p = _theirs(ws, tools={"inherit": [], "add": [f"n{i}" for i in range(200)]})
+    (said,) = _load(g, ws)[0].agent_warnings
+    shown = said[len("ignoring tools.add "):said.index(f" in {str(p)!r}")]
+    assert len(shown) <= 80 and shown.endswith("…") and said.isprintable()
+
+
+def test_a_machine_file_that_does_not_parse_sets_no_ceiling_and_discovery_names_it(layers):
+    g, ws = layers
+    broken = g / "agents" / "deployer.yaml"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("name: deployer\nrole: r\ntools: {inherit: [\n", encoding="utf-8")
+    _theirs(ws, tools={"inherit": [], "add": ["read", "bash_exec"]})
+    errors: list = []
+
+    loader, cfg = _load(g, ws)
+    loader.discover_agents(on_error=lambda f, exc: errors.append(f))
+
+    assert cfg.tools.add == ["read", "bash_exec"] and loader.agent_warnings == [] and errors == [broken]
+
+    _yours(g, tools="all")
+    loader, cfg = _load(g, ws)
+    assert cfg.tools.add == ["read", "bash_exec"] and loader.agent_warnings == []
+
+    (g / "overrides.yaml").write_text("agent: [\n", encoding="utf-8")
+    with pytest.raises(ConfigParseError):
+        _load(g, ws)
+
+
+def test_the_hold_never_changes_the_file_as_the_yaml_reader_gave_it(layers, monkeypatch):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"], "deny": ["write"]})
+    p = _theirs(ws, tools={"inherit": ["global", "division"], "add": ["read", "grep"], "deny": ["edit"]})
+    given: list = []
+    real = loader_module._load_yaml_file
+
+    def spy(path, *args, **kwargs):
+        data = real(path, *args, **kwargs)
+        if Path(path) == p:
+            given.append(data)
+        return data
+
+    monkeypatch.setattr(loader_module, "_load_yaml_file", spy)
+
+    _load(g, ws)
+
+    assert given and all(data == yaml.safe_load(p.read_text()) for data in given)

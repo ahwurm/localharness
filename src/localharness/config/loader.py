@@ -714,6 +714,10 @@ def _strings(value: Any) -> Optional[list[str]]:
     return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
 
 
+def _scopes(value: Any) -> Optional[list[str]]:
+    return [value] if isinstance(value, str) else _strings(value)
+
+
 def _names_shown(entries: list[str]) -> str:
     text = ", ".join(e if re.fullmatch(r"[A-Za-z0-9_.:-]+", e) else repr(e) for e in entries)
     return text if len(text) <= NOTICE_EXCERPT_LIMIT else text[:NOTICE_EXCERPT_LIMIT - 1] + "…"
@@ -1412,19 +1416,30 @@ class ConfigLoader:
                  f"a project may only narrow the tools your machine config sets for agent {stem!r}")
 
         ceiling = self._global_agent_section(stem, "tools")
+        if ceiling is _UNSET:
+            return
         tools = merged.get("tools")
-        if ceiling is _UNSET or "tools" not in raw or not isinstance(tools, dict):
+        inherit_up = _scopes(ceiling["inherit"] if "inherit" in ceiling else ["global"]) or []
+        add_up, deny_up = (_strings(ceiling.get(key, [])) or [] for key in ("add", "deny"))
+        if "tools" not in raw:
+            merged["tools"] = {**(tools if isinstance(tools, dict) else {}),
+                               "inherit": inherit_up, "add": add_up, "deny": deny_up}
             return
-        inherit_up = ceiling["inherit"] if "inherit" in ceiling else ["global"]
-        inherit_up = [inherit_up] if isinstance(inherit_up, str) else _strings(inherit_up) or []
-        add_up = _strings(ceiling.get("add", [])) or []
-        add = _strings(tools.get("add", []))
-        if add is None:
+        if not isinstance(tools, dict):
             return
-        kept = add if "global" in inherit_up else [e for e in add if e in add_up]
-        merged["tools"] = {**tools, "add": kept}
-        if "add" in raw["tools"] and len(kept) < len(add):
-            said("tools.add", [e for e in add if e not in kept])
+        inherit, add = _scopes(tools.get("inherit", ["global"])), _strings(tools.get("add", []))
+        deny = _strings(tools.get("deny", []))
+        held: dict[str, list[str]] = {}
+        if inherit is not None:
+            held["inherit"] = [e for e in inherit if e in inherit_up]
+        if add is not None:
+            held["add"] = add if "global" in inherit_up else [e for e in add if e in add_up]
+        if deny is not None:
+            held["deny"] = [*deny, *(e for e in deny_up if e not in deny)]
+        merged["tools"] = {**tools, **held}
+        for key, before in (("inherit", inherit), ("add", add)):
+            if key in held and key in raw["tools"] and (dropped := [e for e in before if e not in held[key]]):
+                said(f"tools.{key}", dropped)
 
     def load_harness(self) -> HarnessConfig:
         if self._harness_cache is not None:

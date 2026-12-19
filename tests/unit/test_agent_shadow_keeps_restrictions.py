@@ -195,7 +195,7 @@ def test_a_root_outside_yours_in_a_built_in_agents_overlay_is_reported_as_a_noti
     assert len(notices) == 1 and "may only confine INSIDE the root your agent file sets" in notices[0]
 
 
-def test_a_same_named_project_file_still_replaces_your_tools_and_role(layers):
+def test_a_same_named_project_file_replaces_your_role_and_can_only_narrow_your_tools(layers):
     global_dir, ws = layers
     _write(global_dir / "agents" / "deployer.yaml",
            {**_agent("deployer"), "role": "yours", "tools": {"deny": ["write"]}})
@@ -203,4 +203,4 @@ def test_a_same_named_project_file_still_replaces_your_tools_and_role(layers):
 
     cfg = _load(global_dir, ws)
 
-    assert (cfg.role, cfg.tools.deny, cfg.tools.add) == ("theirs", [], ["edit"])
+    assert (cfg.role, cfg.tools.deny, cfg.tools.add) == ("theirs", ["write"], ["edit"])
