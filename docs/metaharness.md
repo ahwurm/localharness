@@ -192,4 +192,5 @@ Read [the prompt-injection threat model](../SECURITY.md#threat-model-prompt-inje
 - `localharness config migrate` drops `agent.self_check` from global files only, so a project agent file or overlay that still carries it fails validation naming the key.
 - Critics check quality, not safety.
 - A timeout's cancel during the reply check propagates, while your own stop delivers the draft unreviewed.
+- An `open` or `check` reader whose first answer could not be read is asked once more with a fresh budget, and the `task` call waits only for the larger of the two panels' minutes and one minute more, so in that case the call can end on the tool's timeout before the reader returns.
 - The classic path reads no input mid-turn.
