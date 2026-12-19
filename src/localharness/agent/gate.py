@@ -670,6 +670,16 @@ class PermissionGate:
             **marks,
         )
 
+    def would_allow(self, path: str, tool_meta: ToolMeta, *, agent_id: str, deny: Optional[DenyFn] = None) -> bool:
+        """Would this agent's own `write` to `path` pass without asking anyone?"""
+        try:
+            ctx, params = self.context(deny, agent_id), {"path": path}
+            if harness_config_file_target("write", params, ctx, self.settings) is not None:
+                return False
+            return evaluate("write", params, tool_meta, ctx, self.settings).verdict is Verdict.ALLOW
+        except Exception:  # noqa: BLE001 — a verdict that crashes is a no
+            return False
+
     # ---------------------------------------------------------------- check
 
     async def check(

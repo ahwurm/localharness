@@ -10,13 +10,15 @@ import stat
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from localharness.channels.base import one_line, sanitize_for_display
 from localharness.core.caps import Caps
 from localharness.core.private_files import (
-    PRIVATE_DIR_MODE, NotRegularFile, atomic_write_text, in_background, open_private_dir, open_regular, remove_dir,
+    PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, NotRegularFile, atomic_write_text, in_background, open_private_dir,
+    open_regular, remove_dir,
 )
+from localharness.core.run_folder import gitignore
 from localharness.orchestrator.task_flow.record import Counts, Record, Row
 
 if TYPE_CHECKING:
@@ -31,6 +33,10 @@ _TASK_DOC = re.compile(r"(?:(?:decisions|research|plan|step-[1-9][0-9]*)(?:-revi
 _NAMEABLE = re.compile(r"(decisions|research|plan|step-([1-9][0-9]*)|review)\.md")
 _RANK = {"decisions": 0, "research": 1, "plan": 2, "review": 4}
 _ATTEMPTS = 8
+_SPINE = re.compile(r"t([0-9]+)\.md")
+_CLAIM = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+          | getattr(os, "O_BINARY", 0))
+NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
 _SCRATCH_COUNT_CAP = 100
 OLD_RECORD = "task.json"
 PLAN_SHAPE = ("plan.md needs `## Step N` headings numbered 1..n in order, each with `files:` (under the task's scratch folder "
@@ -552,3 +558,175 @@ class Docs:
             return digest(text) == row.digest
         n, plan = _STEP_KEY.fullmatch(key[1]), parse_plan(text)
         return bool(n) and not isinstance(plan, str) and any(s.n == int(n[1]) and s.digest == row.digest for s in plan)
+
+
+def _highest_spine(fd: int | Path) -> int:
+    return max((int(m[1]) for n in _listing(fd) if (m := _SPINE.fullmatch(n))), default=0)
+
+
+def _close(fd: int | Path) -> None:
+    if not isinstance(fd, Path):
+        os.close(fd)
+
+
+def _claim(fd: int | Path, name: str) -> None:
+    os.close(os.open(fd / name, _CLAIM, PRIVATE_FILE_MODE) if isinstance(fd, Path)
+             else os.open(name, _CLAIM, PRIVATE_FILE_MODE, dir_fd=fd))
+
+
+def _rmdir_in(fd: int | Path, name: str) -> None:
+    os.rmdir(fd / name) if isinstance(fd, Path) else os.rmdir(name, dir_fd=fd)
+
+
+@contextmanager
+def _project_tasks(project: Path, create: bool):
+    """`(handle, ignored)` for the project's `tasks/`; with `create`, `tasks/` is made, and given a `.gitignore` of `*` only when this call made it."""
+    if not create:
+        handle = _walk(project, True, ("tasks",), False)
+        try:
+            yield handle, False
+        finally:
+            _close(handle)
+        return
+    parent = _walk(project, True, (), False)
+    try:
+        made = True
+        try:
+            _mkdir_in(parent, "tasks")
+        except FileExistsError:
+            made = False
+        handle = _walk(project, True, ("tasks",), False)
+        try:
+            ignored = False
+            if made:
+                try:
+                    ignored = gitignore(handle)
+                except BaseException:
+                    with suppress(OSError):
+                        _unlink_in(handle, ".gitignore")
+                    with suppress(OSError):
+                        _rmdir_in(parent, "tasks")
+                    raise
+            yield handle, ignored
+        finally:
+            _close(handle)
+    finally:
+        _close(parent)
+
+
+def _place(fd: int | Path, n: int, text: str) -> bool:
+    """Claims `tN.md` and writes `text` to it; False when the name is taken, and a claim whose write fails is unlinked."""
+    name = f"t{n}.md"
+    try:
+        _claim(fd, name)
+    except FileExistsError:
+        return False
+    try:
+        _write_in(fd, name, text)
+    except BaseException:
+        with suppress(OSError):
+            _unlink_in(fd, name)
+        raise
+    return True
+
+
+def line_piece(text: str) -> str:
+    """A piece of a spine fit for one line of the person's: sanitised, the separator replaced, cut at 60 characters."""
+    return re.sub(r"( ·)+ ", " ", one_line(text))[:60].rstrip()
+
+
+@dataclass
+class Spine:
+    docs: Docs
+    project: Path | None
+    n: int
+    path: Path
+    written: str | None = None
+    at: float | None = None
+    ignored: bool = False
+
+    @property
+    def in_project(self) -> bool:
+        return self.project is not None and self.path.parent == Path(self.project) / "tasks"
+
+    @contextmanager
+    def _folder(self, create: bool = False):
+        if self.in_project:
+            with _project_tasks(self.project, create) as (fd, _):
+                yield fd
+        else:
+            with self.docs._dir("tasks", create=create) as fd:
+                yield fd
+
+    @classmethod
+    def make(cls, docs: Docs, project: Path | None, would_write: Callable[[str], bool], text: str, now: float) -> Spine:
+        """Makes the spine where the gate lets the model's own `write` go, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
+        ignored = False
+        if project is not None:
+            tasks = Path(project) / "tasks"
+            try:
+                with _project_tasks(project, False) as (fd, _):
+                    n = _highest_spine(fd) + 1
+            except (Refused, OSError):
+                n = 1
+            for _ in range(_ATTEMPTS):
+                if not would_write(str(tasks / f"t{n}.md")):
+                    break
+                with _project_tasks(project, True) as (fd, wrote):
+                    ignored = ignored or wrote
+                    if _place(fd, n, text):
+                        return cls(docs, project, n, tasks / f"t{n}.md", text, now, ignored)
+                    n = max(n, _highest_spine(fd)) + 1
+            else:
+                raise Refused("no free task number")
+        with docs._dir("tasks", create=True) as fd:
+            n = _highest_spine(fd) + 1
+            for _ in range(_ATTEMPTS):
+                if _place(fd, n, text):
+                    return cls(docs, project, n, docs.state_dir / "agents" / docs.agent / "tasks" / f"t{n}.md", text, now)
+                n = max(n, _highest_spine(fd)) + 1
+        raise Refused("no free task number")
+
+    def write(self, text: str, would_write: Callable[[str], bool], now: float) -> str | None:
+        """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
+        if self.in_project and not would_write(str(self.path)):
+            return NOT_REWRITTEN.format(path=self.path)
+        with self._folder() as fd:
+            _write_in(fd, self.path.name, text)
+        self.written, self.at = text, now
+        return None
+
+    def read(self) -> tuple[str, int] | None:
+        """The spine's first `Caps.BLOCK` bytes and its size, or None when it is a link, has a second link, or is not a readable regular file."""
+        chunks: list[bytes] = []
+        try:
+            with self._folder() as fd:
+                descriptor = _open_regular_in(fd, self.path.name)
+                try:
+                    st = os.fstat(descriptor)
+                    if st.st_nlink != 1:
+                        return None
+                    left = Caps.BLOCK
+                    while left > 0 and (chunk := os.read(descriptor, left)):
+                        chunks.append(chunk)
+                        left -= len(chunk)
+                finally:
+                    os.close(descriptor)
+        except (Refused, OSError):
+            return None
+        return b"".join(chunks).decode(errors="ignore"), st.st_size
+
+    def shown(self, started: float, now: float) -> tuple[str, str]:
+        """The note's header line and the spine's text."""
+        head = [f"task t{self.n}", one_line(str(self.path))]
+        if self.at is not None and 0 <= now - self.at <= now - started:
+            head.append(f"written {int((now - self.at) // 60)} min ago")
+        got = self.read()
+        if got is None:
+            return " · ".join([*head, "not readable"]), ""
+        text, size = got
+        if self.written is not None and (size != len(self.written.encode()) or text != _clip(self.written, Caps.BLOCK)):
+            head.append("edited since the tool wrote it")
+        if size > Caps.BLOCK:
+            head.append(f"first {Caps.BLOCK:,} of {size:,} bytes")
+        return " · ".join(head), text

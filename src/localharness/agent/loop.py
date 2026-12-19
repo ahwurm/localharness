@@ -1654,6 +1654,19 @@ class AgentLoop:
         """The live turn's session messages while a turn runs, else the conversation."""
         return list((self._live_turn[0].messages if self._live_turn else self._conversation))
 
+    def would_write(self, path: str) -> bool:
+        """Would the gate let this agent's own `write` to `path` through without asking?"""
+        ask = getattr(self._gate, "would_allow", None)
+        if ask is None:
+            return False
+        from localharness.core.types import ToolCall
+
+        try:
+            meta, _ = self._tool_facts(ToolCall(name="write", arguments={"path": path}))
+            return ask(path, meta, agent_id=self._config.name, deny=self._deny_fn) is True
+        except Exception:  # noqa: BLE001 — an unanswerable question is a no
+            return False
+
     def _deny_fn(self, tool_name: str, params: dict) -> Any:
         """THIS agent's DENY tier, handed to the gate on every check.
 

@@ -311,7 +311,7 @@ def _begin(home: Path, private: bool, legacy: Path | None = None) -> RunFolder |
         run = _make(parent, home.resolve() / RUN_DIR_NAME, private)
         if run is not None:
             try:
-                _gitignore(parent)
+                gitignore(parent)
             except BaseException:
                 _discard(run.path.name, parent, run.fd)
                 raise
@@ -324,14 +324,20 @@ def _begin(home: Path, private: bool, legacy: Path | None = None) -> RunFolder |
     return run
 
 
-def _gitignore(parent: int) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+def gitignore(parent: int | Path) -> bool:
+    """Writes `*` into a new `.gitignore` of the folder `parent` (a descriptor, or a checked path where the walk has none); False when one is there."""
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_BINARY", 0))
     try:
-        fd = os.open(".gitignore", flags, PRIVATE_FILE_MODE, dir_fd=parent)
+        fd = (os.open(parent / ".gitignore", flags, PRIVATE_FILE_MODE) if isinstance(parent, Path)
+              else os.open(".gitignore", flags, PRIVATE_FILE_MODE, dir_fd=parent))
     except FileExistsError:
-        return
-    with os.fdopen(fd, "w") as fh:
-        fh.write("*\n")
+        return False
+    try:
+        os.write(fd, b"*\n")
+    finally:
+        os.close(fd)
+    return True
 
 
 def _sweep_briefly(parent: int, legacy: Path | None = None) -> None:
