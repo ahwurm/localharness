@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from localharness.agent import gate as gate_module
-from localharness.agent.context import ContextManager
+from localharness.agent.context import ActiveReferenceOverflow, ContextManager
 from localharness.agent.gate import call_identity
 from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES, Verdict
 from localharness.agent.verdict import evaluate
@@ -26,6 +26,7 @@ from localharness.orchestrator.task_flow.filer import NOT_REWRITTEN, Docs, Refus
 from localharness.tools.builtin import register_builtin_tools
 from localharness.tools.registry import ToolRegistry
 from tests.unit.task_support import JOB, WRITE_META, command, flow_repl, gate_of, home_project, link, make_flow, would
+from tests.unit.test_subagent_children import capture
 
 HARD = "an ordinary line the person planted\n"
 
@@ -35,12 +36,12 @@ def ws(tmp_path, monkeypatch):
     return home_project(tmp_path, monkeypatch)
 
 
-async def loop_of(gate, note=None, held=("write", "edit"), **config) -> AgentLoop:
+async def loop_of(gate, note=None, held=("write", "edit"), llm=None, ctx=None, **config) -> AgentLoop:
     full = ToolRegistry()
     await register_builtin_tools(full)
     return AgentLoop(
-        config=AgentConfig.model_validate({"name": "root", "role": "Test agent.", **config}), llm=SimpleNamespace(), bus=EventBus(),
-        context_manager=ContextManager(), tool_registry=ToolRegistry.from_allowed(list(held), base_registry=full),
+        config=AgentConfig.model_validate({"name": "root", "role": "Test agent.", **config}), llm=llm or SimpleNamespace(), bus=EventBus(),
+        context_manager=ctx or ContextManager(), tool_registry=ToolRegistry.from_allowed(list(held), base_registry=full),
         permission_evaluator=PermissionEvaluator(), gate=gate, request_note=note)
 
 
@@ -524,11 +525,12 @@ def seen(*handles):
     return [("bash_exec", None, h) for h in handles], ["orders.csv"], list(handles)
 
 
-async def live(ws, tmp_path, gate=None, **kw):
+async def live(ws, tmp_path, gate=None, llm=None, ctx=None, **kw):
     """`(flow, script, rows, loop)`: the flow asks a real gate through a real loop, and the loop's request note is the flow's."""
-    held, loop = [], await loop_of(gate_of(ws, tmp_path, **(gate or {})), lambda: held[0].note())
+    held, loop = [], await loop_of(gate_of(ws, tmp_path, **(gate or {})), lambda: held[0].note(), llm=llm, ctx=ctx)
     built = make_flow(tmp_path / "home", would_write=loop.would_write, **{"state": tmp_path / "state", **kw})
     held.append(built[0])
+    built[0].just_compacted = loop.just_compacted
     return (*built, loop)
 
 
@@ -694,3 +696,148 @@ async def test_spine_note_what_a_spine_says_changes_nothing_but_the_note_itself(
     assert planted == neutral
     assert not any(payload in " ".join(map(str, row)) for row in later)
     assert not any("closed by the agent" in " ".join(map(str, row)) for row in later)
+
+
+SENTENCE = ('Your context was just cleared and no task is open. If this job goes on, task(stage="open", doc=…) sets up your '
+            "track: the job in one line, what was asked and what will show each ask, what you cannot check here, what the "
+            "person can try first. It then rides with every request and goes to your helpers.")
+
+
+class Compacting(ContextManager):
+    def __init__(self):
+        super().__init__()
+        self.commit_next, self.refuse_note = None, False
+
+    async def build_messages(self, *args, **kw):
+        built = await super().build_messages(*args, **kw)
+        self.last_commit, self.commit_next = self.commit_next, None
+        return built
+
+    def ensure_active_references(self, messages, tool_schemas=None, *, enforce_budget=False):
+        if self.refuse_note and any(noted(messages)):
+            raise ActiveReferenceOverflow("full")
+        return super().ensure_active_references(messages, tool_schemas, enforce_budget=enforce_budget)
+
+
+def noted(messages) -> list[str]:
+    return [m["content"] for m in messages if m.get("_lh", {}).get("subtype") == "request_note"]
+
+
+async def requests(ws, tmp_path, mock_llm_client, unattended=False):
+    """`(flow, request, sent)`: `request(commit, refuse)` is one step of one shared turn; `sent` holds each request's notes."""
+    ctx, llm = Compacting(), mock_llm_client([])
+    seen = capture(llm)
+    flow, _, _, loop = await live(ws, tmp_path, llm=llm, ctx=ctx)
+    loop._unattended_surface = lambda: unattended
+    session, sent = Session(agent_id="root", session_id="s", messages=[]), []
+
+    async def request(commit=None, refuse=False):
+        ctx.commit_next, ctx.refuse_note = commit, refuse
+        session.push({"role": "user", "content": "go on"})
+        await loop.step(session)
+        sent.append(noted(seen[-1]))
+        return seen[-1]
+
+    return flow, request, sent
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+async def test_spine_sentence_comes_in_the_request_after_a_compaction_and_once(ws, tmp_path, mock_llm_client, unattended):
+    _, request, sent = await requests(ws, tmp_path, mock_llm_client, unattended)
+    await request((3, 1))
+    second = await request()
+    await request()
+    await request()
+    assert sent == [[], [SENTENCE], [], []] and second[-1]["content"] == SENTENCE
+
+
+async def test_spine_sentence_comes_again_for_a_second_compaction(ws, tmp_path, mock_llm_client):
+    _, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    for commit in ((3, 1), None, (3, 1), None, None):
+        await request(commit)
+    assert sent == [[], [SENTENCE], [], [SENTENCE], []]
+
+
+async def test_spine_sentence_is_not_used_up_by_a_request_that_went_without_its_note(ws, tmp_path, mock_llm_client):
+    _, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    await request((3, 1))
+    await request(refuse=True)
+    await request()
+    await request()
+    assert sent == [[], [], [SENTENCE], []]
+
+
+async def test_spine_sentence_never_comes_in_a_turn_with_no_compaction(ws, tmp_path, mock_llm_client):
+    _, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    for _ in range(4):
+        await request()
+    assert sent == [[], [], [], []]
+
+
+async def test_spine_sentence_is_not_sent_when_the_task_open_at_the_compaction_is_closed_before_the_next_request(
+        ws, tmp_path, mock_llm_client):
+    flow, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    await flow.open(JOB)
+    await request((3, 1))
+    flow.close()
+    for _ in range(3):
+        await request()
+    assert sent[0][0].splitlines()[0].startswith("task t1 · ") and sent[1:] == [[], [], []]
+
+
+async def test_spine_sentence_is_not_sent_when_a_task_is_open_at_both_requests(ws, tmp_path, mock_llm_client):
+    flow, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    await flow.open(JOB)
+    await request((3, 1))
+    await request()
+    flow.close()
+    await request()
+    await request()
+    assert all(n[0].startswith("task t1 · ") for n in sent[:2]) and sent[2:] == [[], []]
+    assert SENTENCE not in "".join(n for notes in sent for n in notes)
+
+
+async def test_spine_sentence_is_not_sent_when_the_model_opens_a_task_in_the_response_to_the_compacting_request(
+        ws, tmp_path, mock_llm_client):
+    flow, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    await request((3, 1))
+    await flow.open(JOB)
+    await request()
+    flow.close()
+    await request()
+    await request()
+    assert sent[0] == [] and sent[1][0].startswith("task t1 · ") and sent[2:] == [[], []]
+    assert SENTENCE not in "".join(n for notes in sent for n in notes)
+
+
+async def test_spine_sentence_comes_for_a_compaction_with_no_task_after_an_earlier_task_closed(ws, tmp_path, mock_llm_client):
+    flow, request, sent = await requests(ws, tmp_path, mock_llm_client)
+    await flow.open(JOB)
+    await request()
+    flow.close()
+    await request((3, 1))
+    await request()
+    await request()
+    assert sent[0][0].startswith("task t1 · ") and sent[1:] == [[], [SENTENCE], []]
+
+
+@pytest.mark.parametrize("turn_start_idx", [10, 4, 2])
+def test_spine_absorbing_a_commit_flags_the_turn_wherever_the_commit_falls(turn_start_idx):
+    from localharness.agent.loop import _absorb_commit
+
+    def flagged(commit):
+        session = Session(agent_id="a", session_id="s", messages=[])
+        session.turn_start_idx = turn_start_idx
+        _absorb_commit(session, SimpleNamespace(last_commit=commit))
+        return session.just_compacted
+    assert flagged((3, 5)) is True and flagged(None) is False
+
+
+async def test_spine_the_flag_is_false_with_no_turn_live_and_reads_the_live_turn(ws, tmp_path):
+    loop = await loop_of(gate_of(ws, tmp_path))
+    session = Session(agent_id="root", session_id="s", messages=[])
+    assert session.just_compacted is False and loop.just_compacted() is False
+    session.just_compacted = True
+    assert loop.just_compacted() is False
+    loop._live_turn = (session, SimpleNamespace())
+    assert loop.just_compacted() is True

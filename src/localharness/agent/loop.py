@@ -170,6 +170,8 @@ class Session:
     # a call goes through; at the terminal a second connection error in a row ends the turn.
     connection_retry_used: bool = False
     excluded_seconds: float = 0.0
+    # Spent by the first request built with its note; a request that goes without the note keeps it.
+    just_compacted: bool = False
 
     @property
     def baton_nudge_used(self) -> bool:
@@ -785,6 +787,7 @@ def _absorb_commit(session: Session, ctx: Any) -> None:
     commit = getattr(ctx, "last_commit", None)
     if not commit:
         return
+    session.just_compacted = True
     start, removed = commit
     if session.turn_start_idx > start:
         session.turn_start_idx = max(start + 1, session.turn_start_idx - removed)
@@ -1653,6 +1656,10 @@ class AgentLoop:
     def messages(self) -> list[Message]:
         """The live turn's session messages while a turn runs, else the conversation."""
         return list((self._live_turn[0].messages if self._live_turn else self._conversation))
+
+    def just_compacted(self) -> bool:
+        """A compaction this turn that no request built with its note has gone out since."""
+        return self._live_turn[0].just_compacted if self._live_turn else False
 
     def turn_evidence(self) -> tuple[list[tuple[str, str | None, str]], list[str], list[str]] | None:
         """The live turn's tool calls, paths and result handles; None without a content store, empty with no turn running."""
@@ -3509,7 +3516,7 @@ class AgentLoop:
     async def _build_request(self, messages: list[Message], tools: list | None):
         note = self._current_note()
         try:
-            return await self._pack_request(messages, tools, note)
+            built = await self._pack_request(messages, tools, note)
         except ActiveReferenceOverflow:
             if not note:
                 raise
@@ -3519,6 +3526,9 @@ class AgentLoop:
             if self._ctx.last_commit is None:
                 self._ctx.last_commit = commit
             return packed, budget
+        if self._live_turn:
+            self._live_turn[0].just_compacted = False
+        return built
 
     def _current_note(self) -> str:
         note = ""

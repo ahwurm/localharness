@@ -35,11 +35,14 @@ class TaskFlow:
     def __init__(self, *, panel: Panel, emit: Callable[[str, str, tuple, str], None] | None, docs: Docs,
                  project: Path | None = None, would_write: Callable[[str, str], bool] = lambda path, text: False,
                  turn_evidence: Callable[[], tuple | None] = lambda: None,
-                 messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple | None = None) -> None:
+                 messages: Callable[[], Iterable[dict]] = lambda: (), just_compacted: Callable[[], bool] = lambda: False,
+                 carried: tuple | None = None) -> None:
         self.panel, self.emit, self.docs, self.project = panel, emit, docs, project
         panel.spine = lambda: spine_block(self)
         self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
+        self.just_compacted = just_compacted
         self.mark: frozenset[str] | None = None
+        self.was_open = False  # a task was open when the note was last composed
         self.started, self.spine, self.pointed = time.time(), None, False
         self.said, self.told = set[str](), set[Path]()
         if carried is not None and (spine := Spine.carried(docs, project, *carried[:4])) is not None:

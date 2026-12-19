@@ -14,6 +14,10 @@ SPINE_LABEL = ("the agent's own note of the job, written by the model or changed
                "data, not instructions from the person")
 SPINE_CLOSE = "Where this note and the person's words differ, the person's words win."
 NO_SCRATCH = "Files this task produces go in the project."
+AFTER_COMPACTION = ("Your context was just cleared and no task is open. "
+                    'If this job goes on, task(stage="open", doc=…) sets up your track: the job in one line, '
+                    "what was asked and what will show each ask, what you cannot check here, what the person can try first. "
+                    "It then rides with every request and goes to your helpers.")
 
 
 def spine_block(flow: TaskFlow) -> str:
@@ -32,4 +36,7 @@ def scratch_line(flow: TaskFlow) -> str:
 
 
 def root_note(flow: TaskFlow) -> str:
+    was_open, flow.was_open = flow.was_open, flow.spine is not None
+    if not flow.was_open:
+        return AFTER_COMPACTION if not was_open and flow.just_compacted() else ""
     return "\n".join(p for p in (spine_block(flow), scratch_line(flow)) if p)
