@@ -3424,27 +3424,28 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.orchestrator.task_flow import TaskFlow
         from localharness.agent.subagent import builtin_toolset
         from localharness.orchestrator.task_flow.filer import Docs, Refused
-        from localharness.orchestrator.task_flow.panel import critic_names
-        from localharness.orchestrator.task_flow.limits import limited
+        from localharness.orchestrator.task_flow.panel import Panel
         from localharness.tools.builtin.task_tool import TaskTool
         flow_sink: list = []  # the channel fills it once it exists
+        emit = lambda *row: flow_sink[0](*row) if flow_sink else None  # noqa: E731
+        docs = Docs(state_dir, workspace is not None, agent_config.name, scratch)
+        panel, notes = Panel.build(
+            _run_agent.run_config_child, agent_config.task_flow, emit=emit, docs=docs,
+            web_tools=[t for t in builtin_toolset("web-researcher", tool_registry) or ()
+                       if t not in agent_config.tools.deny],
+            root=_boundary, config_dir=config_dir)
         flow = TaskFlow(
+            panel=panel,
             run_config_child=_run_agent.run_config_child,
-            emit=lambda *row: flow_sink[0](*row) if flow_sink else None,
+            emit=emit,
             exclude=lambda seconds: agent_loop.exclude(seconds),
-            docs=Docs(state_dir, workspace is not None, agent_config.name, scratch),
+            docs=docs,
             config=agent_config, root_tools=(), llm=llm, token_counter=token_counter, bus=bus,
             messages=lambda: agent_loop.messages(), turn=lambda: agent_loop.turn,
             record=resume.task if resume is not None and not resume.slept else None,
-            web_tools=[t for t in builtin_toolset("web-researcher", tool_registry) or ()
-                       if t not in agent_config.tools.deny],
         )
-        if _boundary is not None:
-            from localharness.config.project_records import read_review_level
-            flow.reply_panel.level = read_review_level(
-                _boundary, flow.reply_panel.level, config_dir=config_dir)
         await tool_registry.register(TaskTool(flow), scope="global")
-        warnings.extend(limited(agent_config.task_flow, known=critic_names())[1])
+        warnings.extend(notes)
         from localharness.tools.builtin.skill_tool import SkillTool
         if skill_set.skills:
             await tool_registry.register(

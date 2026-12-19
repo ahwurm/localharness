@@ -541,6 +541,19 @@ class Panel:
         self.rounds: list[int] = []
         self.on_delivered: Callable[[str | None], None] | None = None
 
+    @classmethod
+    def build(cls, run_child: Callable[..., Awaitable[Any]], task_flow: Any, *, emit: Callable[[str, str, tuple, str], None] | None = None,
+              docs: Docs | None = None, web_tools: Iterable[str] = WEB_CRITIC_TOOLS, root: Any = None,
+              config_dir: Any = None) -> tuple[Panel, tuple[str, ...]]:
+        """The session's limits and panel from its config and the project's saved review level, and the notes the limits made."""
+        limits, notes = limited(task_flow, known=critic_names())
+        panel = cls(run_child, limits, FlowCap(limits.flow_cap_minutes), docs, web_tools)
+        if root is not None:
+            from localharness.config.project_records import read_review_level
+            panel.level = read_review_level(root, panel.level, config_dir=config_dir)
+        panel.emit, panel.reply_opening = emit, task_flow.reply_opening
+        return panel, notes
+
     def _tail(self) -> str:
         if self._boundary != "reply":
             return "typing waits"

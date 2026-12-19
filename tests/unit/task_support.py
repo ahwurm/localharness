@@ -8,6 +8,7 @@ from localharness.config.models import AgentConfig, TaskFlowConfig
 from localharness.core.types import human_message
 from localharness.orchestrator.task_flow import TaskFlow, verbs
 from localharness.orchestrator.task_flow.filer import Docs, digest
+from localharness.orchestrator.task_flow.panel import Panel
 from localharness.orchestrator.task_flow.record import file_doc, set_verdict
 
 
@@ -48,8 +49,9 @@ def make_flow(tmp_path, answers=None, cap=None, bus=None, messages=TYPED):
     root.mkdir(parents=True)
     script, rows, excluded = Script(**(answers or {})), [], []
     config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(flow_cap_minutes=cap))
-    flow = TaskFlow(run_config_child=script, emit=lambda *row: rows.append(row), exclude=excluded.append,
-                    docs=Docs(root, True, "a", tmp_path / "scratch"), config=config, root_tools=ROOT_TOOLS, messages=lambda: messages, bus=bus)
+    emit, docs = (lambda *row: rows.append(row)), Docs(root, True, "a", tmp_path / "scratch")
+    flow = TaskFlow(panel=Panel.build(script, config.task_flow, emit=emit, docs=docs)[0], run_config_child=script, emit=emit,
+                    exclude=excluded.append, docs=docs, config=config, root_tools=ROOT_TOOLS, messages=lambda: messages, bus=bus)
     return flow, script, rows, excluded
 
 

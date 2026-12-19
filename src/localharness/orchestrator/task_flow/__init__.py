@@ -7,8 +7,7 @@ from typing import Any, Awaitable, Callable, Iterable
 from localharness.orchestrator.task_flow.filer import Docs, Refused
 from localharness.channels.base import one_line
 from localharness.core.caps import Caps
-from localharness.orchestrator.task_flow.panel import WEB_CRITIC_TOOLS, FlowCap, Panel, critic_names, typed_turns
-from localharness.orchestrator.task_flow.limits import limited
+from localharness.orchestrator.task_flow.panel import Panel, typed_turns
 from localharness.orchestrator.task_flow.record import Record, Row, clear_turn, open_task, scratch_clause, set_stage
 from localharness.orchestrator.task_flow.runner import FOLLOW_UP, root_note, run_unit
 
@@ -18,15 +17,13 @@ __all__ = ["TaskFlow"]
 class TaskFlow:
     """One task flow: the open record, the one panel, and the host's callables the runner reaches through."""
 
-    def __init__(self, *, run_config_child: Callable[..., Awaitable[Any]], emit: Callable[[str, str, tuple, str], None],
+    def __init__(self, *, panel: Panel, run_config_child: Callable[..., Awaitable[Any]], emit: Callable[[str, str, tuple, str], None],
                  exclude: Callable[[float], None], docs: Docs, config: Any, root_tools: Iterable[str], llm: Any = None,
                  token_counter: Any = None, messages: Callable[[], Iterable[dict]] = lambda: (), bus: Any = None,
-                 record: Record | None = None, turn: Callable[[], int] = lambda: 0, web_tools: Iterable[str] = WEB_CRITIC_TOOLS) -> None:
+                 record: Record | None = None, turn: Callable[[], int] = lambda: 0) -> None:
         self.run_config_child, self.emit, self.exclude, self.docs, self.config = run_config_child, emit, exclude, docs, config
         self.root_tools, self.llm, self.token_counter, self.messages, self.bus = list(root_tools), llm, token_counter, messages, bus
-        self.limits = limited(config.task_flow, known=critic_names())[0]
-        self.cap = FlowCap(self.limits.flow_cap_minutes)
-        self.reply_panel = Panel(run_config_child, self.limits, self.cap, docs, web_tools)
+        self.reply_panel, self.limits, self.cap = panel, panel.limits, panel.cap
         self.record, self.excluded, self.turn = record, 0.0, turn
         if record is not None:
             docs.adopted.add(record.id)
@@ -34,8 +31,6 @@ class TaskFlow:
         self.armed: str | None = None
         self.unit: tuple[str, int] | None = None
         self.busy = self.model_opened = False
-        self.reply_panel.emit = emit
-        self.reply_panel.reply_opening = config.task_flow.reply_opening
         self.reply_panel.on_delivered = self.settle_close
 
     def open(self, objective: str, turn: int) -> Record:

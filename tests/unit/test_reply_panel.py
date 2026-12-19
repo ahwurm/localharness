@@ -17,7 +17,7 @@ from localharness.agent.loop import AgentLoop, Session
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.agent.subagent import DelegationResult
 from localharness.channels.base import REVIEW_OFF, ChannelAdapter, reply_line
-from localharness.config.models import AgentConfig
+from localharness.config.models import AgentConfig, TaskFlowConfig
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.core.caps import Caps
 from localharness.core.events import Action, TaskComplete
@@ -1650,3 +1650,29 @@ async def test_jtbd_reads_the_turns_steps_and_checks_on_a_reply_and_the_draft_al
     await Panel(child, LIMITS).run("plan", PanelInputs("PLANBRIEF", draft="the plan", turns=((1, "ask"),), critics=("jtbd",)))
     stage = seen["jtbd"][1]
     assert "the draft or doc under review" in stage and "PLANBRIEF" not in stage and "You wrote a.md" not in stage
+
+
+@pytest.mark.parametrize("given, held", [({}, True), ({"reply_opening": False}, False)])
+def test_reply_panel_build_hands_the_panel_emit_and_the_opening_switch(given, held):
+    rows = []
+    panel, _ = Panel.build(None, TaskFlowConfig(**given), emit=lambda *row: rows.append(row))
+    panel.emit("t1", "line", (), "tail")
+    assert panel.reply_opening is held and rows == [("t1", "line", (), "tail")]
+
+
+def test_reply_panel_build_makes_the_limits_once_and_returns_their_notes(monkeypatch):
+    from localharness.orchestrator.task_flow import panel as panel_module
+    calls = []
+    real = panel_module.limited
+    monkeypatch.setattr(panel_module, "limited", lambda *a, **kw: calls.append(a) or real(*a, **kw))
+    built, notes = Panel.build(None, TaskFlowConfig(panels={"nowhere": ["security"]}))
+    assert len(calls) == 1 and built.limits is not None and len(notes) == 1 and "task_flow.panels.nowhere" in notes[0]
+
+
+def test_reply_panel_build_takes_the_projects_saved_level_over_the_configured_one(tmp_path):
+    from localharness.config.project_records import write_review_level
+    root, config_dir = tmp_path / "proj", tmp_path / "cfg"
+    write_review_level(root, 3, config_dir=config_dir)
+    saved, _ = Panel.build(None, TaskFlowConfig(), root=root, config_dir=config_dir)
+    bare, _ = Panel.build(None, TaskFlowConfig())
+    assert saved.level == 3 and bare.level == LIMITS.revisions["reply"] != 3

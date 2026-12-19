@@ -422,6 +422,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
     from localharness.config.models import AgentConfig
     from localharness.orchestrator.task_flow import TaskFlow
     from localharness.orchestrator.task_flow.filer import Docs
+    from localharness.orchestrator.task_flow.panel import Panel
     from localharness.tools.registry import ToolRegistry
 
     if agent_config is None:
@@ -644,14 +645,17 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 tool_registry=tool_registry, session_id=session_id,
                 context_tokens=effective_max_context_tokens)
 
-        flow = None if flow_dir is None else TaskFlow(
-            run_config_child=_agent_runner.run_config_child,
-            emit=lambda unit, state, commands, tail: log.info("bench flow %s: %s", unit, state),
-            exclude=lambda seconds: loop.exclude(seconds),
-            docs=Docs(flow_dir, False, agent_config.name, flow_dir / "scratch"),
-            config=agent_config, root_tools=scenario.tools_allowed, llm=llm_client,
-            token_counter=token_counter, bus=bus,
-            messages=lambda: loop.messages(), turn=lambda: loop.turn)
+        flow = None
+        if flow_dir is not None:
+            emit = lambda unit, state, commands, tail: log.info("bench flow %s: %s", unit, state)  # noqa: E731
+            docs = Docs(flow_dir, False, agent_config.name, flow_dir / "scratch")
+            flow = TaskFlow(
+                panel=Panel.build(_agent_runner.run_config_child, agent_config.task_flow, emit=emit, docs=docs)[0],
+                run_config_child=_agent_runner.run_config_child, emit=emit,
+                exclude=lambda seconds: loop.exclude(seconds), docs=docs,
+                config=agent_config, root_tools=scenario.tools_allowed, llm=llm_client,
+                token_counter=token_counter, bus=bus,
+                messages=lambda: loop.messages(), turn=lambda: loop.turn)
         if flow is not None and "task" in scenario.tools_allowed:
             from localharness.tools.builtin.task_tool import TaskTool
             tool_registry._tools["global"]["task"] = TaskTool(flow)

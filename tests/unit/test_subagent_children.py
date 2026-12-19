@@ -15,7 +15,7 @@ from localharness.agent.subagent import DelegationResult, make_explore_agent_run
 from localharness.config.models import AgentConfig, BudgetConfig, ChildBudget, PermissionConfig, TaskFlowConfig, ToolConfig
 from localharness.orchestrator.task_flow import TaskFlow, runner as task_runner
 from localharness.orchestrator.task_flow.filer import Docs
-from localharness.orchestrator.task_flow.panel import CRITIC_TOOLS, load_critic
+from localharness.orchestrator.task_flow.panel import CRITIC_TOOLS, Panel, load_critic
 from localharness.orchestrator.task_flow.limits import limited
 from localharness.orchestrator.task_flow.runner import CHILD_SENTENCE, build_executor_config, executor_note, explorer_config
 from localharness.tools.capabilities import GrantTargetError
@@ -479,10 +479,13 @@ async def test_exclude_through_a_real_session_is_clamped_to_one_flow_cap_per_tur
     session = aged(3000)
     root = tmp_path / ".localharness"
     root.mkdir()
+    config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(flow_cap_minutes=10.0))
+    docs = Docs(root, True, "a")
     flow = TaskFlow(
-        run_config_child=None, emit=lambda *row: None, docs=Docs(root, True, "a"),
+        panel=Panel.build(None, config.task_flow, docs=docs)[0],
+        run_config_child=None, emit=lambda *row: None, docs=docs,
         exclude=lambda s: setattr(session, "excluded_seconds", session.excluded_seconds + s),
-        config=AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(flow_cap_minutes=10.0)), root_tools=[])
+        config=config, root_tools=[])
     flow.open("fix login", 1)
     ticks = iter([0.0, 400.0, 0.0, 400.0, 0.0, 400.0])
     monkeypatch.setattr(task_runner, "monotonic", lambda: next(ticks))

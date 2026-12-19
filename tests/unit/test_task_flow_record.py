@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from localharness.agent.subagent import DelegationResult
-from localharness.config.models import AgentConfig, ChildBudget, TaskFlowConfig
+from localharness.config.models import ChildBudget
 from localharness.core.caps import Caps
 from localharness.core.events import CompactionTriggered, Observation
 from localharness.orchestrator.task_flow import TaskFlow, runner
@@ -954,15 +954,6 @@ def test_next_line_renders_a_need_by_its_model_text():
     assert next_line(record, "step") == "step-1.md is blocked, revisions used up; the person decides"
 
 
-@pytest.mark.parametrize("given, held", [({}, True), ({"reply_opening": False}, False)])
-def test_the_flow_hands_its_reply_panel_the_opening_switch(tmp_path, given, held):
-    flow, *_ = make_flow(tmp_path)
-    config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(**given))
-    other = TaskFlow(run_config_child=flow.run_config_child, emit=flow.emit, exclude=flow.exclude,
-                     docs=flow.docs, config=config, root_tools=ROOT_TOOLS)
-    assert other.reply_panel.reply_opening is held
-
-
 async def test_flow_tracer_one_new_call_files_decisions_reviews_it_and_names_the_next_unit(tmp_path):
     flow, script, rows, excluded = make_flow(tmp_path)
     flow.open("fix login", 1)
@@ -1139,7 +1130,7 @@ async def test_executor_receives_the_step_as_written_with_its_indented_code(tmp_
 @pytest.mark.parametrize("call", [("step",), ("research", "where is login"), ("task",)])
 async def test_a_record_with_no_adopted_folder_launches_no_child_and_says_read_only(tmp_path, call):
     flow, script, _, _ = await planned(tmp_path)
-    again = TaskFlow(run_config_child=script, emit=lambda *row: None, exclude=lambda s: None,
+    again = TaskFlow(panel=flow.reply_panel, run_config_child=script, emit=lambda *row: None, exclude=lambda s: None,
                      docs=Docs(tmp_path / "proj" / ".localharness", True, "a"), config=flow.config,
                      root_tools=ROOT_TOOLS, messages=lambda: TYPED)
     again.record = flow.record
@@ -1150,7 +1141,7 @@ async def test_a_record_with_no_adopted_folder_launches_no_child_and_says_read_o
 
 async def test_a_record_handed_to_a_new_flow_has_its_folder_adopted(tmp_path):
     flow, script, _, _ = await planned(tmp_path)
-    again = TaskFlow(run_config_child=script, emit=lambda *row: None, exclude=lambda s: None,
+    again = TaskFlow(panel=flow.reply_panel, run_config_child=script, emit=lambda *row: None, exclude=lambda s: None,
                      docs=Docs(tmp_path / "proj" / ".localharness", True, "a"), config=flow.config,
                      root_tools=ROOT_TOOLS, messages=lambda: TYPED, record=flow.record)
     assert again.record is flow.record and again.docs.adopted == {flow.record.id}
