@@ -439,7 +439,7 @@ BLOCK_LINES = [BLOCK.splitlines()[i] for i in (0, 1, 4)]
 def _fake_dispatch(briefs):
     async def dispatch(task, **kw):
         briefs.append(task)
-        return "ok"
+        return DelegationResult("ok")
     return dispatch
 
 
@@ -470,15 +470,41 @@ async def test_spine_a_configured_helper_is_briefed_with_the_header_and_fence_on
     ("explore", "dispatch_explore_subagent"),
     ("web-researcher", "dispatch_web_subagent"),
     ("search-verifier", "dispatch_search_verifier_subagent"),
-    ("cruncher", "dispatch_cruncher_subagent"),
 ])
 async def test_spine_a_built_in_helper_is_briefed_with_the_header_and_fence_once(base, monkeypatch, name, dispatcher):
     briefs = []
     monkeypatch.setattr(subagent, dispatcher, _fake_dispatch(briefs))
-    extra = {"grant_handles": ["h"]} if name == "cruncher" else {}
-    await make_runner(base, spine=lambda: BLOCK)(name, "look", **extra)
+    await make_runner(base, spine=lambda: BLOCK)(name, "look")
     (brief,) = briefs
     assert brief.startswith("look") and brief.endswith("\n\n" + BLOCK) and brief.count(BLOCK) == 1
+
+
+@pytest.mark.parametrize("name", ["cfg", "explore", "web-researcher", "search-verifier"])
+async def test_spine_a_helpers_result_shows_the_brief_as_written_and_holds_no_block(base, loops, monkeypatch, name):
+    monkeypatch.setattr(subagent, "_count_session_tool_calls", lambda bus, sid: 1)
+    runner = make_runner(base, load_agent=lambda n: config_child(), spine=lambda: BLOCK)
+    result = await runner(name, "claim: the parser keeps quoted commas")
+    assert loops[0].briefs[0].endswith("\n\n" + BLOCK) and loops[0].briefs[0].count(BLOCK) == 1
+    assert "claim: the parser keeps quoted commas" in result.text
+    assert not any(line in result.text for line in BLOCK.splitlines())
+
+
+async def test_spine_the_cruncher_is_asked_the_question_as_written_and_the_spine_is_not_read(base, monkeypatch):
+    questions, reads = [], []
+    monkeypatch.setattr(subagent, "dispatch_cruncher_subagent", _fake_dispatch(questions))
+    runner = make_runner(base, spine=lambda: reads.append(1) or BLOCK)
+    await runner("cruncher", "which rows fail to parse", grant_handles=["h"])
+    assert questions == ["which rows fail to parse"] and reads == []
+
+
+async def test_spine_a_callable_that_raises_leaves_the_brief_as_written_and_the_helper_runs(base, loops, caplog):
+    def gone():
+        raise RuntimeError("disk gone")
+
+    runner = make_runner(base, load_agent=lambda n: config_child(), spine=gone)
+    result = await runner("cfg", "look")
+    assert loops[0].briefs[0].endswith("look") and result.status == "completed"
+    assert any(r.levelname == "WARNING" and r.exc_info for r in caplog.records)
 
 
 @pytest.mark.parametrize("name", ["cfg", "explore"])

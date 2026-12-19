@@ -2223,12 +2223,10 @@ def make_explore_agent_runner(
             compact_md_path=compact_md_path,
         ), held)
 
-    async def _run_agent(agent_id: str, task: str,
-                         grant_handles: list[str] | None = None,
-                         shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
+    async def _run(agent_id: str, task: str,
+                   grant_handles: list[str] | None = None,
+                   shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
         name = _sanitize_agent_name(agent_id)
-        if spine is not None and (block := spine()):
-            task = f"{task}\n\n{block}"
         if delegatees is not None and name not in delegatees:
             raise DelegationArgError(
                 f"you may delegate only to {', '.join(delegatees)}, not {agent_id[:64]!r}. "
@@ -2355,6 +2353,20 @@ def make_explore_agent_runner(
             on_child_loop=lambda loop: slot.__setitem__(0, getattr(loop, "remaining_budget", None)),
             **({"narrowed": True} if held is not None and name == "web-researcher" else {}),
         ), held)
+
+    async def _run_agent(agent_id: str, task: str,
+                         grant_handles: list[str] | None = None,
+                         shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
+        block = ""
+        if spine is not None and _sanitize_agent_name(agent_id) != "cruncher":
+            try:
+                block = spine() or ""
+            except Exception:
+                log.warning("spine failed; briefing the helper without it", exc_info=True)
+        if not block:
+            return await _run(agent_id, task, grant_handles, shape, tools)
+        result = await _run(agent_id, f"{task}\n\n{block}", grant_handles, shape, tools)
+        return replace(result, text=result.text.replace(f"\n\n{block}", "", 1))
 
     _run_agent.run_config_child = run_config_child
     return _run_agent
