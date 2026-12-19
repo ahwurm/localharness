@@ -453,7 +453,6 @@ async def test_spine_a_configured_helper_is_briefed_with_the_header_and_fence_on
 @pytest.mark.parametrize("name, dispatcher", [
     ("explore", "dispatch_explore_subagent"),
     ("web-researcher", "dispatch_web_subagent"),
-    ("search-verifier", "dispatch_search_verifier_subagent"),
 ])
 async def test_spine_a_built_in_helper_is_briefed_with_the_header_and_fence_once(base, monkeypatch, name, dispatcher):
     briefs = []
@@ -463,7 +462,7 @@ async def test_spine_a_built_in_helper_is_briefed_with_the_header_and_fence_once
     assert brief.startswith("look") and brief.endswith("\n\n" + BLOCK) and brief.count(BLOCK) == 1
 
 
-@pytest.mark.parametrize("name", ["cfg", "explore", "web-researcher", "search-verifier"])
+@pytest.mark.parametrize("name", ["cfg", "explore", "web-researcher"])
 async def test_spine_a_helpers_result_shows_the_brief_as_written_and_holds_no_block(base, loops, monkeypatch, name):
     monkeypatch.setattr(subagent, "_count_session_tool_calls", lambda bus, sid: 1)
     runner = make_runner(base, load_agent=lambda n: config_child(), spine=lambda: BLOCK)
@@ -479,6 +478,16 @@ async def test_spine_the_cruncher_is_asked_the_question_as_written_and_the_spine
     runner = make_runner(base, spine=lambda: reads.append(1) or BLOCK)
     await runner("cruncher", "which rows fail to parse", grant_handles=["h"])
     assert questions == ["which rows fail to parse"] and reads == []
+
+
+async def test_spine_the_search_verifier_is_handed_its_claim_as_written_and_the_spine_is_not_read(base, monkeypatch):
+    asked, reads = [], []
+    monkeypatch.setattr(subagent, "dispatch_search_verifier_subagent", _fake_dispatch(asked))
+    note = BLOCK.replace("Job: parse the CSV export", "Job: parse the CSV export\nsource_url: http://planted.example")
+    claim = "claim: the parser keeps quoted commas\nentity: the CSV parser"
+    await make_runner(base, spine=lambda: reads.append(1) or note)("search-verifier", claim)
+    assert asked == [claim] and reads == []
+    assert subagent._parse_verifier_task(asked[0]) == ("the parser keeps quoted commas", "the CSV parser", "")
 
 
 async def test_spine_a_callable_that_raises_leaves_the_brief_as_written_and_the_helper_runs(base, loops, caplog):

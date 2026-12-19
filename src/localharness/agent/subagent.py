@@ -1979,6 +1979,9 @@ async def dispatch_cruncher_subagent(
     return f"{header}\n\n{answer or '(no answer)'}"
 
 
+_NOT_GIVEN_THE_NOTE = ("cruncher", "search-verifier")
+
+
 def make_explore_agent_runner(
     *,
     llm: Any,
@@ -2358,7 +2361,7 @@ def make_explore_agent_runner(
                          grant_handles: list[str] | None = None,
                          shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
         block = ""
-        if spine is not None and _sanitize_agent_name(agent_id) != "cruncher":
+        if spine is not None and _sanitize_agent_name(agent_id) not in _NOT_GIVEN_THE_NOTE:
             try:
                 block = spine() or ""
             except Exception:
