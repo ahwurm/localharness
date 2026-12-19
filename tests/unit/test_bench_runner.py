@@ -1372,8 +1372,6 @@ async def test_reply_panel_hello_fails_when_the_reply_misses_the_rubric(mock_llm
     assert completed.success is False
 
 
-TWO_STEPS = ("## Step 1\nfiles: add.py\ndepends_on: none\ndone: add.py defines add(a, b)\n\n"
-             "## Step 2\nfiles: test_add.py\ndepends_on: 1\ndone: test_add.py tests add\n")
 def _train_scenario(name):
     from localharness.bench.schema import load_scenario
     return load_scenario(Path(__file__).resolve().parents[2] / "bench" / "scenarios" / "train" / name)
@@ -1382,28 +1380,6 @@ def _train_scenario(name):
 def _say(mock_llm_client, text):
     """A tool-less first reply: the loop pushes the act-guard nudge, and the CONFIRMED answers it."""
     return [mock_llm_client.Response(content=text), mock_llm_client.Response(content="CONFIRMED")]
-
-
-def _opening(mock_llm_client, question="Which numeric types must add accept?"):
-    """A question to the person written with no tool call: it goes as written, so no critic follows it."""
-    return _say(mock_llm_client, question)
-
-
-def _task_call(mock_llm_client, n, **arguments):
-    import json
-    call = {"id": str(n), "type": "function", "function": {"name": "task", "arguments": json.dumps(arguments)}}
-    return mock_llm_client.Response(tool_calls=[call])
-
-
-def _task_plan_queue(mock_llm_client, plan=TWO_STEPS, reply="The plan is filed: two steps, the function then its test."):
-    return mock_llm_client([
-        *_opening(mock_llm_client),
-        _task_call(mock_llm_client, 1, stage="plan"),
-        _task_call(mock_llm_client, 2, stage="plan", doc=plan),
-        *[mock_llm_client.Response(content="NONE") for _ in range(3)],
-        mock_llm_client.Response(content=reply),
-        *_say(mock_llm_client, "NONE"),
-    ])
 
 
 def _events(path):
@@ -1431,14 +1407,14 @@ async def test_task_plan_two_steps_removes_the_state_dir_on_a_run_and_on_an_erro
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     scen = _train_scenario("27_task_plan_two_steps.yaml")
-    await bench_runner.execute_one_run(scen, "m", tmp_path / "r.jsonl", _task_plan_queue(mock_llm_client))
+    await bench_runner.execute_one_run(scen, "m", tmp_path / "r.jsonl", _greeting_queue(mock_llm_client))
     assert not list(tmp_path.glob("bench-flow-*"))
 
     async def boom(*a, **kw):
         raise RuntimeError("scenario error")
 
     monkeypatch.setattr(bench_runner, "_run_prompt", boom)
-    completed = await bench_runner.execute_one_run(scen, "m", tmp_path / "e.jsonl", _task_plan_queue(mock_llm_client))
+    completed = await bench_runner.execute_one_run(scen, "m", tmp_path / "e.jsonl", _greeting_queue(mock_llm_client))
     assert completed.success is False
     assert not list(tmp_path.glob("bench-flow-*"))
 

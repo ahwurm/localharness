@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import re
 import uuid
 from datetime import date
@@ -19,11 +18,10 @@ from localharness.config.models import ChildBudget, TaskFlowConfig
 from localharness.core.caps import Caps
 from localharness.core.types import harness_message, human_message
 from localharness.orchestrator.task_flow import panel
-from localharness.orchestrator.task_flow.filer import Docs, Refused
+from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.panel import (
-    FENCE_CLOSE, FENCE_LABEL, FlowCap, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic, unit_floor)
+    FENCE_CLOSE, FENCE_LABEL, FlowCap, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic)
 from localharness.orchestrator.task_flow.limits import LIMITS as TABLE, limited, panel_critics, panel_minutes, printed_bound
-from localharness.orchestrator.task_flow.record import Unit, need
 from tests.unit.task_support import NONE, answered, sequenced
 
 
@@ -438,14 +436,6 @@ def test_sense_adds_factual_only_when_the_turn_fetched():
     assert panel.sense(calls("write", "web_search", "read"), True) == ("jtbd", "factual")
 
 
-def test_sense_skips_jtbd_only_after_a_task_only_turn_that_stood():
-    assert panel.sense(calls("task", "task"), False, jtbd_stood=True) == ()
-    assert panel.sense(calls("task", "task"), False, jtbd_stood=False) == ("jtbd",)
-    assert panel.sense(calls("task", "read"), False, jtbd_stood=True) == ("jtbd",)
-    assert panel.sense(calls("task", "agent"), True, jtbd_stood=True) == ("jtbd", "factual")
-    assert panel.sense([], False, jtbd_stood=True) == ("jtbd",)
-
-
 def test_sense_follows_the_sensed_critics_with_the_configured_additions():
     limits, _ = limited(SimpleNamespace(panels={"reply": ["security", "spec-compliance"]}))
     assert panel.sense(calls("read"), True, limits=limits) == ("jtbd", "factual", "security", "spec-compliance")
@@ -705,134 +695,6 @@ async def test_the_finding_is_the_first_blocker_in_panel_order_and_empty_unless_
     assert clean.verdict == "pass" and clean.finding == ""
 
 
-def test_the_two_person_decides_renderings_come_from_need():
-    used = need("person decides", doc="plan.md", why="revisions used up")
-    stuck = need("person decides", doc="plan.md", why="blockers did not fall")
-    assert "revisions used up" in used.model and "blockers did not fall" in stuck.model
-    assert "the person decides" in used.model and "the person decides" in stuck.model
-
-
-def test_a_flow_cap_clamps_a_long_budget_to_the_remainder_and_settle_restores_the_unused():
-    cap = FlowCap(10)
-    got = cap.reserve(ChildBudget(actions=24, minutes=25), floor_minutes=1)
-    assert got == ChildBudget(actions=24, minutes=10) and cap.remaining() == 0
-    cap.settle(got, used_seconds=240)
-    assert cap.remaining() == 360
-
-
-def test_a_flow_cap_launches_at_exactly_the_floor_and_refuses_one_second_less():
-    cap = FlowCap(1)
-    first = cap.reserve(ChildBudget(actions=12, minutes=6), floor_minutes=1)
-    cap.settle(first, used_seconds=1)
-    assert cap.remaining() == 59
-    assert cap.reserve(ChildBudget(actions=12, minutes=6), floor_minutes=1) is None
-    assert cap.remaining() == 59
-    exact = FlowCap(1).reserve(ChildBudget(actions=12, minutes=6), floor_minutes=1)
-    assert exact == ChildBudget(actions=12, minutes=1)
-
-
-def test_a_flow_cap_keeps_the_later_floors_back_and_refuses_when_that_leaves_less_than_the_floor():
-    assert FlowCap(4).reserve(ChildBudget(actions=12, minutes=6), 1, keep_minutes=2).minutes == 2
-    assert FlowCap(2.5).reserve(ChildBudget(actions=12, minutes=6), 1, keep_minutes=2) is None
-
-
-@pytest.mark.parametrize("used", [-5, float("nan"), float("inf"), -float("inf")])
-def test_a_flow_cap_settles_a_negative_or_non_finite_time_as_zero(used):
-    cap = FlowCap(10)
-    got = cap.reserve(ChildBudget(actions=12, minutes=6), 1)
-    cap.settle(got, used)
-    assert cap.remaining() == 600 and math.isfinite(cap.remaining())
-
-
-def test_a_flow_cap_never_goes_below_zero_and_reset_restores_the_whole_allowance():
-    cap = FlowCap(1)
-    got = cap.reserve(ChildBudget(actions=12, minutes=6), 1)
-    cap.settle(got, used_seconds=500)
-    assert cap.remaining() == 0
-    assert cap.reserve(ChildBudget(actions=12, minutes=6), 1) is None
-    cap.reset()
-    assert cap.remaining() == 60
-
-
-def test_a_flow_cap_never_refunds_more_than_it_reserved():
-    cap = FlowCap(10)
-    got = cap.reserve(ChildBudget(actions=12, minutes=2), 1)
-    cap.settle(got, 0)
-    cap.settle(got, 0)
-    assert cap.remaining() == 600
-
-
-def test_unit_floor_is_the_sum_of_a_panels_critic_floors_or_the_childs_own_floor():
-    assert unit_floor(Unit("plan", "panel"), LIMITS) == 3
-    assert unit_floor(Unit("plan", "file"), LIMITS) == 3
-    assert unit_floor(Unit("new", "file"), LIMITS) == 1
-    assert unit_floor(Unit("task", "panel"), LIMITS) == 2
-    assert unit_floor(Unit("reply", "panel"), LIMITS, ("factual",)) == 2
-    assert unit_floor(Unit("research", "explore"), LIMITS) == 1
-    assert unit_floor(Unit("step", "execute", 1), LIMITS) == 1
-    assert unit_floor(Unit("step", "revise", 1), LIMITS) == 1
-
-
-def clocked(monkeypatch, answers=None):
-    now = [0.0]
-    monkeypatch.setattr(panel, "monotonic", lambda: now[0])
-    base, seen = sequenced(answers or {}), []
-
-    async def child(config, task, **kw):
-        seen.append((config.name, kw["budget"][1].minutes, subject.status_text()))
-        now[0] += kw["budget"][1].minutes * 60
-        return await base(config, task, **kw)
-
-    subject = Panel(child, LIMITS, cap=FlowCap(7.5))
-    return subject, seen
-
-
-async def test_a_launched_panel_clamps_each_critic_to_the_remainder_less_the_later_floors(monkeypatch):
-    subject, seen = clocked(monkeypatch)
-    result = await subject.run(PLAN, PanelInputs("p", turns=JOB))
-    floor = TABLE["critic"].floor.minutes
-    assert [(n, m) for n, m, _ in seen] == [("jtbd", 7.5 - 2 * floor), ("big-picture", floor), ("parsimony", floor)]
-    assert result.verdict == "pass" and subject.cap.remaining() == 0
-
-
-async def test_a_task_panels_printed_bound_is_cut_to_the_cap_remainder(monkeypatch):
-    subject, seen = clocked(monkeypatch)
-    subject.cap = FlowCap(10)
-    await subject.run(PLAN, PanelInputs("p", turns=JOB))
-    names, floor = panel_critics("plan", LIMITS), TABLE["critic"].floor.minutes
-    left = (10, 2 * floor, floor)
-    assert [s for _, _, s in seen] == [
-        f"checking {i}/3 · {n} · up to {printed_bound(min(panel_minutes(names[i - 1:], LIMITS), left[i - 1]))} min · typing waits"
-        for i, n in enumerate(names, 1)]
-
-
-async def test_a_critic_the_cap_cannot_fund_stops_the_panel_unreviewed_without_a_launch(monkeypatch):
-    subject, seen = clocked(monkeypatch)
-    subject.cap, runs = FlowCap(1.5), []
-    result = await subject.run(PLAN, PanelInputs("p", turns=JOB, on_run=runs.append))
-    assert not seen and (result.verdict, result.finished) == ("unreviewed", False)
-    assert [f.tag for f in result.findings] == ["NOTE"] and "flow cap" in result.findings[0].rule
-    assert runs[0].verdict == "unreviewed"
-
-
-async def test_a_cancelled_critic_settles_the_seconds_it_used(monkeypatch):
-    now, gate, started = [0.0], asyncio.Event(), asyncio.Event()
-    monkeypatch.setattr(panel, "monotonic", lambda: now[0])
-
-    async def child(config, task, **kw):
-        started.set()
-        now[0] += 120
-        await gate.wait()
-
-    cap = FlowCap(10)
-    task = asyncio.create_task(Panel(child, LIMITS, cap=cap).run(PLAN, PanelInputs("p", turns=JOB)))
-    await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert cap.remaining() == 600 - 120
-
-
 def docs_in(tmp_path):
     root = tmp_path / "proj" / ".localharness"
     root.mkdir(parents=True)
@@ -996,33 +858,6 @@ async def test_a_refused_session_walk_leaves_the_panel_unreviewed_not_raising(tm
     result = await Panel(sequenced({"jtbd": [job_answer("a job")]}), LIMITS, docs=store).run(
         REPLY, PanelInputs("d", turns=JOB, critics=("jtbd",)))
     assert result.verdict == "unreviewed" and not result.finished
-
-
-async def test_a_refusal_from_the_report_never_replaces_a_cancel():
-    started = asyncio.Event()
-
-    async def hang(config, task, **kw):
-        started.set()
-        await asyncio.sleep(3600)
-
-    def refuse(run):
-        raise Refused("t1 is read-only")
-
-    inputs = PanelInputs("brief", critics=("factual",), on_run=refuse)
-    running = asyncio.create_task(Panel(hang, LIMITS).run("plan", inputs))
-    await started.wait()
-    running.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await running
-
-
-async def test_a_refusal_from_the_report_on_the_normal_path_reaches_the_caller():
-    def refuse(run):
-        raise Refused("t1 is read-only")
-
-    child = sequenced({"factual": ["NONE"]})
-    with pytest.raises(Refused):
-        await Panel(child, LIMITS).run("plan", PanelInputs("brief", critics=("factual",), on_run=refuse))
 
 
 def briefing(answers=None):

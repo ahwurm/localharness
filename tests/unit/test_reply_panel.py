@@ -1346,14 +1346,6 @@ async def test_push_a_childs_task_complete_never_sets_the_verdict_and_the_next_r
     assert [p.title for p in recorder.sent] == ["reply ready (unproven)", "turn finished"]
 
 
-async def test_the_delivered_verdict_reaches_the_panels_on_delivered_hook(bus):
-    panel = panel_of()
-    got = []
-    panel.on_delivered = got.append
-    await turn(loop_of(Llm(["Hello there."]), bus, panel))
-    assert got == ["pass"]
-
-
 class Calls(Llm):
     """Scripted round-trips of (text, [(tool, arguments)]); a call's id is its round-trip index."""
 

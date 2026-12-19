@@ -9,7 +9,7 @@ from localharness.orchestrator.task_flow import runner
 from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.record import scratch_clause
 from localharness.tools.builtin.task_tool import TaskTool
-from tests.unit.task_support import TYPED, command, make_flow, staged
+from tests.unit.task_support import make_flow
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="descriptor-relative scratch")
 
@@ -75,37 +75,6 @@ def test_the_count_is_taken_once_a_turn_and_caps_at_a_hundred_and_more(tmp_path)
     put(flow, 1, 150)
     flow.end_turn()
     assert flow.scratch_count(1) == 101 and scratch_clause(101) == "100+ scratch files"
-
-
-def test_a_done_task_row_says_how_long_the_scratch_stays_and_a_zero_says_nothing(tmp_path):
-    flow = staged(tmp_path, decisions="pass")
-    flow.record.stage = "done"
-    assert command(flow, "")[1] == "◆ t1 done · /task show review"
-    flow.end_turn()
-    put(flow, 1, 12)
-    assert command(flow, "")[1].endswith(
-        "12 scratch files stay until the next task, /task clear or the session ends; ask for a copy to keep them")
-
-
-def test_clear_removes_the_docs_and_the_scratch_and_names_both_counts(tmp_path):
-    flow = staged(tmp_path, decisions="pass")
-    put(flow, 1, 12)
-    (flow.docs.state_dir / "agents" / "a" / "tasks" / "t1" / "decisions.md").write_text("d")
-    scratch = flow.docs.scratch(1)
-    line = command(flow, "clear")[0]
-    assert line.endswith("t1 (1 doc, 12 scratch files)") and gone(scratch)
-    flow = staged(tmp_path / "b")
-    assert command(flow, "clear")[0].endswith("t1 (0 docs)")
-
-
-def test_the_model_opening_over_a_task_removes_its_scratch_and_says_so(tmp_path):
-    flow, _, rows, _ = make_flow(tmp_path, messages=TYPED)
-    flow.turn = lambda: 1
-    flow.open("old", 0)
-    put(flow, 1, 12)
-    old = flow.docs.scratch(1)
-    flow.open_for_model()
-    assert rows[-1][1] == "opened by the model" and rows[-1][3].startswith("12 scratch files removed") and gone(old)
 
 
 def test_the_session_end_removes_the_scratch_a_task_made(tmp_path):

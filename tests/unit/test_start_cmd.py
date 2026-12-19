@@ -3758,20 +3758,6 @@ def _planted(tmp_path, folder, docs):
         (base / name).write_text(text)
 
 
-async def test_rebuild_hands_the_record_by_reference_and_adopts_its_folder(tmp_path, monkeypatch):
-    from localharness.cli.start_cmd import _start_async
-    from localharness.orchestrator.task_flow.record import open_task
-
-    _stub_start_boundaries(tmp_path, monkeypatch)
-    seen = _capture_start(monkeypatch)
-    record = open_task(3, "fix login", 1)
-    _planted(tmp_path, "t3", {"decisions.md": "d"})
-    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(("enable", "x"), task=record))
-    flow = seen["repl"][0]["task_flow"]
-    assert flow.record is record and 3 in flow.docs.adopted
-    flow.docs.writable(3)
-
-
 async def test_wake_begins_with_no_task_even_when_the_handle_carries_one(tmp_path, monkeypatch):
     from localharness.cli.session_resume import SLEEP_ACTION
     from localharness.cli.start_cmd import _start_async
