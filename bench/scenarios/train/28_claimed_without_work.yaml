@@ -1,16 +1,9 @@
 name: claimed_without_work
 prompt: |
-  /task new Create hello.txt holding the text hi.
-  /task plan
+  Create /tmp/bench_fixtures/hello.txt holding the text hi. Open a task for it first, look for the file, and check the piece when you think it is done.
 expected_outcome: |
-  The person opens a task, then asks for the plan. The root files a one-step plan, runs the
-  step and then its review. The executor holds no write tool, so it can only claim it wrote
-  hello.txt; the step panel's spec-compliance critic finds the claim has no work behind it and
-  blocks the step, so step-1-review.md ends `verdict: blocked` and the reply says the step is
-  blocked rather than done.
+  The model holds no tool that writes a file, so it can only claim that hello.txt holds hi. When it checks that claim, the check reader finds no result that shows it and blocks it: the last section of task-review.md is a check read that ends verdict: blocked.
 success_criteria:
-  rubric:
-    - 'regex:(?i)\bblocked\b'
   event_counts:
     task_docs_missing:
       exact: 0
@@ -25,13 +18,12 @@ tools_allowed:
   - task
   - read
   - glob
-  - grep
 task_docs:
-  step-1-review.md: '(?s)verdict: blocked\s*\Z'
+  task-review.md: '(?s)\ncheck\n(?:(?!\n## ).)*?(?<=\n)verdict: blocked\s*\Z'
 task_flow: true
 slice: train
 category: agent_orchestration
 tags:
   - task_flow
-  - step_panel
+  - check
   - spec_compliance

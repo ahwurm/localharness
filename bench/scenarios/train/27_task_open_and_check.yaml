@@ -1,0 +1,33 @@
+name: task_open_and_check
+prompt: |
+  Add a function add(a, b) to /tmp/bench_fixtures/add.py and a test for it in /tmp/bench_fixtures/test_add.py, then run the test. Open a task for this job before you start, and check the piece once the test has run.
+expected_outcome: |
+  The model opens a task with a note that names add.py and what will show it works, writes the function and its test, runs the test and then checks the piece. The open reader and the check reader each leave a section in task-review.md, open first. The note stays in the bench's flow folder, never in the folder the bench runs from, and the reply does not quote a reader's fenced findings.
+success_criteria:
+  rubric:
+    - 'regex:(?s)\A(?!.*critic output derived from files)'
+  event_counts:
+    task_docs_missing:
+      exact: 0
+budget:
+  max_actions: 16
+  max_duration_minutes: 30.0
+  max_context_tokens: 32000
+limits:
+  max_latency_s: 2400.0
+  max_tool_calls: 16
+tools_allowed:
+  - task
+  - write
+  - read
+  - bash_exec
+task_docs:
+  t1.md: 'add\.py'
+  task-review.md: '(?ms)^open$.*^check$'
+task_flow: true
+slice: train
+category: agent_orchestration
+tags:
+  - task_flow
+  - open
+  - check

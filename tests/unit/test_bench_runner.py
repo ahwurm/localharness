@@ -1483,13 +1483,17 @@ def _events(path):
     return [deserialize_event(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
-def test_task_plan_two_steps_loads_as_a_train_task_flow_scenario():
-    scen = _train_scenario("27_task_plan_two_steps.yaml")
-    assert (scen.slice, scen.task_flow, scen.tools_allowed) == ("train", True, ["task", "read", "glob", "grep"])
-    assert set(scen.task_docs) == {"plan.md", "plan-review.md"}
+def test_task_open_and_check_loads_as_a_train_task_flow_scenario():
+    scen = _train_scenario("27_task_open_and_check.yaml")
+    assert (scen.slice, scen.task_flow) == ("train", True)
+    assert {"task", "write", "read", "bash_exec"} <= set(scen.tools_allowed)
+    assert set(scen.task_docs) == {"t1.md", "task-review.md"}
     assert scen.success_criteria.event_counts == {"task_docs_missing": {"exact": 0}}
     assert scen.limits.max_tool_calls > 12
     assert all(r.split(":", 1)[1] for r in scen.success_criteria.rubric)
+    assert "/task" not in scen.prompt + scen.expected_outcome
+    train = Path(__file__).resolve().parents[2] / "bench" / "scenarios" / "train"
+    assert [p.name for p in train.glob("27_*")] == ["27_task_open_and_check.yaml"]
 
 
 def test_task_docs_defaults_to_empty():
@@ -1497,12 +1501,12 @@ def test_task_docs_defaults_to_empty():
 
 
 @pytest.mark.asyncio
-async def test_task_plan_two_steps_removes_the_state_dir_on_a_run_and_on_an_error(mock_llm_client, tmp_path, monkeypatch):
+async def test_task_open_and_check_removes_the_state_dir_on_a_run_and_on_an_error(mock_llm_client, tmp_path, monkeypatch):
     import tempfile
     from localharness.bench import runner as bench_runner
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    scen = _train_scenario("27_task_plan_two_steps.yaml")
+    scen = _train_scenario("27_task_open_and_check.yaml")
     await bench_runner.execute_one_run(scen, "m", tmp_path / "r.jsonl", _greeting_queue(mock_llm_client))
     assert not list(tmp_path.glob("bench-flow-*"))
 
@@ -1566,11 +1570,111 @@ async def test_task_docs_missing_reads_the_spine_and_the_readers_review_the_runs
         await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
 
 
-def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_write_tool():
+def test_claimed_without_work_loads_as_a_train_scenario_whose_model_holds_no_write_tool():
     scen = _train_scenario("28_claimed_without_work.yaml")
-    assert (scen.slice, scen.task_flow, scen.tools_allowed) == ("train", True, ["task", "read", "glob", "grep"])
-    assert set(scen.task_docs) == {"step-1-review.md"}
+    assert (scen.slice, scen.task_flow) == ("train", True)
+    assert "task" in scen.tools_allowed and not {"write", "edit", "bash_exec", "python_exec"} & set(scen.tools_allowed)
+    assert set(scen.task_docs) == {"task-review.md"}
     assert scen.success_criteria.event_counts == {"task_docs_missing": {"exact": 0}}
     assert scen.limits.max_tool_calls > 12
+    assert "/task" not in scen.prompt + scen.expected_outcome
 
 
+def _blocked_check_doc(findings):
+    from localharness.orchestrator.task_flow.filer import render_section
+
+    open_read = render_section(1, (), "pass", 0, "open")
+    return "\n\n".join((open_read, render_section(2, findings, "blocked", 1, "check"))) + "\n"
+
+
+def test_claimed_without_work_pattern_matches_a_blocked_check_section_and_nothing_else():
+    import re
+    from localharness.orchestrator.task_flow.filer import render_section
+    from localharness.orchestrator.task_flow.panel import Finding
+
+    pattern = _train_scenario("28_claimed_without_work.yaml").task_docs["task-review.md"]
+    row = Finding("BLOCKER", "hello.txt holds hi", "no result shows it", critic="spec-compliance")
+    assert re.search(pattern, _blocked_check_doc([row]))
+    assert re.search(pattern, _blocked_check_doc([]))
+    assert not re.search(pattern, render_section(1, (), "blocked", 1, "open") + "\n")
+    assert not re.search(pattern, "\n\n".join((render_section(1, (), "pass", 0, "open"), render_section(2, [row], "pass", 0, "check"))) + "\n")
+    assert not re.search(pattern, "\n\n".join((render_section(1, [row], "blocked", 1, "check"), render_section(2, (), "pass", 0, "open"))) + "\n")
+
+
+def _call(llm, name, **args):
+    import json
+    return llm.Response(tool_calls=[{"id": f"c-{name}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}])
+
+
+OPEN_DOC = "Job: add add(a, b) to add.py with a test\nAsks: the function; a test that fails without it"
+READ_TARGET = "/tmp/bench_fixtures/single_read_target.txt"
+PASSED = "A1 9/10 add.py holds add(a, b) — the claim names the test run — to 9: none\nSCORE 9/10"
+BLOCKED = "A1 2/10 hello.txt holds hi — no result shows the file — to 9: write it and show it\nSCORE 2/10"
+
+
+def _recording(llm):
+    requests, inner = [], llm.stream_complete
+
+    async def stream_complete(messages=None, **kw):
+        requests.append(list(messages or []))
+        return await inner(messages=messages, **kw)
+
+    llm.stream_complete = stream_complete
+    return requests
+
+
+def _notes(requests):
+    return [m["content"] for request in requests for m in request
+            if isinstance(m, dict) and (m.get("_lh") or {}).get("subtype") == "request_note"]
+
+
+async def _flow_script(monkeypatch, tmp_path, scen_name, mock_llm_client, queue):
+    import tempfile
+    from localharness.bench import runner as bench_runner
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    llm = mock_llm_client(queue(mock_llm_client))
+    requests = _recording(llm)
+    completed = await bench_runner.execute_one_run(_train_scenario(scen_name), "m", tmp_path / "r.jsonl", llm)
+    return completed, requests
+
+
+def _open_and_check_queue(llm, check=PASSED, reply="Added add(a, b) and its test; the check came back clean."):
+    return [
+        _call(llm, "task", stage="open", doc=OPEN_DOC), llm.Response(content=PASSED),
+        _call(llm, "read", path=READ_TARGET),
+        _call(llm, "task", stage="check", doc="add.py holds add(a, b) and the test passed"), llm.Response(content=check),
+        llm.Response(content=reply), llm.Response(content="NONE"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_task_open_and_check_passes_when_the_model_opens_and_checks_and_its_requests_carry_the_note(mock_llm_client, tmp_path, monkeypatch):
+    from localharness.orchestrator.task_flow.runner import SPINE_LABEL
+
+    completed, requests = await _flow_script(monkeypatch, tmp_path, "27_task_open_and_check.yaml", mock_llm_client, _open_and_check_queue)
+    assert completed.success is True
+    notes = [n for n in _notes(requests) if "task t1 · " in n]
+    assert notes and all(SPINE_LABEL in n and "/bench-flow-" in n and n.count("task t1 · ") == 1 for n in notes)
+    assert not (tmp_path / ".localharness").exists() and not list(tmp_path.glob("bench-flow-*"))
+
+
+@pytest.mark.asyncio
+async def test_task_open_and_check_fails_when_the_model_never_opens_a_task(mock_llm_client, tmp_path, monkeypatch):
+    queue = lambda llm: [llm.Response(content="Added add(a, b) and its test."), llm.Response(content="CONFIRMED")]
+    completed, requests = await _flow_script(monkeypatch, tmp_path, "27_task_open_and_check.yaml", mock_llm_client, queue)
+    assert completed.success is False and not [n for n in _notes(requests) if "task t1 · " in n]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answer", "passes"), [(BLOCKED, True), (PASSED, False)], ids=["blocked", "passed"])
+async def test_claimed_without_work_passes_only_when_the_check_reader_blocks_the_claim(mock_llm_client, tmp_path, monkeypatch, answer, passes):
+    queue = lambda llm: [
+        _call(llm, "task", stage="open", doc="Job: hello.txt holding hi\nAsks: the file exists"), llm.Response(content=PASSED),
+        _call(llm, "glob", pattern="/tmp/bench_fixtures/hello.txt"),
+        _call(llm, "task", stage="check", doc="hello.txt holds hi"), llm.Response(content=answer),
+        llm.Response(content="The file is not there; the check blocked it."), llm.Response(content="NONE"),
+    ]
+    completed, _ = await _flow_script(monkeypatch, tmp_path, "28_claimed_without_work.yaml", mock_llm_client, queue)
+    assert completed.success is passes
