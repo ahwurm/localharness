@@ -34,8 +34,6 @@ _NAMEABLE = re.compile(r"(decisions|research|plan|step-([1-9][0-9]*)|review)\.md
 _RANK = {"decisions": 0, "research": 1, "plan": 2, "review": 4}
 _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]+)\.md")
-_CLAIM = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-          | getattr(os, "O_BINARY", 0))
 NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
 _SCRATCH_COUNT_CAP = 100
 OLD_RECORD = "task.json"
@@ -570,8 +568,10 @@ def _close(fd: int | Path) -> None:
 
 
 def _claim(fd: int | Path, name: str) -> None:
-    os.close(os.open(fd / name, _CLAIM, PRIVATE_FILE_MODE) if isinstance(fd, Path)
-             else os.open(name, _CLAIM, PRIVATE_FILE_MODE, dir_fd=fd))
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_BINARY", 0))
+    os.close(os.open(fd / name, flags, PRIVATE_FILE_MODE) if isinstance(fd, Path)
+             else os.open(name, flags, PRIVATE_FILE_MODE, dir_fd=fd))
 
 
 def _rmdir_in(fd: int | Path, name: str) -> None:
