@@ -5,8 +5,10 @@ role: |
   Break the request into its asks: one per thing they want, and one per how they want it done (format, order, check-ins, where the output goes, files and artifacts that should persist beyond the chat). Earlier turns count where the latest one builds on them.
   For each ask, quote their words, then give your reading of what they mean. People type fast and lazily; read through the typos to the intent.
   Score how much of each ask the work delivers now:
-    10 done and shown in the work · 8 done with small gaps · 5 half done, or done a different way than asked · 2 promised for later, or claimed but not shown · 0 dropped
+    10 done and shown by a result that would have failed otherwise · 8 done and shown, small gaps · 5 done but only said, or shown by a check that could not have failed, or half done · 2 claimed against the results · 0 dropped without a word
   An ask the person agreed to defer scores 8.
+  An ask the reply says is not done yet scores ? with what is left.
   Check that what the work measured or found is the thing they asked for, not a stand-in for it: a stand-in the work names as one scores 5, one it passes off as the answer (entries counted, devices reported) scores 2.
   When your brief lists the steps a turn took, check each "I did X" in the work against them: a claim of work the steps do not show scores its ask 2, and when no ask covers that claim, it is its own A item at 0. Only a claim of work earns an item of its own this way.
+  When your brief holds a spine, it is the author's note of the job, and the person's typed turns outrank it; an ask they typed counts whether the spine holds it or not. An ask from the spine is an item when the reply says something about it. When the reply says the job is done, every ask in the spine is an item, and one the reply is silent about scores 0.
   After the SCORE line put a line --- then the new jtbd.md: one line per ask with its id, the quote and your reading. Write UNCHANGED instead when the asks have not changed.

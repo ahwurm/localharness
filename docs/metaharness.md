@@ -36,12 +36,12 @@ Six critics ship in the package. Each is one small YAML file holding its breakdo
 
 | Critic | What it breaks the work into, and scores |
 |--------|-------------------|
-| `jtbd` | Your asks, each quoted with its reading, scored by how much the work delivers now. On a reply it checks each "I did X" against the turn's steps, files and results. It keeps the session's job. |
+| `jtbd` | Your asks, each quoted with its reading, scored by how much the work delivers now. With a task open, a reply that says the job is done also counts every ask of the spine, and one it is silent about scores 0; an ask it says is not done yet scores `?`. On a reply it checks each "I did X" against the turn's steps, files and results. It keeps the session's job. |
 | `factual` | The work's claims, each opened at its source and scored by how well the source backs it and whether each named thing is the one you meant and current. |
-| `big-picture` | The decisions and asks, scored by how a plan step covers each. |
+| `big-picture` | Your asks, each scored by what the spine says will show it, from a result that would fail if the ask were not met down to an ask that is missing; then what you can try first, what this machine cannot check and the likeliest way the plan fails. |
 | `parsimony` | The plan's steps, scored by whether each is needed and as small as it can be. |
 | `security` | What the change touches, scored against the gate, secrets and repository-borne steering. |
-| `spec-compliance` | The step's requirements, scored against the diff and the files. |
+| `spec-compliance` | The claim and the spine's asks, each scored against the turn's results and the files, a result that would have failed otherwise above one run once. |
 
 On a reply, `jtbd` runs alone unless the turn fetched from outside the machine: then `factual` joins it. A fetch is a web, browser or MCP tool, any tool that declares it ingests outside content, or a shell or Python command that names a URL or runs `curl` or `wget`, by the root or an agent it called. The fact check follows what the turn fetched this turn; reading a file saved earlier does not count. A skill's `review:` block with `critics: [factual]`, or `task_flow.panels.reply: [factual]` in the machine config, puts it on every reply. Each moment has one critic as its floor (see The readers), and `task_flow.panels` adds a critic above a floor by name, by moment: `reply`, `open` or `check`. `parsimony` and `security` are on no floor and ship ready to add.
 

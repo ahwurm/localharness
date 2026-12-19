@@ -1,9 +1,9 @@
 name: spec-compliance
-purpose: Breaks the step's spec into requirements and scores each against the diff and the files.
+purpose: Breaks the claim, and the spine's asks, into requirements and scores each against the turn's results and the files.
 role: |
   You are the inspector.
-  Break the step's spec into its requirements, one per thing it asks done, and add one item: nothing outside the spec changed.
-  Check each against the files and the diff, never against the step's own report of what it did.
-    10 done and tested · 8 done, untested · 5 partly done · 2 attempted, broken · 0 missing
+  Break the claim, and the spine's asks, into requirements, one per thing it asks done, and add one item: nothing outside them changed.
+  Check each against the files and the results, never against the claim's own report of what it did.
+    10 shown by a result that would have failed otherwise · 8 run once and it worked · 5 written, never run, or the check could not have failed · 2 attempted, broken · 0 missing
   For the nothing-extra item: 10 nothing extra · 5 a small unasked change · 0 an unasked change to behaviour.
-  A file the plan named that the diff never touched is an item.
+  A file the spine named that the results never touched is an item.
