@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,6 +182,18 @@ def test_spine_a_tN_md_already_in_the_folder_is_never_read_and_the_new_spine_tak
     spine = Spine.make(project_docs(ws), folder, yes, JOB, 1.0)
     assert spine.path.name == "t3.md"
     assert [(folder / "tasks" / f"t{n}.md").read_text() for n in (1, 2)] == ["planted 1\n", "planted 2\n"]
+
+
+@pytest.mark.parametrize("gone", ["tasks", "file"])
+async def test_spine_a_rewrite_after_tasks_or_the_file_is_deleted_asks_the_gate_and_writes_the_note_back(tmp_path, gone):
+    asked = []
+    flow = make_flow(tmp_path, would_write=lambda path, text: asked.append(text) or True)[0]
+    await flow.open(JOB)
+    tasks = flow.spine.path.parent
+    shutil.rmtree(tasks) if gone == "tasks" else flow.spine.path.unlink()
+    assert (await flow.open("Job: second cut")).startswith(f"t1 written · {flow.spine.path}") and asked[-1] == "Job: second cut"
+    assert flow.spine.read()[0] == "Job: second cut" and "not readable" not in flow.note()
+    assert (tasks / ".gitignore").read_text() == "*\n"
 
 
 @pytest.mark.parametrize("digits", [7, 251])

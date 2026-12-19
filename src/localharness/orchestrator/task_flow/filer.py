@@ -413,7 +413,7 @@ class Spine:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
         if self.in_project and not would_write(str(self.path), text):
             return NOT_REWRITTEN.format(path=self.path)
-        with self._folder() as fd:
+        with self._folder(create=True) as fd:
             _write_in(fd, self.path.name, text)
         self.written, self.at = text, now
         return None
