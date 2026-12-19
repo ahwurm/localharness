@@ -1737,9 +1737,16 @@ class AgentLoop:
             return None
         try:
             refusal = ask(tool_call.name, self._config.name, self._config.division or "", self._config.tools)
+            if not (isinstance(refusal, ToolResult) and refusal.success is False):
+                return None
+            logged, name = getattr(self._gate, "refused_logged", set()), tool_call.name[:64]
+            if (self._config.name, name) not in logged:
+                logged.add((self._config.name, name))
+                hint = "; add it to tools.add in the agent's file to allow it" if refusal.error_type == "permission_denied" else ""
+                log.warning("agent %r was refused tool %r%s", self._config.name, name, hint)
         except Exception:  # noqa: BLE001
             return None
-        return refusal if isinstance(refusal, ToolResult) and refusal.success is False else None
+        return refusal
 
     def _declares_purpose(self, name: str) -> bool:
         try:

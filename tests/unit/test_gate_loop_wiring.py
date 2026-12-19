@@ -8,6 +8,7 @@ silent.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -777,3 +778,110 @@ async def test_the_refused_text_is_masked_as_a_denials_is(bus, tmp_path, site):
     assert _model_text(session)[0].startswith("[tool error] Unknown tool '")
     for seen in bus.history(event_types=[Observation]):
         assert secret not in (seen.output or "") and secret not in (seen.error or "")
+
+
+# ----------------------------------------------- the first refusal of a tool by an agent is logged once
+
+_ADD_HINT = "; add it to tools.add in the agent's file to allow it"
+
+
+def _refusals(caplog) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "localharness.agent.loop" and "was refused tool" in r.getMessage()]
+
+
+async def _another(rig, bus, name, calls):
+    return AgentLoop(
+        config=AgentConfig(name=name, role="Test agent.", tools=_NOT_LISTED),
+        llm=MockLLMClient(calls), bus=bus, context_manager=ContextManager(), tool_registry=rig.registry,
+        permission_evaluator=PermissionEvaluator(), gate=rig.gate,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_the_first_refusal_of_a_tool_by_an_agent_is_logged_once_at_warning(bus, tmp_path, caplog, site):
+    caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
+    calls = _calls(("bash_exec", {"command": "one"}), ("bash_exec", {"command": "two"}), ("nothing_here", {}), ("peek", {}))
+    rig = await _rig(bus, tmp_path, calls, tools=_NOT_LISTED)
+    await _drive(site, rig.loop)
+
+    first, second = _refusals(caplog)
+    assert {r.levelno for r in (first, second)} == {logging.WARNING}
+    assert "'brief'" in first.getMessage() and "'bash_exec'" in first.getMessage()
+    assert first.getMessage().endswith(_ADD_HINT)
+    assert "'brief'" in second.getMessage() and "'nothing_here'" in second.getMessage()
+    assert "add it to tools.add" not in second.getMessage()
+    assert not any("peek" in r.getMessage() for r in _refusals(caplog))
+    assert rig.gate.checked == ["peek"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_the_logged_name_is_cut_to_64_characters_and_the_arguments_are_never_logged(bus, tmp_path, caplog, site):
+    caplog.set_level(logging.DEBUG, logger="localharness.agent.loop")
+    rig = await _rig(bus, tmp_path, _call("n" * 200, command="argument-value-never-logged"))
+    await _drive(site, rig.loop)
+
+    (record,) = _refusals(caplog)
+    assert repr("n" * 64) in record.getMessage() and "n" * 65 not in record.getMessage()
+    assert all("argument-value-never-logged" not in f"{r.getMessage()} {r.args}" for r in caplog.records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_two_agents_refused_the_same_tool_are_each_logged_once(bus, tmp_path, caplog, site):
+    caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
+    twice = _calls(("bash_exec", {"command": "one"}), ("bash_exec", {"command": "two"}))
+    rig = await _rig(bus, tmp_path, twice, tools=_NOT_LISTED)
+    other = await _another(rig, bus, "other", twice)
+    await _drive(site, rig.loop)
+    await _drive(site, other)
+
+    first, second = _refusals(caplog)
+    assert "'brief'" in first.getMessage() and "'other'" in second.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_helper_refused_the_same_tool_in_two_runs_of_one_session_is_logged_once(bus, tmp_path, caplog):
+    from localharness.agent.subagent import dispatch_config_subagent
+
+    caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
+    registry, shell = await _both()
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+
+    async def run(gate):
+        await dispatch_config_subagent(
+            "look", agent_config=AgentConfig(name="helper", role="Test helper.", tools=ToolConfig(add=["peek"])),
+            llm=MockLLMClient(_call("bash_exec", command="cargo build")), bus=bus, base_registry=registry,
+            parent_session_id="parent", permission_evaluator=PermissionEvaluator(), gate=gate,
+        )
+
+    gate = _gate(tmp_path, workspace, cls=_Counting, bus=bus, asker=None)
+    await run(gate)
+    await run(gate)
+    (record,) = _refusals(caplog)
+    assert "'helper'" in record.getMessage() and "'bash_exec'" in record.getMessage()
+    assert gate.checked == [] and shell.ran == []
+
+    await run(_gate(tmp_path, workspace, cls=_Counting, bus=bus, asker=None))
+    assert len(_refusals(caplog)) == 2
+
+
+class _LogMemoryFails:
+    def __contains__(self, key):
+        raise RuntimeError("boom")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_failure_while_logging_falls_through_to_the_gate_path(bus, tmp_path, caplog, site):
+    caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
+    rig = await _rig(bus, tmp_path, _call("bash_exec", command="cargo build"), tools=_NOT_LISTED)
+    rig.gate.refused_logged = _LogMemoryFails()
+    session = await _drive(site, rig.loop)
+
+    assert _refusals(caplog) == []
+    assert rig.gate.checked == ["bash_exec"] and len(rig.asked) == 1
+    assert rig.registry.dispatched == ["bash_exec"] and session.actions_taken == 1 and rig.shell.ran == []
+    assert _model_text(session) == [_not_permitted("bash_exec") if site == "turn" else ""]

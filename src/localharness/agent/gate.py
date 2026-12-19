@@ -494,6 +494,7 @@ class PermissionGate:
         self._config_deny = deny
         self._warned_cannot_ask = False
         self.taint = Taint()
+        self.refused_logged: set[tuple[str, str]] = set()
 
         self.pending: dict[int, PendingCall] = {}
         """Calls parked for a human, oldest first (owner ruling 2026-09-12).
