@@ -575,6 +575,18 @@ def test_the_stage_pipeline_stays_gone_from_the_flow_the_tool_the_bench_and_the_
         importlib.import_module("localharness.orchestrator.task_flow.record")
 
 
+def test_the_flows_turn_ends_through_turn_end_at_every_site():
+    import ast
+    import pathlib
+
+    import localharness
+
+    root = pathlib.Path(localharness.__file__).parent
+    direct = {str(f.relative_to(root)) for f in root.rglob("*.py") for node in ast.walk(ast.parse(f.read_text()))
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "end_turn"}
+    assert direct == {"orchestrator/task_flow/verbs.py"}
+
+
 def test_the_flow_keeps_only_the_open_close_check_and_note_calls():
     from localharness.orchestrator.task_flow import TaskFlow
 

@@ -956,7 +956,7 @@ class OrchestratorREPL:
                 images += fit_all(carried, self._agent._config.context.max_image_tokens)
             except ImageError as exc:
                 if self._flow is not None:
-                    self._flow.end_turn()
+                    turn_end(self._flow)
                 await self._channel.send_message(f"Not sent: {exc}", metadata={"style": "system.error"})
                 return None
         await self._bus.publish(

@@ -1,4 +1,4 @@
-"""The person's /task: the open task's note, the session docs, clear, and the rows a turn prints."""
+"""The person's /task (the note, the session docs, clear, the removed verbs), the rows a turn prints, and the flow's turn end."""
 from __future__ import annotations
 
 import time
@@ -50,7 +50,7 @@ def progress(flow: Any, subject: str, state: str, commands: tuple[str, ...], tai
 USAGE = "usage: /task · /task show [reply|job|review] · /task clear"
 GONE_VERBS = ("new", "research", "plan", "run", "accept", "stop")
 GONE = "/task {verb} is gone: tell the agent what you want · /task prints the note · /task clear closes it"
-SESSION_DOCS = {"reply": ("reply-review.md", NO_REVIEW), "job": ("jtbd.md", "no job yet"), "review": ("task-review.md", NO_REVIEW)}
+SHOW = {"reply": ("reply-review.md", NO_REVIEW), "job": ("jtbd.md", "no job yet"), "review": ("task-review.md", NO_REVIEW)}
 
 
 def _page(head: str, body: str, findings: str, phone: bool) -> tuple[str, ...]:
@@ -74,9 +74,9 @@ def _bare(flow: Any, levers: Levers, phone: bool) -> tuple[str, ...]:
 def _show(flow: Any, arg: str, levers: Levers, phone: bool) -> tuple[str, ...]:
     if not arg:
         return _bare(flow, levers, phone)
-    if arg not in SESSION_DOCS:
+    if arg not in SHOW:
         return (USAGE,)
-    name, empty = SESSION_DOCS[arg]
+    name, empty = SHOW[arg]
     text = flow.docs.read_session(name)
     return _page(name, text if text.strip() else empty, "", phone)
 

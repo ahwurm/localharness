@@ -344,9 +344,17 @@ def _project_tasks(project: Path, create: bool):
         _close(parent)
 
 
+def _spine_name(n: int) -> str:
+    return f"t{n}.md"
+
+
+def _harness_tasks(docs: Docs) -> Path:
+    return docs.state_dir / "agents" / docs.agent / "tasks"
+
+
 def _place(fd: int | Path, n: int, text: str) -> bool:
     """Claims `tN.md` and writes `text` to it; False when the name is taken, and a claim whose write fails is unlinked."""
-    name = f"t{n}.md"
+    name = _spine_name(n)
     try:
         _claim(fd, name)
     except FileExistsError:
@@ -400,12 +408,12 @@ class Spine:
             except (Refused, OSError):
                 n = 1
             for _ in range(_ATTEMPTS):
-                if not would_write(str(tasks / f"t{n}.md"), text):
+                if not would_write(str(tasks / _spine_name(n)), text):
                     break
                 with _project_tasks(project, True) as (fd, wrote):
                     ignored = ignored or wrote
                     if _place(fd, n, text):
-                        return cls(docs, project, n, tasks / f"t{n}.md", text, now, ignored)
+                        return cls(docs, project, n, tasks / _spine_name(n), text, now, ignored)
                     n = max(n, _highest_spine(fd)) + 1
             else:
                 raise Refused("no free task number")
@@ -413,15 +421,15 @@ class Spine:
             n = _highest_spine(fd) + 1
             for _ in range(_ATTEMPTS):
                 if _place(fd, n, text):
-                    return cls(docs, project, n, docs.state_dir / "agents" / docs.agent / "tasks" / f"t{n}.md", text, now)
+                    return cls(docs, project, n, _harness_tasks(docs) / _spine_name(n), text, now)
                 n = max(n, _highest_spine(fd)) + 1
         raise Refused("no free task number")
 
     @classmethod
     def carried(cls, docs: Docs, project: Path | None, n: int, path: Path, written: str | None, at: float | None) -> Spine | None:
         """The spine a rebuild carries, only when it is `tN.md` directly in the project's `tasks/` or the harness's task folder."""
-        homes = (docs.state_dir / "agents" / docs.agent / "tasks", *(() if project is None else (Path(project) / "tasks",)))
-        return cls(docs, project, n, path, written, at) if path.name == f"t{n}.md" and path.parent in homes else None
+        homes = (_harness_tasks(docs), *(() if project is None else (Path(project) / "tasks",)))
+        return cls(docs, project, n, path, written, at) if path.name == _spine_name(n) and path.parent in homes else None
 
     def write(self, text: str, would_write: Callable[[str, str], bool], now: float) -> str | None:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
