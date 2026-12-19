@@ -115,15 +115,12 @@ def test_bound_of_a_three_step_task_sums_the_units_the_table_names():
 
 
 ROWS = [
-    "armed", "running", "stopping", "stopping idle", "heard", "queued", "queued slash", "queued phone",
-    "decisions filed", "pass", "reopened", "blocked", "unreviewed", "interview open", "research blocked",
-    "research unreviewed", "plan unreviewed", "review blocked", "review unreviewed", "step pass",
+    "running", "heard", "queued", "queued slash", "queued phone", "pass", "blocked", "unreviewed", "interview open",
+    "research blocked", "research unreviewed", "plan unreviewed", "review blocked", "review unreviewed", "step pass",
     "step pass ended", "step pass last", "step blocked", "step unreviewed", "step accepted", "step stopped",
-    "halted", "halted cap", "not started", "done", "closed", "paused", "run needs a plan", "decisions unfiled",
-    "decisions blocked", "person decides", "nothing blocked", "nothing to revise", "research full",
-    "nothing to review", "no task", "open and not blocked", "step not executed", "step not in the plan",
-    "research closed", "done refused", "not adopted", "not the open task", "not a task doc",
-    "edited since filed",
+    "halted cap", "done", "run needs a plan", "decisions unfiled", "decisions blocked", "person decides",
+    "nothing to revise", "research full", "nothing to review", "no task", "open and not blocked", "step not executed",
+    "step not in the plan", "research closed", "done refused", "not adopted", "not a task doc", "edited since filed",
 ]
 
 
@@ -146,7 +143,6 @@ def test_lines_model_renderings_appear_verbatim():
         "the doc changed after it was filed; the person accepts it",
         "the task review blocked the plan; call stage=plan for the findings, then revise it",
         "panel unfinished; the person re-runs it",
-        "halted by the person",
         "the flow cap is spent for this turn; the person continues",
         f"{Caps.QUESTIONS} questions are filed; call stage=research to review them",
     ):
@@ -804,7 +800,7 @@ def test_every_need_is_owned_by_one_of_the_two_functions_and_the_sets_are_disjoi
     full = task(decisions="pass")
     full.questions = ["q"] * Caps.QUESTIONS
     halted = task(decisions="pass")
-    halted.halted = "stopped"
+    halted.halted = "cap"
     pre, nxt = set(), set()
     for record in (*matrix_states(), full, halted):
         for boundary in ("new", "research", "plan", "step", "task"):
@@ -875,20 +871,16 @@ def test_flag_is_consumed_only_through_consume_flag_after_next_unit_read_it():
 
 
 @pytest.mark.parametrize("boundary", ["new", "research", "plan", "step", "task"])
-@pytest.mark.parametrize(("halted", "model"), [
-    ("stopped", "halted by the person"),
-    ("cap", "the flow cap is spent for this turn; the person continues"),
-])
-def test_halted_refuses_every_boundary_before_any_kind(boundary, halted, model):
+def test_halted_refuses_every_boundary_before_any_kind(boundary):
     record = task(decisions="pass", plan="pass", steps=("unreviewed",))
-    record.halted = halted
+    record.halted = "cap"
     refused = next_unit(record, boundary, "doc")
-    assert refused.reason == "halted" and refused.model == model
+    assert refused.reason == "halted" and refused.model == "the flow cap is spent for this turn; the person continues"
 
 
 def test_halted_is_checked_after_done_and_clear_turn_clears_it_and_both_flags():
     record = task(decisions="pass", plan="accepted", steps=("pass",), stage="done")
-    record.halted = "stopped"
+    record.halted = "cap"
     assert next_unit(record, "new").reason == "done"
     record = task(decisions="pass")
     record.halted, record.flags = "cap", {"new": True, "plan": True}
@@ -1504,13 +1496,6 @@ def test_note_with_no_task_is_empty(tmp_path):
     assert flow.note() == ""
 
 
-def test_note_while_paused_is_empty(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    flow.open("fix login", 1)
-    flow.record.paused = True
-    assert flow.note() == ""
-
-
 def test_note_an_open_new_with_no_doc_filed_adds_the_interview_sentence(tmp_path):
     flow, *_ = make_flow(tmp_path)
     flow.open("fix login", 1)
@@ -1628,7 +1613,7 @@ async def test_refile_a_changed_executed_step_is_reopened_and_named_in_the_manif
 async def test_flow_end_turn_clears_the_flags_the_halt_the_cap_the_total_and_the_jtbd_bit(tmp_path):
     flow, _, _, _ = await planned(tmp_path)
     flow.record.flags.update(new=True, plan=True)
-    flow.record.halted = "stopped"
+    flow.record.halted = "cap"
     flow.cap.reserve(ChildBudget(actions=1, minutes=5.0), 0.0)
     flow.excluded, flow.reply_panel.jtbd_stood = 90.0, True
     flow.end_turn()
@@ -1676,25 +1661,14 @@ async def test_reopened_names_the_steps_a_refile_voided_and_is_empty_when_none_w
     assert flow.record.reopened == ()
 
 
-async def test_sentence_ends_the_root_note_while_it_is_set(tmp_path):
-    flow, _, _, _ = make_flow(tmp_path)
-    flow.open("fix login", 1)
-    plain = flow.note()
-    assert flow.sentence == "" and "Call task" not in plain
-    flow.sentence = 'Call task(stage="research") once.'
-    assert flow.note() == f"{plain}\n{flow.sentence}"
-    flow.sentence = ""
-    assert flow.note() == plain
-
-
 async def test_flow_wires_the_reply_panels_job_line_to_its_emit_sink(tmp_path):
     flow, _, _, _ = make_flow(tmp_path)
     assert flow.reply_panel.emit is flow.emit
 
 
-async def test_end_turn_clears_called_said_sentence_armed_busy_and_the_unit(tmp_path):
+async def test_end_turn_clears_called_said_busy_and_the_unit(tmp_path):
     flow, _, _, _ = make_flow(tmp_path)
-    flow.called, flow.said, flow.sentence, flow.armed = {"step"}, {"cap"}, "s", "plan"
+    flow.called, flow.said = {"step"}, {"cap"}
     flow.busy, flow.unit = True, ("step 1/2 executing", 25)
     flow.end_turn()
-    assert (flow.called, flow.said, flow.sentence, flow.armed, flow.busy, flow.unit) == (set(), set(), "", None, False, None)
+    assert (flow.called, flow.said, flow.busy, flow.unit) == (set(), set(), False, None)

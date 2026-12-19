@@ -48,7 +48,7 @@ from localharness.core.events import (
 )
 from localharness.core.interrupt import sigint_cancels
 from localharness.core.run_folder import is_private
-from localharness.orchestrator.task_flow.verbs import cancel_row, mid_turn, pause, render, task_command, turn_end
+from localharness.orchestrator.task_flow.verbs import mid_turn, render, task_command, turn_end
 from localharness.provider.runtimes import RUNTIMES, row_of
 from localharness.provider.server import key_destination
 
@@ -361,7 +361,6 @@ class OrchestratorREPL:
     _skills: SkillSession | None = None
     _switch: ModelSwitch | None = None
     _flow: Any = None
-    _stop_row = False
     _bracket: object | None = None
     _keeper: Any = None
 
@@ -1009,16 +1008,10 @@ class OrchestratorREPL:
 
     async def _flow_turn(self, turn: Any) -> Any:
         """Runs a turn so its flags and halt are cleared and its one end line printed on a finish, a cancel, an error and a kill."""
-        cancelled = False
         try:
             return await turn
-        except asyncio.CancelledError:
-            cancelled = True
-            raise
         finally:
-            levers = self._levers()
-            self._stop_row = cancelled and bool(cancel_row(self._flow, levers))
-            await asyncio.shield(self._notice(*turn_end(self._flow, levers, cancelled=cancelled)))
+            await asyncio.shield(self._notice(*turn_end(self._flow, self._levers())))
 
     # ------------------------------------------------------------------ #
     # Persistent type-anytime input box coordinator (box mode)
@@ -1196,9 +1189,6 @@ class OrchestratorREPL:
             await self._deliver_route(
                 clean, input_router.Decision(input_router.Route.QUEUE, "tier1", "image-attached"))
             return
-        if not forced and clean.lower().split() == ["/task", "stop"]:
-            await self._slash_task(" stop", " stop")
-            return
         words = clean.lower().split()
         if not forced and len(words) == 2 and words[0] == "/pending" and words[1].isdecimal():
             await self._handle_pending_cmd(words[1])
@@ -1323,14 +1313,14 @@ class OrchestratorREPL:
         try:
             await task
         except asyncio.CancelledError:
-            if self._cancelled_by_user and not self._stop_row:
+            if self._cancelled_by_user:
                 await self._channel.send_message(
                     "Turn cancelled.", metadata={"style": "system.info"}
                 )
         except Exception:  # noqa: BLE001 — run_turn owns its errors (TurnFailed → channel);
             log.warning("box turn task raised", exc_info=True)  # a stray one must not kill the REPL
         finally:
-            self._cancelled_by_user = self._stop_row = False
+            self._cancelled_by_user = False
 
     def _turn_context(self) -> str:
         """Compact running-turn summary for tier-2: current request + latest step/tool."""
@@ -1374,12 +1364,11 @@ class OrchestratorREPL:
                 if not (cancelled() or self._cancelled_by_user):
                     turn_task.cancel()
                     raise
-                if not self._stop_row:
-                    await self._channel.send_message(
-                        "Turn cancelled.", metadata={"style": "system.info"}
-                    )
+                await self._channel.send_message(
+                    "Turn cancelled.", metadata={"style": "system.info"}
+                )
             finally:
-                self._stop_row = self._cancelled_by_user = False
+                self._cancelled_by_user = False
 
     async def _handle_reasoning_cmd(self, arg: str) -> None:
         """/reasoning [on|off] — toggle the live reasoning stream on a channel that has one.
@@ -2117,8 +2106,6 @@ class OrchestratorREPL:
                 await self._bus.publish(ConversationCleared(agent_id=self._agent._config.name, session_id=sid))
             text = CLEAR_DROPPED.format(n=dropped) if dropped else CLEAR_DONE
         await self._channel.send_message(text, metadata={"style": "system.info"})
-        if self._flow is not None and not self._turn_running():
-            await self._notice(pause(self._flow, self._levers()))
 
     async def _slash_task(self, args: str, args_lower: str) -> None:
         levers = self._levers()

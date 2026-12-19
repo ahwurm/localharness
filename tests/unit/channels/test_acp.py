@@ -1538,7 +1538,7 @@ async def test_a_mid_message_task_is_a_plain_prompt(tmp_path):
     flow = await _planned_flow(tmp_path)
     channel, conn = _task_channel(tmp_path, flow)
     await channel.prompt("sess", _words("please /task run"))
-    assert channel._agent_loop.calls == [("please /task run", "typed")] and flow.armed is None
+    assert channel._agent_loop.calls == [("please /task run", "typed")]
 
 
 async def test_running_line_a_verb_mid_turn_names_the_unit_and_starts_nothing(tmp_path):
@@ -1571,14 +1571,14 @@ async def test_running_line_a_verb_mid_turn_names_the_unit_and_starts_nothing(tm
     ]
     release.set()
     await first
-    assert channel._agent_loop.calls == [("hello", "typed")] and flow.armed is None
+    assert channel._agent_loop.calls == [("hello", "typed")]
 
 
 async def test_an_ordinary_turn_ends_through_the_turn_end_on_an_error_too(tmp_path):
     flow = await _planned_flow(tmp_path)
 
     async def body(task):
-        flow.record.halted = "stopped"
+        flow.record.halted = "cap"
         raise RuntimeError("boom")
 
     channel, conn = _task_channel(tmp_path, flow, body)

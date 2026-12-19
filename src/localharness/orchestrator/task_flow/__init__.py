@@ -27,8 +27,7 @@ class TaskFlow:
         self.record, self.excluded, self.turn = record, 0.0, turn
         if record is not None:
             docs.adopted.add(record.id)
-        self.called, self.said, self.sentence, self.counted = set[str](), set[str](), "", dict[int, int]()
-        self.armed: str | None = None
+        self.called, self.said, self.counted = set[str](), set[str](), dict[int, int]()
         self.unit: tuple[str, int] | None = None
         self.busy = self.model_opened = False
         self.reply_panel.on_delivered = self.settle_close
@@ -110,4 +109,4 @@ class TaskFlow:
         self.called.clear()
         self.said.clear()
         self.counted.clear()
-        self.sentence, self.armed, self.unit, self.busy, self.model_opened = "", None, None, False, False
+        self.unit, self.busy, self.model_opened = None, False, False

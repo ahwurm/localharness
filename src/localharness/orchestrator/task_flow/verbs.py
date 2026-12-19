@@ -40,8 +40,8 @@ def render(key: str, levers: Levers, **fields: Any) -> str:
     line = LINES[key]
     if line.model and not line.commands:
         return ""
-    fields = {"stop": levers[0], "cancel": levers[1], "kept": "", "removed": "", "also": "", **fields}
-    counted = any(fields[k] for k in ("kept", "removed", "also"))
+    fields = {"stop": levers[0], "cancel": levers[1], "kept": "", **fields}
+    counted = bool(fields["kept"])
     state, commands = line.state, list(line.commands)
     if key == "pass" and fields.get("stage") == "plan":
         state += f", {_ranges(fields['reopened'])} reopened" if fields.get("reopened") else ""
@@ -84,11 +84,6 @@ _FOLDER_ARG = re.compile(r"t([1-9][0-9]{0,8})")
 SESSION_DOCS = {"reply": ("reply-review.md", NO_REVIEW), "job": ("jtbd.md", "no job yet")}
 FOREIGN = "not adopted · not made by this session"
 CLOSED = "closed · not resumable"
-
-
-def _also(flow: Any, record: Record) -> str:
-    n = scratch_clause(flow.scratch_count(record.id))
-    return f" and its {n}" if n else ""
 
 
 def _label(record: Record | None) -> str:
@@ -286,11 +281,8 @@ def _bare(flow: Any, levers: Levers) -> tuple[str, ...]:
     if record is None:
         return (*_none_open(flow, levers), *([notice("task", "old task.json", ["/task clear (removes it)"])] if flow.docs.old_record() else []))
     key, fields = _status(flow)
-    command = _put(LINES[key].commands[0], fields) if LINES[key].commands else "/task show"
-    head = " · ".join([f"t{record.id}", one_line(record.objective)[:Caps.LINE // 2], _put(LINES[key].state, fields),
-                       *["paused"] * record.paused])
-    row = render("paused", levers, task=f"t{record.id}", next=command, also=_also(flow, record)) if record.paused else render(key, levers, **fields)
-    return (head, row, *_unadopted(flow, levers))
+    head = " · ".join([f"t{record.id}", one_line(record.objective)[:Caps.LINE // 2], _put(LINES[key].state, fields)])
+    return (head, render(key, levers, **fields), *_unadopted(flow, levers))
 
 
 def _next(flow: Any) -> str:
@@ -300,38 +292,15 @@ def _next(flow: Any) -> str:
     return re.sub(r"\s*\([^)]*\)$", "", command)
 
 
-def pause(flow: Any, levers: Levers) -> str:
-    """Pauses an open task that is not done and returns its `paused` row, else empty."""
-    record = flow.record
-    if record is None or record.stage == "done":
-        return ""
-    record.paused = True
-    return render("paused", levers, task=_label(record), next=_next(flow), also=_also(flow, record))
-
-
-_EXECUTING = re.compile(r"step ([1-9][0-9]*)/([1-9][0-9]*) executing")
-
-
-def cancel_row(flow: Any, levers: Levers) -> str:
-    """The `step stopped` row for a cancel that came while an executor ran, else empty."""
-    hit = flow.busy and flow.unit and _EXECUTING.fullmatch(flow.unit[0])
-    return render("step stopped", levers, task=_label(flow.record), step=(int(hit[1]), int(hit[2])), bound=flow.unit[1]) if hit else ""
-
-
-def turn_end(flow: Any, levers: Levers, *, cancelled: bool) -> tuple[str, ...]:
-    """Reads what the turn left, clears it, and returns its one end line: stopped, halted or the status."""
-    record, called, unit = flow.record, set(flow.called), flow.unit
-    stopped = cancel_row(flow, levers) if cancelled else ""
+def turn_end(flow: Any, levers: Levers) -> tuple[str, ...]:
+    """Reads what the turn left, clears it, and returns its one end line: halted or the status."""
+    record, called = flow.record, set(flow.called)
     halted = record.halted if record else None
     flow.end_turn()
     if record is None:
         return ()
-    task = _label(record)
-    if stopped:
-        return (stopped,)
     if halted and record.stage != "done":
-        fields = {"next": _next(flow), "unit": unit[0] if unit else "this turn", "n": printed_bound(flow.limits.flow_cap_minutes)}
-        return (render("halted" if halted == "stopped" else "halted cap", levers, task=task, **fields),)
+        return (render("halted cap", levers, task=_label(record), next=_next(flow), n=printed_bound(flow.limits.flow_cap_minutes)),)
     return (status_row(flow, levers),) if called else ()
 
 

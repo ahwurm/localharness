@@ -544,7 +544,7 @@ def test_show_reply_and_job_read_the_session_docs_with_no_task_open(tmp_path):
     flow.docs.write_session("reply-review.md", "## round 1 · blockers 1\nverdict: blocked\n")
     flow.docs.write_session("jtbd.md", "fix login\n")
     assert show(flow, "reply")[1].startswith("## round 1") and show(flow, "job") == ("jtbd.md", "fix login\n")
-    assert flow.record is None and flow.armed is None
+    assert flow.record is None
 
 
 def test_show_bare_prints_the_pointed_doc_and_while_new_has_no_doc_the_interview_line(tmp_path):
@@ -649,15 +649,6 @@ def test_status_the_objective_is_cut_to_half_a_line_on_one_line_and_never_forges
     head = bare(flow)[0]
     assert head.startswith("t1 · ") and "\n" not in head and len(head.split(" · ")[1]) == Caps.LINE // 2
     assert head.endswith(" · plan blocked")
-
-
-def test_status_paused_ends_the_line_with_paused_and_the_second_row_names_the_command_and_clear(tmp_path):
-    flow = shelf(tmp_path, "pass", plan=FIVE)
-    executed(flow, 1, "pass")
-    executed(flow, 2, "blocked", 2)
-    flow.record.paused = True
-    assert bare(flow) == ("t1 · fix login · step 2/5 blocked · paused",
-                          "◆ t1 paused · /task run (retries) · clear (deletes t1)")
 
 
 def test_status_with_no_task_is_the_no_task_row_or_one_line_naming_the_folder_on_disk_and_an_old_record_adds_one(tmp_path):
@@ -942,33 +933,19 @@ async def test_repl_routed_messages_print_nothing_with_no_task_open(tmp_path):
 CLEARED = "Conversation cleared; the next message starts fresh."
 
 
-async def test_repl_clear_with_an_open_task_pauses_it_and_prints_the_paused_row(tmp_path):
+async def test_repl_clear_leaves_an_open_task_open_and_its_note_in_the_next_request(tmp_path):
     flow = await planned_flow(tmp_path)
     repl, channel, agent = flow_repl(flow)
-    assert flow.note() != ""
+    record, note = flow.record, flow.note()
+    assert note != ""
     assert await repl._handle_slash("/clear")
-    assert channel.sent == [CLEARED] and agent.cleared
-    assert channel.notices == ["◆ t1 paused · /task run · clear (deletes t1)"]
-    assert flow.record.paused is True and flow.note() == ""
-
-
-async def test_repl_clear_with_no_task_or_a_done_one_prints_only_the_clear_line(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    await repl._handle_slash("/clear")
-    assert channel.sent == [CLEARED] and channel.notices == []
-    flow = await planned_flow(tmp_path / "b")
-    flow.record.stage = "done"
-    repl, channel, agent = flow_repl(flow)
-    await repl._handle_slash("/clear")
-    assert channel.sent == [CLEARED] and channel.notices == [] and flow.record.paused is False
-
-
-async def test_repl_clear_while_a_turn_runs_pauses_nothing(tmp_path):
-    flow, repl, channel, agent = await running_repl(tmp_path)
+    assert channel.sent == [CLEARED] and agent.cleared and channel.notices == []
+    assert flow.record is record and flow.note() == note
+    flow, repl, channel, agent = await running_repl(tmp_path / "b")
+    record, note = flow.record, flow.note()
     await repl._handle_slash("/clear")
     assert channel.sent == ["A turn is running; send /clear when it ends."] and channel.notices == []
-    assert flow.record.paused is False
+    assert flow.record is record and flow.note() == note
     await end(repl)
 
 
@@ -1004,7 +981,7 @@ async def test_a_stop_the_turn_consumed_leaves_the_next_outer_cancel_to_propagat
     await asyncio.sleep(0)
     assert await repl._cancel_from_channel() is True
     await first
-    assert channel.sent == [] and repl._cancelled_by_user is False and repl._stop_row is False
+    assert channel.sent == [] and repl._cancelled_by_user is False
     second = asyncio.ensure_future(repl._await_turn_with_sigint(asyncio.ensure_future(asyncio.sleep(30))))
     await asyncio.sleep(0)
     second.cancel()

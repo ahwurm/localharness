@@ -811,15 +811,11 @@ class AcpChannel(ChannelAdapter):
 
     async def _ended(self, body: Any) -> None:
         """Runs a turn so its flags and halt are cleared and its one end line sent on a finish, a cancel and an error."""
-        cancelled = False
         try:
             await body
-        except asyncio.CancelledError:
-            cancelled = True
-            raise
         finally:
             if self._flow is not None:
-                await asyncio.shield(self._notices(*turn_end(self._flow, self.levers(), cancelled=cancelled)))
+                await asyncio.shield(self._notices(*turn_end(self._flow, self.levers())))
 
     async def _notices(self, *lines: str) -> None:
         for line in filter(None, lines):

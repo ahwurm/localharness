@@ -59,7 +59,6 @@ class Record:
     halted: str | None = None
     stopped_log: str = ""
     questions: list[str] = field(default_factory=list)
-    paused: bool = False
     filed_turn: dict[str, int] = field(default_factory=dict)
     reopened: tuple[int, ...] = ()
     closing: str | None = None
@@ -177,17 +176,12 @@ _BOUND = "up to <bound> min"
 _STOP = ("<stop>",)
 
 LINES: dict[str, Line] = {
-    "armed": Line("<verb> armed", _STOP, "cap <n> min"),
     "running": Line("<unit> running", _STOP, _BOUND),
-    "stopping": Line("stopping", ("<cancel>",), f"after this unit · {_BOUND}"),
-    "stopping idle": Line("stopping", ("<cancel>",), "before the next task call"),
     "heard": Line("heard", _STOP, "after this unit"),
     "queued": Line("queued", _STOP, "after this turn · ! nudges"),
     "queued slash": Line("queued", _STOP, "after this turn · a command waits"),
     "queued phone": Line("queued", _STOP, "after this turn"),
-    "decisions filed": Line("decisions filed", (), "from <n> turns"),
     "pass": Line("<stage> <verdict>", ("<next>",), _BOUND),
-    "reopened": Line("<stage> reopened", ("<cancel>",)),
     "blocked": Line("<stage> blocked", ("/task <verb> (reopens)", "show <doc>", "accept"), "<n> blockers"),
     "unreviewed": Line("<stage> unreviewed", ("/task <verb> (re-panels)", "<next>"), _BOUND,
                        "panel unfinished; the person re-runs it"),
@@ -205,20 +199,15 @@ LINES: dict[str, Line] = {
     "step unreviewed": Line("step N/M unreviewed", ("/task run (panels it)",), _BOUND),
     "step accepted": Line("step N/M accepted", ("/task run",), _BOUND),
     "step stopped": Line("step N/M stopped, files half-edited", ("/task run (re-runs)",), _BOUND),
-    "halted": Line("halted", ("<next> (continues)",), "after <unit> · clean", "halted by the person"),
     "halted cap": Line("halted", ("<next> (continues)",), "cap <n> min hit · clean",
                        "the flow cap is spent for this turn; the person continues"),
-    "not started": Line("<stage> not started", ("/task <verb>",), "the model answered instead"),
     "done": Line("done", ("/task show review",), "<kept>"),
-    "closed": Line("closed", ("/task show tN/<doc>",), "not resumable, docs kept<removed>"),
-    "paused": Line("paused", ("<next>", "clear (deletes tN<also>)")),
     "run needs a plan": Line("run needs a plan", ("/task plan",), "",
                              "run needs a passed or accepted plan; call stage=plan"),
     "decisions unfiled": Line("decisions unfiled", (), "", "the interview is open; ask, or file stage=new first"),
     "decisions blocked": Line("decisions blocked", ("/task new (reopens)", "accept"), "",
                               "decisions.md is blocked; the person reopens or accepts it"),
     "person decides": Line("person decides", (), "", "<doc> is blocked, <why>; the person decides"),
-    "nothing blocked": Line("nothing blocked", ("/task show",)),
     "nothing to revise": Line("nothing to revise", ("/task plan <change>",)),
     "research full": Line("research full", (), "", f"{Caps.QUESTIONS} questions are filed; call stage=research to review them"),
     "nothing to review": Line("nothing to review", (), "", "no unreviewed answer; next: plan"),
@@ -231,7 +220,6 @@ LINES: dict[str, Line] = {
     "done refused": Line("done", ("/task show review", "new <objective>"), "",
                          "the task is done; the person starts the next"),
     "not adopted": Line("not adopted", ("/task show tN/<doc>",)),
-    "not the open task": Line("not the open task", ("/task show tN/<doc>",)),
     "not a task doc": Line("not a task doc", ("/task show <doc>",)),
     "edited since filed": Line("<doc> edited since filed", ("/task accept <doc> (uses your edit)",), "",
                                "the doc changed after it was filed; the person accepts it"),
@@ -363,7 +351,7 @@ def _closed(record: Record) -> Need | None:
     if record.stage == "done":
         return need("done refused")
     if record.halted:
-        return need("halted" if record.halted == "stopped" else "halted cap")
+        return need("halted cap")
     return None
 
 

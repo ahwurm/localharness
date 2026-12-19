@@ -78,7 +78,7 @@ FOLLOW_UP = "a follow-up is answered in your reply, with no task call"
 def root_note(flow: TaskFlow) -> str:
     """The root's request note: one pointer line, and the interview sentence while `new` has no doc."""
     record = flow.record
-    if record is None or record.paused:
+    if record is None:
         return ""
     if record.stage == "done":
         return "\n".join((one_line(f"t{record.id} \u00b7 done \u00b7 {FOLLOW_UP}")[:Caps.LINE], scratch_line(flow)))
@@ -86,7 +86,7 @@ def root_note(flow: TaskFlow) -> str:
     head = " ".join(p for p in (record.stage, _verdict(record)) if p)
     pointer = one_line(f"t{record.id} \u00b7 {head} \u00b7 {next_line(record, boundary, flow.limits)}")[:Caps.LINE]
     interview = INTERVIEW_SENTENCE if record.stage == "new" and ("decisions.md", None) not in record.filed else ""
-    return "\n".join(p for p in (pointer, interview, scratch_line(flow), flow.sentence) if p)
+    return "\n".join(p for p in (pointer, interview, scratch_line(flow)) if p)
 
 
 NO_SCRATCH = "Files this task produces go in the project; the task folder is not yours to write."

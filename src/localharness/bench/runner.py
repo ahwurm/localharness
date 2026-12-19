@@ -738,7 +738,7 @@ async def _run_prompt(loop: Any, prompt: str, on_token: Callable) -> None:
 
     await _run_loop(loop, prompt, on_token)
     if (flow := getattr(loop, "__dict__", {}).get("_flow")) is not None:
-        for text in turn_end(flow, ("", ""), cancelled=False):
+        for text in turn_end(flow, ("", "")):
             log.info("bench flow: %s", text)
 
 
