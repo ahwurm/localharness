@@ -93,7 +93,17 @@ def harness_tasks(tmp_path) -> Path:
 
 
 def link(at: Path, target: Path) -> None:
-    at.symlink_to(target, target_is_directory=target.is_dir())
+    """A symlink, or on Windows without the privilege a junction, which the walk must refuse too."""
+    try:
+        at.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(at))
+
+
+file_links = pytest.mark.skipif(os.name == "nt", reason="a file symlink needs a privilege Windows withholds")
 
 
 def listing(folder: Path) -> list[str]:
@@ -242,6 +252,7 @@ def test_spine_a_link_in_the_harness_folder_is_the_walks_refusal_too(ws, tmp_pat
     assert listing(outside) == []
 
 
+@file_links
 @pytest.mark.parametrize("stale", [False, True])
 def test_spine_a_link_at_the_name_is_never_read_and_the_new_spine_takes_the_next_number(ws, tmp_path, monkeypatch, stale):
     folder, target = ws / ".localharness", tmp_path / "planted.txt"
@@ -268,6 +279,7 @@ def test_spine_a_link_that_appears_after_the_make_is_not_read_or_written_through
     assert behind.read_text() == JOB
 
 
+@file_links
 def test_spine_a_rewrite_replaces_a_link_at_the_name_and_never_writes_through_it(ws, tmp_path):
     folder, target = ws / ".localharness", tmp_path / "planted.txt"
     target.write_text(HARD)
