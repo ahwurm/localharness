@@ -32,8 +32,7 @@ class Script:
 
     async def __call__(self, config, task, **kw):
         self.calls.append(SimpleNamespace(
-            name=config.name, config=config, task=task, budget=kw.get("budget"), note=kw.get("request_note"),
-            path=kw.get("compact_md_path"), pipeline=kw.get("pipeline"), handles=kw.get("grant_handles")))
+            name=config.name, config=config, task=task, budget=kw.get("budget"), handles=kw.get("grant_handles")))
         answer = self.answers.get(config.name, "NONE")
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
