@@ -3654,7 +3654,7 @@ async def test_spine_start_hands_a_helper_the_open_tasks_note_once(tmp_path, mon
 
     async def record(task, **kwargs):
         briefs.append(task)
-        return "ok"
+        return subagent.DelegationResult("ok")
 
     _stub_start_boundaries(tmp_path, monkeypatch)
     seen = _capture_start(monkeypatch)

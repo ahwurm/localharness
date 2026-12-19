@@ -1267,7 +1267,7 @@ async def test_spine_bench_hands_a_helper_the_open_tasks_note(tmp_path, monkeypa
 
     async def record(task, **kwargs):
         briefs.append(task)
-        return "ok"
+        return subagent.DelegationResult("ok")
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(subagent, "dispatch_explore_subagent", record)
