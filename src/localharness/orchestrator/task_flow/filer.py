@@ -30,6 +30,7 @@ _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]{1,6})\.md")
 _CEILING = 999_999
 NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
+_FOLDER_GONE = "the folder that held t{n} is gone; close the task and open it again"
 _SCRATCH_COUNT_CAP = 100
 NO_REVIEW = "no review yet"
 _SECTION_BREAK = re.compile(r"(?m)^(?=##(?!#))")
@@ -399,7 +400,7 @@ class Spine:
 
     @classmethod
     def make(cls, docs: Docs, project: Path | None, would_write: Callable[[str, str], bool], text: str, now: float) -> Spine:
-        """Makes the spine where the gate lets the model's own `write` go, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
+        """Makes the spine where the gate lets the model's own `write` go and the project's folder is there, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
         ignored = False
         if project is not None:
             tasks = Path(project) / "tasks"
@@ -408,16 +409,17 @@ class Spine:
                     n = _highest_spine(fd) + 1
             except (Refused, OSError):
                 n = 1
-            for _ in range(_ATTEMPTS):
-                if n > _CEILING or not would_write(str(tasks / _spine_name(n)), text):
-                    break
-                with _project_tasks(project, True) as (fd, wrote):
-                    ignored = ignored or wrote
-                    if _place(fd, n, text):
-                        return cls(docs, project, n, tasks / _spine_name(n), text, now, ignored)
-                    n = max(n, _highest_spine(fd)) + 1
-            else:
-                raise Refused("no free task number")
+            with suppress(FileNotFoundError):
+                for _ in range(_ATTEMPTS):
+                    if n > _CEILING or not would_write(str(tasks / _spine_name(n)), text):
+                        break
+                    with _project_tasks(project, True) as (fd, wrote):
+                        ignored = ignored or wrote
+                        if _place(fd, n, text):
+                            return cls(docs, project, n, tasks / _spine_name(n), text, now, ignored)
+                        n = max(n, _highest_spine(fd)) + 1
+                else:
+                    raise Refused("no free task number")
         with docs._dir("tasks", create=True) as fd:
             n = _highest_spine(fd) + 1
             for _ in range(_ATTEMPTS):
@@ -438,8 +440,11 @@ class Spine:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
         if self.in_project and not would_write(str(self.path), text):
             return NOT_REWRITTEN.format(path=self.path)
-        with self._folder(create=True) as fd:
-            _write_in(fd, self.path.name, text)
+        try:
+            with self._folder(create=True) as fd:
+                _write_in(fd, self.path.name, text)
+        except FileNotFoundError:
+            return _FOLDER_GONE.format(n=self.n)
         self.written, self.at = text, now
         return None
 

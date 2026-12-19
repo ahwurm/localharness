@@ -197,6 +197,35 @@ async def test_spine_a_rewrite_after_tasks_or_the_file_is_deleted_asks_the_gate_
     assert (tasks / ".gitignore").read_text() == "*\n"
 
 
+@pytest.mark.parametrize("then", ["rewrite", "close_and_open"])
+async def test_spine_after_the_projects_folder_is_deleted_whole_open_says_so_or_opens_in_the_harness_folder(tmp_path, then):
+    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
+    await flow.open(JOB)
+    folder, written, at = tmp_path / "proj" / ".localharness", flow.spine.written, flow.spine.at
+    shutil.rmtree(folder)
+    if then == "rewrite":
+        assert await flow.open("Job: second cut") == "the folder that held t1 is gone; close the task and open it again"
+        assert (flow.spine.written, flow.spine.at) == (written, at)
+    else:
+        flow.close()
+        home = tmp_path / "state" / "agents" / "a" / "tasks" / "t1.md"
+        assert (await flow.open("Job: second cut")).startswith(f"t1 opened · {home}")
+        assert flow.spine.read()[0] == "Job: second cut"
+    assert not folder.exists()
+
+
+async def test_spine_a_link_put_where_the_deleted_projects_folder_was_is_still_the_walks_refusal(tmp_path):
+    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
+    await flow.open(JOB)
+    folder, outside = tmp_path / "proj" / ".localharness", tmp_path / "outside"
+    shutil.rmtree(folder)
+    outside.mkdir()
+    link(folder, outside)
+    flow.close()
+    assert "is a link or not a folder" in await flow.open(JOB) and flow.spine is None
+    assert listing(outside) == [] and not (tmp_path / "state" / "agents" / "a" / "tasks").exists()
+
+
 async def test_spine_a_carried_task_keeps_its_clear_line_said_its_path_line_said_and_its_header(tmp_path):
     from localharness.orchestrator.task_flow import TaskFlow
     from localharness.orchestrator.task_flow.verbs import clear_line
