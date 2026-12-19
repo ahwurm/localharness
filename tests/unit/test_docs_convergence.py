@@ -2178,13 +2178,16 @@ def test_metaharness_doc_bites():
         assert len(check_metaharness_doc(_swap(page, old, new))) == 1, old
 
 
+_REPLY_TITLES = _source_constant("src/localharness/channels/mobile/push.py", "REPLY_TITLES")
 CHANNEL_DOC_NEEDLES = (
     ("docs/zed.md", "A message that is only `/task <verb>` runs the verb as the terminal does"),
-    ("docs/zed.md", "There is no stop between units here"),
+    ("docs/zed.md", "Cancel ends the running turn at once and can leave its files half-edited"),
     ("docs/mobile.md", "your own stop sends no notification"),
+    ("docs/mobile.md", f"`{_REPLY_TITLES['blocked']}`"),
+    ("docs/mobile.md", f"`{_REPLY_TITLES['unread']}`"),
     ("docs/mobile.md", "An open task does not come back"),
     ("docs/mobile.md", "only what the deny class does not cover can still reach it"),
-    ("docs/mobile.md", "the phone has no stop between units"),
+    ("docs/mobile.md", "The stop button ends the running turn at once and can leave its files half-edited"),
     ("docs/mobile.md", "This private chat is not listed. It stays on this machine until you tap End or the server stops."),
     ("README.md", "stays on the machine, asleep, until you end it or `localharness mobile` stops"),
     ("SECURITY.md", "keeps its kind's title with a constant body"),
@@ -2192,7 +2195,7 @@ CHANNEL_DOC_NEEDLES = (
 
 
 def check_channel_docs(texts: dict[str, str]) -> list[str]:
-    """The phone and Zed docs say what `/task` and each channel's stop do to a task; the README and SECURITY.md say what a private chat keeps."""
+    """The phone and Zed docs say what `/task` and each channel's stop do, and the phone doc names both titles of a held reply; the README and SECURITY.md say what a private chat keeps."""
     flat = {rel: " ".join(text.split()) for rel, text in texts.items()}
     return [f"{rel} does not say {n}" for rel, n in CHANNEL_DOC_NEEDLES if n not in flat.get(rel, "")]
 

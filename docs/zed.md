@@ -134,10 +134,10 @@ Zed you get the review pane; the fallback is for other ACP clients.
 terminal.
 
 **`/task` works as a whole message.** A message that is only `/task <verb>` runs the verb as the
-terminal does (see [the metaharness](metaharness.md)); while a turn runs it is refused with a line
-naming what is running. Cancel ends the running unit of a task at once and can leave its files
-half-edited, and while a reply is being checked it delivers the reply unchecked. There is no stop
-between units here.
+terminal does (see [the metaharness](metaharness.md)); while a turn runs, `/task` and `/task show`
+answer at once and any other verb is not run: you get a row saying what is running and type it again
+afterwards. Cancel ends the running turn at once and can leave its files half-edited, and while a
+reply is being checked it delivers the reply unchecked.
 
 ## Not yet
 
