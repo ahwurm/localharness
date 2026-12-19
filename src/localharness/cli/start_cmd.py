@@ -3489,6 +3489,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             except Exception as exc:
                 warnings.append(f"mcp: {exc}")
         agent_config.tools.add[:] = [e for e in agent_config.tools.add if tool_registry.mcp_server_of(e) is None]
+        if agent_config.delegates == [] and "agent" not in agent_config.tools.deny:
+            agent_config.tools.deny.append("agent")
         from localharness.agent.context import floor_schemas
         try:
             held = {t.name for t in floor_schemas(

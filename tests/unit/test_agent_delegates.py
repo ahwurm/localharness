@@ -175,3 +175,46 @@ async def test_a_root_without_the_key_reaches_every_agent_as_before(tmp_path, mo
     result = await _tool(loop).run(agent_id="nobody", task="t")
     assert result.error.startswith("no agent 'nobody'. Agents: ") and "cruncher" in result.error
     assert "you may delegate only" not in result.error
+
+
+@pytest.mark.parametrize(
+    "root,holds",
+    [
+        ({}, True),
+        ({"delegates": ["a-b"]}, True),
+        ({"delegates": []}, False),
+        ({"delegates": [], "tools": {"deny": ["agent"]}}, False),
+    ],
+    ids=["none", "listed", "empty", "empty_and_already_denied"],
+)
+async def test_delegates_empty_leaves_the_root_without_the_agent_tool(tmp_path, monkeypatch, root, holds):
+    loop, _, _ = await _start(tmp_path, monkeypatch, root, "a-b")
+    cfg = loop._config
+    sentence = "Agents: listed in the agent tool" in loop._index
+    assert ("agent" in _shown(loop)) is holds and sentence is holds
+    assert (loop._tools.lookup_tool("agent", cfg.name, "", cfg.tools) is not None) is holds
+    assert cfg.tools.deny.count("agent") == (0 if holds else 1)
+    assert cfg.delegates == root.get("delegates")
+
+
+async def test_a_call_of_the_agent_tool_by_a_root_with_an_empty_list_is_the_registrys_refusal_and_runs_nothing(
+    tmp_path, monkeypatch
+):
+    from localharness.core.types import ToolCall
+
+    args = {"agent_id": "a-b", "task": "t"}
+    call = ToolCall(name="agent", arguments=args, id="c1")
+    loop, _, seen = await _start(tmp_path, monkeypatch, {"delegates": []}, "a-b")
+    cfg = loop._config
+    result = await loop._tools.dispatch("agent", args, "solo", "", cfg.tools)
+    assert not result.success and result.error_type == "permission_denied"
+    assert result.error == "Tool 'agent' exists but is not permitted for agent 'solo'"
+    refusal = loop._refusal(call)
+    assert refusal is not None and not refusal.success and refusal.error == result.error and seen == []
+
+    tmp = tmp_path / "listed"
+    tmp.mkdir()
+    loop, _, seen = await _start(tmp, monkeypatch, {"delegates": ["a-b"]}, "a-b")
+    assert loop._refusal(call) is None
+    assert (await loop._tools.dispatch("agent", args, "solo", "", loop._config.tools)).success
+    assert seen == ["a-b"]
