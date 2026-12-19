@@ -2082,6 +2082,7 @@ def test_self_check_gone_bites():
 
 _VERBS = "src/localharness/orchestrator/task_flow/verbs.py"
 _TASK_TOOL = "src/localharness/tools/builtin/task_tool.py"
+_RUNNER = "src/localharness/orchestrator/task_flow/runner.py"
 TASK_FORMS = tuple(part.split()[1] if len(part.split()) > 1 else ""
                    for part in _source_constant(_VERBS, "USAGE").removeprefix("usage: ").split(" · "))
 CRITIC_NAMES = tuple(sorted(p.stem for p in (SRC / "assets" / "critics").glob("*.yaml")))
@@ -2090,7 +2091,8 @@ METAHARNESS_NEEDLES = (
     "A reply the model wrote without using a tool goes to you as written", "Each critic's findings print as they land",
     "A reply panel prints no bound", f"{_FACT_CRITICS} also holds {_WEB_PAIR}",
     "scoring under 7 is a blocker, and under 8 with the review level at `max`",
-    "scores under 7 (under 8 with the review level at `max`); a `?` passes", _source_constant(_TASK_TOOL, "PURPOSE"))
+    "scores under 7 (under 8 with the review level at `max`); a `?` passes", _source_constant(_TASK_TOOL, "PURPOSE"),
+    _source_constant(_RUNNER, "AFTER_COMPACTION"))
 
 
 def _budget(b) -> str:
