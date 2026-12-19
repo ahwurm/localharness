@@ -34,12 +34,12 @@ def ws(tmp_path, monkeypatch):
     return home_project(tmp_path, monkeypatch)
 
 
-async def loop_of(gate, note=None) -> AgentLoop:
+async def loop_of(gate, note=None, held=("write", "edit"), **config) -> AgentLoop:
     full = ToolRegistry()
     await register_builtin_tools(full)
     return AgentLoop(
-        config=AgentConfig.model_validate({"name": "root", "role": "Test agent."}), llm=SimpleNamespace(), bus=EventBus(),
-        context_manager=ContextManager(), tool_registry=ToolRegistry.from_allowed(["write", "edit"], base_registry=full),
+        config=AgentConfig.model_validate({"name": "root", "role": "Test agent.", **config}), llm=SimpleNamespace(), bus=EventBus(),
+        context_manager=ContextManager(), tool_registry=ToolRegistry.from_allowed(list(held), base_registry=full),
         permission_evaluator=PermissionEvaluator(), gate=gate, request_note=note)
 
 
@@ -397,6 +397,14 @@ async def test_would_write_hands_the_gate_the_write_tools_facts_the_loops_deny_a
     assert loop.would_write("/p/x") is False
     loop._gate = SimpleNamespace(would_allow=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     assert loop.would_write("/p/x") is False
+
+
+@pytest.mark.parametrize("kw", [{"held": ("edit",)}, {"tools": {"deny": ["write"]}}], ids=["no_write_in_the_registry", "tools_deny_write"])
+async def test_spine_an_agent_that_holds_no_write_keeps_the_spine_in_the_harness_folder(ws, tmp_path, kw):
+    loop = await loop_of(gate_of(ws, tmp_path), **kw)
+    assert loop.would_write(str(ws / ".localharness" / "tasks" / "t1.md")) is False
+    spine = Spine.make(apart(tmp_path), ws / ".localharness", loop.would_write, JOB, 1.0)
+    assert spine.path == harness_tasks(tmp_path) / "t1.md" and not (ws / ".localharness" / "tasks").exists()
 
 
 def call(call_id, name, **arguments):
