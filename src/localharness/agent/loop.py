@@ -1812,7 +1812,7 @@ class AgentLoop:
 
     def _warn_unknown_tool_meta(self, tool_name: str) -> None:
         """Say once per session that a tool's schema could not be read (it now asks instead)."""
-        if tool_name in self._unknown_tool_meta_warned:
+        if (tool_name := str(tool_name)) in self._unknown_tool_meta_warned:
             return
         self._unknown_tool_meta_warned.add(tool_name)
         log.warning(

@@ -504,6 +504,11 @@ def test_extract_hermes_json_non_dict_arguments_is_parse_failure(converter: FnCa
     assert converter.extract_tool_calls(text) == []
 
 
+def test_extract_hermes_json_non_string_name_is_dropped(converter: FnCallConverter):
+    text = '<tool_call>{"name": ["glob"], "arguments": {}}</tool_call>'
+    assert converter.extract_tool_calls(text) == []
+
+
 # ---------------------------------------------------------------------------
 # Stray / unbalanced closing-tag tolerance (issue #14 — Qwen3.6 / llama.cpp drift)
 #

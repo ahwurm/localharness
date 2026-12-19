@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from localharness.agent.context import BUDGET_NOTE_PREFIX, ContextManager
-from localharness.agent.gate import GATE_ERROR_REASON, PermissionGate
+from localharness.agent.gate import DENIED_OBSERVATION_PREFIX, GATE_ERROR_REASON, PermissionGate
 from localharness.agent.gate_types import DEFAULT_MODE, Decision, PermissionRequest
 from localharness.agent.loop import AgentLoop, Session
 from localharness.agent.permissions import PermissionEvaluator
@@ -896,3 +896,35 @@ async def test_a_registry_that_raises_is_warned_about_once_per_tool(bus, tmp_pat
 
     (record,) = [r for r in caplog.records if "against the registry" in r.getMessage()]
     assert "'bash_exec'" in record.getMessage()
+
+
+_HOSTILE_NAMES = ["a\nWARNING forged record\x1b[31m\x00", "x\r\ny"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("name", _HOSTILE_NAMES)
+async def test_a_name_with_a_newline_or_control_character_is_refused_and_logged_as_one_record(
+    bus, tmp_path, caplog, site, name,
+):
+    caplog.set_level(logging.WARNING)
+    rig = await _rig(bus, tmp_path, _call(name))
+    session = await _drive(site, rig.loop)
+
+    _is_refused_before_the_gate(rig, session, site)
+    (record,) = _refusals(caplog)
+    assert "\n" not in record.getMessage() and "\r" not in record.getMessage() and "\x1b" not in record.getMessage()
+    assert repr(name) in record.getMessage()
+    assert len(_model_text(session)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [None, 7, ["bash_exec"], {"n": 1}, b"bash_exec"])
+async def test_a_name_that_is_not_a_string_ends_refused_without_raising_in_step(bus, tmp_path, name):
+    rig = await _rig(bus, tmp_path, _call(name))
+    session = await _drive("step", rig.loop)
+
+    assert rig.shell.ran == [] and rig.asked == [] and rig.registry.dispatched == [] and session.actions_taken == 0
+    _executed("step", session, 0)
+    (text,) = _model_text(session)
+    assert text.startswith(("[tool error]", DENIED_OBSERVATION_PREFIX))

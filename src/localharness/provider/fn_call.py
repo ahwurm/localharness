@@ -262,7 +262,7 @@ class FnCallConverter:
             # 'parameters' is a first-class alias everywhere else in this module (and the word the
             # system injection teaches), so a model blending both conventions must not lose its args.
             args = parsed.get("arguments", parsed.get("parameters", {}))
-            if not name:
+            if not name or not isinstance(name, str):
                 continue
             if isinstance(args, str):
                 args = self._repair_json(args) or {}
