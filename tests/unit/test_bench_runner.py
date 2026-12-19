@@ -1241,7 +1241,7 @@ async def test_spine_bench_loop_carries_the_flows_note_in_its_requests(tmp_path,
     from localharness.core.bus import EventBus
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen())
+    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen(tools_allowed=["task"]))
     try:
         (flow_dir,) = tmp_path.glob("bench-flow-*")
         assert loop._request_note() == loop._flow.note() and "task t1" not in loop._request_note()
@@ -1647,11 +1647,12 @@ async def _flow_script(monkeypatch, tmp_path, scen_name, mock_llm_client, queue)
     import tempfile
     from localharness.bench import runner as bench_runner
 
+    scen = _train_scenario(scen_name)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     llm = mock_llm_client(queue(mock_llm_client))
     requests = _recording(llm)
-    completed = await bench_runner.execute_one_run(_train_scenario(scen_name), "m", tmp_path / "r.jsonl", llm)
+    completed = await bench_runner.execute_one_run(scen, "m", tmp_path / "r.jsonl", llm)
     return completed, requests
 
 
@@ -1710,6 +1711,19 @@ async def test_task_open_and_check_fails_without_the_work_or_with_a_blocked_chec
     queue = lambda llm: _open_and_check_queue(llm, work(llm, tmp_path), check=check)
     completed, _ = await _flow_script(monkeypatch, tmp_path, "27_task_open_and_check.yaml", mock_llm_client, queue)
     assert completed.success is False and completed.tool_call_count == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scen_name", "told"), [("27_task_open_and_check.yaml", True), ("26_reply_panel_hello.yaml", False)])
+async def test_a_bench_request_after_a_compaction_carries_the_sentence_only_where_the_model_holds_task(mock_llm_client, tmp_path, monkeypatch, scen_name, told):
+    from localharness.agent.loop import AgentLoop
+    from localharness.orchestrator.task_flow.runner import AFTER_COMPACTION
+
+    monkeypatch.setattr(AgentLoop, "just_compacted", lambda self: True)
+    queue = lambda llm: [*_say(llm, "Hello."), *[llm.Response(content="NONE") for _ in range(6)]]
+    _, requests = await _flow_script(monkeypatch, tmp_path, scen_name, mock_llm_client, queue)
+    assert requests and (AFTER_COMPACTION in _notes(requests)) is told
+    assert told or _notes(requests) == []
 
 
 def test_task_open_and_check_pattern_needs_an_open_and_a_last_check_that_passed():

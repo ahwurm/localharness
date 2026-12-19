@@ -657,7 +657,8 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 panel=Panel.build(_agent_runner.run_config_child, agent_config.task_flow, emit=emit, docs=docs)[0],
                 emit=emit, docs=docs, turn_evidence=lambda: loop.turn_evidence(), messages=lambda: loop.messages(),
                 just_compacted=lambda: loop.just_compacted())
-        if flow is not None and "task" in scenario.tools_allowed:
+        holds_task = flow is not None and "task" in scenario.tools_allowed
+        if holds_task:
             from localharness.tools.builtin.task_tool import TaskTool
             tool_registry._tools["global"]["task"] = TaskTool(flow)
             tool_registry._schemas["task"] = tool_registry._tools["global"]["task"].info()
@@ -677,7 +678,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 # stable run id with a fresh per-turn uuid.
                 session_id=session_id,
                 reply_panel=None if flow is None else flow.panel,
-                request_note=None if flow is None else flow.note,
+                request_note=flow.note if holds_task else None,
             )
         except TypeError as e:
             raise RuntimeError(

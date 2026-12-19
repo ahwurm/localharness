@@ -199,7 +199,7 @@ class ScenarioSpec(BaseModel):
     )
     task_flow: bool = Field(
         default=False,
-        description="Run with a task flow: a per-run state dir on the gate, the reply panel at the loop's acceptance seam and the open task's note in every request.",
+        description="Run with a task flow: a per-run state dir on the gate, the reply panel at the loop's acceptance seam and, when its tools include task, the open task's note in every request.",
     )
     task_docs: dict[str, str] = Field(
         default_factory=dict,
