@@ -238,3 +238,16 @@ def test_loopback_call_still_counts_as_a_fetch():
 def test_loopback_command_with_an_extra_python_network_pattern_is_refused():
     with pytest.raises(IngestViaExecError):
         assert_no_ingest_via_exec(_SCHEMAS["bash_exec"], {"command": "curl -d 'import requests' localhost"}, has_ingest=False)
+
+
+@pytest.mark.asyncio
+async def test_with_the_floor_on_a_child_that_lists_only_the_shell_is_not_an_ingester(tmp_path):
+    reg = ToolRegistry()
+    await register_builtin_tools(reg)
+    cfg = ToolConfig(inherit=[], add=["bash_exec"])
+    assert reg._agent_has_ingest("kid", "", cfg) is False
+    marker = tmp_path / "ran"
+    result = await reg.dispatch("bash_exec", {"command": f"touch {marker}; curl -s http://127.0.0.1:9/"}, "kid", "", cfg)
+    assert result.error_type == "permission_denied" and "delegate to `web-researcher`" in (result.error or "")
+    assert not marker.exists()
+    assert reg._agent_has_ingest("kid", "", ToolConfig(inherit=[], add=["bash_exec", "web_fetch"])) is True
