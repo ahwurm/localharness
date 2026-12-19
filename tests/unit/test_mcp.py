@@ -32,7 +32,7 @@ from mcp.types import (
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from localharness.tools import mcp as mcp_mod
-from localharness.tools.mcp import MCPToolWrapper, MCPServerClient, MCPClientManager
+from localharness.tools.mcp import MCPToolWrapper, MCPServerClient, MCPClientManager, server_agent
 from localharness.tools.base import ToolSchema, ToolResult
 from localharness.tools.registry import ToolRegistry
 from pydantic import ValidationError
@@ -876,12 +876,11 @@ async def test_mcp_lookup_in_auto_mode_is_not_asked(tmp_path):
     from localharness.agent.gate import tool_meta_from_schema
     from localharness.agent.gate_types import GateSettings, Verdict
     from localharness.agent.verdict import GateContext, _kind, evaluate
-    from localharness.config.models import ToolConfig
 
     reg = ToolRegistry()
     await reg.register(_wrapper(), scope="mcp")
     reg.own("mcp-ctx", "mcp/ctx")
-    s = reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()).info()
+    s = reg.lookup_tool("ctx__a", "mcp-ctx", "", server_agent("ctx", ["ctx__a"]).tools).info()
     assert (s.host, s.ingest, s.result_origin, s.gate_family) == ("safe", "untrusted", "untrusted", None)
     meta = tool_meta_from_schema(s)
     assert _kind(s.name, meta) == "mcp"
@@ -1244,14 +1243,12 @@ async def test_a_server_that_lists_no_tools_is_refused_and_leaves_no_trace():
 
 @pytest.mark.asyncio
 async def test_two_servers_cannot_register_one_tool_name():
-    from localharness.config.models import ToolConfig
-
     first, second = _client("a", ("b__c",)), _client("a__b", ("c",))
     reg, manager, cards = await _bound(first, second, fit=lambda cfg: None)
     assert manager.said["a__b"] == "a__b: tool 'a__b__c' is already provided by MCP server 'a'; rename a server."
     assert manager.connected_servers == ["a"] and second.connected is False
     assert set(reg.mcp_tools_for("mcp-a")) == {"a__b__c"}
-    assert reg.lookup_tool("a__b__c", "mcp-a", "", ToolConfig()) is first.tools[0]
+    assert reg.lookup_tool("a__b__c", "mcp-a", "", server_agent("a", ["a__b__c"]).tools) is first.tools[0]
 
 
 @pytest.mark.asyncio

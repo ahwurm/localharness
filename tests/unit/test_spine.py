@@ -588,12 +588,20 @@ async def test_would_write_hands_the_gate_the_write_tools_facts_the_loops_deny_a
     assert loop.would_write("/p/x", JOB) is False
 
 
-@pytest.mark.parametrize("kw", [{"held": ("edit",)}, {"tools": {"deny": ["write"]}}], ids=["no_write_in_the_registry", "tools_deny_write"])
+@pytest.mark.parametrize("kw", [{"held": ("edit",)}, {"tools": {"deny": ["write"]}}, {"tools": {"inherit": [], "add": ["edit"]}}],
+                         ids=["no_write_in_the_registry", "tools_deny_write", "not_listed_in_tools"])
 async def test_spine_an_agent_that_holds_no_write_keeps_the_spine_in_the_harness_folder(ws, tmp_path, kw):
     loop = await loop_of(gate_of(ws, tmp_path), **kw)
     assert loop.would_write(str(ws / ".localharness" / "tasks" / "t1.md"), JOB) is False
     spine = Spine.make(apart(tmp_path), ws / ".localharness", loop.would_write, JOB, 1.0)
     assert spine.path == harness_tasks(tmp_path) / "t1.md" and not (ws / ".localharness" / "tasks").exists()
+
+
+async def test_spine_a_narrowed_root_that_lists_write_keeps_the_spine_in_the_project(ws, tmp_path):
+    folder = ws / ".localharness"
+    loop = await loop_of(gate_of(ws, tmp_path), tools={"inherit": [], "add": ["write", "edit"]})
+    spine = Spine.make(Docs(folder, True, "root", None), folder, loop.would_write, JOB, 1000.0)
+    assert spine.path == folder / "tasks" / "t1.md"
 
 
 async def test_spine_a_deny_pattern_on_the_text_keeps_it_out_of_the_project_as_it_stops_the_models_own_write(ws, tmp_path):

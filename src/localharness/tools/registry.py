@@ -1,5 +1,6 @@
 """ToolRegistry: scope resolution, Pydantic dispatch, and hook integration."""
 import difflib
+import functools
 import logging
 import time
 from collections.abc import Callable, Mapping
@@ -345,31 +346,24 @@ class ToolRegistry:
         division_id: str,
         tool_config: Any,  # ToolConfig from config/models.py
     ) -> dict[str, ToolSchema]:
-        resolved: dict[str, ToolProtocol] = {
-            n: t for n, t in self._tools["global"].items() if allowed_by_config(tool_config, n, "global")}
-
-        resolved.update({n: t for n, t in self._division_tools.get(division_id, {}).items()
-                         if allowed_by_config(tool_config, n, "division")})
-
-        # Agent-specific tools always applied
-        resolved.update(self._agent_tools.get(agent_id, {}))
-
-        # Force-add
-        for name in (tool_config.add or []):
-            tool = self._find_tool_by_name(name, agent_id)
-            if tool is None:
-                self.refuse_mcp_entry(name, agent_id)
-                import warnings
-                warnings.warn(
-                    f"Agent '{agent_id}' tool_config.add contains unknown tool '{name}'",
-                    stacklevel=2,
-                )
-            else:
+        find = self._finder(agent_id, division_id)
+        hold = self._holder(find, tool_config)
+        add = tool_config.add or []
+        resolved: dict[str, ToolProtocol] = {}
+        for name in dict.fromkeys([*self._tools["global"], *self._division_tools.get(division_id, {}),
+                                   *self._agent_tools.get(agent_id, {}), *add]):
+            tool, under_its_own_name = hold(name)
+            if under_its_own_name:
                 resolved[name] = tool
 
-        # Deny list wins
-        for name in (tool_config.deny or []):
-            resolved.pop(name, None)
+        for entry in add:
+            if find(entry) is None:
+                self.refuse_mcp_entry(entry, agent_id)
+                import warnings
+                warnings.warn(
+                    f"Agent '{agent_id}' tool_config.add contains unknown tool '{entry}'",
+                    stacklevel=2,
+                )
 
         if len(resolved) > self.TOOL_COUNT_WARNING_THRESHOLD:
             import warnings
@@ -472,11 +466,45 @@ class ToolRegistry:
         """
         names = {*self._tools["global"], *self.mcp_tools_for(agent_id),
                  *self._division_tools.get(division_id, {}), *self._agent_tools.get(agent_id, {})}
+        hold = self._holder(self._finder(agent_id, division_id), tool_config)
         return any(
-            (tool := self._get_tool_for_agent(n, agent_id, division_id, tool_config)) is not None
-            and ingests_untrusted(tool.info())
+            (tool := hold(n)[0]) is not None and ingests_untrusted(tool.info())
             for n in names
         )
+
+    def _finder(self, agent_id: str, division_id: str) -> Callable[[str], tuple[ToolProtocol, str] | None]:
+        """The one finding function: `find(name)` is the tool a name finds for this agent and the scope it was found in, or None."""
+        group = functools.cache(lambda: self.mcp_tools_for(agent_id))
+        buckets = (("agent", self._agent_tools.get(agent_id, {})),
+                   ("division", self._division_tools.get(division_id, {})),
+                   ("global", self._tools["global"]))
+
+        def find(name: str) -> tuple[ToolProtocol, str] | None:
+            for scope, bucket in buckets:
+                if name in bucket:
+                    return bucket[name], scope
+            tool = group().get(name.removeprefix("mcp:"))
+            return None if tool is None else (tool, "mcp")
+
+        return find
+
+    def _holder(self, find: Callable[[str], tuple[ToolProtocol, str] | None], tool_config: Any) -> Callable[[str], tuple[ToolProtocol | None, bool]]:
+        """`hold(name)` is the tool the agent holds under `name` and whether it holds it under that spelling; the `add` and `deny` entries are resolved once."""
+        def naming(entries: Any) -> set[int]:
+            return {id(hit[0]) for entry in entries or [] if (hit := find(entry)) is not None}
+
+        denied, added = naming(tool_config.deny), naming(tool_config.add)
+
+        def hold(name: str) -> tuple[ToolProtocol | None, bool]:
+            hit = find(name)
+            if hit is None or id(hit[0]) in denied:
+                return None, False
+            tool, scope = hit
+            if scope == "agent" or allowed_by_config(tool_config, name, scope):
+                return tool, True
+            return (tool, False) if id(tool) in added else (None, False)
+
+        return hold
 
     def _get_tool_for_agent(
         self,
@@ -485,15 +513,7 @@ class ToolRegistry:
         division_id: str,
         tool_config: Any,
     ) -> ToolProtocol | None:
-        if name in (tool_config.deny or []):
-            return None
-        if name in self._agent_tools.get(agent_id, {}):
-            return self._agent_tools[agent_id][name]
-        if name in self._division_tools.get(division_id, {}):
-            return self._division_tools[division_id][name]
-        if name in self._tools["global"]:
-            return self._tools["global"][name]
-        return self.mcp_tools_for(agent_id).get(name)
+        return self._holder(self._finder(agent_id, division_id), tool_config)(name)[0]
 
     # difflib's own default ratio; below it "did you mean" turns into noise.
     SUGGEST_CUTOFF: float = 0.6

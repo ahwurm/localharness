@@ -24,7 +24,7 @@ from localharness.config.grants import GrantStore
 from localharness.config.models import MCPServerConfig, ToolConfig
 from localharness.tools.builtin import web_tool
 from localharness.tools.builtin.web_tool import NO_PROJECT_FOLDER, WebFetchTool, _slug
-from localharness.tools.mcp import MCPClientManager, MCPServerClient, MCPToolWrapper
+from localharness.tools.mcp import MCPClientManager, MCPServerClient, MCPToolWrapper, server_agent
 from localharness.tools.registry import ToolRegistry, cut_output
 from tests.unit.test_web_fetch_guard import _serve, _text, public_web
 
@@ -208,7 +208,7 @@ async def _server(save_root, *texts, tool="docs", is_error=False, cap=12_288):
     manager = MCPClientManager(reg, save_root=save_root)
     manager._clients["ctx"] = client
     await manager.bind(lambda cfg: (lambda: None), lambda cfg: None)
-    return lambda: reg.dispatch(f"ctx__{tool}", {}, "mcp-ctx", "", ToolConfig())
+    return lambda: reg.dispatch(f"ctx__{tool}", {}, "mcp-ctx", "", server_agent("ctx", [f"ctx__{tool}"]).tools)
 
 
 def _aged(path: Path, text: str, age: int) -> None:

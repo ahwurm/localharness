@@ -9,7 +9,7 @@ from localharness.config.models import AgentConfig, ToolConfig
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import register_builtin_tools
 from localharness.tools.capabilities import MCPIsolationError, apply_root_capability_floor
-from localharness.tools.mcp import MCPToolWrapper
+from localharness.tools.mcp import MCPToolWrapper, server_agent
 from localharness.tools.registry import ToolRegistry, cut_output
 
 
@@ -43,9 +43,14 @@ async def test_root_cannot_dispatch_mcp_tool_by_name():
     assert reg.lookup_tool("ctx__a", "orchestrator", "", ToolConfig()) is None
     res = await reg.dispatch("ctx__a", {}, "orchestrator", "", ToolConfig())
     assert res.error_type == "not_found"
-    assert reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()) is not None
-    res = await reg.dispatch("ctx__a", {}, "mcp-ctx", "", ToolConfig())
+    own = server_agent("ctx", ["ctx__a"]).tools
+    assert reg.lookup_tool("ctx__a", "mcp-ctx", "", own) is not None
+    res = await reg.dispatch("ctx__a", {}, "mcp-ctx", "", own)
     assert res.success and res.output == "ok"
+    assert reg.lookup_tool("ctx__a", "mcp-ctx", "", ToolConfig()) is None
+    res = await reg.dispatch("ctx__a", {}, "mcp-ctx", "", ToolConfig())
+    assert res.error_type == "permission_denied"
+    assert res.error == "Tool 'ctx__a' exists but is not permitted for agent 'mcp-ctx'"
 
 
 @pytest.mark.asyncio
@@ -117,9 +122,10 @@ async def test_unset_optional_argument_omitted():
     reg = ToolRegistry()
     await reg.register(MCPToolWrapper("docs", "d", _DOCS_SCHEMA, session=session, server_name="ctx"), scope="mcp")
     reg.own("mcp-ctx", "mcp/ctx")
-    await reg.dispatch("ctx__docs", {"query": "x"}, "mcp-ctx", "", ToolConfig())
+    own = server_agent("ctx", ["ctx__docs"]).tools
+    await reg.dispatch("ctx__docs", {"query": "x"}, "mcp-ctx", "", own)
     assert session.call_tool.call_args.kwargs["arguments"] == {"query": "x", "limit": 5}
-    await reg.dispatch("ctx__docs", {"query": "x", "language": None}, "mcp-ctx", "", ToolConfig())
+    await reg.dispatch("ctx__docs", {"query": "x", "language": None}, "mcp-ctx", "", own)
     assert session.call_tool.call_args.kwargs["arguments"] == {"query": "x", "language": None, "limit": 5}
 
     stub = _DocsStub()
@@ -188,3 +194,30 @@ async def test_wrong_claude_tool_name_gets_the_tables_name():
     for name in ("TodoWrite", "AskUserQuestion"):
         assert (await said(name)).startswith(f"Unknown tool '{name}'. Callable tools: ")
     assert _TaskStub.ran is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["bash_exec", "write", "edit", "read", "grep", "tool_result_get"])
+async def test_a_call_outside_the_tools_list_is_refused_and_does_not_run(name, tmp_path):
+    from localharness.tools.builtin.agent_tool import AgentTool
+
+    async def idle(*a, **k):
+        return ""
+
+    reg = ToolRegistry()
+    await register_builtin_tools(reg, eviction_store=object())
+    await reg.register(AgentTool(agent_runner=idle), scope="global")
+    cfg = ToolConfig(inherit=[], add=["agent"])
+    marker, fresh, kept = tmp_path / "marker", tmp_path / "fresh.txt", tmp_path / "kept.txt"
+    kept.write_text("before")
+    args = {"bash_exec": {"command": f"touch {marker}"}, "write": {"path": str(fresh), "content": "x"},
+            "edit": {"path": str(kept), "old_string": "before", "new_string": "after"},
+            "read": {"path": str(kept)}, "grep": {"pattern": "before", "path": str(tmp_path)},
+            "tool_result_get": {"id": "x"}}[name]
+    assert reg.lookup_tool(name, "brief", "", cfg) is None
+    res = await reg.dispatch(name, args, "brief", "", cfg)
+    assert res.success is False and res.error_type == "permission_denied"
+    assert res.error == f"Tool '{name}' exists but is not permitted for agent 'brief'"
+    assert not marker.exists() and not fresh.exists() and kept.read_text() == "before"
+    assert set(reg.get_tools_for_agent("brief", "", cfg)) == {"agent"}
+    assert reg.lookup_tool("agent", "brief", "", cfg) is not None

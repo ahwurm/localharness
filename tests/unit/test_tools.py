@@ -1542,6 +1542,22 @@ async def test_unknown_tool_suggests_by_group_then_spelling():
 
 
 @pytest.mark.asyncio
+async def test_a_tool_outside_the_list_keeps_both_refusal_texts():
+    reg = ToolRegistry()
+    await reg.register(_EchoTool(), scope="global")
+    await reg.register(_DelegateTool(), scope="global")
+    config = ToolConfig(inherit=[], add=["agent"])
+    outside = await reg.dispatch("echo", {"message": "x"}, "agent-1", "div-1", config)
+    assert outside.error_type == "permission_denied"
+    assert outside.error == "Tool 'echo' exists but is not permitted for agent 'agent-1'"
+    misspelt = await reg.dispatch("ecoh", {}, "agent-1", "div-1", config)
+    assert misspelt.error_type == "not_found"
+    assert misspelt.error == "Unknown tool 'ecoh'. Callable tools: agent."
+    inside = await reg.dispatch("agent", {}, "agent-1", "div-1", config)
+    assert inside.success and inside.output == "delegated"
+
+
+@pytest.mark.asyncio
 async def test_existing_but_denied_tool_is_permission_denied_not_not_found():
     reg = ToolRegistry()
     await reg.register(_EchoTool(), scope="global")
