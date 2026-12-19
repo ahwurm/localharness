@@ -108,7 +108,7 @@ async def test_task_tool_a_doc_one_byte_over_the_cap_is_refused_naming_it_and_no
     assert (await run(flow, "open", "é" * 2001)).endswith("this one is 4002")
 
 
-@pytest.mark.parametrize("kw", [{"project": False}, {"would_write": lambda path: False}], ids=["no_project", "gate_says_no"])
+@pytest.mark.parametrize("kw", [{"project": False}, {"would_write": lambda path, text: False}], ids=["no_project", "gate_says_no"])
 async def test_task_tool_open_writes_nothing_under_the_project_where_the_gate_says_no_or_there_is_no_project(tmp_path, kw):
     state = tmp_path / "state"
     flow, script, rows = make_flow(tmp_path, state=state, **kw)
@@ -138,7 +138,7 @@ async def test_task_tool_a_link_at_the_projects_folder_or_at_tasks_is_the_walks_
 
 async def test_task_tool_a_no_from_the_gate_with_a_link_at_tasks_keeps_the_spine_in_the_harness_folder(tmp_path):
     state, outside = tmp_path / "state", tmp_path / "outside"
-    flow, script, rows = make_flow(tmp_path, would_write=lambda path: False, state=state)
+    flow, script, rows = make_flow(tmp_path, would_write=lambda path, text: False, state=state)
     outside.mkdir()
     link(project_of(tmp_path) / "tasks", outside)
     assert (await run(flow, "open", JOB)).startswith(f"t1 opened · {state / 'agents' / 'a' / 'tasks' / 't1.md'}")
@@ -199,11 +199,11 @@ async def test_task_tool_the_path_line_leaves_out_git_ignores_it_for_a_folder_th
 
 async def test_task_tool_the_path_line_waits_for_the_first_spine_that_lands_in_the_project(tmp_path):
     state = tmp_path / "state"
-    flow, script, rows = make_flow(tmp_path, would_write=lambda path: False, state=state)
+    flow, script, rows = make_flow(tmp_path, would_write=lambda path, text: False, state=state)
     await run(flow, "open", JOB)
     assert lines_told(rows, "note at") == [] and flow.pointed is False
     await run(flow, "close")
-    flow.would_write = lambda path: True
+    flow.would_write = lambda path, text: True
     await run(flow, "open", "Job: a second job")
     assert lines_told(rows, "note at") == [f"t1 · note at {project_of(tmp_path) / 'tasks' / 't1.md'} · git ignores it"]
     assert flow.pointed is True

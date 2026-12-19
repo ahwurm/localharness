@@ -1660,8 +1660,8 @@ class AgentLoop:
             return None
         return self._turn_evidence(self._live_turn[0]) if self._live_turn else ([], [], [])
 
-    def would_write(self, path: str) -> bool:
-        """Would the gate let this agent's own `write` to `path` through without asking? No for an agent that holds no `write`."""
+    def would_write(self, path: str, text: str) -> bool:
+        """Would the gate let this agent's own `write` of `text` to `path` through without asking? No for an agent that holds no `write`."""
         ask, lookup = getattr(self._gate, "would_allow", None), getattr(self._tools, "lookup_tool", None)
         if ask is None or lookup is None:
             return False
@@ -1669,7 +1669,7 @@ class AgentLoop:
             tool = lookup("write", self._config.name, self._config.division or "", self._config.tools)
             if tool is None:
                 return False
-            return ask(path, tool_meta_from_schema(tool.info()), agent_id=self._config.name, deny=self._deny_fn) is True
+            return ask(path, text, tool_meta_from_schema(tool.info()), agent_id=self._config.name, deny=self._deny_fn) is True
         except Exception:  # noqa: BLE001 — an unanswerable question is a no
             return False
 

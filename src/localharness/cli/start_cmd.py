@@ -3436,7 +3436,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             root=_boundary, config_dir=config_dir)
         flow = TaskFlow(
             panel=panel, emit=emit, docs=docs, project=workspace,
-            would_write=lambda path: agent_loop.would_write(path),
+            would_write=lambda path, text: agent_loop.would_write(path, text),
             turn_evidence=lambda: agent_loop.turn_evidence(),
             messages=lambda: agent_loop.messages(),
             carried=resume.task if resume is not None and not resume.slept else None,

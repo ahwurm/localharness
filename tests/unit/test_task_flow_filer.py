@@ -55,7 +55,7 @@ def _dir_link(target: Path, at: Path) -> None:
 
 
 def made(docs: Docs, text: str = "x") -> Spine:
-    return Spine.make(docs, None, lambda path: False, text, 0.0)
+    return Spine.make(docs, None, lambda path, text: False, text, 0.0)
 
 
 def first(docs: Docs) -> Spine:
@@ -63,7 +63,7 @@ def first(docs: Docs) -> Spine:
 
 
 def act(docs: Docs, op: str) -> object:
-    return {"spine": lambda: made(docs), "rewrite": lambda: first(docs).write("x", lambda path: False, 0.0),
+    return {"spine": lambda: made(docs), "rewrite": lambda: first(docs).write("x", lambda path, text: False, 0.0),
             "session": lambda: docs.write_session("jtbd.md", "x")}[op]()
 
 
@@ -225,7 +225,7 @@ def test_the_path_walk_windows_uses_makes_reads_and_writes_like_the_descriptor_w
     assert made(docs).n == spine.n + 1
     assert spine.read() == (text, len(text.encode()))
     assert spine.path.read_bytes() == text.encode()  # no newline translation
-    assert spine.write("changed", lambda path: False, 1.0) is None and spine.read() == ("changed", 7)
+    assert spine.write("changed", lambda path, text: False, 1.0) is None and spine.read() == ("changed", 7)
     docs.write_session("jtbd.md", "job")
     assert docs.read_session("jtbd.md") == "job"
 

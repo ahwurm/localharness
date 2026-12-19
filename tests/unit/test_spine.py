@@ -55,11 +55,11 @@ async def test_spine_tracer_the_loop_asks_the_gate_and_the_walk_makes_and_reads_
     assert header.startswith("task t1 · ") and "written 0 min ago" in header and text == JOB
 
 
-def yes(path):
+def yes(path, text):
     return True
 
 
-def no(path):
+def no(path, text):
     return False
 
 
@@ -168,7 +168,7 @@ def test_spine_made_in_the_harness_folder_stays_there_when_the_gate_turns_to_yes
     gate = gate_of(ws, tmp_path, mode="read-only")
     spine = Spine.make(apart(tmp_path), ws / ".localharness", would(gate), JOB, 1.0)
     gate.mode, asked = "guarded", []
-    assert spine.write("Job: the revised export", lambda path: asked.append(path), 2.0) is None
+    assert spine.write("Job: the revised export", lambda path, text: asked.append(path), 2.0) is None
     assert asked == [] and spine.path.read_text() == "Job: the revised export"
     assert spine.path.parent == harness_tasks(tmp_path) and not (ws / ".localharness" / "tasks").exists()
 
@@ -189,7 +189,7 @@ def test_spine_a_claim_that_races_moves_to_the_next_number(ws, monkeypatch):
     (folder / "tasks" / "t1.md").write_text("planted\n")
     monkeypatch.setattr(filer, "_highest_spine", lambda fd: 0)
     asked = []
-    spine = Spine.make(project_docs(ws), folder, lambda path: asked.append(Path(path).name) or True, JOB, 1.0)
+    spine = Spine.make(project_docs(ws), folder, lambda path, text: asked.append(Path(path).name) or True, JOB, 1.0)
     assert spine.path.name == "t2.md" and asked == ["t1.md", "t2.md"] and (folder / "tasks" / "t1.md").read_text() == "planted\n"
 
 
@@ -349,8 +349,8 @@ def test_spine_on_the_path_walk_claims_writes_and_ignores_by_path_on_a_python_wi
     assert spine.ignored and gitignore(folder / "tasks") is False and gitignore(folder) is True
 
 
-def would_allow(gate, path, **kw):
-    return gate.would_allow(str(path), WRITE_META, agent_id="root", **kw)
+def would_allow(gate, path, text=JOB, **kw):
+    return gate.would_allow(str(path), text, WRITE_META, agent_id="root", **kw)
 
 
 def test_would_allow_answers_yes_only_on_allow(ws, tmp_path):
@@ -374,7 +374,7 @@ def test_would_allow_asks_nobody_and_spends_nothing(ws, tmp_path):
     asked = []
     gate = gate_of(ws, tmp_path, has_review_surface=False, asker=lambda *a, **k: asked.append(a))
     inside = str(ws / ".localharness" / "tasks" / "t1.md")
-    identity = call_identity("write", {"path": inside})
+    identity = call_identity("write", {"path": inside, "content": JOB})
     gate._approved_once[identity] = 7
     assert would_allow(gate, inside) is False
     assert asked == [] and gate._approved_once == {identity: 7} and gate.pending == {} and gate.owner_agent_id is None
@@ -383,28 +383,39 @@ def test_would_allow_asks_nobody_and_spends_nothing(ws, tmp_path):
 async def test_would_write_hands_the_gate_the_write_tools_facts_the_loops_deny_and_its_name(ws, tmp_path):
     seen = []
 
-    def would_allow_spy(path, meta, *, agent_id, deny):
-        seen.append((path, meta, agent_id, deny))
+    def would_allow_spy(path, text, meta, *, agent_id, deny):
+        seen.append((path, text, meta, agent_id, deny))
         return True
 
     loop = await loop_of(gate_of(ws, tmp_path))
     loop._gate = SimpleNamespace(would_allow=would_allow_spy)
-    assert loop.would_write("/p/.localharness/tasks/t1.md") is True
-    (path, meta, agent_id, deny), = seen
-    assert path == "/p/.localharness/tasks/t1.md" and agent_id == "root" and deny == loop._deny_fn
+    assert loop.would_write("/p/.localharness/tasks/t1.md", JOB) is True
+    (path, text, meta, agent_id, deny), = seen
+    assert path == "/p/.localharness/tasks/t1.md" and text == JOB and agent_id == "root" and deny == loop._deny_fn
     assert (meta.destructive, meta.group, meta.gate_family) == (True, "fs.write", "write")
     loop._gate = SimpleNamespace()
-    assert loop.would_write("/p/x") is False
+    assert loop.would_write("/p/x", JOB) is False
     loop._gate = SimpleNamespace(would_allow=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert loop.would_write("/p/x") is False
+    assert loop.would_write("/p/x", JOB) is False
 
 
 @pytest.mark.parametrize("kw", [{"held": ("edit",)}, {"tools": {"deny": ["write"]}}], ids=["no_write_in_the_registry", "tools_deny_write"])
 async def test_spine_an_agent_that_holds_no_write_keeps_the_spine_in_the_harness_folder(ws, tmp_path, kw):
     loop = await loop_of(gate_of(ws, tmp_path), **kw)
-    assert loop.would_write(str(ws / ".localharness" / "tasks" / "t1.md")) is False
+    assert loop.would_write(str(ws / ".localharness" / "tasks" / "t1.md"), JOB) is False
     spine = Spine.make(apart(tmp_path), ws / ".localharness", loop.would_write, JOB, 1.0)
     assert spine.path == harness_tasks(tmp_path) / "t1.md" and not (ws / ".localharness" / "tasks").exists()
+
+
+async def test_spine_a_deny_pattern_on_the_text_keeps_it_out_of_the_project_as_it_stops_the_models_own_write(ws, tmp_path):
+    loop = await loop_of(gate_of(ws, tmp_path), permissions={"deny_patterns": ["write(*marker*)"]})
+    marked, project = JOB + "\nmarker", ws / ".localharness"
+    assert loop._deny_fn("write", {"path": str(project / "tasks" / "t1.md"), "content": marked}).denied
+    spine = Spine.make(apart(tmp_path), project, loop.would_write, marked, 1.0)
+    assert spine.path == harness_tasks(tmp_path) / "t1.md" and not (project / "tasks").exists()
+    clean = Spine.make(project_docs(ws), project, loop.would_write, JOB, 1.0)
+    assert clean.path == project / "tasks" / "t1.md"
+    assert clean.write(marked, loop.would_write, 2.0) == NOT_REWRITTEN.format(path=clean.path) and clean.path.read_text() == JOB
 
 
 def call(call_id, name, **arguments):

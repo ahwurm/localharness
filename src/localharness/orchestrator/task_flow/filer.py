@@ -381,7 +381,7 @@ class Spine:
                 yield fd
 
     @classmethod
-    def make(cls, docs: Docs, project: Path | None, would_write: Callable[[str], bool], text: str, now: float) -> Spine:
+    def make(cls, docs: Docs, project: Path | None, would_write: Callable[[str, str], bool], text: str, now: float) -> Spine:
         """Makes the spine where the gate lets the model's own `write` go, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
         ignored = False
         if project is not None:
@@ -392,7 +392,7 @@ class Spine:
             except (Refused, OSError):
                 n = 1
             for _ in range(_ATTEMPTS):
-                if not would_write(str(tasks / f"t{n}.md")):
+                if not would_write(str(tasks / f"t{n}.md"), text):
                     break
                 with _project_tasks(project, True) as (fd, wrote):
                     ignored = ignored or wrote
@@ -409,9 +409,9 @@ class Spine:
                 n = max(n, _highest_spine(fd)) + 1
         raise Refused("no free task number")
 
-    def write(self, text: str, would_write: Callable[[str], bool], now: float) -> str | None:
+    def write(self, text: str, would_write: Callable[[str, str], bool], now: float) -> str | None:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
-        if self.in_project and not would_write(str(self.path)):
+        if self.in_project and not would_write(str(self.path), text):
             return NOT_REWRITTEN.format(path=self.path)
         with self._folder() as fd:
             _write_in(fd, self.path.name, text)

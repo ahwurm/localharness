@@ -670,10 +670,10 @@ class PermissionGate:
             **marks,
         )
 
-    def would_allow(self, path: str, tool_meta: ToolMeta, *, agent_id: str, deny: Optional[DenyFn] = None) -> bool:
-        """Would this agent's own `write` to `path` pass without asking anyone?"""
+    def would_allow(self, path: str, text: str, tool_meta: ToolMeta, *, agent_id: str, deny: Optional[DenyFn] = None) -> bool:
+        """Would this agent's own `write` of `text` to `path` pass without asking anyone?"""
         try:
-            ctx, params = self.context(deny, agent_id), {"path": path}
+            ctx, params = self.context(deny, agent_id), {"path": path, "content": text}
             if harness_config_file_target("write", params, ctx, self.settings) is not None:
                 return False
             return evaluate("write", params, tool_meta, ctx, self.settings).verdict is Verdict.ALLOW

@@ -33,7 +33,7 @@ class TaskFlow:
     """The open task and its spine, the three calls on it, and the host's callables they reach through."""
 
     def __init__(self, *, panel: Panel, emit: Callable[[str, str, tuple, str], None] | None, docs: Docs,
-                 project: Path | None = None, would_write: Callable[[str], bool] = lambda path: False,
+                 project: Path | None = None, would_write: Callable[[str, str], bool] = lambda path, text: False,
                  turn_evidence: Callable[[], tuple | None] = lambda: None,
                  messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple[int, Path] | None = None) -> None:
         self.panel, self.emit, self.docs, self.project = panel, emit, docs, project

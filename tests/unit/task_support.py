@@ -46,7 +46,7 @@ class Script:
         return [c for c in self.calls if c.name == name]
 
 
-def make_flow(tmp_path, answers=None, messages=TYPED, project=True, would_write=lambda path: True, evidence=None,
+def make_flow(tmp_path, answers=None, messages=TYPED, project=True, would_write=lambda path, text: True, evidence=None,
               config=None, state=None):
     """`(flow, script, rows)`; `state` keeps the harness's own folder apart from the project's, as a private run's is."""
     root = tmp_path / "proj" / ".localharness"
@@ -74,7 +74,7 @@ def gate_of(project, tmp_path, **kw) -> PermissionGate:
 
 
 def would(gate):
-    return lambda path: gate.would_allow(path, WRITE_META, agent_id="root")
+    return lambda path, text: gate.would_allow(path, text, WRITE_META, agent_id="root")
 
 
 def home_project(tmp_path, monkeypatch):
