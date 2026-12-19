@@ -1979,7 +1979,7 @@ async def dispatch_cruncher_subagent(
     return f"{header}\n\n{answer or '(no answer)'}"
 
 
-_NOT_GIVEN_THE_NOTE = ("cruncher", "search-verifier")
+_NOT_GIVEN_THE_NOTE = ("cruncher", "search-verifier", "web-researcher")
 
 
 def make_explore_agent_runner(

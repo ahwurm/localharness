@@ -450,19 +450,22 @@ async def test_spine_a_configured_helper_is_briefed_with_the_header_and_fence_on
     assert [brief.count(line) for line in BLOCK_LINES] == [1, 1, 1]
 
 
-@pytest.mark.parametrize("name, dispatcher", [
-    ("explore", "dispatch_explore_subagent"),
-    ("web-researcher", "dispatch_web_subagent"),
-])
-async def test_spine_a_built_in_helper_is_briefed_with_the_header_and_fence_once(base, monkeypatch, name, dispatcher):
+async def test_spine_explore_is_briefed_with_the_header_and_fence_once(base, monkeypatch):
     briefs = []
-    monkeypatch.setattr(subagent, dispatcher, _fake_dispatch(briefs))
-    await make_runner(base, spine=lambda: BLOCK)(name, "look")
+    monkeypatch.setattr(subagent, "dispatch_explore_subagent", _fake_dispatch(briefs))
+    await make_runner(base, spine=lambda: BLOCK)("explore", "look")
     (brief,) = briefs
     assert brief.startswith("look") and brief.endswith("\n\n" + BLOCK) and brief.count(BLOCK) == 1
 
 
-@pytest.mark.parametrize("name", ["cfg", "explore", "web-researcher"])
+async def test_spine_the_web_researcher_is_handed_its_brief_as_written_and_the_spine_is_not_read(base, monkeypatch):
+    briefs, reads = [], []
+    monkeypatch.setattr(subagent, "dispatch_web_subagent", _fake_dispatch(briefs))
+    await make_runner(base, spine=lambda: reads.append(1) or BLOCK)("web-researcher", "find the CSV spec")
+    assert briefs == ["find the CSV spec"] and reads == []
+
+
+@pytest.mark.parametrize("name", ["cfg", "explore"])
 async def test_spine_a_helpers_result_shows_the_brief_as_written_and_holds_no_block(base, loops, monkeypatch, name):
     monkeypatch.setattr(subagent, "_count_session_tool_calls", lambda bus, sid: 1)
     runner = make_runner(base, load_agent=lambda n: config_child(), spine=lambda: BLOCK)
@@ -553,4 +556,4 @@ async def test_spine_the_callable_is_read_once_per_dispatch_and_not_handed_to_a_
     await runner("explore", "look")
     assert len(reads) == 2
     await runner("web-researcher", "look")
-    assert len(reads) == 3 and len(nested) == 1 and nested[0].get("spine") is None
+    assert len(reads) == 2 and len(nested) == 1 and nested[0].get("spine") is None
