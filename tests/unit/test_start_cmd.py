@@ -3625,20 +3625,25 @@ async def test_task_flow_start_hands_the_loop_the_panel_and_the_note_and_registe
     (kw,), (repl,) = seen["loop"], seen["repl"]
     flow = kw["request_note"].__self__
     (tool,) = [t for t in kw["tool_registry"].global_tools() if t.info().name == "task"]
-    assert tool._flow is flow and kw["reply_panel"] is flow.reply_panel and kw["request_note"] == flow.note
+    assert tool._flow is flow and kw["reply_panel"] is flow.panel and kw["request_note"] == flow.note
     assert "task_context" not in kw and repl["task_flow"] is flow
     assert kw["tool_registry"].schema_of("task").result_origin == "untrusted"
 
 
-async def test_task_flow_start_holds_no_record_no_tasks_folder_and_the_roots_tools(tmp_path, monkeypatch):
+async def test_task_flow_start_holds_no_spine_makes_no_tasks_folder_and_reads_none_that_is_there(tmp_path, monkeypatch):
     from localharness.cli.start_cmd import _start_async
 
     _stub_start_boundaries(tmp_path, monkeypatch)
     seen = _capture_start(monkeypatch)
     await _start_async(None, False, False, str(tmp_path))
     flow = seen["repl"][0]["task_flow"]
-    assert flow.record is None and not list(tmp_path.glob("agents/*/tasks"))
-    assert {"agent", "task"} <= set(flow.root_tools) and flow.root_tools == sorted(flow.root_tools)
+    assert flow.spine is None and flow.note() == "" and not list(tmp_path.glob("agents/*/tasks"))
+    planted = tmp_path / "agents" / "orchestrator" / "tasks" / "t1.md"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("Job: export the orders as CSV")
+    await _start_async(None, False, False, str(tmp_path))
+    flow = seen["repl"][1]["task_flow"]
+    assert flow.spine is None and flow.note() == ""
 
 
 async def test_state_dirs_the_gate_holds_the_state_folder_once_realpathed_through_a_symlink(tmp_path, monkeypatch):
@@ -3672,24 +3677,24 @@ async def test_state_dirs_a_write_into_the_session_docs_is_denied_by_the_start_g
 
 
 class _SinkChannel:
-    def __init__(self, status_row=False):
-        self.status_row, self.sent = status_row, []
+    def __init__(self, has_row=False):
+        self.has_row, self.sent = has_row, []
 
     def levers(self):
         return ("Ctrl+C (now)", "Ctrl+C (now)")
 
     def has_status_row(self):
-        return self.status_row
+        return self.has_row
 
     async def send_notice(self, line):
         self.sent.append(line)
 
 
-def _sink_of(tmp_path, status_row=False):
+def _sink_of(tmp_path, has_row=False):
     from localharness.cli.start_cmd import _task_sink
     from tests.unit.task_support import make_flow
 
-    channel = _SinkChannel(status_row)
+    channel = _SinkChannel(has_row)
     return _task_sink(channel, make_flow(tmp_path)[0]), channel
 
 
@@ -3697,27 +3702,28 @@ async def test_sink_prints_a_running_row_as_one_cut_line_on_the_classic_path(tmp
     from localharness.core.caps import Caps
 
     emit, channel = _sink_of(tmp_path)
-    emit("t1", "plan panel running", ("<stop>",), "up to 13 min")
+    emit("t1", "open panel running", ("<cancel>",), "up to 13 min")
     await asyncio.sleep(0)
-    assert channel.sent == ["◆ t1 plan panel running · Ctrl+C (now) · typing waits · cap 180 min"]
+    assert channel.sent == ["◆ t1 open panel running · Ctrl+C (now) · typing waits · up to 13 min"]
     assert len(channel.sent[0]) <= Caps.LINE
 
 
 async def test_sink_skips_a_running_row_on_the_box_but_prints_the_job_line(tmp_path):
-    emit, channel = _sink_of(tmp_path, status_row=True)
-    emit("t1", "plan panel running", ("<stop>",), "up to 13 min")
+    emit, channel = _sink_of(tmp_path, has_row=True)
+    emit("t1", "open panel running", ("<cancel>",), "up to 13 min")
     emit("job", "now: fix the login", (), "turn 2")
+    emit("t1", "opened by the agent · Job: export the orders as CSV · /task", (), "")
     await asyncio.sleep(0)
-    assert channel.sent == ["◆ job now: fix the login · turn 2"]
+    assert channel.sent == ["◆ job now: fix the login · turn 2", "◆ t1 opened by the agent · Job: export the orders as CSV · /task"]
 
 
 async def test_sink_sends_in_the_order_the_rows_came_and_drops_none(tmp_path):
     emit, channel = _sink_of(tmp_path)
-    rows = [("t1", f"step {n}/3 executing", ("<stop>",), "up to 25 min") for n in (1, 2, 3)]
-    for row in rows:
-        emit(*row)
+    names = ("big-picture", "spec-compliance", "parsimony")
+    for name in names:
+        emit(name, "pass", (), "")
     await asyncio.sleep(0)
-    assert [line.split(" · ")[0] for line in channel.sent] == [f"◆ t1 step {n}/3 executing" for n in (1, 2, 3)]
+    assert channel.sent == [f"◆ {name} pass" for name in names]
 
 
 def _jtbd(tmp_path):
@@ -3744,11 +3750,11 @@ async def test_clamp_a_task_flow_value_out_of_range_prints_one_line_naming_the_c
     _stub_start_boundaries(tmp_path, monkeypatch)
     (tmp_path / "agents").mkdir()
     (tmp_path / "agents" / "orchestrator.yaml").write_text(yaml.dump(
-        {"name": "orchestrator", "role": "r", "model": "inherit", "task_flow": {"flow_cap_minutes": 999}}))
+        {"name": "orchestrator", "role": "r", "model": "inherit", "task_flow": {"revisions": {"reply": 99}}}))
     printed = _capture_start_console(monkeypatch)
     await _start_async(None, False, False, str(tmp_path))
-    named = [line for line in printed if "task_flow.flow_cap_minutes" in line]
-    assert len(named) == 1 and "using 360" in named[0]
+    named = [line for line in printed if "task_flow.revisions.reply" in line]
+    assert len(named) == 1 and "using 10" in named[0]
 
 
 def _planted(tmp_path, folder, docs):
@@ -3758,18 +3764,23 @@ def _planted(tmp_path, folder, docs):
         (base / name).write_text(text)
 
 
+def _spine_at(tmp_path, n, text):
+    path = tmp_path / "agents" / "orchestrator" / "tasks" / f"t{n}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
 async def test_wake_begins_with_no_task_even_when_the_handle_carries_one(tmp_path, monkeypatch):
     from localharness.cli.session_resume import SLEEP_ACTION
     from localharness.cli.start_cmd import _start_async
-    from localharness.orchestrator.task_flow.record import open_task
 
     _stub_start_boundaries(tmp_path, monkeypatch)
     seen = _capture_start(monkeypatch)
-    _planted(tmp_path, "t3", {"plan.md": "p"})
-    await _start_async(None, False, False, str(tmp_path),
-                       resume=_resume_of(SLEEP_ACTION, task=open_task(3, "fix login", 1)))
+    path = _spine_at(tmp_path, 3, "Job: export the orders as CSV")
+    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(SLEEP_ACTION, task=(3, path)))
     flow = seen["repl"][0]["task_flow"]
-    assert flow.record is None and flow.docs.adopted == set()
+    assert flow.spine is None and flow.note() == ""
 
 
 async def test_wake_prints_the_resumed_line_and_no_old_task_folder(tmp_path, monkeypatch):
@@ -3785,19 +3796,44 @@ async def test_wake_prints_the_resumed_line_and_no_old_task_folder(tmp_path, mon
     assert not any("on disk, not carried over" in line for line in printed)
 
 
-async def test_the_restart_constructor_carries_the_flows_record_and_the_loops_turn(tmp_path, monkeypatch):
+async def test_rebuild_hands_the_open_tasks_number_and_path_and_the_note_rides_again(tmp_path, monkeypatch):
+    from localharness.cli.start_cmd import _start_async
+
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    seen = _capture_start(monkeypatch)
+    path = _spine_at(tmp_path, 3, "Job: export the orders as CSV")
+    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(("enable", "x"), task=(3, path)))
+    flow = seen["repl"][0]["task_flow"]
+    assert flow.spine.n == 3 and flow.spine.path == path
+    assert "Job: export the orders as CSV" in flow.note() and flow.note().startswith("task t3 · ")
+
+
+async def test_the_restart_constructor_carries_the_open_tasks_number_and_path_and_the_loops_turn(tmp_path, monkeypatch):
     from localharness.cli.session_resume import RELOAD_ACTION
     from localharness.cli.start_cmd import _start_async
 
     async def run(self):
-        self._flow.open("fix login", 1)
+        self._flow.panel.level = 0
+        await self._flow.open("Job: export the orders as CSV")
         self._agent.turn = 7
         self.restart_request = RELOAD_ACTION
     _stub_start_boundaries(tmp_path, monkeypatch, repl_run=run)
     seen = _capture_start(monkeypatch)
     restart = await _start_async(None, False, False, str(tmp_path))
     flow = seen["repl"][0]["task_flow"]
-    assert restart.resume.task is flow.record and flow.record.id == 1 and restart.resume.turn == 7
+    assert restart.resume.task == (flow.spine.n, flow.spine.path) == (1, tmp_path / "agents" / "orchestrator" / "tasks" / "t1.md")
+    assert restart.resume.turn == 7
+
+
+async def test_the_restart_constructor_carries_no_task_when_none_is_open(tmp_path, monkeypatch):
+    from localharness.cli.session_resume import RELOAD_ACTION
+    from localharness.cli.start_cmd import _start_async
+
+    async def run(self):
+        self.restart_request = RELOAD_ACTION
+    _stub_start_boundaries(tmp_path, monkeypatch, repl_run=run)
+    restart = await _start_async(None, False, False, str(tmp_path))
+    assert restart.resume.task is None
 
 
 @pytest.mark.parametrize("no_input, code", [(True, 78), (False, 0)])

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import shutil
 import tempfile
 import time
@@ -303,7 +302,7 @@ async def execute_one_run(
     finally:
         # vars(), not getattr: a test's stub loop (MagicMock) would answer any getattr with a mock.
         _own = getattr(loop, "__dict__", {})
-        task_docs_missing = _task_docs_missing(_own.get("_flow"), scen.task_docs)
+        task_docs_missing = _task_docs_missing(scen.task_docs)
         await _stop_bench_memory(_own.get("_plugin_result"), _own.get("_plugin_tmp"))
         if _own.get("_flow_dir") is not None:
             shutil.rmtree(_own["_flow_dir"], ignore_errors=True)
@@ -651,11 +650,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
             docs = Docs(flow_dir, False, agent_config.name, flow_dir / "scratch")
             flow = TaskFlow(
                 panel=Panel.build(_agent_runner.run_config_child, agent_config.task_flow, emit=emit, docs=docs)[0],
-                run_config_child=_agent_runner.run_config_child, emit=emit,
-                exclude=lambda seconds: loop.exclude(seconds), docs=docs,
-                config=agent_config, root_tools=scenario.tools_allowed, llm=llm_client,
-                token_counter=token_counter, bus=bus,
-                messages=lambda: loop.messages(), turn=lambda: loop.turn)
+                emit=emit, docs=docs, turn_evidence=lambda: loop.turn_evidence(), messages=lambda: loop.messages())
         if flow is not None and "task" in scenario.tools_allowed:
             from localharness.tools.builtin.task_tool import TaskTool
             tool_registry._tools["global"]["task"] = TaskTool(flow)
@@ -675,7 +670,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 # Without this the loop's per-turn session setter would overwrite the manager's
                 # stable run id with a fresh per-turn uuid.
                 session_id=session_id,
-                reply_panel=None if flow is None else flow.reply_panel,
+                reply_panel=None if flow is None else flow.panel,
             )
         except TypeError as e:
             raise RuntimeError(
@@ -738,19 +733,12 @@ async def _run_prompt(loop: Any, prompt: str, on_token: Callable) -> None:
 
     await _run_loop(loop, prompt, on_token)
     if (flow := getattr(loop, "__dict__", {}).get("_flow")) is not None:
-        for text in turn_end(flow, ("", "")):
-            log.info("bench flow: %s", text)
+        turn_end(flow)
 
 
-def _task_docs_missing(flow: Any, docs: dict[str, str]) -> int:
-    """How many named docs are not filed, no longer verified, or do not match their pattern."""
-    record = getattr(flow, "record", None)
-
-    def present(name: str, pattern: str) -> bool:
-        return bool(record and (name, None) in record.filed and flow.docs.verified(record, (name, None))
-                    and re.search(pattern, flow.docs.read(record.id, name) or ""))
-
-    return sum(not present(name, pattern) for name, pattern in docs.items())
+def _task_docs_missing(docs: dict[str, str]) -> int:
+    """Every doc a scenario names is missing: a task files none."""
+    return len(docs)
 
 
 # -------------------------------------------------------------------------

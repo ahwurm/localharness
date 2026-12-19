@@ -1,25 +1,27 @@
 """Shared helpers for the task-flow tests."""
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
+from localharness.agent.gate import PermissionGate
+from localharness.agent.gate_types import ToolMeta
 from localharness.agent.subagent import DelegationResult
-from localharness.config.models import AgentConfig, TaskFlowConfig
+from localharness.config.grants import GrantStore
+from localharness.config.models import TaskFlowConfig
 from localharness.core.types import human_message
 from localharness.orchestrator.task_flow import TaskFlow, verbs
-from localharness.orchestrator.task_flow.filer import Docs, digest
+from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.panel import Panel
-from localharness.orchestrator.task_flow.record import file_doc, set_verdict
 
 
 TYPED = [human_message("fix login", "typed", 1)]
 
 
-ROOT_TOOLS = ["read", "write", "edit", "bash_exec", "tool_result_get", "agent", "task", "skill"]
+JOB = "Job: export the orders as CSV\nAsks: one file per month"
 
 
-PLAN_TWO = "\n\n".join(
-    f"## Step {n}: change {n}\nfiles: src/x{n}.py\ndepends_on: {'none' if n == 1 else n - 1}\ndone: x{n} changed" for n in (1, 2))
+WRITE_META = ToolMeta(destructive=True, group="fs.write")
 
 
 class Script:
@@ -44,74 +46,64 @@ class Script:
         return [c for c in self.calls if c.name == name]
 
 
-def make_flow(tmp_path, answers=None, cap=None, bus=None, messages=TYPED):
+def make_flow(tmp_path, answers=None, messages=TYPED, project=True, would_write=lambda path: True, evidence=None,
+              config=None, state=None):
+    """`(flow, script, rows)`; `state` keeps the harness's own folder apart from the project's, as a private run's is."""
     root = tmp_path / "proj" / ".localharness"
-    root.mkdir(parents=True)
-    script, rows, excluded = Script(**(answers or {})), [], []
-    config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(flow_cap_minutes=cap))
-    emit, docs = (lambda *row: rows.append(row)), Docs(root, True, "a", tmp_path / "scratch")
-    flow = TaskFlow(panel=Panel.build(script, config.task_flow, emit=emit, docs=docs)[0], run_config_child=script, emit=emit,
-                    exclude=excluded.append, docs=docs, config=config, root_tools=ROOT_TOOLS, messages=lambda: messages, bus=bus)
-    return flow, script, rows, excluded
+    root.mkdir(parents=True, exist_ok=True)
+    if state is not None:
+        state.mkdir(parents=True, exist_ok=True)
+    script, rows = Script(**(answers or {})), []
+    emit, docs = (lambda *row: rows.append(row)), Docs(state or root, True, "a", tmp_path / "scratch")
+    flow = TaskFlow(panel=Panel.build(script, config or TaskFlowConfig(), emit=emit, docs=docs)[0], emit=emit, docs=docs,
+                    project=root if project else None, would_write=would_write, turn_evidence=lambda: evidence,
+                    messages=lambda: messages)
+    return flow, script, rows
 
 
-BLOCKER_LINE = "[BLOCKER] the step did the step — src/x1.py was never touched — example fix: touch it"
+async def opened(tmp_path, doc=JOB, **kw):
+    """A flow with t1 open."""
+    flow = make_flow(tmp_path, **kw)[0]
+    await flow.open(doc)
+    return flow
 
 
-class Bus:
-    def __init__(self):
-        self.subs = []
-
-    def subscribe(self, kind, handler):
-        self.subs.append((kind, handler))
-        return len(self.subs) - 1
-
-    def unsubscribe(self, handle):
-        self.subs[handle] = (None, None)
-
-    def publish(self, event):
-        for kind, handler in self.subs:
-            if kind and isinstance(event, kind):
-                handler(event)
-
-    @property
-    def live(self):
-        return [s for s in self.subs if s[0]]
+def gate_of(project, tmp_path, **kw) -> PermissionGate:
+    kw = {"boundary": project, "mode": "guarded", "has_review_surface": True, **kw}
+    return PermissionGate(workspace=project, grants=GrantStore(tmp_path / "grants.yaml"), **kw)
 
 
-async def planned(tmp_path, answers=None, **kw):
-    flow, script, rows, excluded = make_flow(tmp_path, answers, **kw)
-    flow.open("fix login", 1)
-    await flow.run("new", "Objective: fix login · turn 1")
-    await flow.run("plan", PLAN_TWO)
-    return flow, script, rows, excluded
+def would(gate):
+    return lambda path: gate.would_allow(path, WRITE_META, agent_id="root")
+
+
+def home_project(tmp_path, monkeypatch):
+    """A project under a home of its own, with the machine's config folder pointed there."""
+    home = (tmp_path / "home").resolve()
+    (home / ".localharness").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LOCALHARNESS_DIR", str(home / ".localharness"))
+    project = (home / "proj").resolve()
+    (project / ".localharness").mkdir(parents=True)
+    return project
+
+
+def link(at, target) -> None:
+    """A symlink, or on Windows without the privilege a junction, which the walk must refuse too."""
+    try:
+        at.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(at))
 
 
 BOX = ("Ctrl+C (now)", "Ctrl+C (now)")
 
 
-DECISIONS = ("decisions.md", None)
-
-
-PLAN_ROW = ("plan.md", None)
-
-
 def command(flow, args, levers=BOX):
     return verbs.task_command(flow, args, levers=levers)
-
-
-def staged(tmp_path, decisions=None, plan=None, messages=TYPED, stage=None, filed=3, blockers=2):
-    flow, *_ = make_flow(tmp_path, messages=messages)
-    flow.open("fix login", 1)
-    for boundary, key, verdict in (("new", DECISIONS, decisions), ("plan", PLAN_ROW, plan)):
-        if verdict:
-            file_doc(flow.record, boundary, key, digest(key[0]))
-            set_verdict(flow.record, key, verdict)
-            flow.record.filed_turn[boundary] = filed
-            flow.record.counts[boundary].blockers, flow.record.counts[boundary].used = blockers, 3
-            flow.record.counts[boundary].previous = blockers + 1
-    flow.record.stage = stage or ("plan" if plan else "new")
-    return flow
 
 
 class FlowChannel:
@@ -175,12 +167,6 @@ def flow_repl(flow, body=None, levers=BOX):
     repl = OrchestratorREPL(orchestrator=AgentCreationFlow(AgentCardRegistry()), agent_loop=agent, channel=channel,
                             bus=AsyncMock(), task_flow=flow)
     return repl, channel, agent
-
-
-async def planned_flow(tmp_path):
-    flow, script, *_ = await planned(tmp_path)
-    flow.end_turn()
-    return flow
 
 
 def answered(raw: str, reason: str | None = None) -> DelegationResult:

@@ -23,6 +23,7 @@ from localharness.core.events import (
     TurnCompleted,
     TurnStarted,
 )
+from tests.unit.task_support import opened
 
 pytestmark = pytest.mark.asyncio
 
@@ -734,16 +735,8 @@ def _notices(client):
     return [r[2]["text"] for r in _drain(client) if r[0] == "Notice"]
 
 
-async def _planned(tmp_path):
-    from tests.unit.task_support import planned
-
-    flow, *_ = await planned(tmp_path)
-    flow.end_turn()
-    return flow
-
-
 async def test_a_removed_verb_from_the_phone_prints_the_one_line_and_runs_nothing(tmp_path):
-    flow = await _planned(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
     channel.submit("/task plan add a cache")
     assert await repl._dispatch_input(await channel.read_input()) is None
@@ -751,19 +744,21 @@ async def test_a_removed_verb_from_the_phone_prints_the_one_line_and_runs_nothin
     assert agent.calls == []
 
 
-async def test_a_task_show_from_the_phone_is_one_notice_in_the_phone_order(tmp_path):
+async def test_a_task_from_the_phone_is_one_notice_holding_the_header_and_the_note(tmp_path):
     from localharness.orchestrator.task_flow import verbs
+    from tests.unit.task_support import JOB
 
-    flow = await _planned(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
-    channel.submit("/task show plan")
+    channel.submit("/task")
     assert await repl._dispatch_input(await channel.read_input()) is None
-    phone = verbs.task_command(flow, "show plan", levers=channel.levers(), phone=True)
+    phone = verbs.task_command(flow, "", levers=channel.levers(), phone=True)
     assert _notices(client) == list(phone) and len(phone) == 1
+    assert phone[0].startswith("task t1 · ") and phone[0].endswith(JOB)
 
 
 async def test_a_phones_nudge_says_heard_and_a_message_queued_mid_turn_says_what_waits(tmp_path):
-    flow = await _planned(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
     repl._turn_task, channel._turn_running = asyncio.ensure_future(asyncio.sleep(30)), True
     assert await channel.nudge("try the cache first") and agent.nudges == ["try the cache first"]
@@ -771,7 +766,7 @@ async def test_a_phones_nudge_says_heard_and_a_message_queued_mid_turn_says_what
     channel.submit("/task show")
     await asyncio.sleep(0.05)
     assert _notices(client) == [
-        "◆ t1 heard · stop (now) · after this unit",
+        "◆ t1 heard · stop (now)",
         "◆ t1 queued · stop (now) · after this turn",
         "◆ t1 queued · stop (now) · after this turn · a command waits",
     ]
@@ -802,19 +797,38 @@ async def test_the_queued_hook_is_declared_installed_and_forgotten_with_the_sess
     assert channel._queued_resolver is None
 
 
-async def test_status_tick_text_carries_the_panels_text_and_typing_waits_while_a_call_holds_the_root(tmp_path):
+async def test_status_tick_text_carries_the_panels_text_and_typing_waits_while_a_reader_holds_the_root(tmp_path):
     from localharness.channels.base import with_status_text
-    from tests.unit.task_support import make_flow
+    from localharness.orchestrator.task_flow.panel import PanelInputs
+    from tests.unit.task_support import JOB, make_flow
 
-    flow, *_ = make_flow(tmp_path)
+    inside, freed = asyncio.Event(), asyncio.Event()
+
+    async def reader(config, task):
+        inside.set()
+        await freed.wait()
+        return "NONE"
+
+    flow = make_flow(tmp_path, answers={"spec-compliance": reader, "jtbd": reader})[0]
+    await flow.open(JOB)
     channel = await _channel()
-    channel.progress_source = with_status_text(lambda: {"phase": "writing"}, flow.reply_panel)
+    channel.progress_source = with_status_text(lambda: {"phase": "writing"}, flow.panel)
     assert channel.status_frame().text is None
-    flow.reply_panel.set_phase("step 2/5 executing · up to 25 min")
+    check = asyncio.create_task(flow.check("the export writes one file per month"))
+    await inside.wait()
     text = channel.status_frame().text
-    assert text == "step 2/5 executing · up to 25 min · typing waits" and channel.status_frame().phase == "writing"
-    flow.reply_panel._boundary, flow.reply_panel.stop = "reply", "stop"
+    assert text == "checking 1/1 · spec-compliance · typing waits" and channel.status_frame().phase == "writing"
+    freed.set()
+    await check
+    assert channel.status_frame().text is None
+    inside.clear()
+    freed.clear()
+    flow.panel.stop = "stop"
+    reply = asyncio.create_task(flow.panel.run("reply", PanelInputs("b", draft="d", turns=((1, "fix login"),))))
+    await inside.wait()
     assert channel.status_frame().text.endswith("stop delivers it unchecked")
+    freed.set()
+    await reply
 
 
 async def test_an_unproven_or_unreviewed_line_is_pushed_after_the_reply_frame(tmp_path):

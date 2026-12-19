@@ -8,10 +8,9 @@ class _Caps(NamedTuple):
     BLOCK: int
     DOC: int
     TOP: int
-    QUESTIONS: int
 
 
-Caps = _Caps(LINE=80, FINDING=240, BLOCK=4_000, DOC=8_000, TOP=8, QUESTIONS=6)
+Caps = _Caps(LINE=80, FINDING=240, BLOCK=4_000, DOC=8_000, TOP=8)
 
 
 def capped(names: Sequence[str], k: int) -> list[str]:

@@ -1,4 +1,4 @@
-"""The critic harness's table: the stage floors, the limits and the review levels."""
+"""The critic harness's table: the floors, the limits and the review levels."""
 from __future__ import annotations
 
 import math
@@ -8,28 +8,7 @@ from typing import Any, NamedTuple
 from localharness.config.models import CRITIC_NAME, ChildBudget
 
 
-class Stage(NamedTuple):
-    stage: str | None
-    reads: tuple[str, ...]
-    writes: tuple[str, ...]
-    units: tuple[str, ...]
-    floor: tuple[str, ...]
-    revisions: int
-    started_by: str
-    next: str | None
-
-
-STAGES: dict[str, Stage] = {
-    "reply": Stage(None, ("draft",), (), ("panel", "revise", "panel"), ("jtbd",), 1, "seam", None),
-    "new": Stage("new", ("turns", "instructions"), ("decisions.md",), ("file", "panel"), ("jtbd",), 1, "person", "plan"),
-    "research": Stage("research", ("decisions.md",), ("research.md",), ("explore", "panel"),
-                      ("jtbd", "factual"), 0, "root", "plan"),
-    "plan": Stage("plan", ("decisions.md", "research.md"), ("plan.md",), ("file", "panel"),
-                  ("jtbd", "big-picture", "parsimony"), 3, "root", "step"),
-    "step": Stage("run", ("plan.md", "step-N.md"), ("step-N.md",), ("execute", "revise", "panel"),
-                  ("spec-compliance",), 1, "root", "task"),
-    "task": Stage(None, ("step-N.md",), ("review.md",), ("panel",), ("jtbd", "big-picture"), 0, "root", "done"),
-}
+FLOORS: dict[str, tuple[str, ...]] = {"reply": ("jtbd",), "open": ("big-picture",), "check": ("spec-compliance",)}
 
 
 class Limit(NamedTuple):
@@ -44,13 +23,8 @@ _FLOOR = ChildBudget(actions=3, minutes=1)
 
 LIMITS: dict[str, Limit] = {
     "critic": Limit(_FLOOR, _CRITIC, _CRITIC),
-    "executor": Limit(_FLOOR, ChildBudget(actions=24, minutes=25), ChildBudget(actions=48, minutes=40)),
-    "explorer": Limit(_FLOOR, ChildBudget(actions=12, minutes=6), ChildBudget(actions=24, minutes=10)),
     "additions": Limit(0, 0, 3),
-    "flow_cap_minutes": Limit(1.0, 180.0, 360.0),
-    **{f"revisions.{b}": Limit(0, row.revisions, row.revisions + 2)
-       for b, row in STAGES.items() if row.revisions and b != "reply"},
-    "revisions.reply": Limit(0, STAGES["reply"].revisions, 10),
+    "revisions.reply": Limit(0, 1, 10),
 }
 REVIEW_LEVELS = ("off", "1", "2", "3", "max")
 
@@ -77,12 +51,9 @@ def review_level(text: str) -> int | None:
 
 @dataclass(frozen=True)
 class Limits:
-    executor: ChildBudget
-    explorer: ChildBudget
-    flow_cap_minutes: float
     additions: dict[str, tuple[str, ...]]
-    revisions: dict[str, int]
     critics: dict[str, ChildBudget]
+    review_level: int
 
     def critic(self, name: str) -> ChildBudget:
         return self.critics.get(name, LIMITS["critic"].floor if name in CRITICS_AT_FLOOR else LIMITS["critic"].default)
@@ -130,16 +101,12 @@ def limited(cfg: Any = None, known: Any = None) -> tuple[Limits, tuple[str, ...]
     def given(name: str) -> Any:
         return getattr(cfg, name, None)
 
-    own = {name: budget(name, given(name) or LIMITS[name].default, LIMITS[name]) for name in ("executor", "explorer")}
-    cap = given("flow_cap_minutes")
-    flow = LIMITS["flow_cap_minutes"].default if cap is None else number("flow_cap_minutes", cap, LIMITS["flow_cap_minutes"])
-    revisions = {k.removeprefix("revisions."): row.default for k, row in LIMITS.items() if k.startswith("revisions.")}
+    level = LIMITS["revisions.reply"].default
     for boundary, value in (given("revisions") or {}).items():
-        row = LIMITS.get(f"revisions.{boundary}")
-        if row is None:
-            note(f"revisions.{boundary}", "has no revisions to configure; dropped")
+        if boundary == "reply":
+            level = number("revisions.reply", value, LIMITS["revisions.reply"])
         else:
-            revisions[boundary] = number(f"revisions.{boundary}", value, row)
+            note(f"revisions.{boundary}", "has no revisions to configure; dropped")
     critics: dict[str, ChildBudget] = {}
     for name, value in (given("critics") or {}).items():
         if not CRITIC_NAME.fullmatch(name) or (known is not None and name not in known):
@@ -148,22 +115,22 @@ def limited(cfg: Any = None, known: Any = None) -> tuple[Limits, tuple[str, ...]
             critics[name] = budget(f"critics.{name}", value, LIMITS["critic"])
     additions: dict[str, tuple[str, ...]] = {}
     for boundary, names in (given("panels") or {}).items():
-        if boundary not in STAGES:
+        if boundary not in FLOORS:
             note(f"panels.{boundary}", "is not a boundary; dropped")
             continue
         kept: list[str] = []
         for name in names:
-            reason = _refusal(name, kept, STAGES[boundary].floor, known)
+            reason = _refusal(name, kept, FLOORS[boundary], known)
             if reason:
                 note(f"panels.{boundary}", f"{name!r} {reason}; dropped")
             else:
                 kept.append(name)
         additions[boundary] = tuple(kept)
-    return Limits(own["executor"], own["explorer"], flow, additions, revisions, critics), tuple(notes)
+    return Limits(additions, critics, level), tuple(notes)
 
 
 def panel_critics(boundary: str, limits: Limits, sensed: tuple[str, ...] = ()) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((*STAGES[boundary].floor, *sensed, *limits.additions.get(boundary, ()))))
+    return tuple(dict.fromkeys((*FLOORS[boundary], *sensed, *limits.additions.get(boundary, ()))))
 
 
 def panel_minutes(critics: tuple[str, ...], limits: Limits | None = None) -> float:

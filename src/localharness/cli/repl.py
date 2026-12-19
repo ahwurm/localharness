@@ -48,7 +48,7 @@ from localharness.core.events import (
 )
 from localharness.core.interrupt import sigint_cancels
 from localharness.core.run_folder import is_private
-from localharness.orchestrator.task_flow.verbs import mid_turn, render, task_command, turn_end
+from localharness.orchestrator.task_flow.verbs import clear_line, mid_turn, render, task_command, turn_end
 from localharness.provider.runtimes import RUNTIMES, row_of
 from localharness.provider.server import key_destination
 
@@ -1007,11 +1007,11 @@ class OrchestratorREPL:
                            colorize=colorize, names=[name] if name else ())
 
     async def _flow_turn(self, turn: Any) -> Any:
-        """Runs a turn so its flags and halt are cleared and its one end line printed on a finish, a cancel, an error and a kill."""
+        """Runs a turn so the flow's turn ends on a finish, a cancel, an error and a kill."""
         try:
             return await turn
         finally:
-            await asyncio.shield(self._notice(*turn_end(self._flow, self._levers())))
+            turn_end(self._flow)
 
     # ------------------------------------------------------------------ #
     # Persistent type-anytime input box coordinator (box mode)
@@ -2106,6 +2106,8 @@ class OrchestratorREPL:
                 await self._bus.publish(ConversationCleared(agent_id=self._agent._config.name, session_id=sid))
             text = CLEAR_DROPPED.format(n=dropped) if dropped else CLEAR_DONE
         await self._channel.send_message(text, metadata={"style": "system.info"})
+        if self._flow is not None and not self._turn_running():
+            await self._notice(clear_line(self._flow))
 
     async def _slash_task(self, args: str, args_lower: str) -> None:
         levers = self._levers()

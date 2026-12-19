@@ -91,7 +91,7 @@ def _task_sink(channel: Any, flow: Any) -> Callable[[str, str, tuple, str], None
     pending: set[asyncio.Task] = set()
 
     def emit(subject: str, state: str, commands: tuple, tail: str) -> None:
-        if "<stop>" in commands and channel.has_status_row():
+        if "<cancel>" in commands and channel.has_status_row():
             return
         sent = asyncio.get_running_loop().create_task(
             channel.send_notice(progress(flow, subject, state, commands, tail, channel.levers())))
@@ -3435,14 +3435,11 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                        if t not in agent_config.tools.deny],
             root=_boundary, config_dir=config_dir)
         flow = TaskFlow(
-            panel=panel,
-            run_config_child=_run_agent.run_config_child,
-            emit=emit,
-            exclude=lambda seconds: agent_loop.exclude(seconds),
-            docs=docs,
-            config=agent_config, root_tools=(), llm=llm, token_counter=token_counter, bus=bus,
-            messages=lambda: agent_loop.messages(), turn=lambda: agent_loop.turn,
-            record=resume.task if resume is not None and not resume.slept else None,
+            panel=panel, emit=emit, docs=docs, project=workspace,
+            would_write=lambda path: agent_loop.would_write(path),
+            turn_evidence=lambda: agent_loop.turn_evidence(),
+            messages=lambda: agent_loop.messages(),
+            carried=resume.task if resume is not None and not resume.slept else None,
         )
         await tool_registry.register(TaskTool(flow), scope="global")
         warnings.extend(notes)
@@ -3477,7 +3474,6 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 tool_registry, agent_config.name, agent_config.division or "", agent_config.tools)}
         except Exception:  # noqa: BLE001 — names every tool the root registered, though the loop's own resolution then holds none
             held = {"agent", "task", "skill"} if skill_set.skills else {"agent", "task"}
-        flow.root_tools = sorted(held)
         affordances = None
         if skill_set.skills and "skill" in held:
             from localharness.agent.affordance import Affordances
@@ -3529,7 +3525,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             effort=(_effort_level, _effort_rung),
             effort_ratios=_effort_ratios,
             request_note=flow.note,
-            reply_panel=flow.reply_panel,
+            reply_panel=flow.panel,
             plugin_context=hook_runner.context(hook_runs),
         )
         if agent_loop.plugin_context and not _fits(agent_loop.floor()):  # a plugin's text never ends the start
@@ -3918,7 +3914,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             restart_request = Restart(request, Resume(
                 action=request, agent_name=agent_name_str, conversation=tuple(conversation),
                 prior_context=prior, eviction_store=eviction_store, queued=repl.queued,
-                gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn, task=flow.record,
+                gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn,
+                task=(flow.spine.n, flow.spine.path) if flow.spine else None,
                 hooks=hook_runs))
             if request == SLEEP_ACTION:
                 write_asleep(asleep_file, restart_request.resume, workspace=os.getcwd())

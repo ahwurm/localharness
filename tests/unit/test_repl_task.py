@@ -12,15 +12,15 @@ from localharness.channels.base import notice
 from localharness.core import caps as caps_module
 from localharness.core.caps import Caps
 from localharness.orchestrator.task_flow import verbs
-from localharness.orchestrator.task_flow.record import LINES
-from tests.unit.task_support import BOX, FlowAgent, FlowChannel, command, flow_repl, make_flow, planned_flow, staged
+from localharness.orchestrator.task_flow.verbs import LINES
+from tests.unit.task_support import BOX, JOB, FlowAgent, FlowChannel, command, flow_repl, make_flow, opened
 
 RLO, ZWSP = chr(0x202E), chr(0x200B)
 
 
-def test_caps_is_one_immutable_tuple_of_the_six_limits():
-    assert Caps == (80, 240, 4000, 8000, 8, 6)
-    assert Caps._fields == ("LINE", "FINDING", "BLOCK", "DOC", "TOP", "QUESTIONS")
+def test_caps_is_one_immutable_tuple_of_the_five_limits():
+    assert Caps == (80, 240, 4000, 8000, 8)
+    assert Caps._fields == ("LINE", "FINDING", "BLOCK", "DOC", "TOP")
     with pytest.raises(AttributeError):
         Caps.LINE = 1  # type: ignore[misc]
 
@@ -139,53 +139,42 @@ def test_stop_word_survives_the_cut(stop_word, subject, state):
 PHONE = ("stop (now)", "stop (now)")
 
 
-LEVERS = {word: (word, "Ctrl+C (now)" if word.startswith("/task") else word) for word in STOP_WORDS}
-FIELDS = {"verb": "run", "stage": "plan", "verdict": "pass", "doc": "plan", "n": 2, "bound": 13,
-          "next": "/task run (next step)", "why": "revisions used up", "unit": "step 2", "step": (2, 5)}
-PLACEHOLDER = re.compile(r"<(stop|cancel|verb|stage|verdict|doc|n|bound|next|why|unit)>")
-MODEL_ONLY = ("person decides", "decisions unfiled", "research full", "nothing to review")
-
-
-def FIRST(row):
-    return row.split(" (")[0]
+LEVERS = {word: (word, word) for word in ("Ctrl+C (now)", "stop (now)", "cancel (now)")}
+FIELDS = {"unit": "open panel", "bound": 13}
+PLACEHOLDER = re.compile(r"<(cancel|unit|bound)>")
 
 
 @pytest.mark.parametrize("task", ("t3", "t10"))
-@pytest.mark.parametrize("stop_word", STOP_WORDS)
+@pytest.mark.parametrize("word", LEVERS)
 @pytest.mark.parametrize("key", list(LINES))
-def test_every_row_renders_through_notice_with_each_stop_word(key, stop_word, task):
-    out = verbs.render(key, LEVERS[stop_word], task=task, **FIELDS)
-    if key in MODEL_ONLY:
-        assert out == ""
-        return
+def test_every_row_renders_through_notice_with_each_cancel_word(key, word, task):
+    out = verbs.render(key, LEVERS[word], task=task, **FIELDS)
     assert out.startswith(f"◆ {task} ") and out.count("◆") == 1
     assert not PLACEHOLDER.search(out)
     assert len(out) <= Caps.LINE or " · " not in out
-    assert ("files half-edited" in out) == (key == "step stopped")
-    if "<stop>" in LINES[key].commands:
-        assert FIRST(stop_word) in out
-    if "<cancel>" in LINES[key].commands:
-        assert FIRST(LEVERS[stop_word][1]) in out
+    assert ("<cancel>" in LINES[key].commands) == (word.split(" (")[0] in out)
 
 
-async def test_example_a_second_running_row_on_the_phone_carries_only_the_bound(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    flow.said |= {"typing", "cap"}
-    assert verbs.progress(flow, "t3", "step 2/5 executing", ("<stop>",), "up to 25 min", PHONE) == \
-        "◆ t3 step 2/5 executing · stop (now) · up to 25 min"
+def test_the_six_rows_are_the_running_the_heard_the_three_queued_and_the_no_task_row():
+    assert list(LINES) == ["running", "heard", "queued", "queued slash", "queued phone", "no task"]
+    assert verbs.render("heard", BOX, task="t1") == "◆ t1 heard · Ctrl+C (now)"
+    assert verbs.render("running", BOX, task="t1", unit="check panel", bound=10) == \
+        "◆ t1 check panel running · Ctrl+C (now) · up to 10 min"
 
 
-def test_a_row_without_a_stop_passes_through_progress_unchanged(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    assert verbs.progress(flow, "t3", "plan reopened", ("<cancel>",), "", PHONE) == "◆ t3 plan reopened · stop (now)"
+async def test_a_running_row_says_typing_waits_once_a_turn_and_no_cap_clause(tmp_path):
+    flow = make_flow(tmp_path)[0]
+    row = ("t3", "open panel running", ("<cancel>",), "up to 13 min")
+    assert verbs.progress(flow, *row, PHONE) == "◆ t3 open panel running · stop (now) · typing waits · up to 13 min"
+    assert verbs.progress(flow, *row, PHONE) == "◆ t3 open panel running · stop (now) · up to 13 min"
+    verbs.turn_end(flow)
+    assert verbs.progress(flow, *row, PHONE).count("typing waits") == 1
+
+
+def test_a_row_without_a_cancel_passes_through_progress_unchanged(tmp_path):
+    flow = make_flow(tmp_path)[0]
+    assert verbs.progress(flow, "t3", "opened by the agent", (), "", PHONE) == "◆ t3 opened by the agent"
     assert flow.said == set()
-
-
-def test_an_armed_row_says_the_cap_so_the_next_running_row_does_not(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    assert verbs.progress(flow, "t3", "plan armed", ("<stop>",), "cap 180 min", PHONE) == "◆ t3 plan armed · stop (now) · cap 180 min"
-    assert verbs.progress(flow, "t3", "plan panel running", ("<stop>",), "up to 13 min", PHONE) == \
-        "◆ t3 plan panel running · stop (now) · typing waits · up to 13 min"
 
 
 def test_task_command_is_synchronous():
@@ -195,49 +184,107 @@ def test_task_command_is_synchronous():
 @pytest.mark.parametrize("verb", verbs.GONE_VERBS)
 @pytest.mark.parametrize("form", ("{v}", "{v} fix the login form", "{V}", "{V} Fix It", "{v} \x1b[2J\n◆ t9 forged"))
 async def test_a_removed_verb_prints_the_one_line_and_starts_nothing(tmp_path, verb, form):
-    repl, channel, agent = flow_repl(staged(tmp_path))
+    repl, channel, agent = flow_repl(await opened(tmp_path))
     assert await repl._dispatch_input("/task " + form.format(v=verb, V=verb.upper())) is None
     assert channel.notices == [f"/task {verb} is gone: tell the agent what you want · /task prints the note · /task clear closes it"]
     assert agent.calls == [] and repl._slash_followup is None
 
 
-def test_an_unknown_task_word_prints_the_usage(tmp_path):
-    flow = staged(tmp_path)
-    for args in ("frobnicate", "stopping", "show-plan", "accepting"):
+async def test_an_unknown_task_word_prints_the_usage(tmp_path):
+    flow = await opened(tmp_path)
+    for args in ("frobnicate", "stopping", "show-plan", "accepting", "show plan", "show step 1", "show reviews"):
         assert command(flow, args) == (verbs.USAGE,)
+    assert verbs.USAGE == "usage: /task · /task show [reply|job|review] · /task clear"
 
 
 def show(flow, args="", phone=False):
     return verbs.task_command(flow, f"show {args}".rstrip(), levers=BOX, phone=phone)
 
 
-def test_show_reply_and_job_read_the_session_docs_with_no_task_open(tmp_path):
-    flow, *_ = make_flow(tmp_path)
+async def test_task_bare_prints_the_header_and_the_note_and_one_notice_on_the_phone(tmp_path):
+    flow = await opened(tmp_path)
+    head, note = command(flow, "")
+    assert head.startswith(f"task t1 · {flow.spine.path} · written ") and note == JOB
+    (one,) = verbs.task_command(flow, "", levers=BOX, phone=True)
+    assert one == f"{head}\n{JOB}"
+    assert command(flow, "show") == command(flow, "")
+    assert command(flow, "SHOW ") == command(flow, "")
+
+
+def test_task_bare_with_no_task_open_says_so(tmp_path):
+    flow = make_flow(tmp_path)[0]
+    assert command(flow, "") == ("◆ task no task open",) == show(flow)
+
+
+def test_task_show_reply_job_and_review_print_with_no_task_open(tmp_path):
+    flow = make_flow(tmp_path)[0]
     assert show(flow, "reply") == ("reply-review.md", "no review yet")
     assert show(flow, "job") == ("jtbd.md", "no job yet")
+    assert show(flow, "review") == ("task-review.md", "no review yet")
     flow.docs.write_session("reply-review.md", "## round 1 · blockers 1\nverdict: blocked\n")
     flow.docs.write_session("jtbd.md", "fix login\n")
+    flow.docs.write_session("task-review.md", "## big-picture\n- [WARNING] the second ask has no check\n")
     assert show(flow, "reply")[1].startswith("## round 1") and show(flow, "job") == ("jtbd.md", "fix login\n")
-    assert flow.record is None
+    assert show(flow, "review")[1].startswith("## big-picture")
+    assert flow.spine is None
 
 
-def executing(flow):
-    async def body(task):
-        flow.unit, flow.busy = ("step 1/2 executing", 25), True
-        flow.called.add("step")
-        await asyncio.Event().wait()
-    return body
+async def test_task_show_reads_the_session_docs_with_a_task_open_and_the_phone_gets_one_notice(tmp_path):
+    flow = await opened(tmp_path)
+    flow.docs.write_session("jtbd.md", "fix login\n")
+    assert show(flow, "job") == ("jtbd.md", "fix login\n") and flow.spine is not None
+    (one,) = show(flow, "job", phone=True)
+    assert one.startswith("jtbd.md\nfix login")
+
+
+async def test_task_clear_closes_the_task_keeps_the_note_and_says_the_scratch_count(tmp_path):
+    flow = await opened(tmp_path)
+    path, folder = flow.spine.path, flow.docs.scratch(1)
+    for name in ("a.txt", "b.txt"):
+        (folder / name).write_text("x")
+    assert command(flow, "clear") == (f"◆ task cleared · t1 (2 scratch files) · note kept at {path}",)
+    assert flow.spine is None and flow.note() == "" and path.read_text() == JOB
+    assert command(flow, "clear") == ("◆ task nothing to remove",)
+    assert command(flow, "") == ("◆ task no task open",)
+
+
+async def test_task_clear_with_no_scratch_files_names_only_the_task_and_its_note(tmp_path):
+    flow = await opened(tmp_path)
+    path = flow.spine.path
+    assert command(flow, "clear") == (f"◆ task cleared · t1 · note kept at {path}",)
+
+
+async def test_task_clear_typed_on_a_chat_channel_closes_the_task(tmp_path):
+    flow = await opened(tmp_path)
+    path = flow.spine.path
+    repl, channel, agent = flow_repl(flow)
+    channel.channel_id, channel.shows_working = "discord", False
+    await repl._handle_slash("/task clear")
+    assert channel.notices == [f"◆ task cleared · t1 · note kept at {path}"]
+    assert flow.spine is None and path.exists()
+
+
+def test_task_command_is_a_plain_function_of_the_flow_and_levers(tmp_path):
+    assert not asyncio.iscoroutinefunction(verbs.task_command)
+
+
+async def test_the_turns_end_prints_nothing_and_clears_what_the_turn_said(tmp_path):
+    flow = await opened(tmp_path)
+    repl, channel, agent = flow_repl(flow)
+    flow.said.add("typing")
+    assert verbs.turn_end(flow) is None
+    flow.said.add("typing")
+    await (await repl._dispatch_input("go on"))
+    assert flow.said == set() and channel.notices == []
 
 
 async def test_repl_cancel_outside_an_execution_still_says_turn_cancelled(tmp_path):
-    flow = await planned_flow(tmp_path)
+    flow = await opened(tmp_path)
 
-    async def checking(task):
-        flow.unit, flow.busy = ("step 1/2 checking", 5), True
-        flow.called.add("step")
+    async def waiting(task):
         await asyncio.Event().wait()
 
-    repl, channel, agent = flow_repl(flow, checking)
+    repl, channel, agent = flow_repl(flow, waiting)
     task = await repl._dispatch_input("go on")
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -258,7 +305,7 @@ async def test_repl_without_a_flow_says_no_task(tmp_path):
     repl = OrchestratorREPL(orchestrator=AgentCreationFlow(AgentCardRegistry()), agent_loop=FlowAgent(None),
                             channel=channel, bus=AsyncMock())
     await repl._handle_slash("/task show")
-    assert channel.notices == ["◆ task no task · /task new <objective>"] and repl._slash_followup is None
+    assert channel.notices == ["◆ task no task open"] and repl._slash_followup is None
 
 
 def test_channel_adapter_levers_come_from_the_stop_word_and_notice_falls_back_to_send_message():
@@ -280,8 +327,12 @@ def test_channel_adapter_levers_come_from_the_stop_word_and_notice_falls_back_to
 
 
 async def running_repl(tmp_path, levers=BOX):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow, executing(flow), levers)
+    flow = await opened(tmp_path)
+
+    async def waiting(task):
+        await asyncio.Event().wait()
+
+    repl, channel, agent = flow_repl(flow, waiting, levers)
     repl._turn_task = await repl._dispatch_input("go on")
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -298,8 +349,7 @@ async def test_repl_every_other_slash_typed_mid_turn_queues_and_clear_removes_no
     flow, repl, channel, agent = await running_repl(tmp_path)
     await repl._route_during_turn("/task clear", False)
     await repl._route_during_turn("/task show", False)
-    assert list(repl._fifo) == ["/task clear", "/task show"] and flow.record is not None
-    assert flow.docs.names(1) and flow.record.halted is None
+    assert list(repl._fifo) == ["/task clear", "/task show"] and flow.spine is not None and flow.spine.path.exists()
     assert channel.notices == ["◆ t1 queued · Ctrl+C (now) · after this turn · a command waits"] * 2
     await end(repl)
 
@@ -308,7 +358,7 @@ async def test_repl_a_nudge_while_a_task_is_open_prints_heard(tmp_path):
     flow, repl, channel, agent = await running_repl(tmp_path)
     await repl._route_during_turn("fix the title", True)
     assert agent.nudges == ["fix the title"]
-    assert channel.notices == ["◆ t1 heard · Ctrl+C (now) · after this unit"]
+    assert channel.notices == ["◆ t1 heard · Ctrl+C (now)"]
     await end(repl)
 
 
@@ -320,7 +370,7 @@ async def test_repl_a_queued_message_prints_queued_and_a_tier2_upgrade_prints_he
     await repl._deliver_route("when you can, rename x", queue)
     assert channel.notices == ["◆ t1 queued · Ctrl+C (now) · after this turn · ! nudges"]
     await repl._apply_tier2_result("when you can, rename x", input_router.Decision(input_router.Route.NUDGE, "tier2", "r"))
-    assert channel.notices[-1] == "◆ t1 heard · Ctrl+C (now) · after this unit" and not repl._fifo
+    assert channel.notices[-1] == "◆ t1 heard · Ctrl+C (now)" and not repl._fifo
     await end(repl)
 
 
@@ -335,26 +385,28 @@ async def test_repl_routed_messages_print_nothing_with_no_task_open(tmp_path):
 
 
 CLEARED = "Conversation cleared; the next message starts fresh."
+STILL_OPEN = "◆ t1 · still open, its note stays in every request · /task clear closes it"
 
 
 async def test_repl_clear_leaves_an_open_task_open_and_its_note_in_the_next_request(tmp_path):
-    flow = await planned_flow(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent = flow_repl(flow)
-    record, note = flow.record, flow.note()
+    spine, note = flow.spine, flow.note()
     assert note != ""
     assert await repl._handle_slash("/clear")
-    assert channel.sent == [CLEARED] and agent.cleared and channel.notices == []
-    assert flow.record is record and flow.note() == note
+    assert channel.sent == [CLEARED] and agent.cleared and channel.notices == [STILL_OPEN]
+    assert await repl._handle_slash("/clear")
+    assert channel.notices == [STILL_OPEN] and flow.spine is spine and flow.note() == note
     flow, repl, channel, agent = await running_repl(tmp_path / "b")
-    record, note = flow.record, flow.note()
+    spine, note = flow.spine, flow.note()
     await repl._handle_slash("/clear")
     assert channel.sent == ["A turn is running; send /clear when it ends."] and channel.notices == []
-    assert flow.record is record and flow.note() == note
+    assert flow.spine is spine and flow.note() == note
     await end(repl)
 
 
 async def test_repl_nudge_from_channel_prints_heard_and_the_queued_hook_prints_what_waits(tmp_path):
-    flow = await planned_flow(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent = flow_repl(flow)
     repl._turn_task = asyncio.ensure_future(asyncio.sleep(30))
     assert await repl._nudge_from_channel("try the cache first") and agent.nudges == ["try the cache first"]
@@ -423,7 +475,7 @@ async def test_a_stop_that_already_cancelled_a_parked_turn_ends_it_as_the_person
 
 
 async def test_a_queued_notice_is_held_until_it_is_sent_and_then_released(tmp_path):
-    flow = await planned_flow(tmp_path)
+    flow = await opened(tmp_path)
     repl, channel, agent = flow_repl(flow)
     repl._turn_task = asyncio.ensure_future(asyncio.sleep(30))
     repl._queued_from_channel("also log it")

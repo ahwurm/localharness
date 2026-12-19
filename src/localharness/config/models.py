@@ -1381,9 +1381,9 @@ class AgentConfig(BaseModel):
     task_flow: TaskFlowConfig = Field(
         default_factory=lambda: TaskFlowConfig(),
         description=(
-            "The task pipeline's panels, revisions and budgets, held within its code limits. "
+            "The critic harness's panels, review level and critic budgets, held within its code limits. "
             "Global-only as a whole. Addressable via "
-            "`agent.task_flow.{panels,revisions,critics,executor,explorer,flow_cap_minutes}`."
+            "`agent.task_flow.{panels,revisions,critics,reply_opening}`."
         ),
     )
 
@@ -1612,25 +1612,18 @@ CriticName = Annotated[str, StringConstraints(pattern=f"^{CRITIC_NAME.pattern}$"
 
 
 class TaskFlowConfig(BaseModel):
-    """The task pipeline's knobs; every number is held within the flow's limits table at use."""
+    """The critic harness's knobs; every number is held within the limits table at use."""
     model_config = ConfigDict(frozen=False, extra="forbid")
 
     panels: dict[str, list[CriticName]] = Field(
         default_factory=dict,
-        description="Critics a boundary's panel adds to its own, by boundary.")
+        description="Critics a boundary's panel adds to its floor, by boundary: reply, open or check.")
     revisions: dict[str, NonNegativeInt] = Field(
         default_factory=dict,
-        description="Revisions a boundary allows before it asks, by boundary; held within the limits table.")
+        description="The reply's review level, under reply; held within the limits table; /review and the project's saved level take its place.")
     critics: dict[CriticName, ChildBudget] = Field(
         default_factory=dict,
         description="A critic's own budget, by critic; held within the limits table.")
-    executor: ChildBudget | None = Field(
-        default=None, description="The executor's budget; unset takes the table's default.")
-    explorer: ChildBudget | None = Field(
-        default=None, description="The explorer's budget; unset takes the table's default.")
-    flow_cap_minutes: float | None = Field(
-        default=None, gt=0,
-        description="Wall-clock minutes one flow may run; held within the limits table.")
     reply_opening: bool = Field(
         default=True,
         description="Whether a reviewed reply opens on how it was reached; false gives only the answer.")

@@ -174,10 +174,10 @@ def test_goes_lists_scratch_files_named_in_a_reply_pictures_pages_and_task_docs_
     run = world.run
     make(run.scratch / "out.csv")
     run.told.update({"out.csv", "vanished.csv"})
-    for rel in ("artifacts/image/chart.png", ".localharness/downloads/p.html", "agents/root/tasks/t1/notes.md"):
+    for rel in ("artifacts/image/chart.png", ".localharness/downloads/p.html", "agents/root/tasks/t1.md"):
         (run.state / rel).parent.mkdir(parents=True, exist_ok=True)
         make(run.state / rel)
-    assert goes(run) == (("file", "out.csv"), ("file", "chart.png"), ("saved page", "p.html"), ("task doc", "notes.md"))
+    assert goes(run) == (("file", "out.csv"), ("file", "chart.png"), ("saved page", "p.html"), ("task doc", "t1.md"))
 
 
 def test_goes_counts_a_saved_mcp_result_as_a_saved_page(world):
@@ -214,9 +214,9 @@ def test_one_file_going_and_nothing_staying_has_no_stays_clause_and_the_names_ar
     for i in range(4):
         make(run.scratch / f"f{i}.txt")
         run.told.add(f"f{i}.txt")
-    (run.state / "agents/root/tasks/t1").mkdir(parents=True)
-    make(run.state / "agents/root/tasks/t1/plan.md")
-    make(run.state / "agents/root/tasks/t1/notes.md")
+    (run.state / "agents/root/tasks").mkdir(parents=True)
+    make(run.state / "agents/root/tasks/t1.md")
+    make(run.state / "agents/root/tasks/t2.md")
     note_written(run, [make(world.outside / "o.txt")], shown=True)
     assert arm_lines(run, world.ws)[0] == (
         "Press Ctrl+C or Ctrl+D again to end this private session. "

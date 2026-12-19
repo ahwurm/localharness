@@ -1,43 +1,49 @@
-"""The task flow: a table-driven pipeline of fresh children run one unit per call."""
+"""The task harness: the open task's spine and the three calls, reaching the critic harness through `Panel.run`."""
 from __future__ import annotations
+
+import time
 from contextlib import suppress
+from pathlib import Path
+from typing import Callable, Iterable
 
-from typing import Any, Awaitable, Callable, Iterable
-
-from localharness.orchestrator.task_flow.filer import Docs, Refused
 from localharness.channels.base import one_line
 from localharness.core.caps import Caps
-from localharness.orchestrator.task_flow.panel import Panel, typed_turns
-from localharness.orchestrator.task_flow.record import Record, Row, clear_turn, open_task, scratch_clause, set_stage
-from localharness.orchestrator.task_flow.runner import FOLLOW_UP, root_note, run_unit
+from localharness.orchestrator.task_flow.filer import Docs, Refused, Spine, line_piece
+from localharness.orchestrator.task_flow.limits import panel_critics, panel_minutes, printed_bound
+from localharness.orchestrator.task_flow.panel import UNREADABLE, Panel, PanelInputs, fence, reply_brief, typed_turns
+from localharness.orchestrator.task_flow.runner import root_note, spine_block
+from localharness.orchestrator.task_flow.verbs import LINES, fill
 
 __all__ = ["TaskFlow"]
 
+NO_TASK = 'no task is open; task(stage="open", doc=…) opens one'
+NOTHING_NEW = "nothing new since the last read"
+REVIEW_OFF_READ = "the review is off; no reader read it"
+CHECK_TAKES = "check takes doc: what works and the result that shows it"
+CLEAN_READ = "the reader found nothing to note"
+READER_GONE = "no reader finished; nothing was read"
+
+
+def _too_long(doc: str) -> str | None:
+    size = len(doc.encode())
+    return f"a doc is at most {Caps.BLOCK} bytes; this one is {size}" if size > Caps.BLOCK else None
+
 
 class TaskFlow:
-    """One task flow: the open record, the one panel, and the host's callables the runner reaches through."""
+    """The open task and its spine, the three calls on it, and the host's callables they reach through."""
 
-    def __init__(self, *, panel: Panel, run_config_child: Callable[..., Awaitable[Any]], emit: Callable[[str, str, tuple, str], None],
-                 exclude: Callable[[float], None], docs: Docs, config: Any, root_tools: Iterable[str], llm: Any = None,
-                 token_counter: Any = None, messages: Callable[[], Iterable[dict]] = lambda: (), bus: Any = None,
-                 record: Record | None = None, turn: Callable[[], int] = lambda: 0) -> None:
-        self.run_config_child, self.emit, self.exclude, self.docs, self.config = run_config_child, emit, exclude, docs, config
-        self.root_tools, self.llm, self.token_counter, self.messages, self.bus = list(root_tools), llm, token_counter, messages, bus
-        self.reply_panel, self.limits, self.cap = panel, panel.limits, panel.cap
-        self.record, self.excluded, self.turn = record, 0.0, turn
-        if record is not None:
-            docs.adopted.add(record.id)
-        self.called, self.said, self.counted = set[str](), set[str](), dict[int, int]()
-        self.unit: tuple[str, int] | None = None
-        self.busy = self.model_opened = False
-        self.reply_panel.on_delivered = self.settle_close
-
-    def open(self, objective: str, turn: int) -> Record:
-        self.record = open_task(self.docs.new_task(), objective, turn)
-        set_stage(self.record, "opened")
-        with suppress(OSError, Refused):
-            self.docs.make_scratch(self.record.id)
-        return self.record
+    def __init__(self, *, panel: Panel, emit: Callable[[str, str, tuple, str], None] | None, docs: Docs,
+                 project: Path | None = None, would_write: Callable[[str], bool] = lambda path: False,
+                 turn_evidence: Callable[[], tuple | None] = lambda: None,
+                 messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple[int, Path] | None = None) -> None:
+        self.panel, self.emit, self.docs, self.project = panel, emit, docs, project
+        self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
+        # a carried path is one this session made; nothing is read from disk to rebuild it
+        self.spine = None if carried is None else Spine(docs, project, *carried)
+        self.mark: frozenset[str] | None = None
+        self.started = time.time()
+        self.said, self.told, self.counted = set[str](), set[Path](), dict[int, int]()
+        self.pointed = False
 
     def scratch_count(self, task: int) -> int:
         """The task's scratch file count, scanned once a turn."""
@@ -52,61 +58,87 @@ class TaskFlow:
         self.counted.pop(task, None)
         return n
 
-    def open_for_model(self) -> Record | None:
-        """The model's open, once a turn and only on the person's message of this turn, which becomes the objective."""
-        turns = typed_turns(self.messages())
-        if self.model_opened or not turns or turns[-1][0] != self.turn() or not turns[-1][1].strip():
-            return None
-        self.model_opened = True
-        old = self.record
-        removed = scratch_clause(self.drop_scratch(old.id)) if old else ""
-        record = self.open(turns[-1][1], turns[-1][0])
-        if self.emit:
+    def _tell(self, line: str) -> None:
+        if self.emit and self.panel.reply_rows:
             with suppress(Exception):
-                self.emit(f"t{record.id}", "opened by the model", ("/task clear (removes it)",),
-                          " · ".join(filter(None, (f"{removed} removed" * bool(removed), one_line(turns[-1][1])[:Caps.LINE]))))
-        return record
+                self.emit(line, "", (), "")
 
-    def close(self, doc: str) -> str:
-        """The model closes a task it finished before any plan: the result is filed as review.md and the task ends done."""
-        record = self.record
-        if record is None:
+    async def open(self, doc: str | None) -> str:
+        if doc is None:
+            return spine_block(self) or NO_TASK
+        if refusal := _too_long(doc):
+            return refusal
+        if self.spine is None:
+            try:
+                spine = Spine.make(self.docs, self.project, self.would_write, doc, time.time())
+            except (Refused, OSError) as error:
+                return one_line(str(error))
+            self.spine, self.mark = spine, None
+            with suppress(OSError, Refused):
+                self.docs.make_scratch(spine.n)
+            first = next((line for line in doc.splitlines() if line.strip()), "")
+            self._tell(f"t{spine.n} · opened by the agent · {line_piece(first)} · /task")
+            if spine.in_project and not self.pointed:
+                self.pointed = True
+                self._tell(f"t{spine.n} · note at {spine.path}" + " · git ignores it" * spine.ignored)
+            said = f"t{spine.n} opened · {spine.path}"
+        else:
+            try:
+                refusal = self.spine.write(doc, self.would_write, time.time())
+            except (Refused, OSError) as error:
+                return one_line(str(error))
+            if refusal is not None:
+                return refusal
+            said = f"t{self.spine.n} written · {self.spine.path}"
+        return f"{said}\n{await self._read('open', '')}"
+
+    async def check(self, doc: str | None) -> str:
+        if self.spine is None:
+            return NO_TASK
+        if not (doc and doc.strip()):
+            return CHECK_TAKES
+        return _too_long(doc) or await self._read("check", doc)
+
+    async def _read(self, boundary: str, claim: str) -> str:
+        if self.panel.level == 0:
+            return REVIEW_OFF_READ
+        evidence = self.turn_evidence()
+        paths, handles = ((), ()) if evidence is None else (evidence[1], evidence[2])
+        if evidence is not None and self.mark is not None and self.mark.issuperset(handles):
+            return NOTHING_NEW
+        turns = tuple(typed_turns(self.messages()))
+        names, limits, row = panel_critics(boundary, self.panel.limits), self.panel.limits, LINES["running"]
+        if self.emit and self.panel.reply_rows:
+            self.emit(f"t{self.spine.n}", fill(row.state, {"unit": f"{boundary} panel"}), row.commands,
+                      fill(row.tail, {"bound": printed_bound(panel_minutes(names, limits))}))
+        result = await self.panel.run(boundary, PanelInputs(reply_brief(turns[-1][1] if turns else "", paths, handles),
+                                                            draft=claim, turns=turns, handles=tuple(handles)))
+        # the mark moves only after a read that ran: a raise or a stop never gets here, a cut reader is unreviewed
+        if evidence is not None and result.verdict != "unreviewed":
+            self.mark = frozenset(handles)
+        if result.verdict == "unreviewed" and all(f.rule == UNREADABLE.format(f.critic) for f in result.findings):
+            return READER_GONE
+        return fence(result.findings) if result.findings else CLEAN_READ
+
+    def end(self) -> tuple[int, Path, int] | None:
+        """The open task's number, path and removed scratch count; the task is forgotten."""
+        spine = self.spine
+        if spine is None:
+            return None
+        self.spine, self.mark = None, None
+        return spine.n, spine.path, self.drop_scratch(spine.n)
+
+    def close(self) -> str:
+        ended = self.end()
+        if ended is None:
             return "no task is open"
-        if record.stage == "done":
-            return f"t{record.id} is already done; {FOLLOW_UP}"
-        if record.stage not in ("new", "research", "plan"):
-            return "a task past its plan ends through its steps"
-        if ("decisions.md", None) not in record.filed:
-            return "decisions.md must be filed first"
-        record.closing = doc
-        return f"t{record.id} closing \u00b7 the critics read your reply as the result; it ends done when they pass it"
-
-    def settle_close(self, verdict: str | None) -> None:
-        """After the reply the critics read: a closing task ends done on a pass and stays open otherwise."""
-        record = self.record
-        if record is None or record.closing is None:
-            return
-        doc, record.closing = record.closing, None
-        if verdict != "pass":
-            if self.emit:
-                self.emit(f"t{record.id}", "not closed", ("task(stage=\"done\") again once the reply passes",), f"the reply was {verdict or 'unreviewed'}")
-            return
-        digest, _ = self.docs.write(record.id, "review.md", doc)
-        record.filed[("review.md", None)] = Row(digest, "pass")
-        set_stage(record, "task pass")
-
-    async def run(self, boundary: str, carried: str | None = None, by: str = "model") -> str:
-        return await run_unit(self, boundary, carried, by)
+        n, path, _ = ended
+        self._tell(f"t{n} · closed by the agent · note kept at {path}")
+        return f"t{n} closed; its note stays at {path}"
 
     def note(self) -> str:
         return root_note(self)
 
     def end_turn(self) -> None:
-        if self.record is not None:
-            clear_turn(self.record)
-        self.cap.reset()
-        self.excluded, self.reply_panel.jtbd_stood = 0.0, False
-        self.called.clear()
-        self.said.clear()
         self.counted.clear()
-        self.unit, self.busy, self.model_opened = None, False, False
+        self.said.clear()

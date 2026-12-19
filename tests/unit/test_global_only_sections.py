@@ -438,7 +438,7 @@ def test_task_flow_a_global_value_outside_the_table_loads_and_is_held_by_limited
 
     assert (held.critics["jtbd"].actions, held.critics["jtbd"].minutes) == (24, 10)
     assert (held.critics["answer"].actions, held.critics["answer"].minutes) == (3, 1)
-    assert held.revisions["reply"] == 10
+    assert held.review_level == 10
     assert len(notes) == 3
 
 
@@ -447,7 +447,7 @@ def test_task_flow_a_value_exactly_at_a_floor_or_a_ceiling_earns_no_note() -> No
         critics={"jtbd": {"actions": 24, "minutes": 10}, "answer": {"actions": 3, "minutes": 1}}, revisions={"reply": 10}))
 
     assert notes == ()
-    assert (held.critics["jtbd"].actions, held.critics["jtbd"].minutes, held.revisions["reply"]) == (24, 10, 10)
+    assert (held.critics["jtbd"].actions, held.critics["jtbd"].minutes, held.review_level) == (24, 10, 10)
 
 
 @pytest.mark.parametrize("given", [

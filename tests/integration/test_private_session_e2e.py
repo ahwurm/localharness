@@ -461,3 +461,24 @@ async def test_a_redirect_spelled_through_a_variable_or_beside_one_is_refused_an
     assert refused == ["[DENIED]"] * len(commands)
     assert out["project"] == set() and not other.exists()
     assert_nothing_stays(world, out)
+
+
+async def test_a_task_the_model_opened_and_the_person_cleared_leaves_nothing(world, monkeypatch):
+    from localharness.tools.builtin.task_tool import TaskTool
+    await warm_up(world, monkeypatch)
+    world.lines = ["/review off"]
+    opened = []
+
+    async def open_then_clear(repl):
+        opened.append(await repl._agent._registered(TaskTool).run(
+            stage="open", doc="Job: export the orders as CSV\nAsks: one file per month"))
+        await repl._dispatch_input("/task clear")
+
+    world.actions = [open_then_clear]
+    out = await session(world, monkeypatch, private=True)
+    assert opened[0].success, opened[0].error
+    assert opened[0].output.startswith("t1 opened · ") and "the review is off" in opened[0].output
+    assert "task cleared" in out["screen"]
+    assert out["project"] == set()
+    assert landed_in_state(out, "agents/orchestrator/tasks/t1.md")
+    assert_nothing_stays(world, out)

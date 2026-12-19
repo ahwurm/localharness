@@ -2971,11 +2971,6 @@ class AgentLoop:
                     scratch_files=self._told(session, summary),
                     kept=self._kept(),
                 ))
-                if panel is not None and panel.on_delivered and verdict is not None and not off:
-                    try:
-                        panel.on_delivered(verdict)
-                    except Exception:  # noqa: BLE001 - settling a task never loses the reply
-                        log.warning("settling the task after the reply failed", exc_info=True)
                 session.terminated_reason = "complete"
                 self._conversation = _strip_sentinel_exchanges(session.messages)
                 return summary
@@ -3488,7 +3483,7 @@ class AgentLoop:
                     brief=reply_brief(task, paths, handles, provenance_note(summary, sources), "\n".join(checks), steps), draft=summary,
                     turns=tuple(typed_turns(session.messages)), draft_handle=draft_handle,
                     handles=(*handles, *([draft_handle] if draft_handle else ())),
-                    critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits),
+                    critics=critics or sense(calls, self.fetched, panel.limits),
                 )
                 async with cut:
                     result = await panel.run("reply", inputs)

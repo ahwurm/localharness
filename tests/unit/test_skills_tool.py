@@ -248,12 +248,12 @@ async def test_a_body_is_reread_on_every_call(tmp_path, dirs):
     assert (await tool.run(name="notes")).error.startswith("skill 'notes' could not be read: ")
 
 
-def test_the_skill_schema_differs_from_the_task_schema_only_in_what_names_it_and_its_result_origin(tmp_path):
+def test_the_skill_schema_differs_from_the_task_schema_only_in_what_names_it_its_host_and_its_result_origin(tmp_path):
     skill, task = skill_schema(), TaskTool(make_flow(tmp_path)[0]).info()
-    same = set(type(skill).model_fields) - {"name", "group", "description", "parameters", "estimated_tokens", "result_origin"}
+    same = set(type(skill).model_fields) - {"name", "group", "description", "parameters", "estimated_tokens", "host", "result_origin"}
     assert all(getattr(skill, f) == getattr(task, f) for f in same)
     assert (skill.gate_family, skill.ingest, skill.host, skill.result_origin) == ("allow", "none", "safe", "trusted")
-    assert task.result_origin == "untrusted"
+    assert (task.gate_family, task.ingest, task.host, task.result_origin) == ("allow", "none", "dangerous", "untrusted")
 
 
 def test_the_skill_tool_is_read_tier_in_every_mode(tmp_path):

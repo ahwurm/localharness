@@ -100,7 +100,7 @@ def test_a_primary_or_security_item_under_the_line_blocks_and_any_other_under_it
     assert parse("security", "C1 3/10 token in log — a.py:3\nSCORE 3/10", None, line).findings[0].tag == "BLOCKER"
     assert parse("security", "B1 6/10 token in log — a.py:3\nSCORE 6/10", None, line).findings[0].tag == "BLOCKER"
     warned = parse("jtbd", "B1 3/10 side — seen\nSCORE 3/10", None, line)
-    assert not warned.clean and Panel._settle(Panel(None, limited(TaskFlowConfig())[0]), _inputs(), [warned], True).verdict == "pass"
+    assert not warned.clean and Panel._settle(Panel(None, limited(TaskFlowConfig())[0]), [warned], True).verdict == "pass"
 
 
 @pytest.mark.parametrize("level, line, score, tag", [
@@ -131,10 +131,6 @@ async def test_the_dial_sets_the_line_the_panel_tags_a_critics_answer_by(critic,
     panel.level = level
     inputs = PanelInputs(brief="b", draft="d", turns=((1, "ask"),), critics=(critic,))
     assert (await panel.run("reply", inputs)).verdict == verdict
-
-
-def _inputs():
-    return PanelInputs(brief="b")
 
 
 def test_a_revision_carries_warnings_with_the_blockers():

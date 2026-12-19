@@ -2151,9 +2151,6 @@ class TerminalChannel(ChannelAdapter):
             return [("class:hint", f"  {glyph} {self._provider_lost_text} ")]
         snap = self._progress_snap()
         if snap and snap.get("text"):
-            if self._burst is not None and snap.get("prefix"):
-                activity = f"{snap['prefix']} · {' · '.join(self._burst.tools)} · {self._burst.done}/{self._burst.calls}"
-                return [("class:hint", f"  {glyph} {activity} "), *self._tps_frag()]
             return [("class:hint", f"  {glyph} {snap['text']}"), *(self._clock_frag(snap) if "phase" in snap else []), ("class:hint", " ")]
         show_tps = False  # only turn activity shows the rate — never a swap-load or dreaming line
         if self._burst is not None:

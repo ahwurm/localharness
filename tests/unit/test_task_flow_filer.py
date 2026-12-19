@@ -10,7 +10,7 @@ import pytest
 from localharness.core.caps import Caps
 from localharness.orchestrator.task_flow import filer
 from localharness.orchestrator.task_flow.filer import (
-    NO_REVIEW, SESSION_DOCS, TRUNCATION_MARKER, Docs, Refused, Spine, last_section, render_section)
+    SESSION_DOCS, TRUNCATION_MARKER, Docs, Refused, Spine, render_section)
 from localharness.orchestrator.task_flow.panel import Finding, parse
 
 BOUND = Caps.DOC + len(TRUNCATION_MARKER)
@@ -142,10 +142,10 @@ def test_a_planted_link_at_a_doc_is_replaced_never_followed(tmp_path):
     assert victim.read_text() == "untouched"
 
 
-def test_session_docs_are_a_fixed_three_and_reset_to_empty(tmp_path):
+def test_session_docs_are_a_fixed_four_and_reset_to_empty(tmp_path):
     root, agent = tree(tmp_path)
     docs = Docs(root, True, "a")
-    assert SESSION_DOCS == ("jtbd.md", "reply-review.md", "reply-draft.md")
+    assert SESSION_DOCS == ("jtbd.md", "reply-review.md", "reply-draft.md", "task-review.md")
     with pytest.raises(Refused):
         docs.write_session("other.md", "x")
     with pytest.raises(Refused):
@@ -153,7 +153,7 @@ def test_session_docs_are_a_fixed_three_and_reset_to_empty(tmp_path):
     docs.write_session("jtbd.md", "the job")
     assert docs.read_session("jtbd.md") == "the job"
     docs.reset_sessions()
-    assert [(agent / "sessions" / n).read_text() for n in SESSION_DOCS] == ["", "", ""]
+    assert [(agent / "sessions" / n).read_text() for n in SESSION_DOCS] == ["", "", "", ""]
     assert sorted(p.name for p in (agent / "sessions").iterdir()) == sorted(SESSION_DOCS)
 
 
@@ -200,10 +200,9 @@ def test_sections_are_appended_in_order_and_the_last_is_the_latest(tmp_path):
         docs.append_session("reply-review.md", render_section(n, [], verdict, 0))
     text = docs.read_session("reply-review.md")
     assert text.index("round 1") < text.index("round 2")
-    assert last_section(text).splitlines() == ["## round 2 · blockers 0", "verdict: pass"]
+    assert text.rstrip().endswith("## round 2 · blockers 0\nverdict: pass")
     docs.append_session("reply-review.md", render_section(None, [], "accepted", 0))
-    assert last_section(docs.read_session("reply-review.md")) == "## accepted by the person\nverdict: accepted"
-    assert last_section("") == NO_REVIEW == "no review yet"
+    assert docs.read_session("reply-review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
 
 
 def test_the_oldest_sections_go_first_so_the_latest_verdict_survives_the_cap(tmp_path):
@@ -213,7 +212,7 @@ def test_the_oldest_sections_go_first_so_the_latest_verdict_survives_the_cap(tmp
         docs.append_session("reply-review.md", render_section(n, big, "pass" if n % 2 else "blocked", 0))
     text = docs.read_session("reply-review.md")
     assert len(text.encode()) <= Caps.DOC and TRUNCATION_MARKER not in text
-    assert last_section(text).splitlines()[0] == "## round 15 · blockers 0" and last_section(text).endswith("verdict: pass")
+    assert "## round 15 · blockers 0" in text and text.rstrip().endswith("verdict: pass")
     assert "round 1 ·" not in text
 
 

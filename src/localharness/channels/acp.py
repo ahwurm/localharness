@@ -810,12 +810,12 @@ class AcpChannel(ChannelAdapter):
         await self._agent_loop.run_turn(task=text, on_token=self._on_token, images=images, subtype=subtype)
 
     async def _ended(self, body: Any) -> None:
-        """Runs a turn so its flags and halt are cleared and its one end line sent on a finish, a cancel and an error."""
+        """Runs a turn so the flow's turn ends on a finish, a cancel and an error."""
         try:
             await body
         finally:
             if self._flow is not None:
-                await asyncio.shield(self._notices(*turn_end(self._flow, self.levers())))
+                turn_end(self._flow)
 
     async def _notices(self, *lines: str) -> None:
         for line in filter(None, lines):

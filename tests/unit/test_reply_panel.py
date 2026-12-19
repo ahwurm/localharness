@@ -75,7 +75,7 @@ def children(answers, delay=0.0):
 
 def panel_at(run_child, level=None) -> Panel:
     panel = Panel(run_child, LIMITS)
-    panel.level = LIMITS.revisions["reply"] if level is None else level
+    panel.level = LIMITS.review_level if level is None else level
     return panel
 
 
@@ -219,13 +219,14 @@ async def test_the_panel_is_given_the_cleaned_draft_the_person_receives(bus):
     seen = []
     real = panel.run
 
-    async def spy(unit, inputs, revise=None):
-        seen.append(inputs.draft)
-        return await real(unit, inputs, revise)
+    async def spy(boundary, inputs):
+        seen.append((boundary, inputs.draft))
+        return await real(boundary, inputs)
 
     panel.run = spy
     _, summary = await turn(loop_of(Llm(["Hello there.\n\n"]), bus, panel))
-    assert seen == ["Hello there."] and summary == "Hello there."
+    assert seen == [("reply", "Hello there.")] and summary == "Hello there."
+    assert panel.calls == ["jtbd"] and events(bus, TaskComplete)[0].verdict == "pass"
 
 
 async def test_a_sentinel_completions_draft_is_the_turns_last_answer(bus):
@@ -1107,8 +1108,8 @@ async def test_buffer_is_empty_after_a_provider_error_and_the_next_generation_st
 
 # --- channels: the composed progress source, the status row, the wiring ---
 
-def fake_panel(text=None, prefix=None):
-    return SimpleNamespace(status_text=lambda: text, burst_prefix=lambda: prefix)
+def fake_panel(text=None):
+    return SimpleNamespace(status_text=lambda: text)
 
 
 def box_channel():
@@ -1142,12 +1143,12 @@ def test_progress_source_with_a_snapshot_and_no_text_carries_text_none():
     assert with_status_text(lambda: {"phase": "writing"}, fake_panel())() == {"phase": "writing", "text": None}
 
 
-def test_progress_source_with_text_and_no_snapshot_is_the_text_alone_and_adds_the_prefix_only_when_set():
+def test_progress_source_with_text_and_no_snapshot_is_the_text_alone_and_with_one_adds_the_text():
     from localharness.channels.base import with_status_text
 
     assert with_status_text(lambda: None, fake_panel("checking reply"))() == {"text": "checking reply"}
-    assert with_status_text(lambda: {"phase": "writing"}, fake_panel("step 3/5 · read", "step 3/5"))() == {
-        "phase": "writing", "text": "step 3/5 · read", "prefix": "step 3/5"}
+    assert with_status_text(lambda: {"phase": "writing"}, fake_panel("checking reply"))() == {
+        "phase": "writing", "text": "checking reply"}
 
 
 def test_status_row_shows_the_text_with_silent_recomputed_from_the_snapshot():
@@ -1167,13 +1168,6 @@ def test_status_row_text_is_ahead_of_an_open_burst_and_below_provider_lost():
     assert "provider lost" in row(ch) and "checking reply" not in row(ch)
 
 
-def test_status_row_prefixes_an_execution_burst_with_the_texts_head():
-    ch = box_channel()
-    ch.progress_source = lambda: {"text": "step 3/5 · read", "prefix": "step 3/5"}
-    ch._burst = SimpleNamespace(tools=["read", "edit"], done=2, calls=3)
-    assert "step 3/5 · read · edit · 2/3" in row(ch)
-
-
 def test_status_row_with_no_text_is_the_working_row_as_before():
     ch = box_channel()
     ch.progress_source = lambda: {"phase": "writing", "answer_tokens": 410, "elapsed": 5.0, "text": None}
@@ -1181,7 +1175,7 @@ def test_status_row_with_no_text_is_the_working_row_as_before():
     ch.progress_source = lambda: {"phase": "writing", "answer_tokens": 410, "elapsed": 5.0}
     assert with_none == row(ch) and "writing 410" in with_none
     ch._burst = SimpleNamespace(tools=["read"], done=0, calls=1)
-    ch.progress_source = lambda: {"phase": "writing", "text": None, "prefix": None}
+    ch.progress_source = lambda: {"phase": "writing", "text": None}
     assert "read · 0/1" in row(ch)
 
 
@@ -1665,4 +1659,4 @@ def test_reply_panel_build_takes_the_projects_saved_level_over_the_configured_on
     write_review_level(root, 3, config_dir=config_dir)
     saved, _ = Panel.build(None, TaskFlowConfig(), root=root, config_dir=config_dir)
     bare, _ = Panel.build(None, TaskFlowConfig())
-    assert saved.level == 3 and bare.level == LIMITS.revisions["reply"] != 3
+    assert saved.level == 3 and bare.level == LIMITS.review_level != 3

@@ -32,9 +32,8 @@ from localharness.config.models import TaskFlowConfig
 from localharness.config.plugin_sections import CORE_HARNESS_KEYS, global_only_paths
 from localharness.config.skills import MAX_ENTRIES, ORIGINS
 from localharness.config.trust import LAUNCH_KEYS, LAUNCH_MODEL_KEYS, LAUNCH_MODEL_KIND
-from localharness.core.caps import Caps
 from localharness.core.content import MAX_REFERENCE_BYTES
-from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, panel_minutes, printed_bound
+from localharness.orchestrator.task_flow.limits import FLOORS, LIMITS
 from localharness.plugins.api import Plugin, plugin_summary
 from localharness.plugins import hook_runner
 from localharness.plugins.builtin import BUILTIN_PLUGINS
@@ -2082,16 +2081,16 @@ def test_self_check_gone_bites():
 
 
 _VERBS = "src/localharness/orchestrator/task_flow/verbs.py"
-TASK_VERBS = tuple(part.split()[0] for part in _source_constant(_VERBS, "USAGE").removeprefix("usage: /task ").split(" · "))
+_TASK_TOOL = "src/localharness/tools/builtin/task_tool.py"
+TASK_FORMS = tuple(part.split()[1] if len(part.split()) > 1 else ""
+                   for part in _source_constant(_VERBS, "USAGE").removeprefix("usage: ").split(" · "))
 CRITIC_NAMES = tuple(sorted(p.stem for p in (SRC / "assets" / "critics").glob("*.yaml")))
 METAHARNESS_NEEDLES = (
     "a quality signal, never a security one", "not a barrier", "global files only", "begins with no task",
     "A reply the model wrote without using a tool goes to you as written", "Each critic's findings print as they land",
     "A reply panel prints no bound", f"{_FACT_CRITICS} also holds {_WEB_PAIR}",
     "scoring under 7 is a blocker, and under 8 with the review level at `max`",
-    "scores under 7 (under 8 with the review level at `max`); a `?` passes")
-_REVISIONS = {b: LIMITS[f"revisions.{b}"] for b in STAGES if f"revisions.{b}" in LIMITS}
-_REVISION_ORDER = [*(b for b in _REVISIONS if b != "reply"), "reply"]
+    "scores under 7 (under 8 with the review level at `max`); a `?` passes", _source_constant(_TASK_TOOL, "PURPOSE"))
 
 
 def _budget(b) -> str:
@@ -2106,46 +2105,35 @@ def _table(page: str, heading: str) -> list[list[str]]:
 
 
 def _metaharness_settings() -> dict[str, tuple[str, str, str]]:
-    critic, flow = LIMITS["critic"], LIMITS["flow_cap_minutes"]
-    (plus,) = {r.ceiling - r.default for b, r in _REVISIONS.items() if b != "reply"}
+    critic, level = LIMITS["critic"], LIMITS["revisions.reply"]
     return {
         "`panels`": ("none added", "none", f"{LIMITS['additions'].ceiling} added"),
-        "`revisions`": (str(_REVISIONS["plan"].floor),
-                        ", ".join(f"`{b}` {_REVISIONS[b].default}" for b in _REVISION_ORDER),
-                        f"the default plus {plus}, `reply` {_REVISIONS['reply'].ceiling}"),
+        "`revisions`": (str(level.floor), f"`reply` {level.default}", f"`reply` {level.ceiling}"),
         "`critics`": (_budget(critic.floor), _budget(critic.default), _budget(critic.ceiling)),
-        **{f"`{k}`": (_budget(LIMITS[k].floor), _budget(LIMITS[k].default), _budget(LIMITS[k].ceiling)) for k in ("executor", "explorer")},
-        "`flow_cap_minutes`": (f"{flow.floor:g}", f"{flow.default:g}", f"{flow.ceiling:g}"),
         "`reply_opening`": ("none", f"`{str(TaskFlowConfig.model_fields['reply_opening'].default).lower()}`", "none"),
     }
 
 
 def check_metaharness_doc(page: str) -> list[str]:
-    """docs/metaharness.md keeps its honesty phrases; each verb, critic and `task_flow` key is a row of its table; its numbers are the constants'."""
+    """docs/metaharness.md keeps its honesty phrases and the tool's description; each `/task` form, critic, `task_flow` key and reader is a row of its table; its numbers are the constants'."""
     flat = " ".join(page.split())
     out = [f"docs/metaharness.md does not say {n}" for n in METAHARNESS_NEEDLES if n not in flat]
-    for heading, names, mark in (("## The eight verbs", TASK_VERBS, "`/task "), ("## Which critics run", CRITIC_NAMES, "`")):
-        cells = [r[0] for r in _table(page, heading)]
-        out += [f"docs/metaharness.md {heading} has no row for {n}" for n in names
-                if not any(c.startswith(f"{mark}{n}") and (mark != "`" or c == f"`{n}`") for c in cells)]
+    forms = [r[0] for r in _table(page, "## The `/task` forms")]
+    out += [f"docs/metaharness.md ## The `/task` forms has no row for {w or 'bare'}" for w in TASK_FORMS
+            if not any(c == f"`/task{' ' + w if w else ''}`" or (w and c.startswith(f"`/task {w} ")) for c in forms)]
+    cells = [r[0] for r in _table(page, "## Which critics run")]
+    out += [f"docs/metaharness.md ## Which critics run has no row for {n}" for n in CRITIC_NAMES if f"`{n}`" not in cells]
     rows = {r[0]: r[2:5] for r in _table(page, "## Settings")}
     for key, want in _metaharness_settings().items():
         out += [f"docs/metaharness.md Settings row {key} does not say {w}" for w, got in zip(want, rows.get(key, ["", "", ""])) if got != w]
-    stages = dict(zip([*list(STAGES)[1:], "reply"], _table(page, "## The task pipeline")))
-    for boundary, row in STAGES.items():
-        cells = stages.get(boundary, ["", "", "", ""])
-        out += [f"docs/metaharness.md stage row {boundary} does not say `{c}`" for c in row.floor if f"`{c}`" not in cells[2]]
-        out += [] if cells[3].split()[:1] == [str(row.revisions)] else [f"docs/metaharness.md stage row {boundary} does not say {row.revisions} revisions"]
-    default, flow = LIMITS["executor"].default, LIMITS["flow_cap_minutes"]
-    plan_bound = printed_bound(panel_minutes(STAGES["plan"].floor))
-    for heading, want in (
-            ("## The task pipeline", (f"a plan panel is up to {plan_bound} minutes and an executor up to {default.minutes:g}",
-                                      f"default {flow.default:g} minutes, ceiling {flow.ceiling:g}",
-                                      f"at most {_ONE_TO_TEN[Caps.QUESTIONS]} questions")),
-            ("## In a normal session", (f"({_budget(LIMITS['critic'].default)})", "`checking 2/2 · factual`",
-                                        "`checking reply · 2 critics · Ctrl+C delivers it unchecked`"))):
-        body = " ".join((section(page, heading) or "").split())
-        out += [f"docs/metaharness.md {heading} does not say {w}" for w in want if w not in body]
+    readers = {r[0]: r[1] for r in _table(page, "## The readers")}
+    for boundary, floor in FLOORS.items():
+        out += [f"docs/metaharness.md ## The readers has no row for {boundary}"] if f"`{boundary}`" not in readers else [
+            f"docs/metaharness.md ## The readers row {boundary} does not say `{c}`" for c in floor if f"`{c}`" not in readers[f"`{boundary}`"]]
+    body = " ".join((section(page, "## In a normal session") or "").split())
+    out += [f"docs/metaharness.md ## In a normal session does not say {w}"
+            for w in (f"({_budget(LIMITS['critic'].default)})", "`checking 2/2 · factual`",
+                      "`checking reply · 2 critics · Ctrl+C delivers it unchecked`") if w not in body]
     return out
 
 
@@ -2157,23 +2145,23 @@ def test_metaharness_doc_bites():
     page = _read("docs/metaharness.md")
     for needle in METAHARNESS_NEEDLES:
         assert check_metaharness_doc(_swap(page, needle, "x")) == [f"docs/metaharness.md does not say {needle}"]
-    assert len(check_metaharness_doc("")) > len(METAHARNESS_NEEDLES) + len(TASK_VERBS) + len(CRITIC_NAMES)
-    assert len(TASK_VERBS) == 8 and len(CRITIC_NAMES) == 6
+    assert len(check_metaharness_doc("")) > len(METAHARNESS_NEEDLES) + len(TASK_FORMS) + len(CRITIC_NAMES)
+    assert len(TASK_FORMS) == 3 and len(CRITIC_NAMES) == 6
     assert set(_metaharness_settings()) == {f"`{f}`" for f in TaskFlowConfig.model_fields}
-    assert check_metaharness_doc(_swap(page, "## The eight verbs", "## Verbs")) == [
-        f"docs/metaharness.md ## The eight verbs has no row for {v}" for v in TASK_VERBS]
+    assert check_metaharness_doc(_swap(page, "## The `/task` forms", "## Forms")) == [
+        f"docs/metaharness.md ## The `/task` forms has no row for {w or 'bare'}" for w in TASK_FORMS]
     assert check_metaharness_doc(_swap(page, "## Which critics run", "## Critics")) == [
         f"docs/metaharness.md ## Which critics run has no row for {n}" for n in CRITIC_NAMES]
-    for old, new in (("| 180 | 360 |", "| 181 | 360 |"), ("| 3 added |", "| 4 added |"), ("| 24 actions, 25 minutes |", "| 24 actions, 26 minutes |"),
-                     ("| `jtbd`, `big-picture`, `parsimony` | 3 |", "| `jtbd`, `big-picture`, `parsimony` | 4 |"),
-                     ("an executor up to 25", "an executor up to 26"), ("at most six questions", "at most seven questions"),
+    assert check_metaharness_doc(_swap(page, "## The readers", "## Readers")) == [
+        f"docs/metaharness.md ## The readers has no row for {b}" for b in FLOORS]
+    for old, new in (("| 3 added |", "| 4 added |"),
                      ("(24 actions, 10 minutes)", "(24 actions, 11 minutes)"),
                      ("| 3 actions, 1 minute | 24 actions, 10 minutes | 24 actions, 10 minutes |",
                       "| 3 actions, 1 minute | 24 actions, 11 minutes | 24 actions, 10 minutes |"),
-                     ("| the default plus 2, `reply` 10 |", "| the default plus 3, `reply` 10 |"),
-                     ("`reply` 1 |", "`reply` 2 |"), ("| the default plus 2, `reply` 10 |", "| the default plus 2, `reply` 9 |"),
-                     ("| 1 fix per turn, checked again (`/review`) |", "| 2 fix per turn, checked again (`/review`) |"),
-                     ("`checking reply · 2 critics", "`checking reply · 3 critics"), ("`checking 2/2 · factual`", "`checking 2/2 · jtbd`")):
+                     ("| `reply` 1 |", "| `reply` 2 |"), ("| `reply` 10 |", "| `reply` 9 |"),
+                     ("| `open` | `big-picture` |", "| `open` | `parsimony` |"),
+                     ("`checking reply · 2 critics", "`checking reply · 3 critics"), ("`checking 2/2 · factual`", "`checking 2/2 · jtbd`"),
+                     ("work from when your context", "work from when the context")):
         assert len(check_metaharness_doc(_swap(page, old, new))) == 1, old
 
 

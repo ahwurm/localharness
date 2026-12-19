@@ -49,6 +49,7 @@ from localharness.config.models import AgentConfig
 from localharness.core.bus import EventBus
 from localharness.tools import Tool, ToolRegistry, ToolResult, ToolSchema
 from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
+from tests.unit.task_support import opened
 
 pytestmark = pytest.mark.asyncio
 
@@ -1502,14 +1503,6 @@ def _task_channel(tmp_path, flow, body=None):
     return channel, conn
 
 
-async def _planned_flow(tmp_path):
-    from tests.unit.task_support import planned
-
-    flow, *_ = await planned(tmp_path)
-    flow.end_turn()
-    return flow
-
-
 def _words(text):
     from tests.unit.test_instructions_channels import _block
 
@@ -1518,7 +1511,7 @@ def _words(text):
 
 @pytest.mark.parametrize("verb", ("new", "research", "plan", "run", "accept", "stop"))
 async def test_acp_a_removed_verb_prints_the_one_line_and_runs_no_turn(tmp_path, verb):
-    flow = await _planned_flow(tmp_path)
+    flow = await opened(tmp_path)
     channel, conn = _task_channel(tmp_path, flow)
     response = await channel.prompt("sess", _words(f"/task {verb} add a cache"))
     assert response.stop_reason == "end_turn" and channel._agent_loop.calls == []
@@ -1535,56 +1528,66 @@ async def test_task_verb_with_no_flow_answers_the_no_task_line_and_runs_nothing(
 
 
 async def test_a_mid_message_task_is_a_plain_prompt(tmp_path):
-    flow = await _planned_flow(tmp_path)
+    flow = await opened(tmp_path)
     channel, conn = _task_channel(tmp_path, flow)
     await channel.prompt("sess", _words("please /task run"))
     assert channel._agent_loop.calls == [("please /task run", "typed")]
 
 
-async def test_running_line_a_verb_mid_turn_names_the_unit_and_starts_nothing(tmp_path):
-    from localharness.orchestrator.task_flow import verbs
-    from localharness.orchestrator.task_flow.record import Unit
+async def test_running_line_a_verb_mid_turn_names_the_turn_then_the_reader_and_starts_nothing(tmp_path):
+    from tests.unit.task_support import JOB, make_flow
 
-    flow = await _planned_flow(tmp_path)
-    started, release = asyncio.Event(), asyncio.Event()
+    started, release, inside, freed = asyncio.Event(), asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def reader(config, task):
+        inside.set()
+        await freed.wait()
+        return "NONE"
+
+    flow = make_flow(tmp_path, answers={"spec-compliance": reader})[0]
+    await flow.open(JOB)
 
     async def body(task):
         started.set()
         await release.wait()
+        await flow.check("the export writes one file per month")
 
     channel, conn = _task_channel(tmp_path, flow, body)
     first = asyncio.create_task(channel.prompt("sess", _words("hello")))
     await started.wait()
     assert (await channel.prompt("sess", _words("/task show"))).stop_reason == "end_turn"
-    flow.busy, flow.unit = True, ("step 2/5 executing", 25)
-    await channel.prompt("sess", _words("/task show"))
-    flow.busy, flow.unit = False, None
-    flow.reply_panel.set_phase("checking reply")
-    await channel.prompt("sess", _words("/task stop"))
-    flow.reply_panel._parts = ("checking reply", " 1/3", "parsimony", "up to 7 min")
+    release.set()
+    await inside.wait()
     await channel.prompt("sess", _words("/task clear"))
     assert conn.texts() == [
-        f"◆ t1 turn running · cancel (now) · up to {verbs.cap_minutes(flow)} min",
-        "◆ t1 step 2/5 executing · cancel (now) · up to 25 min",
-        f"◆ t1 reply panel running · cancel (now) · up to {verbs.bound(flow, Unit('reply', 'panel'))} min",
-        "◆ t1 reply panel running · cancel (now) · up to 7 min",
+        "◆ t1 turn running · cancel (now)",
+        "◆ t1 checking 1/1 · spec-compliance · typing waits · cancel (now)",
     ]
-    release.set()
+    assert flow.spine is not None
+    freed.set()
     await first
     assert channel._agent_loop.calls == [("hello", "typed")]
 
 
 async def test_an_ordinary_turn_ends_through_the_turn_end_on_an_error_too(tmp_path):
-    flow = await _planned_flow(tmp_path)
+    flow = await opened(tmp_path)
 
     async def body(task):
-        flow.record.halted = "cap"
+        flow.said.add("typing")
         raise RuntimeError("boom")
 
     channel, conn = _task_channel(tmp_path, flow, body)
     response = await channel.prompt("sess", _words("go on"))
-    assert response.stop_reason == "end_turn" and flow.record.halted is None
-    assert any("halted" in t for t in conn.texts())
+    assert response.stop_reason == "end_turn" and flow.said == set()
+    assert not any(t.startswith("◆") for t in conn.texts())
+
+
+async def test_a_turn_that_ends_prints_nothing_and_clears_what_the_turn_said(tmp_path):
+    flow = await opened(tmp_path)
+    flow.said.add("typing")
+    channel, conn = _task_channel(tmp_path, flow)
+    await channel.prompt("sess", _words("go on"))
+    assert flow.said == set() and conn.texts() == []
 
 
 async def test_serve_takes_the_flow():

@@ -54,7 +54,7 @@ CORE = [
     ("/approve", "Run a parked call; /approve [N] (default: the oldest)"),
     ("/deny", "Drop a parked call; /deny [N] (default: the oldest)"),
     ("/clear", "Start a fresh conversation; settings, memory and an open task stay"),
-    ("/task", "The open task; /task, /task show [doc], /task clear"),
+    ("/task", "The open task's note; /task, /task show reply|job|review, /task clear"),
     ("/instructions", "The project's instructions file (CLAUDE.md, AGENTS.md); /instructions off|on|show"),
     ("/image", "Attach a picture to your next message; /image <path>, /image (the clipboard), "
                "/image clear — or drop the file onto the terminal, or Ctrl+V"),
@@ -80,7 +80,7 @@ HELP_BEFORE = (
     "  /approve       Run a parked call; /approve [N] (default: the oldest)\n"
     "  /deny          Drop a parked call; /deny [N] (default: the oldest)\n"
     "  /clear         Start a fresh conversation; settings, memory and an open task stay\n"
-    "  /task          The open task; /task, /task show [doc], /task clear\n"
+    "  /task          The open task's note; /task, /task show reply|job|review, /task clear\n"
     "  /instructions  The project's instructions file (CLAUDE.md, AGENTS.md); /instructions off|on|show\n"
     "  /image         Attach a picture to your next message; /image <path>, /image (the clipboard), "
     "/image clear — or drop the file onto the terminal, or Ctrl+V\n"

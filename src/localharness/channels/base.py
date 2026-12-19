@@ -208,8 +208,7 @@ def with_status_text(snapshot: Callable[[], dict | None], panel: Any) -> Callabl
         snap, text = snapshot(), panel.status_text()
         if snap is None and text is None:
             return None
-        prefix = panel.burst_prefix()
-        return {**(snap or {}), "text": text, **({"prefix": prefix} if prefix else {})}
+        return {**(snap or {}), "text": text}
 
     return source
 

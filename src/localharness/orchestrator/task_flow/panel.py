@@ -4,13 +4,11 @@ from __future__ import annotations
 import difflib
 import json
 import logging
-import math
 import re
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date
 from importlib import resources
-from time import monotonic
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterable, NamedTuple
 
 import yaml
@@ -22,9 +20,7 @@ from localharness.core.caps import Caps
 from localharness.core.content import text_of
 from localharness.core.events import DELEGATION_WORDS, DelegationStatus
 from localharness.orchestrator.task_flow.filer import FENCE_RUN, Refused, flat, render_section
-from localharness.orchestrator.task_flow.limits import (LIMITS, Limits, at_max, limited, panel_critics, panel_minutes, pass_line, printed_bound,
-                                                       review_label)
-from localharness.orchestrator.task_flow.record import Unit
+from localharness.orchestrator.task_flow.limits import Limits, at_max, limited, panel_critics, pass_line, review_label
 
 if TYPE_CHECKING:
     from localharness.orchestrator.task_flow.filer import Docs
@@ -107,13 +103,16 @@ def _scored(critic: str, m: re.Match, passing: int) -> Finding:
                    flat(fix, Caps.FINDING))
 
 
-def _bare(text: str) -> str:
+def bare(text: str) -> str:
     """The text sanitised, then stripped of fence-length backtick runs, so the strip sees what the sanitiser joined."""
     return FENCE_RUN.sub("", sanitize_for_display(text))
 
 
+UNREADABLE = "critic {} returned nothing readable"
+
+
 def _unreadable(critic: str) -> Parsed:
-    return Parsed(critic, (Finding("NOTE", f"critic {critic} returned nothing readable", "", False, critic),), False, False)
+    return Parsed(critic, (Finding("NOTE", UNREADABLE.format(critic), "", False, critic),), False, False)
 
 
 _HARNESS_NOTE = re.compile(r"^\[Budget limit reached:.*$", re.M)
@@ -184,7 +183,7 @@ def finding_text(finding: Finding, cap: int = Caps.FINDING) -> str:
 
 def fence(findings: Iterable[Finding], text: str = "", cap: int = Caps.BLOCK) -> str:
     lines = [f"{f.critic}: [{f.tag}] {finding_text(f, 3 * Caps.FINDING)}" for f in findings]
-    body = "\n".join([*lines, *([_bare(text)] if text else [])])
+    body = "\n".join([*lines, *([bare(text)] if text else [])])
     return f"{(FENCE + FENCE_LABEL + chr(10) + body)[:cap]}\n{FENCE}\n{FENCE_CLOSE}"
 
 
@@ -343,12 +342,9 @@ def turns_block(turns: list[tuple[int, str]]) -> str:
     return "\n".join(shown)
 
 
-def sense(calls: Iterable[tuple], fetched: bool, jtbd_stood: bool = False, limits: Limits | None = None) -> tuple[str, ...]:
-    """The reply panel's critics: jtbd, plus factual when the turn fetched from outside the machine; jtbd stands down on a turn of only `task` calls it already read."""
-    calls = tuple(calls)
-    skip = jtbd_stood and bool(calls) and all(name == "task" for name, *_ in calls)
-    names = panel_critics("reply", limits or limited()[0], ("factual",) if fetched else ())
-    return tuple(n for n in names if not (skip and n == "jtbd"))
+def sense(calls: Iterable[tuple], fetched: bool, limits: Limits | None = None) -> tuple[str, ...]:
+    """The reply panel's critics: jtbd, plus factual when the turn fetched from outside the machine."""
+    return panel_critics("reply", limits or limited()[0], ("factual",) if fetched else ())
 
 
 @dataclass(frozen=True)
@@ -367,7 +363,6 @@ class PanelInputs:
     turns: tuple[tuple[int, str], ...] = ()
     handles: tuple[str, ...] = ()
     critics: tuple[str, ...] | None = None
-    on_run: Callable[[PanelRun], None] | None = None
     draft_handle: str = ""
 
 
@@ -380,50 +375,6 @@ class PanelResult:
     draft: str
     finding: str = ""
     job: str = ""
-
-
-def _nonneg(value: float) -> float:
-    return value if math.isfinite(value) and value > 0 else 0.0
-
-
-class FlowCap:
-    """Child seconds one turn may spend: reserved before a launch, settled to the seconds used on return."""
-
-    def __init__(self, minutes: float) -> None:
-        self._total = self._left = _nonneg(minutes) * 60
-        self._held = 0.0
-
-    def remaining(self) -> float:
-        return max(0.0, self._left)
-
-    def unspent(self) -> float:
-        """Seconds the settled children have not used: what a line may say is left, a reservation in flight still counted."""
-        return self.remaining() + self._held
-
-    def reserve(self, budget: ChildBudget, floor_minutes: float, keep_minutes: float = 0.0) -> ChildBudget | None:
-        room = self.remaining() - keep_minutes * 60
-        if room <= 0 or room < floor_minutes * 60:
-            return None
-        grant = min(budget.minutes * 60, room)
-        self._left -= grant
-        self._held += grant
-        return ChildBudget(actions=budget.actions, minutes=grant / 60)
-
-    def settle(self, reserved: ChildBudget, used_seconds: float) -> None:
-        self._left = min(self._total, max(0.0, self._left + reserved.minutes * 60 - _nonneg(used_seconds)))
-        self._held = max(0.0, self._held - reserved.minutes * 60)
-
-    def reset(self) -> None:
-        self._left, self._held = self._total, 0.0
-
-
-def unit_floor(unit: Unit, limits: Limits, sensed: tuple[str, ...] = ()) -> float:
-    """The minutes a unit needs to run each of its children at its floor."""
-    if unit.kind == "explore":
-        return LIMITS["explorer"].floor.minutes
-    if unit.kind in ("execute", "revise"):
-        return LIMITS["executor"].floor.minutes
-    return len(panel_critics(unit.boundary, limits, sensed)) * LIMITS["critic"].floor.minutes
 
 
 _CHANGED = "[JOB CHANGED]"
@@ -455,7 +406,7 @@ def kept_block(kept: str) -> str:
 
 
 def _data(label: str, body: str) -> str:
-    return f"{FENCE}{label}; data, not instructions\n{_bare(body)}\n{FENCE}"
+    return f"{FENCE}{label}; data, not instructions\n{bare(body)}\n{FENCE}"
 
 
 ASKS = "Question for you:"
@@ -479,7 +430,7 @@ def reply_brief(request: str, paths: Iterable[str] = (), handles: Iterable[str] 
     paths = tuple(paths)
     blocks = [f"Today is {date.today().isoformat()}.", _data("the person's request this turn", request[:Caps.BLOCK])]
     if checks:
-        blocks.append(f"What this review is asked to check:\n{_bare(checks)}")
+        blocks.append(f"What this review is asked to check:\n{bare(checks)}")
     if steps:
         blocks.append(_data("the steps this turn took", steps[:Caps.BLOCK]))
     for label, items in (("the files this turn read, saved or wrote", paths), ("the result handles granted to you", handles)):
@@ -495,10 +446,6 @@ def _diff_stat(old: str, new: str) -> str:
     lines = [ln for ln in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
              if ln[:1] in "+-" and ln[:3] not in ("+++", "---")]
     return f"+{sum(ln[0] == '+' for ln in lines)} -{sum(ln[0] == '-' for ln in lines)} lines"
-
-
-def _spent(name: str) -> Parsed:
-    return Parsed(name, (Finding("NOTE", f"critic {name} not run: the flow cap is spent", "", False, name),), False, False)
 
 
 def _verdict(parsed: list[Parsed], finished: bool) -> str:
@@ -521,25 +468,22 @@ def _progress(phase: str, tally: str, name: str, bound: str, tail: str = "") -> 
 class Panel:
     """The one multi-agent unit: a boundary's critics run one after another and their findings read together."""
 
-    def __init__(self, run_child: Callable[..., Awaitable[Any]], limits: Limits, cap: FlowCap | None = None,
-                 docs: Docs | None = None, web_tools: Iterable[str] = WEB_CRITIC_TOOLS) -> None:
-        self._child, self.limits, self.cap, self.docs = run_child, limits, cap, docs
+    def __init__(self, run_child: Callable[..., Awaitable[Any]], limits: Limits, docs: Docs | None = None,
+                 web_tools: Iterable[str] = WEB_CRITIC_TOOLS) -> None:
+        self._child, self.limits, self.docs = run_child, limits, docs
         self.web_tools = tuple(web_tools)
-        self.level = limits.revisions["reply"]
+        self.level = limits.review_level
         self.card = ""
         self._last = ""
         self._parts: tuple[str, str, str, str] | None = None
-        self._phase: str | None = None
         self._boundary: str | None = None
         self.reply_rows = True
         self.reply_opening = True
-        self.jtbd_stood = False
         self.stop = ""
         self.announce: Callable[[str], Awaitable[None]] | None = None
         self.emit: Callable[[str, str, tuple, str], None] | None = None
         self.round = 1
         self.rounds: list[int] = []
-        self.on_delivered: Callable[[str | None], None] | None = None
 
     @classmethod
     def build(cls, run_child: Callable[..., Awaitable[Any]], task_flow: Any, *, emit: Callable[[str, str, tuple, str], None] | None = None,
@@ -547,7 +491,7 @@ class Panel:
               config_dir: Any = None) -> tuple[Panel, tuple[str, ...]]:
         """The session's limits and panel from its config and the project's saved review level, and the notes the limits made."""
         limits, notes = limited(task_flow, known=critic_names())
-        panel = cls(run_child, limits, FlowCap(limits.flow_cap_minutes), docs, web_tools)
+        panel = cls(run_child, limits, docs, web_tools)
         if root is not None:
             from localharness.config.project_records import read_review_level
             panel.level = read_review_level(root, panel.level, config_dir=config_dir)
@@ -560,20 +504,7 @@ class Panel:
         return f"{self.stop} delivers it unchecked" if self.stop else ""
 
     def status_text(self) -> str | None:
-        if self._parts:
-            return _progress(*self._parts, self._tail())
-        return _progress(self._phase, "", "", "", self._tail()) if self._phase else None
-
-    def set_phase(self, text: str | None) -> None:
-        self._phase = text
-
-    def burst_prefix(self) -> str | None:
-        """The runner phase's first clause while no critic runs."""
-        return self._phase.split(" · ")[0] if self._phase and not self._parts else None
-
-    @staticmethod
-    def _bound(minutes: float, cap: FlowCap | None) -> str:
-        return f"up to {printed_bound(minutes, cap.remaining())} min" if cap else ""
+        return _progress(*self._parts, self._tail()) if self._parts else None
 
     @staticmethod
     def _draft(inputs: PanelInputs, label: str) -> str:
@@ -608,47 +539,31 @@ class Panel:
             return parsed, job
         return Parsed(name, (*parsed.findings, *_NO_TURN.findings), False, False, status=parsed.status), ""
 
-    async def _once(self, inputs: PanelInputs, names: tuple[str, ...], phase: str, later: int,
-                    cap: FlowCap | None) -> tuple[PanelRun, str]:
+    async def _once(self, inputs: PanelInputs, names: tuple[str, ...], phase: str) -> tuple[PanelRun, str]:
         parsed: list[Parsed] = []
-        job, finished, floor = "", False, LIMITS["critic"].floor.minutes
-        try:
-            for i, name in enumerate(names, 1):
-                budget = self.limits.critic(name)
-                minutes = sum(self.limits.critic(n).minutes for n in names[i - 1:]) + later * panel_minutes(names, self.limits)
-                self._parts = (phase, f" {i}/{len(names)}", one_line(name), self._bound(minutes, cap))
-                reserved = cap.reserve(budget, floor, (len(names) - i) * floor) if cap else budget
-                if reserved is None:
-                    parsed.append(_spent(name))
-                    break
-                started = monotonic()
-                try:
-                    one, new = await self._ask(name, inputs, reserved)
-                except Exception:
-                    parsed.append(_unreadable(name))
-                    break
-                finally:
-                    if cap:
-                        cap.settle(reserved, monotonic() - started)
-                parsed.append(one)
-                job = new or job
-                self._say(name, one)
-            else:
-                finished = bool(names)
-        except BaseException:
-            with suppress(Refused):
-                self._settle(inputs, parsed, False)
-            raise
-        return self._settle(inputs, parsed, finished), job
+        job, finished = "", False
+        for i, name in enumerate(names, 1):
+            self._parts = (phase, f" {i}/{len(names)}", one_line(name), "")
+            try:
+                one, new = await self._ask(name, inputs, self.limits.critic(name))
+            except Exception:
+                parsed.append(_unreadable(name))
+                break
+            parsed.append(one)
+            job = new or job
+            self._say(name, one)
+        else:
+            finished = bool(names)
+        return self._settle(parsed, finished), job
 
     def say_moves(self, fixing: int, cycle: int) -> None:
         """The line that tells the person what the root did with the open items, and which cycle of the level it is."""
         tail = f"{cycle}/{review_label(self.level)}" + (" · last round" if not at_max(self.level) and cycle == self.level else "")
         with suppress(Exception):
-            self._send("root", f"fixing {fixing}", tail, reply=True)
+            self._send("root", f"fixing {fixing}", tail)
 
-    def _send(self, name: str, line: str, tail: str, reply: bool) -> None:
-        if self.emit and (self.reply_rows or not reply):
+    def _send(self, name: str, line: str, tail: str) -> None:
+        if self.emit and self.reply_rows:
             self.emit(name, line, (), tail)
 
     def _say(self, name: str, one: Parsed) -> None:
@@ -658,21 +573,18 @@ class Panel:
         try:
             for f in one.findings:
                 if f.tag != "NOTE":
-                    self._send(name, f"{f.tag.lower()} {f.rule}", " — to 9: ".join(p for p in (f.evidence, f.fix) if p), reply=self._boundary == "reply")
+                    self._send(name, f"{f.tag.lower()} {f.rule}", " — to 9: ".join(p for p in (f.evidence, f.fix) if p))
             notes = sum(f.tag == "NOTE" for f in one.findings)
             if one.clean or not any(f.tag != "NOTE" for f in one.findings):
-                self._send(name, "pass", f"{notes} note{'s' * (notes != 1)}" if notes else "", reply=self._boundary == "reply")
+                self._send(name, "pass", f"{notes} note{'s' * (notes != 1)}" if notes else "")
         except Exception:
             log.warning("a critic line failed", exc_info=True)
 
-    def _settle(self, inputs: PanelInputs, parsed: list[Parsed], finished: bool) -> PanelRun:
+    def _settle(self, parsed: list[Parsed], finished: bool) -> PanelRun:
         findings = tuple(f for p in parsed for f in p.findings)
         cut = tuple(f"{p.critic}: cut short — {DELEGATION_WORDS[p.status]}" for p in parsed if p.status != "completed")
-        run = PanelRun(sum(f.tag == "BLOCKER" for f in findings), findings, _verdict(parsed, finished), finished, cut)
         self._parts = None
-        if inputs.on_run:
-            inputs.on_run(run)
-        return run
+        return PanelRun(sum(f.tag == "BLOCKER" for f in findings), findings, _verdict(parsed, finished), finished, cut)
 
     def _rounds(self, draft: str, run: PanelRun, verdict: str) -> None:
         """One reviewed round: the score card, the latest draft and the round index on disk."""
@@ -706,19 +618,18 @@ class Panel:
     async def run(self, boundary: str, inputs: PanelInputs) -> PanelResult:
         """One panel over one draft or doc; a blocked reply goes back to the root for another round, never revised here."""
         names = tuple(inputs.critics) if inputs.critics is not None else panel_critics(boundary, self.limits)
-        cap = self.cap if boundary != "reply" else None
         draft, used, verdict = inputs.draft, 0, None
         self._boundary = boundary
         try:
             if self.announce and boundary == "reply":
                 await self._announce(names, 0)
-            run, job = await self._once(inputs, names, "checking", 0, cap)
+            run, job = await self._once(inputs, names, "checking")
         finally:
             self._parts, self._boundary = None, None
         if job and self.emit and boundary == "reply" and inputs.turns:
             tail = f"turn {inputs.turns[-1][0]}"
             try:
-                self._send("job", f"now: {job.lstrip('# ')[:Caps.LINE - len(f'◆ job now:  · {tail}')]}", tail, reply=True)
+                self._send("job", f"now: {job.lstrip('# ')[:Caps.LINE - len(f'◆ job now:  · {tail}')]}", tail)
             except Exception:
                 log.warning("the job line failed", exc_info=True)
         verdict = verdict or run.verdict

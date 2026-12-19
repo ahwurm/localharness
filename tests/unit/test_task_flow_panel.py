@@ -21,7 +21,7 @@ from localharness.orchestrator.task_flow import panel
 from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.panel import (
     FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic)
-from localharness.orchestrator.task_flow.limits import LIMITS as TABLE, limited, panel_critics
+from localharness.orchestrator.task_flow.limits import FLOORS, LIMITS as TABLE, limited, panel_critics
 from tests.unit.task_support import NONE, answered, sequenced
 
 
@@ -100,7 +100,7 @@ def test_load_critic_adds_the_web_tools_only_when_handed(name):
     assert panel.load_critic(name).tools.add == list(panel.CRITIC_TOOLS)
 
 
-@pytest.mark.parametrize("unit, web", [("reply", {"factual"}), ("plan", set())])
+@pytest.mark.parametrize("unit, web", [("reply", {"factual"}), ("open", set()), ("check", set())])
 async def test_only_the_fact_critics_on_a_reply_panel_hold_the_web_tools(unit, web):
     assert panel.WEB_CRITICS == {"factual"}
     held = {}
@@ -448,7 +448,8 @@ def test_the_class_tables_are_disjoint_code_constants():
     assert panel.CLASSLESS_TOOLS == {"task", "skill"} and panel.WRITE_TOOLS == {"write", "edit"}
 
 
-PLAN = "plan"
+PLAN = "check"
+THREE = ("spec-compliance", "big-picture", "parsimony")
 JOB = ((1, "fix the login bug"),)
 
 
@@ -461,39 +462,34 @@ def watching(answers, seen):
     return subject
 
 
-async def test_panel_run_plan_panel_blocks_on_one_blocker_and_reports_once():
-    seen, runs = [], []
-    subject = watching({"jtbd": NONE, "big-picture": answered(BLOCKER), "parsimony": NONE}, seen)
-    result = await subject.run(PLAN, PanelInputs("the plan", turns=JOB, on_run=runs.append))
+async def test_panel_run_check_panel_blocks_on_one_blocker_and_names_its_critic():
+    seen = []
+    subject = watching({"spec-compliance": answered(BLOCKER)}, seen)
+    result = await subject.run(PLAN, PanelInputs("the claim", turns=JOB))
     assert (result.verdict, result.blockers, result.finished) == ("blocked", 1, True)
-    (run,) = runs
-    assert (run.blockers, run.finished, run.verdict) == (1, True, "blocked")
-    assert [f.tag for f in run.findings] == ["BLOCKER"] and run.findings[0].critic == "big-picture"
+    assert [f.tag for f in result.findings] == ["BLOCKER"] and result.findings[0].critic == "spec-compliance"
     assert subject.status_text() is None
 
 
 async def test_status_text_names_each_critic_and_says_typing_waits():
     seen = []
-    subject = watching({"jtbd": NONE, "big-picture": NONE, "parsimony": NONE}, seen)
-    await subject.run(PLAN, PanelInputs("the plan", turns=JOB))
-    names = panel_critics("plan", LIMITS)
-    assert [s[1] for s in seen] == [f"checking {i}/3 · {n} · typing waits"
-                                    for i, n in enumerate(names, 1)]
+    subject = watching({n: NONE for n in THREE}, seen)
+    await subject.run(PLAN, PanelInputs("the claim", turns=JOB, critics=THREE))
+    assert [s[1] for s in seen] == [f"checking {i}/3 · {n} · typing waits" for i, n in enumerate(THREE, 1)]
     assert subject.status_text() is None
 
 
 async def test_panel_run_gives_each_critic_the_tables_budget_on_the_critic_row():
     seen = []
-    subject = watching({"jtbd": NONE, "big-picture": NONE, "parsimony": NONE}, seen)
-    await subject.run(PLAN, PanelInputs("the plan", turns=JOB))
-    assert [(n, b) for n, _, b in seen] == [
-        (n, ("task_flow.critic", TABLE["critic"].default)) for n in panel_critics("plan", LIMITS)]
+    subject = watching({n: NONE for n in THREE}, seen)
+    await subject.run(PLAN, PanelInputs("the claim", turns=JOB, critics=THREE))
+    assert [(n, b) for n, _, b in seen] == [(n, ("task_flow.critic", TABLE["critic"].default)) for n in THREE]
 
 
 async def test_panel_run_passes_a_clean_readable_panel():
     seen = []
-    subject = watching({"jtbd": NONE, "big-picture": NONE, "parsimony": NONE}, seen)
-    result = await subject.run(PLAN, PanelInputs("the plan", draft="d", turns=JOB))
+    subject = watching({n: NONE for n in THREE}, seen)
+    result = await subject.run(PLAN, PanelInputs("the claim", draft="d", turns=JOB, critics=THREE))
     assert (result.verdict, result.blockers, result.finding, result.draft) == ("pass", 0, "", "d")
 
 
@@ -550,13 +546,8 @@ async def test_status_text_promises_no_recheck_without_a_revise_callback():
     assert seen == ["checking 1/2 · security", "checking 2/2 · jtbd"]
 
 
-def test_status_text_carries_the_runners_phase_verbatim_and_clears_it():
-    subject = Panel(sequenced({}), LIMITS)
-    assert subject.status_text() is None
-    subject.set_phase("step 3/5 · executing · up to 25 min")
-    assert subject.status_text() == "step 3/5 · executing · up to 25 min · typing waits"
-    subject.set_phase(None)
-    assert subject.status_text() is None
+def test_a_panel_with_nothing_running_has_no_status_text():
+    assert Panel(sequenced({}), LIMITS).status_text() is None
 
 
 def test_status_text_cut_drops_the_critic_then_the_tallies_then_the_bound():
@@ -595,62 +586,56 @@ async def test_a_critic_name_in_the_status_text_is_cleaned_to_one_line():
     ({"security": [answered("[NOTE] a rule — an evidence")], "jtbd": [NONE]}, "pass"),
 ])
 async def test_verdict_rules(answers, verdict):
-    runs = []
-    result = await Panel(sequenced(answers), LIMITS).run(
-        REPLY, PanelInputs("d", turns=JOB, critics=("security", "jtbd"), on_run=runs.append))
-    assert result.verdict == verdict and runs[0].verdict == verdict
+    result = await Panel(sequenced(answers), LIMITS).run(REPLY, PanelInputs("d", turns=JOB, critics=("security", "jtbd")))
+    assert result.verdict == verdict
     assert (result.verdict == "blocked") == any(f.tag == "BLOCKER" for f in result.findings)
     assert result.finished
 
 
-async def test_a_cancel_mid_panel_reports_the_unfinished_run_then_propagates():
-    gate, started, runs = asyncio.Event(), asyncio.Event(), []
+async def test_a_cancel_mid_panel_propagates_and_clears_the_status_text():
+    gate, started = asyncio.Event(), asyncio.Event()
 
     async def child(config, task, **kw):
         if config.name == "big-picture":
             started.set()
             await gate.wait()
-        return answered(BLOCKER) if config.name == "jtbd" else NONE
+        return answered(BLOCKER) if config.name == "spec-compliance" else NONE
 
     subject = task_panel(child)
-    task = asyncio.create_task(subject.run(PLAN, PanelInputs("p", turns=JOB, on_run=runs.append)))
+    task = asyncio.create_task(subject.run(PLAN, PanelInputs("p", turns=JOB, critics=THREE)))
     await started.wait()
     assert subject.status_text() == "checking 2/3 · big-picture · typing waits"
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    (run,) = runs
-    assert (run.finished, run.verdict, run.blockers) == (False, "unreviewed", 1)
     assert subject.status_text() is None
 
 
-async def test_a_child_that_raises_leaves_the_panel_unfinished_and_unreviewed():
-    runs = []
-
+async def test_a_child_that_raises_leaves_the_panel_unfinished_and_unreviewed_with_the_one_note():
     async def child(config, task, **kw):
         if config.name == "big-picture":
             raise RuntimeError("provider lost")
-        return answered(BLOCKER) if config.name == "jtbd" else NONE
+        return answered(BLOCKER) if config.name == "spec-compliance" else NONE
 
-    result = await Panel(child, LIMITS).run(PLAN, PanelInputs("p", turns=JOB, on_run=runs.append))
+    result = await Panel(child, LIMITS).run(PLAN, PanelInputs("p", turns=JOB, critics=THREE))
     assert (result.verdict, result.finished, result.finding) == ("unreviewed", False, "")
-    (run,) = runs
-    assert (run.finished, run.verdict) == (False, "unreviewed")
+    assert [(f.tag, f.critic) for f in result.findings] == [("BLOCKER", "spec-compliance"), ("NOTE", "big-picture")]
+    assert "returned nothing readable" in result.findings[1].rule
 
 
 async def test_an_empty_critic_list_is_unreviewed_never_a_pass():
-    child, runs = sequenced({}), []
-    result = await Panel(child, LIMITS).run(PLAN, PanelInputs("p", critics=(), on_run=runs.append))
+    child = sequenced({})
+    result = await Panel(child, LIMITS).run(PLAN, PanelInputs("p", critics=()))
     assert (result.verdict, result.finished, result.findings) == ("unreviewed", False, ())
-    assert not child.calls and [r.verdict for r in runs] == ["unreviewed"]
+    assert not child.calls
 
 
-@pytest.mark.parametrize("unit", [REPLY, PLAN])
+@pytest.mark.parametrize("unit", [REPLY, "open", "check"])
 async def test_empty_panel_configs_still_run_the_floor(unit):
-    limits, _ = limited(TaskFlowConfig(panels={"reply": [], "plan": []}))
+    limits, _ = limited(TaskFlowConfig(panels={"reply": [], "open": [], "check": []}))
     child = sequenced({})
     await Panel(child, limits).run(unit, PanelInputs("p", turns=JOB))
-    assert [n for n, _ in child.calls] == list(panel_critics(unit, LIMITS))
+    assert [n for n, _ in child.calls] == list(FLOORS[unit])
 
 
 async def test_a_fourth_addition_never_runs():
@@ -1008,30 +993,6 @@ async def test_a_task_unit_never_announces():
     assert lines == []
 
 
-def test_burst_prefix_is_the_runner_phases_first_clause_only_while_no_critic_runs():
-    subject = Panel(sequenced({}), LIMITS)
-    assert subject.burst_prefix() is None
-    subject.set_phase("step 3/5 · executor · up to 25 min")
-    assert subject.burst_prefix() == "step 3/5"
-    subject.set_phase("research q2 · explorer · up to 5 min")
-    assert subject.burst_prefix() == "research q2"
-    subject.set_phase(None)
-    assert subject.burst_prefix() is None
-
-
-async def test_burst_prefix_is_none_while_a_critic_runs():
-    seen, subject = [], Panel(None, LIMITS)
-
-    async def child(config, task, **kw):
-        seen.append(subject.burst_prefix())
-        return NONE
-
-    subject._child = child
-    subject.set_phase("step 3/5 · executor · up to 25 min")
-    await subject.run(PLAN, PanelInputs("p", turns=JOB, critics=("security",)))
-    assert seen == [None] and subject.burst_prefix() == "step 3/5"
-
-
 def test_revision_request_sends_the_card_the_blockers_fenced_and_the_instruction():
     findings = parse("security", BLOCKER, None, 7).findings
     text = panel.revision_request(findings, "round 1 · security 4/10")
@@ -1065,21 +1026,6 @@ async def test_typing_waits_ends_a_stage_panels_status_text_and_no_reply_panels(
         await subject.run(unit, PanelInputs("p", turns=JOB, critics=("jtbd",)))
         assert subject.status_text() is None
     assert stage == ["checking 1/1 · jtbd · typing waits"] and reply == ["checking 1/1 · jtbd"]
-
-
-def test_typing_waits_follows_the_runner_phase_and_the_cut_keeps_it():
-    subject = Panel(sequenced({}), LIMITS)
-    subject.set_phase("research q1 · explorer · up to 6 min")
-    assert subject.status_text() == "research q1 · explorer · up to 6 min · typing waits"
-    subject.set_phase("p" * 100)
-    assert subject.status_text().endswith(" · typing waits") and len(subject.status_text()) <= Caps.LINE
-    assert Panel(sequenced({}), LIMITS).status_text() is None
-
-
-def test_typing_waits_leaves_the_burst_prefix_the_phases_first_clause():
-    subject = Panel(sequenced({}), LIMITS)
-    subject.set_phase("step 3/5 · executing · up to 25 min")
-    assert subject.burst_prefix() == "step 3/5"
 
 
 async def emitting(tmp_path, answer, seed=None, turns=JOB, unit=REPLY):
@@ -1180,14 +1126,14 @@ async def quiet_rows(tmp_path, unit, rows_on, answers):
     return subject, rows
 
 
-async def test_reply_rows_off_drops_a_replys_critic_rows_and_keeps_a_plan_boundarys(tmp_path):
+@pytest.mark.parametrize("unit", [REPLY, "open", "check"])
+async def test_reply_rows_off_drops_every_row_of_a_reply_an_open_and_a_check(tmp_path, unit):
     blocker = answered("[BLOCKER] the reply cites a real line — a.py:1 — to 9: say so")
-    assert (await quiet_rows(tmp_path, REPLY, False, [blocker]))[1] == []
-    assert (await quiet_rows(tmp_path, REPLY, False, [NONE]))[1] == []
-    shown = (await quiet_rows(tmp_path, REPLY, True, [blocker]))[1]
+    assert (await quiet_rows(tmp_path, unit, False, [blocker]))[1] == []
+    assert (await quiet_rows(tmp_path, unit, False, [NONE]))[1] == []
+    shown = (await quiet_rows(tmp_path, unit, True, [blocker]))[1]
     assert [row[1] for row in shown] == ["blocker the reply cites a real line"]
-    assert (await quiet_rows(tmp_path, PLAN, False, [blocker]))[1] == shown
-    assert (await quiet_rows(tmp_path, PLAN, False, [NONE]))[1] == [("security", "pass", (), "")]
+    assert (await quiet_rows(tmp_path, unit, True, [NONE]))[1] == [("security", "pass", (), "")]
 
 
 async def test_reply_rows_off_drops_the_round_line_and_the_job_line_and_default_sends_them(tmp_path):

@@ -1214,6 +1214,27 @@ async def test_task_flow_loop_holds_the_panel_and_its_gate_guards_the_state_dir(
 
 
 @pytest.mark.asyncio
+async def test_task_flow_loop_holds_a_flow_with_no_project_and_its_spine_stays_in_the_flow_folder(tmp_path, monkeypatch):
+    import tempfile
+    from localharness.bench import runner as bench_runner
+    from localharness.core.bus import EventBus
+    from localharness.orchestrator.task_flow.panel import Panel
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen())
+    try:
+        (flow_dir,) = tmp_path.glob("bench-flow-*")
+        flow = loop._flow
+        assert flow.project is None and isinstance(flow.panel, Panel) and flow.panel is loop.reply_panel
+        await flow.open("Job: export the orders as CSV\nAsks: one file per month")
+        spine = flow.spine.path
+        assert spine == flow_dir / "agents" / "bench-flow-hello" / "tasks" / "t1.md" and spine.is_file()
+        assert not (tmp_path / "work").exists() and flow.note().startswith("task t1 · ")
+    finally:
+        await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
+
+
+@pytest.mark.asyncio
 async def test_scenario_without_task_flow_builds_no_panel_no_state_dir(tmp_path, monkeypatch):
     import tempfile
     from localharness.bench import runner as bench_runner
@@ -1429,7 +1450,7 @@ async def test_a_task_prompt_goes_to_the_model_as_one_turn_and_the_flow_ends_it(
     async def run_turn(**kw):
         turns.append(kw)
 
-    flow = SimpleNamespace(record=None, called=set(), unit=None, end_turn=lambda: ended.append(1))
+    flow = SimpleNamespace(end_turn=lambda: ended.append(1))
     loop = SimpleNamespace(_flow=flow, turn=0, run_turn=run_turn)
     await _run_prompt(loop, "Hello\n/task plan", None)
     await _run_prompt(loop, "/task new fix it\nAdd the test", None)
@@ -1439,11 +1460,11 @@ async def test_a_task_prompt_goes_to_the_model_as_one_turn_and_the_flow_ends_it(
     assert len(turns) == 3 and ended == [1, 1]
 
 
-def test_task_docs_missing_counts_every_doc_when_no_task_was_opened():
+def test_task_docs_missing_counts_every_doc_since_a_task_files_none():
     from localharness.bench.runner import _task_docs_missing
 
-    assert _task_docs_missing(None, {"plan.md": "x", "plan-review.md": "y"}) == 2
-    assert _task_docs_missing(None, {}) == 0
+    assert _task_docs_missing({"plan.md": "x", "plan-review.md": "y"}) == 2
+    assert _task_docs_missing({}) == 0
 
 
 def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_write_tool():

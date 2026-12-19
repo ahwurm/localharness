@@ -1,62 +1,43 @@
-"""The task flow's filer: the no-follow walk to an agent's task folders and every read and write of a task doc."""
+"""The task flow's filer: the no-follow walk to an agent's folders, its session docs, its scratch and a task's spine."""
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import re
 import secrets
 import stat
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable
 
-from localharness.channels.base import one_line, sanitize_for_display
+from localharness.channels.base import one_line
 from localharness.core.caps import Caps
 from localharness.core.private_files import (
     PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, NotRegularFile, atomic_write_text, in_background, open_private_dir,
     open_regular, remove_dir,
 )
 from localharness.core.run_folder import gitignore
-from localharness.orchestrator.task_flow.record import Counts, Record, Row
 
 if TYPE_CHECKING:
     from localharness.orchestrator.task_flow.panel import Finding
 
 TRUNCATION_MARKER = "\n[truncated]\n"
-SESSION_DOCS = ("jtbd.md", "reply-review.md", "reply-draft.md")
+SESSION_DOCS = ("jtbd.md", "reply-review.md", "reply-draft.md", "task-review.md")
 _BOUND = Caps.DOC + len(TRUNCATION_MARKER.encode())
 _DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
-_FOLDER = re.compile(r"t[0-9]+")
-_TASK_DOC = re.compile(r"(?:(?:decisions|research|plan|step-[1-9][0-9]*)(?:-review)?|review)\.md")
-_NAMEABLE = re.compile(r"(decisions|research|plan|step-([1-9][0-9]*)|review)\.md")
-_RANK = {"decisions": 0, "research": 1, "plan": 2, "review": 4}
 _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]+)\.md")
 NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
 _SCRATCH_COUNT_CAP = 100
-OLD_RECORD = "task.json"
-PLAN_SHAPE = ("plan.md needs `## Step N` headings numbered 1..n in order, each with `files:` (under the task's scratch folder "
-              "or the project, never the task folder), `depends_on:` (earlier steps only, or none) and `done:` lines")
 NO_REVIEW = "no review yet"
-_HEADING = re.compile(r"## Step ([1-9][0-9]*)(?:[:\s].*)?")
-_FIELD = re.compile(r"(?:[-*] )?(files|depends_on|done):(.*)")
 _SECTION_BREAK = re.compile(r"(?m)^(?=##(?!#))")
-_STEP_KEY = re.compile(r"step-([1-9][0-9]*)")
-_REVIEW_DOC = re.compile(r"(?:[a-z0-9-]+-)?review\.md")
-_HEADING_LINE = re.compile(r"(?m)^#")
 FENCE_RUN = re.compile(r"`{3,}")
 VERDICTS = ("pass", "blocked", "accepted", "unreviewed")
-UNANSWERED = "unanswered"
 
 
 class Refused(Exception):
     """A path the walk will not follow, or a doc the filer will not touch: one line for the task call."""
-
-
-def digest(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def valid_component(name: str) -> bool:
@@ -127,10 +108,6 @@ def _mkdir_in(fd: int | Path, name: str) -> None:
     os.mkdir(fd / name, PRIVATE_DIR_MODE) if isinstance(fd, Path) else os.mkdir(name, PRIVATE_DIR_MODE, dir_fd=fd)
 
 
-def _lstat_in(fd: int | Path, name: str) -> os.stat_result:
-    return os.lstat(fd / name) if isinstance(fd, Path) else os.lstat(name, dir_fd=fd)
-
-
 def _unlink_in(fd: int | Path, name: str) -> None:
     os.unlink(fd / name) if isinstance(fd, Path) else os.unlink(name, dir_fd=fd)
 
@@ -145,17 +122,6 @@ def _open_regular_in(fd: int | Path, name: str) -> int:
 
 def _write_in(fd: int | Path, name: str, text: str) -> None:
     atomic_write_text(fd / name, text, newline="") if isinstance(fd, Path) else atomic_write_text(name, text, dir_fd=fd)
-
-
-def _highest(fd: int | Path) -> int:
-    return max((int(n[1:]) for n in _listing(fd) if _FOLDER.fullmatch(n)), default=0)
-
-
-def _folder(task: int, name: str) -> str:
-    folder = f"t{task}"
-    if not _FOLDER.fullmatch(folder) or not _TASK_DOC.fullmatch(name):
-        raise Refused(f"{folder}/{name} is not a task doc")
-    return folder
 
 
 def _session(name: str) -> str:
@@ -194,74 +160,9 @@ def _slurp(fd: int | Path, name: str) -> str | None:
         raise Refused(f"{name} is not UTF-8") from e
 
 
-@dataclass(frozen=True)
-class Section:
-    n: int
-    text: str  # as written; `digest` hashes the whitespace-normalised form
-    files: tuple[str, ...]
-    depends_on: tuple[int, ...]
-    done: str
-    digest: str
-
-
-def _normal(chunk: str) -> list[str]:
-    return [line for line in (" ".join(raw.split()) for raw in chunk.split("\n")) if line]
-
-
-def _depends(value: str, step: int) -> tuple[int, ...] | None:
-    if value.lower() == "none":
-        return ()
-    earlier = {str(k): k for k in range(1, step)}
-    deps = tuple(dict.fromkeys(earlier.get(c.strip()) for c in value.split(",")))
-    return None if None in deps else deps
-
-
-def parse_plan(text: str) -> list[Section] | str:
-    """The `## Step N` sections of a plan, or `PLAN_SHAPE`; text before the first heading is no section."""
-    out: list[Section] = []
-    for i, chunk in enumerate(_SECTION_BREAK.split(text)[1:], 1):
-        head, *body = lines = _normal(chunk)
-        heading, found = _HEADING.fullmatch(head), [m for line in body if (m := _FIELD.fullmatch(line))]
-        if not heading or heading[1] != str(i) or sorted(m[1] for m in found) != ["depends_on", "done", "files"]:
-            return PLAN_SHAPE
-        fields = {m[1]: m[2].strip() for m in found}
-        deps = _depends(fields["depends_on"], i)
-        if deps is None:
-            return PLAN_SHAPE
-        out.append(Section(i, chunk.strip(), tuple(f.strip() for f in fields["files"].split(",") if f.strip()), deps,
-                           fields["done"], digest("\n".join(lines))))
-    return out or PLAN_SHAPE
-
-
-def rerecord(record: Record, sections: list[Section]) -> list[int]:
-    """A row per section, kept while its digest and every dependency are; returns the steps whose executed work is void."""
-    kept: set[int] = set()
-    reopened: list[int] = []
-    for s in sections:
-        key = ("plan.md", f"step-{s.n}")
-        prior = record.filed.get(key)
-        if prior and prior.digest == s.digest and kept.issuperset(s.depends_on):
-            kept.add(s.n)
-            continue
-        record.filed[key] = Row(s.digest, "unreviewed", Counts())
-        if record.filed.pop((f"step-{s.n}.md", None), None):
-            reopened.append(s.n)
-    live = {f"step-{s.n}" for s in sections}
-    for key in [k for k in record.filed if k[0] == "plan.md" and k[1] and k[1] not in live]:
-        del record.filed[key]
-        record.filed.pop((f"{key[1]}.md", None), None)
-    record.stopped_log = ""
-    return reopened
-
-
 def flat(text: str, cap: int = Caps.LINE) -> str:
     """One sanitised line cut to `cap`, with no backtick run long enough to open or close a fence."""
     return " ".join(FENCE_RUN.sub("", one_line(text)).split())[:cap]
-
-
-def _quote(text: str) -> str:
-    """Child text sanitised for display and with its heading marks escaped, so it cannot open a section of the doc that holds it."""
-    return _HEADING_LINE.sub(lambda _: "\\#", sanitize_for_display(text))
 
 
 def render_section(round_n: int | None, findings: Iterable[Finding], verdict: str, blockers: int, scores: str = "",
@@ -275,69 +176,11 @@ def render_section(round_n: int | None, findings: Iterable[Finding], verdict: st
                       f"verdict: {verdict}"])
 
 
-def _sections(text: str) -> list[str]:
-    return [p for p in _SECTION_BREAK.split(text) if p.startswith("##")]
-
-
-def last_section(text: str) -> str:
-    parts = _sections(text)
-    return parts[-1].strip() if parts else NO_REVIEW
-
-
 def _newest(sections: list[str]) -> str:
     """The sections joined, the oldest dropped until they fit a doc, so the latest verdict is never the cut."""
     while len("".join(sections).encode()) > Caps.DOC and len(sections) > 1:
         sections = sections[1:]
     return "".join(sections)
-
-
-class StepLog:
-    """One line per tool event, kept in memory until the executor returns or is cancelled."""
-
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def add(self, line: str) -> None:
-        self.lines.append(flat(line))
-
-    def render(self, final: str, runtime: dict, stopped: str = "") -> str:
-        files, tools = [flat(str(f)) for f in runtime.get("files", ())], runtime.get("tools", {})
-        called = ", ".join(f"{flat(str(k))} x{v}" for k, v in tools.items())
-        tail = "\n".join([
-            *(["## stopped", f"stopped at {self.lines[-1] if self.lines else 'the start'} · {flat(stopped)}"] if stopped else []),
-            *(["## final answer", _clip(_quote(final.strip()), Caps.BLOCK)] if final.strip() else []),
-            "## runtime",
-            f"files written: {len(files)}" + (f": {_clip(', '.join(files), Caps.BLOCK // 4)}" if files else ""),
-            f"tools called: {_clip(called, Caps.BLOCK // 4) or 'none'}",
-            f"compactions: {int(runtime.get('compactions', 0))}"])
-        kept = self.lines
-        while kept and len("\n".join(["## log", *kept, tail]).encode()) > Caps.DOC:
-            kept = kept[1:]
-        dropped = len(self.lines) - len(kept)
-        return "\n".join(["## log", *([f"[{dropped} earlier events dropped]"] if dropped else []), *kept, tail])
-
-
-def answered(answer: str) -> bool:
-    return answer.strip().lower() not in ("", "none", "blocked")
-
-
-def file_answer(text: str, n: int, question: str, explorer: str, answer: str, ended: str = "") -> str:
-    """`research.md` with question `n`'s section written or replaced; `none`, `blocked` and empty leave it unanswered, an explorer that `ended` early files its reason and no answer."""
-    body = f"stopped: {flat(ended)}" if ended else _clip(_quote(answer.strip()), Caps.BLOCK // 4) if answered(answer) else UNANSWERED
-    section = "\n".join([f"## q{n} · {flat(question)}", body, f"explorer: {flat(explorer)}"])
-    parts = [p.strip() for p in _SECTION_BREAK.split(text) if p.strip()]
-    out = [section if p.startswith(f"## q{n} ·") else p for p in parts]
-    return "\n\n".join(out if section in out else [*out, section]) + "\n"
-
-
-def manifest(filed: Iterable[str], child: str = "", verdict: str = "", doc: str = "", findings: str = "",
-             notes: Iterable[str] = (), next_line: str = "") -> str:
-    """What the root reads from a unit: filed names, counts, verdicts and fenced findings, never a child's output."""
-    names = ", ".join(filed)
-    parts = (f"filed: {names}" if names else "", flat(child, Caps.FINDING), flat(verdict, Caps.FINDING),
-             f"doc:\n{doc.strip()}" if doc.strip() else "", findings,
-             *(f"note: {flat(n, Caps.FINDING)}" for n in notes), next_line)
-    return "\n".join(p for p in parts if p)
 
 
 def _remove_and_close(name: str, fd: int) -> None:
@@ -347,8 +190,8 @@ def _remove_and_close(name: str, fd: int) -> None:
         os.close(fd)
 
 
-def task_doc(state_dir: Path, agent: str, task: int | str, name: str) -> Path:
-    return state_dir / "agents" / agent / "tasks" / f"t{task}" / name
+def scratch_clause(n: int) -> str:
+    return "" if n <= 0 else f"{'100+' if n > 100 else n} scratch file{'s' * (n != 1)}"
 
 
 @dataclass
@@ -357,7 +200,6 @@ class Docs:
     workspace_layer: bool
     agent: str
     scratch_root: Path | None = None
-    adopted: set[int] = field(default_factory=set, init=False)
 
     def __post_init__(self) -> None:
         if not valid_component(self.agent):
@@ -371,99 +213,6 @@ class Docs:
         finally:
             if not isinstance(fd, Path):
                 os.close(fd)
-
-    def new_task(self) -> int:
-        with self._dir("tasks", create=True) as fd:
-            n = _highest(fd) + 1
-            for _ in range(_ATTEMPTS):
-                try:
-                    _mkdir_in(fd, f"t{n}")
-                except FileExistsError:
-                    n = max(n, _highest(fd)) + 1
-                    continue
-                self.adopted.add(n)
-                return n
-        raise Refused("no free task folder")
-
-    def folders(self) -> list[int]:
-        """The task numbers on disk, in integer order."""
-        try:
-            with self._dir("tasks", create=False) as fd:
-                return sorted(int(n[1:]) for n in _listing(fd) if _FOLDER.fullmatch(n))
-        except FileNotFoundError:
-            return []
-
-    def highest(self) -> int:
-        return max(self.folders(), default=0)
-
-    def names(self, task: int) -> list[str]:
-        """The stems of a folder's task docs in pipeline order; review docs and every other name are left out."""
-        if not _FOLDER.fullmatch(f"t{task}"):
-            raise Refused(f"t{task} is not a task folder")
-        try:
-            with self._dir("tasks", f"t{task}", create=False) as fd:
-                found = [m for n in _listing(fd) if (m := _NAMEABLE.fullmatch(n))]
-        except FileNotFoundError:
-            return []
-        return [m[1] for m in sorted(found, key=lambda m: (_RANK.get(m[1], 3), int(m[2] or 0)))]
-
-    def remove(self, task: int) -> list[str]:
-        """Deletes a folder this session made, through the tasks folder's descriptor so no link is followed; returns the doc names it held."""
-        if task not in self.adopted:
-            raise Refused(f"t{task} was not made by this session; it is not removed")
-        try:
-            with self._dir("tasks", f"t{task}", create=False) as fd:
-                held = sorted(_listing(fd))
-            with self._dir("tasks", create=False) as fd:
-                in_background(remove_dir, f"t{task}", fd).result()
-        except FileNotFoundError:
-            held = []
-        except OSError as e:
-            raise Refused(f"t{task} is a link or not a folder; the filer does not remove it") from e
-        self.adopted.discard(task)
-        return held
-
-    def _old_record(self, drop: bool) -> bool:
-        try:
-            with self._dir(create=False) as fd:
-                if stat.S_ISDIR(_lstat_in(fd, OLD_RECORD).st_mode):
-                    return False
-                if drop:
-                    _unlink_in(fd, OLD_RECORD)
-                return True
-        except FileNotFoundError:
-            return False
-
-    def old_record(self) -> bool:
-        """A `task.json` from before the task flow sits in the agent's folder."""
-        return self._old_record(False)
-
-    def drop_old_record(self) -> bool:
-        return self._old_record(True)
-
-    def writable(self, task: int) -> None:
-        """Refuses unless this session made the task folder and the walk to it still follows no link."""
-        if task not in self.adopted:
-            raise Refused(f"t{task} was not made by this session; it is read-only")
-        with self._dir("tasks", f"t{task}", create=False):
-            pass
-
-    def write(self, task: int, name: str, text: str) -> tuple[str, bool]:
-        folder = _folder(task, name)
-        if task not in self.adopted:
-            raise Refused(f"{folder} was not made by this session; it is read-only")
-        kept, truncated = cut(text)
-        with self._dir("tasks", folder, create=False) as fd:
-            _write_in(fd, name, kept)
-        return digest(kept), truncated
-
-    def read(self, task: int, name: str) -> str | None:
-        folder = _folder(task, name)
-        try:
-            with self._dir("tasks", folder, create=False) as fd:
-                return _slurp(fd, name)
-        except FileNotFoundError:
-            return None
 
     def read_session(self, name: str) -> str:
         try:
@@ -490,11 +239,8 @@ class Docs:
         for name in SESSION_DOCS:
             self.write_session(name, "")
 
-    def path(self, task: int, name: str) -> Path:
-        return task_doc(self.state_dir, self.agent, task, name)
-
     def scratch(self, task: int) -> Path | None:
-        """Where a task's own output files go: the agent may write here, never in the task folder."""
+        """Where a task's own output files go."""
         return self.scratch_root / f"t{task}" if self.scratch_root else None
 
     def make_scratch(self, task: int) -> None:
@@ -532,30 +278,6 @@ class Docs:
                 os.close(fd)
                 raise
             in_background(_remove_and_close, gone, fd)
-
-    def append_section(self, task: int, doc: str, section: str) -> str:
-        if not _REVIEW_DOC.fullmatch(doc):
-            raise Refused(f"{doc} is not a review doc")
-        text = "\n\n".join(p for p in ((self.read(task, doc) or "").strip(), section.strip()) if p)
-        body = _newest([f"{p.strip()}\n\n" for p in _SECTION_BREAK.split(text) if p.strip()])
-        return self.write(task, doc, body.rstrip() + "\n")[0]
-
-    def write_step(self, task: int, n: int, log: StepLog, final: str, runtime: dict, stopped: str = "") -> tuple[str, bool]:
-        return self.write(task, f"step-{n}.md", log.render(final, runtime, stopped))
-
-    def verified(self, record: Record, key: tuple[str, str | None]) -> bool:
-        """A doc's, or a plan section's, current text still has the digest it was filed with."""
-        row = record.filed.get(key)
-        try:
-            text = self.read(record.id, key[0])
-        except Refused:
-            return False
-        if row is None or text is None:
-            return False
-        if key[1] is None:
-            return digest(text) == row.digest
-        n, plan = _STEP_KEY.fullmatch(key[1]), parse_plan(text)
-        return bool(n) and not isinstance(plan, str) and any(s.n == int(n[1]) and s.digest == row.digest for s in plan)
 
 
 def _highest_spine(fd: int | Path) -> int:
