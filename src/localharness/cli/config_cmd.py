@@ -158,6 +158,8 @@ def migrate(
 
     if any(sidecar.self_check is True for sidecar in plan.sidecars):
         console.print("  [red]-[/red] " + escape(_migrate.SELF_CHECK_DROPPED), soft_wrap=True)
+    if any(sidecar.task_flow for sidecar in plan.sidecars):
+        console.print("  [red]-[/red] " + escape(_migrate.TASK_FLOW_DROPPED), soft_wrap=True)
 
     # init dumped three values as if they were chosen; they are cleared once, in config.yaml and in
     # each agent/division file that carries them, so the new defaults reach this install.
@@ -237,6 +239,8 @@ def migrate(
             )
     if any(sidecar.self_check is True for sidecar in plan.sidecars):
         removed_note += "; " + _migrate.SELF_CHECK_DROPPED
+    if any(sidecar.task_flow for sidecar in plan.sidecars):
+        removed_note += "; " + _migrate.TASK_FLOW_DROPPED
     if plan.bind_all_paths:
         removed_note += "; set " + escape(", ".join(f"{p}.bind_all: true" for p in plan.bind_all_paths))
     stamp_note = (

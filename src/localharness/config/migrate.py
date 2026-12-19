@@ -454,7 +454,8 @@ def scan_sidecars(config_dir: Path, *, init_nulls_due: bool = False,
 
 def scan_overrides(config_dir: Path, *, since: int, owed: bool) -> Optional[SidecarPlan]:
     """The global `overrides.yaml` as a plan when its `org:` section carries revision 2's dumped
-    `default_temperature: 0.6` or its `agent:` section carries `self_check`, else None (absent,
+    `default_temperature: 0.6` or its `agent:` section carries `self_check` or its `task_flow`
+    carries a retired entry, else None (absent,
     unparsable, not a mapping, neither).
 
     `since` is the revision config.yaml's stamp records; `owed` says the file is listed in
@@ -468,12 +469,14 @@ def scan_overrides(config_dir: Path, *, since: int, owed: bool) -> Optional[Side
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     agent, self_check = _drop_self_check(data.get("agent") if isinstance(data, dict) else None)
-    if self_check is not None:
+    agent, retired = _drop_retired_task_flow(agent)
+    if self_check is not None or retired:
         data = {**data, "agent": agent}
     updated, paths = null_overlay_org(data, since=0 if owed else since)
-    if not paths and self_check is None:
+    if not paths and self_check is None and not retired:
         return None
-    return SidecarPlan(path, None, updated, paths, data if self_check is not None else None, self_check)
+    return SidecarPlan(path, None, updated, paths, data if self_check is not None or retired else None,
+                       self_check, retired)
 
 
 def null_overlay_org(data: object, *, since: int) -> tuple[object, tuple[str, ...]]:

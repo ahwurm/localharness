@@ -864,3 +864,192 @@ def test_task_flow_executor_in_an_agent_file_is_dropped_the_agent_loads_and_the_
     assert list(tmp_path.glob("config.yaml.bak-*")) == []
     assert _task_flow_notes(tmp_path) == ()
     assert load_plan(cfg)[1] is None and _start_receipt(cfg) == ""
+
+
+def test_task_flow_revisions_plan_in_an_agent_file_is_dropped_and_the_reply_level_stays(tmp_path):
+    from localharness.config.migrate import TASK_FLOW_DROPPED
+
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", {"revisions": {"reply": 2, "plan": 3}})
+    assert _task_flow_notes(tmp_path) == ("task_flow.revisions.plan: has no revisions to configure; dropped",)
+
+    assert _start_receipt(cfg).count(TASK_FLOW_DROPPED) == 1
+    assert yaml.safe_load(agent.read_text())["task_flow"] == {"revisions": {"reply": 2}}
+    assert _task_flow_notes(tmp_path) == ()
+
+
+def test_task_flow_panels_plan_in_an_agent_file_is_dropped_and_the_reply_panel_stays(tmp_path):
+    from localharness.config.migrate import TASK_FLOW_DROPPED
+
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", {"panels": {"reply": ["factual"], "plan": ["factual"]}})
+    assert _task_flow_notes(tmp_path) == ("task_flow.panels.plan: is not a boundary; dropped",)
+
+    assert _start_receipt(cfg).count(TASK_FLOW_DROPPED) == 1
+    assert yaml.safe_load(agent.read_text())["task_flow"] == {"panels": {"reply": ["factual"]}}
+    assert not any("is not a boundary" in note for note in _task_flow_notes(tmp_path))
+
+
+def test_task_flow_every_retired_entry_in_an_agent_file_and_overrides_loads_clean_and_is_said_once(tmp_path):
+    from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
+
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", RETIRED_TASK_FLOW)
+    overrides = _overrides_with_task_flow(tmp_path, {"executor": {"actions": 30, "minutes": 20}, "revisions": {"plan": 1}})
+    assert [s.task_flow for s in load_plan(cfg)[1].sidecars] == [
+        ("task_flow.executor", "task_flow.explorer", "task_flow.flow_cap_minutes", "task_flow.revisions.plan",
+         "task_flow.revisions.run", "task_flow.panels.plan"),
+        ("task_flow.executor", "task_flow.revisions.plan")]
+
+    assert _start_receipt(cfg).count(TASK_FLOW_DROPPED) == 1
+    assert yaml.safe_load(agent.read_text())["task_flow"] == KEPT_TASK_FLOW
+    assert yaml.safe_load(overrides.read_text())["agent"] == {"task_flow": {"revisions": {}}, "baton_gate": {"enabled": True}}
+    assert len(list((tmp_path / "agents").glob("scout.yaml.bak-*"))) == 1
+    assert len(list(tmp_path.glob("overrides.yaml.bak-*"))) == 1
+    assert not any(note.startswith("task_flow.") for note in _task_flow_notes(tmp_path))
+    assert load_plan(cfg)[1] is None and _start_receipt(cfg) == ""
+
+
+def test_task_flow_retired_entries_in_overrides_alone_rewrite_only_that_file(tmp_path):
+    from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
+
+    cfg = _current_config(tmp_path)
+    overrides = _overrides_with_task_flow(tmp_path, RETIRED_TASK_FLOW)
+    before = cfg.read_bytes()
+
+    _original, p = load_plan(cfg)
+    assert p is not None and p.config_unchanged and [s.path for s in p.sidecars] == [overrides]
+
+    assert _start_receipt(cfg).count(TASK_FLOW_DROPPED) == 1
+    assert cfg.read_bytes() == before
+    assert yaml.safe_load(overrides.read_text())["agent"] == {"task_flow": KEPT_TASK_FLOW, "baton_gate": {"enabled": True}}
+    assert len(list(tmp_path.glob("overrides.yaml.bak-*"))) == 1
+    assert load_plan(cfg)[1] is None
+
+
+def test_task_flow_drop_keeps_every_other_key_value_for_value_and_in_order(tmp_path):
+    cfg = _current_config(tmp_path)
+    agent = tmp_path / "agents" / "scout.yaml"
+    agent.parent.mkdir(parents=True)
+    before = {"name": "scout", "role": "scout agent.", "task_flow": RETIRED_TASK_FLOW,
+              "permissions": {"mode": "guarded", "deny_patterns": ["write(*/out.csv)"]}}
+    agent.write_text(yaml.safe_dump(before, sort_keys=False), encoding="utf-8")
+
+    _start_receipt(cfg)
+    after = yaml.safe_load(agent.read_text())
+    assert after == {**before, "task_flow": KEPT_TASK_FLOW}
+    assert list(after) == list(before)
+    assert list(after["task_flow"]) == [k for k in before["task_flow"] if k not in ("executor", "explorer", "flow_cap_minutes")]
+
+
+def test_task_flow_without_retired_entries_leaves_every_file_alone(tmp_path):
+    from localharness.config.migrate import load_plan
+
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", {
+        "revisions": {"reply": 2}, "panels": {"open": ["parsimony"]},
+        "critics": {"jtbd": {"actions": 12, "minutes": 10}}, "reply_opening": False})
+    overrides = _overrides_with_task_flow(tmp_path, {"revisions": {"reply": 1}, "panels": {"check": ["security"]}})
+    before = (agent.read_bytes(), overrides.read_bytes())
+
+    assert load_plan(cfg)[1] is None
+    assert _start_receipt(cfg) == ""
+    assert (agent.read_bytes(), overrides.read_bytes()) == before
+    assert list(tmp_path.glob("**/*.bak-*")) == []
+
+
+def test_task_flow_in_a_file_that_does_not_parse_is_left_alone(tmp_path):
+    from localharness.config.migrate import load_plan
+
+    cfg = _current_config(tmp_path)
+    broken = tmp_path / "agents" / "broken.yaml"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("task_flow: {executor: [", encoding="utf-8")
+    before = broken.read_bytes()
+
+    _original, p = load_plan(cfg)
+    assert p is None or broken not in [s.path for s in p.sidecars]
+    assert _start_receipt(cfg) == ""
+    assert broken.read_bytes() == before and list(tmp_path.glob("**/*.bak-*")) == []
+
+
+def test_task_flow_in_a_file_that_cannot_be_written_stays_and_the_receipt_is_not_said(tmp_path, capsys):
+    import os
+
+    import pytest
+
+    from localharness.config.loader import ConfigLoader, ConfigValidationError
+    from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes a read-only file")
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", RETIRED_TASK_FLOW)
+    before = agent.read_bytes()
+    agent.chmod(0o444)
+    try:
+        out = _start_receipt(cfg)
+        err = " ".join(capsys.readouterr().err.split())
+        assert "Could not finish updating the config" in err and str(agent) in err
+        assert TASK_FLOW_DROPPED not in out and TASK_FLOW_DROPPED not in err
+        assert agent.read_bytes() == before and list((tmp_path / "agents").glob("scout.yaml.bak-*")) == []
+        assert [s.path for s in load_plan(cfg)[1].sidecars] == [agent]
+        with pytest.raises(ConfigValidationError):
+            ConfigLoader(config_dir=tmp_path, local_config_dir=None).load_agent("scout")
+    finally:
+        agent.chmod(0o644)
+
+
+def test_task_flow_in_a_project_agent_file_is_not_rewritten_and_is_ignored_with_a_note(tmp_path):
+    from localharness.config.loader import ConfigLoader
+
+    cfg = _current_config(tmp_path)
+    _write_agent_file(tmp_path, "scout", allow_patterns=_ABSENT)
+    ws = tmp_path / "proj" / ".localharness"
+    project = ws / "agents" / "scout.yaml"
+    project.parent.mkdir(parents=True)
+    project.write_text(yaml.safe_dump({"name": "scout", "role": "scout agent.",
+                                       "task_flow": {"executor": {"actions": 30, "minutes": 20}}}, sort_keys=False),
+                       encoding="utf-8")
+    before = project.read_bytes()
+
+    _start_receipt(cfg)
+    assert project.read_bytes() == before and list(ws.glob("**/*.bak-*")) == []
+    loader = ConfigLoader(config_dir=tmp_path, local_config_dir=ws)
+    loader.load_agent("scout")
+    notes = [n for n in loader.agent_warnings if "task_flow" in n]
+    assert len(notes) == 1 and notes[0].endswith("only the global config may set it")
+
+
+def test_task_flow_and_self_check_in_one_file_are_each_said_once(tmp_path):
+    from localharness.config.migrate import SELF_CHECK_DROPPED, TASK_FLOW_DROPPED
+
+    cfg = _current_config(tmp_path)
+    agent = tmp_path / "agents" / "scout.yaml"
+    agent.parent.mkdir(parents=True)
+    agent.write_text(yaml.safe_dump({"name": "scout", "role": "scout agent.", "self_check": {"enabled": True},
+                                     "task_flow": {"executor": {"actions": 30, "minutes": 20}}}, sort_keys=False),
+                     encoding="utf-8")
+
+    out = _start_receipt(cfg)
+    assert out.count(SELF_CHECK_DROPPED) == 1 and out.count(TASK_FLOW_DROPPED) == 1
+    assert len(list((tmp_path / "agents").glob("scout.yaml.bak-*"))) == 1
+
+
+def test_task_flow_dry_run_lists_the_drop_once_and_writes_nothing(tmp_path):
+    from localharness.config.migrate import TASK_FLOW_DROPPED
+
+    _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", RETIRED_TASK_FLOW)
+    overrides = _overrides_with_task_flow(tmp_path, {"revisions": {"plan": 1}})
+    before = (agent.read_bytes(), overrides.read_bytes())
+
+    result = _run(tmp_path, "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert " ".join(_plain(result.output).split()).count(TASK_FLOW_DROPPED) == 1
+    assert (agent.read_bytes(), overrides.read_bytes()) == before and list(tmp_path.glob("**/*.bak-*")) == []
+
+    result = _run(tmp_path)
+    assert result.exit_code == 0, result.output
+    done = " ".join(_plain(result.output).split("✓")[-1].split())
+    assert done.startswith("Added") and done.count(TASK_FLOW_DROPPED) == 1
