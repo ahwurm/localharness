@@ -10,7 +10,6 @@ from localharness.channels.mobile.channel import MobileChannel
 from localharness.core.bus import EventBus
 from tests.unit.test_terminal_channel import make_terminal_channel
 
-BOX = ("/task stop (after this unit)", "Ctrl+C (now)")
 NOTICE = "◆ t1 done · /task show review"
 
 
@@ -19,9 +18,9 @@ def on_the_box(channel, flag=True):
     return channel
 
 
-def test_the_box_names_the_task_stop_and_ctrl_c():
+def test_the_box_names_ctrl_c_for_both():
     channel = on_the_box(make_terminal_channel(StringIO()))
-    assert channel.levers() == BOX and channel.has_status_row() is True
+    assert channel.levers() == ("Ctrl+C (now)", "Ctrl+C (now)") and channel.has_status_row() is True
 
 
 def test_the_classic_terminal_names_ctrl_c_for_both():
@@ -59,8 +58,8 @@ async def test_send_notice_prints_the_mark_and_send_message_neutralises_it():
 async def test_send_notice_does_not_open_a_bracket_as_markup():
     out = StringIO()
     channel = make_terminal_channel(out, force_terminal=False)
-    await channel.send_notice("◆ t1 [bold]x[/bold] · /task run")
-    assert out.getvalue().strip() == "◆ t1 [bold]x[/bold] · /task run"
+    await channel.send_notice("◆ t1 [bold]x[/bold] · /task show")
+    assert out.getvalue().strip() == "◆ t1 [bold]x[/bold] · /task show"
 
 
 @pytest.mark.asyncio

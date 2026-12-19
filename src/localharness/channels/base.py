@@ -246,7 +246,7 @@ class ChannelAdapter(ABC):
         return None
 
     def levers(self) -> tuple[str, str]:
-        """The words a notice names for stopping after the running unit and for stopping now."""
+        """The words a notice names for stopping the turn now."""
         return (f"{self.stop_word} (now)",) * 2
 
     def has_status_row(self) -> bool:

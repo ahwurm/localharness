@@ -339,20 +339,6 @@ def _clear(flow: Any) -> tuple[str, ...]:
     return (notice("task", "cleared", [], " · ".join(gone), limit=None) if gone else notice("task", "nothing to remove", []),)
 
 
-def wake_line(docs: Any) -> str | None:
-    """The line a start prints when a task folder on disk was not carried over, finished or not; None with no folder."""
-    try:
-        n = docs.highest()
-        names = docs.names(n) if n else []
-        if not n:
-            return None
-    except (Refused, OSError):  # an informational line: a folder it cannot read never stops a start
-        return None
-    show = [f"/task show t{n}/{names[-1]}"] if names else []
-    return notice("task", f"t{n} on disk, not carried over", [*show, "new <objective>"])
-
-
-
 def task_command(flow: Any, args: str, *, levers: Levers, phone: bool = False) -> tuple[str, ...]:
     """The person's /task as finished lines; synchronous, and no turn follows."""
     verb, *rest = args.split(maxsplit=1) or [""]

@@ -1433,9 +1433,6 @@ class TerminalChannel(ChannelAdapter):
     def has_status_row(self) -> bool:
         return self._box_app is not None and self._box_active
 
-    def levers(self) -> tuple[str, str]:
-        return ("/task stop (after this unit)", "Ctrl+C (now)") if self.has_status_row() else super().levers()
-
     async def _say(self, content: str, agent_id: str | None, metadata: dict[str, Any] | None) -> None:
         async with self._output_lock:
             self._stop_thinking()

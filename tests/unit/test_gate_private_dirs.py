@@ -6,13 +6,7 @@ from pathlib import Path
 import pytest
 
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
-from localharness.agent.verdict import (
-    PRIVATE_DOC_REASON,
-    PRIVATE_PLAN_REASON,
-    PRIVATE_STATE_REASON,
-    GateContext,
-    evaluate,
-)
+from localharness.agent.verdict import PRIVATE_STATE_REASON, GateContext, evaluate
 
 SETTINGS = GateSettings()
 WRITE_META = ToolMeta(destructive=True, group="fs.write")
@@ -48,12 +42,12 @@ def write(ctx: GateContext, path: Path | str, tool: str = "write"):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_a_write_to_a_tasks_plan_is_denied_in_every_mode_and_names_the_plan_command(ws, mode):
+def test_a_write_to_an_old_tasks_plan_is_denied_in_every_mode_as_harness_state(ws, mode):
     plan = ws.parent / ".localharness" / "agents" / "a" / "tasks" / "t1" / "plan.md"
     plan.parent.mkdir(parents=True)
     result = write(make_ctx(ws, mode=mode), plan)
     assert result.verdict is Verdict.DENY
-    assert "/task plan" in result.reason
+    assert result.reason == PRIVATE_STATE_REASON
 
 
 def test_a_write_to_the_agents_own_config_is_not_denied(ws):
@@ -63,7 +57,7 @@ def test_a_write_to_the_agents_own_config_is_not_denied(ws):
 
 SHELL_META = ToolMeta(destructive=True, group="shell")
 READ_META = ToolMeta(group="fs.read", gate_family="allow")
-PRIVATE_PREFIXES = (PRIVATE_PLAN_REASON, PRIVATE_STATE_REASON, PRIVATE_DOC_REASON.split("{doc}")[0])
+PRIVATE_PREFIXES = (PRIVATE_STATE_REASON,)
 SHELL_MODES = ("guarded", "auto", "unattended")
 
 
@@ -108,10 +102,11 @@ def test_a_task_doc_write_or_edit_is_denied(ws, config, mode, name, tool):
     assert is_private(write(make_ctx(ws, mode=mode), config / "agents" / name / "tasks" / "t1" / "decisions.md", tool))
 
 
-def test_the_refusal_is_keyed_to_the_path_class(ws):
+def test_every_path_in_the_deny_class_gets_the_one_harness_state_sentence(ws):
     ctx, root = make_ctx(ws), ws.parent / ".localharness" / "agents" / "a"
-    assert "/task accept decisions" in write(ctx, root / "tasks" / "t1" / "decisions.md").reason
-    assert "/task plan" in shell(ctx, f"echo x > {root}/tasks/t1/plan.md").reason
+    assert write(ctx, root / "tasks" / "t1" / "decisions.md").reason == PRIVATE_STATE_REASON
+    assert shell(ctx, f"echo x > {root}/tasks/t1/plan.md").reason == PRIVATE_STATE_REASON
+    assert write(ctx, root / "tasks" / "t1.md").reason == PRIVATE_STATE_REASON
     for command in (f"echo x > {root}/sessions/jtbd.md", f"rm -rf {root}/tasks", f"rm -rf {root}/tasks/t1", f"rm -rf {root}"):
         assert shell(ctx, command).reason == PRIVATE_STATE_REASON
     assert write(ctx, root / "tasks").reason == PRIVATE_STATE_REASON

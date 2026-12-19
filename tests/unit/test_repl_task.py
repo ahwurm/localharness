@@ -168,12 +168,12 @@ async def test_tracer_the_turns_first_running_row_says_typing_waits_and_the_cap_
     assert lines[2] == "◆ t1 step 1/2 executing · stop (now) · typing waits · cap 180 min · up to 25 min"
 
 
-async def test_tracer_the_box_line_is_cut_from_the_right_to_the_line_cap(tmp_path):
+async def test_tracer_the_box_line_names_ctrl_c_and_says_typing_waits_and_the_cap(tmp_path):
     flow, *_ = make_flow(tmp_path)
     flow.open("fix login", 1)
     lines = sinking(flow, BOX)
     await flow.run("plan", PLAN_TWO, by="person")
-    assert lines == ["◆ t1 plan panel running · /task stop (after this unit) · typing waits"]
+    assert lines == ["◆ t1 plan panel running · Ctrl+C (now) · typing waits · cap 180 min"]
 
 
 async def test_tracer_each_units_running_state_names_the_unit_as_the_spec_does(tmp_path):
@@ -733,39 +733,6 @@ def test_clear_on_a_folder_the_session_lost_is_a_line_not_a_crash(tmp_path):
     assert bare(flow, "clear")[0].startswith("◆ t1 t1 was not made by this session") and flow.record is not None
 
 
-def wake(tmp_path, **folders):
-    flow, *_ = make_flow(tmp_path)
-    for n, docs in folders.items():
-        foreign_folder(flow, int(n[1:]), **docs)
-    return verbs.wake_line(flow.docs)
-
-
-def test_wake_line_names_the_highest_folder_as_an_integer_and_its_newest_doc(tmp_path):
-    line = wake(tmp_path, t9={"plan_md": "p", "review_md": "## round 1\nverdict: pass\n"}, t10={"plan_md": "p", "step_2_md": "s", "plan_review_md": "r"})
-    assert line == "◆ task t10 on disk, not carried over · /task show t10/step-2 · new <objective>"
-
-
-@pytest.mark.parametrize("verdict", ("pass", "accepted"))
-def test_wake_line_names_a_finished_folder_too(tmp_path, verdict):
-    assert wake(tmp_path, t3={"plan_md": "p", "review_md": f"## round 1 · blockers 0\nverdict: {verdict}\n"}) == "◆ task t3 on disk, not carried over · /task show t3/review · new <objective>"
-
-
-def test_wake_line_stays_for_a_review_that_blocked_and_for_a_folder_with_no_docs(tmp_path):
-    assert "t3 on disk, not carried over · /task show t3/review" in wake(tmp_path, t3={"review_md": "verdict: blocked\n"})
-    assert wake(tmp_path / "b", t3={"notes_md": "x"}) == "◆ task t3 on disk, not carried over · new <objective>"
-
-
-def test_wake_line_is_none_with_no_tasks_folder_or_a_linked_one(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    assert verbs.wake_line(flow.docs) is None
-    outside = tmp_path / "outside"
-    (outside / "t4").mkdir(parents=True)
-    agent = flow.docs.state_dir / "agents" / "a"
-    agent.mkdir(parents=True)
-    (agent / "tasks").symlink_to(outside)
-    assert verbs.wake_line(flow.docs) is None
-
-
 async def test_repl_turn_end_prints_the_status_row_after_a_task_call(tmp_path):
     flow = await planned_flow(tmp_path)
 
@@ -896,7 +863,7 @@ async def test_repl_every_other_slash_typed_mid_turn_queues_and_clear_removes_no
     await repl._route_during_turn("/task show", False)
     assert list(repl._fifo) == ["/task clear", "/task show"] and flow.record is not None
     assert flow.docs.names(1) and flow.record.halted is None
-    assert channel.notices == ["◆ t1 queued · /task stop (after this unit) · after this turn · a command waits"] * 2
+    assert channel.notices == ["◆ t1 queued · Ctrl+C (now) · after this turn · a command waits"] * 2
     await end(repl)
 
 
@@ -904,7 +871,7 @@ async def test_repl_a_nudge_while_a_task_is_open_prints_heard(tmp_path):
     flow, repl, channel, agent = await running_repl(tmp_path)
     await repl._route_during_turn("fix the title", True)
     assert agent.nudges == ["fix the title"]
-    assert channel.notices == ["◆ t1 heard · /task stop (after this unit) · after this unit"]
+    assert channel.notices == ["◆ t1 heard · Ctrl+C (now) · after this unit"]
     await end(repl)
 
 
@@ -914,9 +881,9 @@ async def test_repl_a_queued_message_prints_queued_and_a_tier2_upgrade_prints_he
     flow, repl, channel, agent = await running_repl(tmp_path)
     queue = input_router.Decision(input_router.Route.QUEUE, "tier1", "r")
     await repl._deliver_route("when you can, rename x", queue)
-    assert channel.notices == ["◆ t1 queued · /task stop (after this unit) · after this turn · ! nudges"]
+    assert channel.notices == ["◆ t1 queued · Ctrl+C (now) · after this turn · ! nudges"]
     await repl._apply_tier2_result("when you can, rename x", input_router.Decision(input_router.Route.NUDGE, "tier2", "r"))
-    assert channel.notices[-1] == "◆ t1 heard · /task stop (after this unit) · after this unit" and not repl._fifo
+    assert channel.notices[-1] == "◆ t1 heard · Ctrl+C (now) · after this unit" and not repl._fifo
     await end(repl)
 
 
@@ -1029,8 +996,3 @@ async def test_a_queued_notice_is_held_until_it_is_sent_and_then_released(tmp_pa
     repl._turn_task.cancel()
 
 
-def test_wake_line_is_none_when_the_tasks_folder_cannot_be_read(tmp_path, monkeypatch):
-    """The 0.27.2 Windows start died here: an OSError from the filer must not stop a start for an informational line."""
-    flow, *_ = make_flow(tmp_path)
-    monkeypatch.setattr(type(flow.docs), "highest", lambda self: (_ for _ in ()).throw(PermissionError(13, "denied")))
-    assert verbs.wake_line(flow.docs) is None

@@ -56,8 +56,8 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/pending", "Tool calls parked for you to answer; /pending N shows all of one", "_slash_pending", True),
     SlashCommand("/approve", "Run a parked call; /approve [N] (default: the oldest)", "_slash_approve", True),
     SlashCommand("/deny", "Drop a parked call; /deny [N] (default: the oldest)", "_slash_deny", True),
-    SlashCommand("/clear", "Start a fresh conversation; settings and memory stay, an open task pauses", "_slash_clear"),
-    SlashCommand("/task", "Run work in stages; /task new <objective>, research, plan [change], run, show [doc], accept [doc], stop, clear",
+    SlashCommand("/clear", "Start a fresh conversation; settings, memory and an open task stay", "_slash_clear"),
+    SlashCommand("/task", "The open task; /task, /task show [doc], /task clear",
                  "_slash_task", True),
     SlashCommand("/instructions", "The project's instructions file (CLAUDE.md, AGENTS.md); "
                  "/instructions off|on|show", "_slash_instructions", True),

@@ -3786,31 +3786,17 @@ async def test_wake_begins_with_no_task_even_when_the_handle_carries_one(tmp_pat
     assert flow.record is None and flow.docs.adopted == set()
 
 
-async def test_wake_names_the_highest_unfinished_folder_by_integer_after_the_resumed_line(tmp_path, monkeypatch):
+async def test_wake_prints_the_resumed_line_and_no_old_task_folder(tmp_path, monkeypatch):
     from localharness.cli import start_cmd
     from localharness.cli.session_resume import SLEEP_ACTION
 
     _stub_start_boundaries(tmp_path, monkeypatch)
     printed = _capture_start_console(monkeypatch)
-    _planted(tmp_path, "t9", {"plan.md": "p"})
-    _planted(tmp_path, "t10", {"decisions.md": "d", "plan.md": "p"})
-    await start_cmd._start_async(None, False, False, str(tmp_path), resume=_resume_of(SLEEP_ACTION))
-    assert "◆ task t10 on disk, not carried over · /task show t10/plan · new <objective>" in printed
-    assert any(line.startswith("Awake again, continuing") for line in printed)
-
-
-@pytest.mark.parametrize("docs", (None, {"plan.md": "p", "review.md": "x\nverdict: pass\n"}), ids=("no folder", "finished"))
-async def test_wake_prints_the_resumed_line_and_names_a_folder_on_disk_finished_or_not(tmp_path, monkeypatch, docs):
-    from localharness.cli import start_cmd
-    from localharness.cli.session_resume import SLEEP_ACTION
-
-    _stub_start_boundaries(tmp_path, monkeypatch)
-    printed = _capture_start_console(monkeypatch)
-    if docs:
-        _planted(tmp_path, "t4", docs)
+    _planted(tmp_path, "t3", {"plan.md": "p"})
     await start_cmd._start_async(None, False, False, str(tmp_path), resume=_resume_of(SLEEP_ACTION))
     assert start_cmd.RESUMED_LINE.format(previous="old") in printed
-    assert any("t4 on disk, not carried over" in line for line in printed) == bool(docs)
+    await start_cmd._start_async(None, False, False, str(tmp_path))
+    assert not any("on disk, not carried over" in line for line in printed)
 
 
 async def test_the_restart_constructor_carries_the_flows_record_and_the_loops_turn(tmp_path, monkeypatch):

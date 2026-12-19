@@ -87,7 +87,7 @@ async def planned(tmp_path, answers=None, **kw):
     return flow, script, rows, excluded
 
 
-BOX = ("/task stop (after this unit)", "Ctrl+C (now)")
+BOX = ("Ctrl+C (now)", "Ctrl+C (now)")
 
 
 DECISIONS = ("decisions.md", None)

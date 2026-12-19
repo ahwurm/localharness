@@ -233,8 +233,6 @@ model can re-plan rather than retry — hence a sentence, not an error code."""
 
 OWN_CLI_DENY_REASON = "this is the harness's own command: run it yourself, with a slash command or in a terminal."
 
-PRIVATE_PLAN_REASON = "a task's plan is changed with /task plan, not edited"
-PRIVATE_DOC_REASON = "a task document is not editable by the agent; ask the person to edit it, then /task accept {doc}"
 PRIVATE_STATE_REASON = "harness state; not editable"
 NO_TRACE_FILE_REASON = "A private session does not write {name} (a later session would load it); write NOTES.md instead."
 NO_TRACE_COMMAND_REASON = "This command may change {name}, which a later session would load; use read to look at it."
@@ -1263,10 +1261,6 @@ def _private_reason(path: Path, ctx: GateContext, removal: bool) -> Optional[str
         return None
     low = tuple(part.casefold() for part in parts)
     if len(low) >= 3 and low[0] == "agents" and low[2] in ("tasks", "sessions"):
-        if low[2] == "tasks" and len(low) == 5 and re.fullmatch("t[0-9]+", low[3]):
-            if low[4] == "plan.md":
-                return PRIVATE_PLAN_REASON
-            return PRIVATE_DOC_REASON.format(doc=Path(parts[4]).stem)
         return PRIVATE_STATE_REASON
     if removal and len(low) == 2 and low[0] == "agents" and ("." not in low[1] or path.is_dir()):
         return PRIVATE_STATE_REASON
