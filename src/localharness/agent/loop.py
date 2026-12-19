@@ -1654,6 +1654,12 @@ class AgentLoop:
         """The live turn's session messages while a turn runs, else the conversation."""
         return list((self._live_turn[0].messages if self._live_turn else self._conversation))
 
+    def turn_evidence(self) -> tuple[list[tuple[str, str | None, str]], list[str], list[str]] | None:
+        """The live turn's tool calls, paths and result handles; None without a content store, empty with no turn running."""
+        if getattr(self._ctx, "_content_store", None) is None:
+            return None
+        return self._turn_evidence(self._live_turn[0]) if self._live_turn else ([], [], [])
+
     def would_write(self, path: str) -> bool:
         """Would the gate let this agent's own `write` to `path` through without asking?"""
         ask = getattr(self._gate, "would_allow", None)

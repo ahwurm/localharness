@@ -1,6 +1,7 @@
 """The spine of a task: where it is kept, how it is made, rewritten and read, and the gate's question that decides it."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from localharness.agent import gate as gate_module
 from localharness.agent.context import ContextManager
 from localharness.agent.gate import PermissionGate, call_identity
 from localharness.agent.gate_types import ToolMeta
-from localharness.agent.loop import AgentLoop
+from localharness.agent.loop import AgentLoop, Session
 from localharness.agent.permissions import PermissionEvaluator, PermissionResult
 from localharness.config.grants import GrantStore
 from localharness.config.models import AgentConfig
@@ -410,3 +411,35 @@ async def test_would_write_hands_the_gate_the_write_tools_facts_the_loops_deny_a
     assert loop.would_write("/p/x") is False
     loop._gate = SimpleNamespace(would_allow=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     assert loop.would_write("/p/x") is False
+
+
+def call(call_id, name, **arguments):
+    return {"role": "assistant", "content": "", "tool_calls": [
+        {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+
+
+def result(call_id, body):
+    return {"role": "tool", "tool_call_id": call_id, "content": body}
+
+
+async def test_spine_turn_evidence_is_none_without_a_content_store(ws, tmp_path):
+    loop = await loop_of(gate_of(ws, tmp_path))
+    loop._ctx = SimpleNamespace()
+    assert loop.turn_evidence() is None
+
+
+async def test_spine_turn_evidence_gives_the_live_turns_result_handles_and_leaves_out_task_calls(ws, tmp_path):
+    loop = await loop_of(gate_of(ws, tmp_path))
+    session = Session(agent_id="root", session_id="s", messages=[
+        call("a", "glob", pattern="*.csv"), result("a", "orders.csv"),
+        call("b", "glob", pattern="*.csv"), result("b", "orders.csv"),
+        call("c", "task", stage="open", doc=JOB), result("c", "opened")])
+    loop._live_turn = (session, SimpleNamespace())
+    calls, paths, handles = loop.turn_evidence()
+    store = loop._ctx._content_store
+    assert [name for name, _, _ in calls] == ["glob", "glob", "task"] and paths == []
+    assert len(handles) == 2 and handles[0] == handles[1] and "orders.csv" in store.get(handles[0])
+
+
+async def test_spine_turn_evidence_with_no_turn_running_is_empty(ws, tmp_path):
+    assert (await loop_of(gate_of(ws, tmp_path))).turn_evidence() == ([], [], [])
