@@ -1235,6 +1235,27 @@ async def test_task_flow_loop_holds_a_flow_with_no_project_and_its_spine_stays_i
 
 
 @pytest.mark.asyncio
+async def test_spine_bench_loop_carries_the_flows_note_in_its_requests(tmp_path, monkeypatch):
+    import tempfile
+    from localharness.bench import runner as bench_runner
+    from localharness.core.bus import EventBus
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen())
+    try:
+        (flow_dir,) = tmp_path.glob("bench-flow-*")
+        assert loop._request_note() == loop._flow.note() and "task t1" not in loop._request_note()
+        await loop._flow.open("Job: export the orders as CSV\nAsks: one file per month")
+        note = loop._request_note()
+        assert note == loop._flow.note() and note.startswith("task t1 · ")
+        assert str(flow_dir / "agents" / "bench-flow-hello" / "tasks" / "t1.md") in note
+    finally:
+        await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
+    plain = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen(task_flow=False))
+    assert plain._request_note is None
+
+
+@pytest.mark.asyncio
 async def test_task_flow_loop_binds_the_spine_sentence_flag_to_the_bench_loop(tmp_path, monkeypatch):
     import tempfile
     from localharness.agent.loop import AgentLoop
@@ -1506,19 +1527,43 @@ async def test_a_task_prompt_goes_to_the_model_as_one_turn_and_the_flow_ends_it(
 
     flow = SimpleNamespace(end_turn=lambda: ended.append(1))
     loop = SimpleNamespace(_flow=flow, turn=0, run_turn=run_turn)
-    await _run_prompt(loop, "Hello\n/task plan", None)
-    await _run_prompt(loop, "/task new fix it\nAdd the test", None)
-    assert turns == [{"task": "Hello\n/task plan", "on_token": None}, {"task": "/task new fix it\nAdd the test", "on_token": None}]
+    await _run_prompt(loop, "Hello\nAdd the CSV export", None)
+    await _run_prompt(loop, "Fix the date parser\nAdd the test", None)
+    assert turns == [{"task": "Hello\nAdd the CSV export", "on_token": None}, {"task": "Fix the date parser\nAdd the test", "on_token": None}]
     assert ended == [1, 1]
     await _run_prompt(SimpleNamespace(turn=0, run_turn=run_turn), "Hi", None)
     assert len(turns) == 3 and ended == [1, 1]
 
 
-def test_task_docs_missing_counts_every_doc_since_a_task_files_none():
+@pytest.mark.asyncio
+async def test_task_docs_missing_reads_the_spine_and_the_readers_review_the_runs_own_calls_left(tmp_path, monkeypatch):
+    import os
+    import tempfile
+    from localharness.bench import runner as bench_runner
     from localharness.bench.runner import _task_docs_missing
+    from localharness.core.bus import EventBus
+    from localharness.orchestrator.task_flow.filer import render_section
 
-    assert _task_docs_missing({"plan.md": "x", "plan-review.md": "y"}) == 2
-    assert _task_docs_missing({}) == 0
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen())
+    try:
+        flow = loop._flow
+        docs = {"t1.md": "orders", "task-review.md": "(?m)^check$"}
+        assert _task_docs_missing(flow, docs) == 2
+        await flow.open("Job: export the orders as CSV\nAsks: one file per month")
+        assert _task_docs_missing(flow, docs) == 1
+        flow.docs.append_session("task-review.md", render_section(1, (), "pass", 0, "check"))
+        assert _task_docs_missing(flow, docs) == 0
+        assert _task_docs_missing(flow, {"t1.md": "no such words"}) == 1
+        assert _task_docs_missing(flow, {"plan.md": "x", "../t1.md": "orders", "step-1-review.md": "x"}) == 3
+        if os.name != "nt":
+            tasks = flow.spine.path.parent
+            (tasks / "t2.md").symlink_to(flow.spine.path)
+            assert _task_docs_missing(flow, {"t2.md": "orders"}) == 1
+        assert _task_docs_missing(None, {"t1.md": "x", "task-review.md": "y"}) == 2
+        assert _task_docs_missing(None, {}) == 0
+    finally:
+        await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
 
 
 def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_write_tool():

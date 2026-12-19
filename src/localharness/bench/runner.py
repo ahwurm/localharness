@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -302,7 +303,7 @@ async def execute_one_run(
     finally:
         # vars(), not getattr: a test's stub loop (MagicMock) would answer any getattr with a mock.
         _own = getattr(loop, "__dict__", {})
-        task_docs_missing = _task_docs_missing(scen.task_docs)
+        task_docs_missing = _task_docs_missing(_own.get("_flow"), scen.task_docs)
         await _stop_bench_memory(_own.get("_plugin_result"), _own.get("_plugin_tmp"))
         if _own.get("_flow_dir") is not None:
             shutil.rmtree(_own["_flow_dir"], ignore_errors=True)
@@ -674,6 +675,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 # stable run id with a fresh per-turn uuid.
                 session_id=session_id,
                 reply_panel=None if flow is None else flow.panel,
+                request_note=None if flow is None else flow.note,
             )
         except TypeError as e:
             raise RuntimeError(
@@ -739,9 +741,25 @@ async def _run_prompt(loop: Any, prompt: str, on_token: Callable) -> None:
         turn_end(flow)
 
 
-def _task_docs_missing(docs: dict[str, str]) -> int:
-    """Every doc a scenario names is missing: a task files none."""
-    return len(docs)
+def _task_docs_missing(flow: Any, docs: dict[str, str]) -> int:
+    """How many named docs the run's own task calls did not leave in the flow folder, or left without a match."""
+    from localharness.orchestrator.task_flow.filer import SESSION_DOCS, _SPINE, Refused, Spine, _harness_tasks
+
+    def text(name: str) -> str | None:
+        try:
+            if name in SESSION_DOCS:
+                return flow.docs.read_session(name)
+            if match := _SPINE.fullmatch(name):
+                spine = Spine.carried(flow.docs, None, int(match[1]), _harness_tasks(flow.docs) / name, None, None)
+                got = spine and spine.read()
+                return got and got[0]
+        except (Refused, OSError):
+            return None
+        return None
+
+    if flow is None:
+        return len(docs)
+    return sum(not (got := text(name)) or not re.search(pattern, got) for name, pattern in docs.items())
 
 
 # -------------------------------------------------------------------------

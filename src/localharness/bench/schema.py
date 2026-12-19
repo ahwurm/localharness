@@ -199,11 +199,15 @@ class ScenarioSpec(BaseModel):
     )
     task_flow: bool = Field(
         default=False,
-        description="Run with a task flow: a per-run state dir on the gate and the reply panel at the loop's acceptance seam.",
+        description="Run with a task flow: a per-run state dir on the gate, the reply panel at the loop's acceptance seam and the open task's note in every request.",
     )
     task_docs: dict[str, str] = Field(
         default_factory=dict,
-        description="Task docs the run must leave filed and verified in the record: doc name -> regex its text must match.",
+        description=(
+            "What the run's own task calls must leave in the bench's flow folder: a note by its file name "
+            "(t1.md for the first task a run opens) or a session doc (task-review.md holds what the open and check "
+            "readers said) -> regex its text must match."
+        ),
     )
     tolerance: float = 0.10
     min_runs: int = 3
