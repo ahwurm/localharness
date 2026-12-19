@@ -57,7 +57,7 @@ from tests.unit.test_embedding_model_source import MODEL, PURE, SHIPS_CODE, _cac
 from tests.unit.test_memory_plugin import _ctx
 from tests.unit.test_loop_project_instructions import _FakeHandle, _build
 from tests.unit.test_skills_discovery import _skill
-from tests.unit.test_task_flow_record import make_flow
+from tests.unit.task_support import make_flow
 from tests.unit.test_skills_listing import _CFG, _MODES, _ROOT, _notes, _spy_floor, _start_world, pkg  # noqa: F401
 from tests.unit.test_start_cmd import _stub_nonvllm_start, _write_agent
 from tests.unit.test_start_floor import _capture_agent

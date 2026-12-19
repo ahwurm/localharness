@@ -87,7 +87,7 @@ def test_the_conditionally_registered_tools_name_a_group(name, tmp_path):
     from localharness.tools.builtin.git_read_tool import GitReadTool
     from localharness.tools.builtin.python_tool import PythonExecTool
     from localharness.tools.builtin.task_tool import TaskTool
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     async def _runner(*args, **kwargs):  # pragma: no cover - never invoked
         return ""

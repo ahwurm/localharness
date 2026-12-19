@@ -10,7 +10,7 @@ from localharness.orchestrator.task_flow import FOLLOW_UP
 from localharness.orchestrator.task_flow.record import STAGES, TOOL_STAGES, Row
 from localharness.tools.builtin.task_tool import TaskTool
 from localharness.tools import base
-from tests.unit.test_task_flow_record import TYPED, make_flow, planned
+from tests.unit.task_support import TYPED, make_flow, planned
 
 TYPED_TEXT = TYPED[-1]["content"]
 

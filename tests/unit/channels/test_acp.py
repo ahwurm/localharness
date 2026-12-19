@@ -1503,7 +1503,7 @@ def _task_channel(tmp_path, flow, body=None):
 
 
 async def _planned_flow(tmp_path):
-    from tests.unit.test_task_flow_record import planned
+    from tests.unit.task_support import planned
 
     flow, *_ = await planned(tmp_path)
     flow.end_turn()
@@ -1518,7 +1518,7 @@ def _words(text):
 
 async def test_task_verb_new_opens_t1_and_runs_the_objective_as_a_typed_turn(tmp_path):
     from localharness.orchestrator.task_flow import verbs
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     flow, *_ = make_flow(tmp_path)
     channel, conn = _task_channel(tmp_path, flow)

@@ -9,8 +9,7 @@ from localharness.orchestrator.task_flow import runner
 from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.record import scratch_clause
 from localharness.tools.builtin.task_tool import TaskTool
-from tests.unit.test_repl_task import command, staged
-from tests.unit.test_task_flow_record import TYPED, make_flow
+from tests.unit.task_support import TYPED, command, make_flow, staged
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="descriptor-relative scratch")
 

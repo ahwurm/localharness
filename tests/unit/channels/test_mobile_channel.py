@@ -716,7 +716,7 @@ async def _phone_repl(flow, body=None):
     from localharness.cli.repl import OrchestratorREPL
     from localharness.orchestrator.cards import AgentCardRegistry
     from localharness.orchestrator.router import AgentCreationFlow
-    from tests.unit.test_repl_task import FlowAgent
+    from tests.unit.task_support import FlowAgent
 
     async def idle(task):
         pass
@@ -735,7 +735,7 @@ def _notices(client):
 
 
 async def _planned(tmp_path):
-    from tests.unit.test_task_flow_record import planned
+    from tests.unit.task_support import planned
 
     flow, *_ = await planned(tmp_path)
     flow.end_turn()
@@ -743,7 +743,7 @@ async def _planned(tmp_path):
 
 
 async def test_a_task_new_from_the_phone_goes_through_the_inbound_queue_and_runs_a_typed_turn(tmp_path):
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     flow, *_ = make_flow(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
@@ -783,7 +783,7 @@ async def test_a_phones_nudge_says_heard_and_a_message_queued_mid_turn_says_what
 
 
 async def test_a_phone_with_no_open_task_hears_and_queues_in_silence(tmp_path):
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     flow, *_ = make_flow(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
@@ -796,7 +796,7 @@ async def test_a_phone_with_no_open_task_hears_and_queues_in_silence(tmp_path):
 
 
 async def test_the_queued_hook_is_declared_installed_and_forgotten_with_the_session(tmp_path):
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     assert MobileChannel._queued_resolver is None
     flow, *_ = make_flow(tmp_path)
@@ -808,7 +808,7 @@ async def test_the_queued_hook_is_declared_installed_and_forgotten_with_the_sess
 
 async def test_status_tick_text_carries_the_panels_text_and_typing_waits_while_a_call_holds_the_root(tmp_path):
     from localharness.channels.base import with_status_text
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     flow, *_ = make_flow(tmp_path)
     channel = await _channel()

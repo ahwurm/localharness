@@ -3,7 +3,7 @@ from localharness.core.events import Observation
 from localharness.tools.builtin.task_tool import TaskTool
 from localharness.tools.registry import ToolRegistry
 from tests.unit.test_active_references import make_loop
-from tests.unit.test_task_flow_record import make_flow
+from tests.unit.task_support import make_flow
 
 
 def capture_with_tools(llm):

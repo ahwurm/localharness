@@ -11,7 +11,6 @@ from localharness.agent.subagent import DelegationResult
 from localharness.config.models import AgentConfig, ChildBudget, TaskFlowConfig
 from localharness.core.caps import Caps
 from localharness.core.events import CompactionTriggered, Observation
-from localharness.core.types import human_message
 from localharness.orchestrator.task_flow import TaskFlow, runner
 from localharness.core.run_folder import SCRATCH_SENTENCE
 from localharness.orchestrator.task_flow.filer import PLAN_SHAPE, Docs, digest, parse_plan, rerecord
@@ -62,6 +61,7 @@ from localharness.orchestrator.task_flow.record import (
     unit_minutes,
     valid_question,
 )
+from tests.unit.task_support import BLOCKER_LINE, PLAN_TWO, ROOT_TOOLS, TYPED, Bus, make_flow, planned
 
 
 def test_stages_are_keyed_by_the_six_boundaries_with_eight_fields_each():
@@ -1094,44 +1094,6 @@ def test_next_line_renders_a_need_by_its_model_text():
     assert next_line(record, "step") == "step-1.md is blocked, revisions used up; the person decides"
 
 
-TYPED = [human_message("fix login", "typed", 1)]
-ROOT_TOOLS = ["read", "write", "edit", "bash_exec", "tool_result_get", "agent", "task", "skill"]
-PLAN_TWO = "\n\n".join(
-    f"## Step {n}: change {n}\nfiles: src/x{n}.py\ndepends_on: {'none' if n == 1 else n - 1}\ndone: x{n} changed" for n in (1, 2))
-
-
-class Script:
-    """A scripted run_config_child keyed by config.name that records every call."""
-
-    def __init__(self, **answers):
-        self.answers, self.calls = answers, []
-
-    async def __call__(self, config, task, **kw):
-        self.calls.append(SimpleNamespace(
-            name=config.name, config=config, task=task, budget=kw.get("budget"), note=kw.get("request_note"),
-            path=kw.get("compact_md_path"), pipeline=kw.get("pipeline"), handles=kw.get("grant_handles")))
-        answer = self.answers.get(config.name, "NONE")
-        if isinstance(answer, list):
-            answer = answer.pop(0) if len(answer) > 1 else answer[0]
-        if callable(answer):
-            answer = await answer(config, task)
-        return answer if isinstance(answer, DelegationResult) else DelegationResult(
-            text="SUBAGENT RUN COMPLETE\n" + answer, raw=answer)
-
-    def named(self, name):
-        return [c for c in self.calls if c.name == name]
-
-
-def make_flow(tmp_path, answers=None, cap=None, bus=None, messages=TYPED):
-    root = tmp_path / "proj" / ".localharness"
-    root.mkdir(parents=True)
-    script, rows, excluded = Script(**(answers or {})), [], []
-    config = AgentConfig(name="root", role="r", task_flow=TaskFlowConfig(flow_cap_minutes=cap))
-    flow = TaskFlow(run_config_child=script, emit=lambda *row: rows.append(row), exclude=excluded.append,
-                    docs=Docs(root, True, "a", tmp_path / "scratch"), config=config, root_tools=ROOT_TOOLS, messages=lambda: messages, bus=bus)
-    return flow, script, rows, excluded
-
-
 @pytest.mark.parametrize("given, held", [({}, True), ({"reply_opening": False}, False)])
 def test_the_flow_hands_its_reply_panel_the_opening_switch(tmp_path, given, held):
     flow, *_ = make_flow(tmp_path)
@@ -1178,29 +1140,7 @@ def test_the_plan_shape_puts_a_steps_files_under_the_scratch_folder_or_the_proje
     assert "`files:` (under the task's scratch folder or the project, never the task folder)" in PLAN_SHAPE
 
 
-BLOCKER_LINE = "[BLOCKER] the step did the step — src/x1.py was never touched — example fix: touch it"
 RAW = "RAWANSWER-the-child-said-this"
-
-
-class Bus:
-    def __init__(self):
-        self.subs = []
-
-    def subscribe(self, kind, handler):
-        self.subs.append((kind, handler))
-        return len(self.subs) - 1
-
-    def unsubscribe(self, handle):
-        self.subs[handle] = (None, None)
-
-    def publish(self, event):
-        for kind, handler in self.subs:
-            if kind and isinstance(event, kind):
-                handler(event)
-
-    @property
-    def live(self):
-        return [s for s in self.subs if s[0]]
 
 
 def observed(tool, parent="p", error=None):
@@ -1215,14 +1155,6 @@ def clock(monkeypatch, *values):
         now[0] = next(ticks, now[0])
         return now[0]
     monkeypatch.setattr(runner, "monotonic", tick)
-
-
-async def planned(tmp_path, answers=None, **kw):
-    flow, script, rows, excluded = make_flow(tmp_path, answers, **kw)
-    flow.open("fix login", 1)
-    await flow.run("new", "Objective: fix login · turn 1")
-    await flow.run("plan", PLAN_TWO)
-    return flow, script, rows, excluded
 
 
 def last(text):

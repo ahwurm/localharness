@@ -24,6 +24,7 @@ from localharness.orchestrator.task_flow.panel import (
     FENCE_CLOSE, FENCE_LABEL, FlowCap, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic, unit_floor)
 from localharness.orchestrator.task_flow.record import (
     LIMITS as TABLE, Unit, limited, need, panel_critics, panel_minutes, printed_bound)
+from tests.unit.task_support import NONE, answered, sequenced
 
 
 def scripted(answers: dict[str, DelegationResult]):
@@ -35,10 +36,6 @@ def scripted(answers: dict[str, DelegationResult]):
 
     run_child.calls = calls
     return run_child
-
-
-def answered(raw: str, reason: str | None = None) -> DelegationResult:
-    return DelegationResult(text="SUBAGENT RUN COMPLETE\n" + raw, raw=raw, terminated_reason=reason)
 
 
 BLOCKER = "[BLOCKER] the reply cites a real line — README.md:41 does not say that — example fix: quote line 41"
@@ -463,7 +460,6 @@ def test_the_class_tables_are_disjoint_code_constants():
 
 PLAN = Unit("plan", "panel")
 JOB = ((1, "fix the login bug"),)
-NONE = answered("NONE")
 
 
 def watching(answers, seen):
@@ -521,18 +517,6 @@ def task_panel(child):
 
 def up_to(*critics):
     return f"up to {printed_bound(panel_minutes(critics, LIMITS))} min"
-
-
-def sequenced(answers):
-    calls = []
-
-    async def child(config, task, **kw):
-        calls.append((config.name, kw["budget"][1]))
-        queue = answers.get(config.name, [NONE])
-        return queue.pop(0) if len(queue) > 1 else queue[0]
-
-    child.calls = calls
-    return child
 
 
 def draft_inputs(**kw):

@@ -3687,7 +3687,7 @@ class _SinkChannel:
 
 def _sink_of(tmp_path, status_row=False):
     from localharness.cli.start_cmd import _task_sink
-    from tests.unit.test_task_flow_record import make_flow
+    from tests.unit.task_support import make_flow
 
     channel = _SinkChannel(status_row)
     return _task_sink(channel, make_flow(tmp_path)[0]), channel
@@ -3874,12 +3874,14 @@ def test_the_panel_shows_working_unless_the_channel_says_it_does_not():
     from types import SimpleNamespace
 
     from localharness.cli.start_cmd import _wire_reply_panel
-    from tests.unit.test_task_flow_panel import LIMITS, Panel, sequenced
+    from localharness.orchestrator.task_flow.panel import Panel
+    from localharness.orchestrator.task_flow.record import limited
+    from tests.unit.task_support import sequenced
 
     llm = SimpleNamespace(stream_snapshot=lambda: None)
     for channel, shown in ((SimpleNamespace(shows_working=False), False), (SimpleNamespace(shows_working=True), True),
                            (SimpleNamespace(), True)):
-        panel = Panel(sequenced({}), LIMITS)
+        panel = Panel(sequenced({}), limited(None)[0])
         _wire_reply_panel(channel, llm, panel)
         assert panel.reply_rows is shown
 

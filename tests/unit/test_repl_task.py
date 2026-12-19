@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from localharness.agent.subagent import DelegationResult
 from localharness.channels.base import notice
 from localharness.core import caps as caps_module
 from localharness.core.caps import Caps
@@ -18,7 +17,10 @@ from localharness.orchestrator.task_flow.filer import PLAN_SHAPE, digest, parse_
 from localharness.orchestrator.task_flow.panel import Finding, FlowCap
 from localharness.orchestrator.task_flow.record import (
     LIMITS, LINES, STAGES, Row, Unit, file_doc, need, panel_minutes, printed_bound, set_verdict, stop_step)
-from tests.unit.test_task_flow_record import BLOCKER_LINE, PLAN_TWO, TYPED, make_flow, planned
+from tests.unit.task_support import (
+    BLOCKER_LINE, BOX, DECISIONS, PLAN_ROW, PLAN_TWO, FlowAgent, FlowChannel, command, flow_repl, make_flow, planned,
+    planned_flow, staged,
+)
 
 RLO, ZWSP = chr(0x202E), chr(0x200B)
 
@@ -146,7 +148,6 @@ def test_stop_word_survives_the_cut(stop_word, subject, state):
 
 
 PHONE = ("stop (now)", "stop (now)")
-BOX = ("/task stop (after this unit)", "Ctrl+C (now)")
 
 
 def sinking(flow, levers):
@@ -375,11 +376,6 @@ def test_a_stage_other_than_plan_gets_no_plan_extras():
 
 PLAN_UNFILED = ('Call task(stage="plan") to read the decisions and the plan\'s shape, '
                 'then call it again with doc= your plan.')
-DECISIONS = ("decisions.md", None)
-
-
-def command(flow, args, turn=2, levers=BOX):
-    return verbs.task_command(flow, args, turn=turn, running=False, levers=levers)
 
 
 def asked(*turns):
@@ -481,21 +477,6 @@ SENTENCE_FOR = {
     "run": 'Call task(stage="run") and call it again after each result until it says done, blocked or halted.',
 }
 ARMED = "◆ t1 {} armed · /task stop (after this unit) · cap 180 min"
-PLAN_ROW = ("plan.md", None)
-
-
-def staged(tmp_path, decisions=None, plan=None, messages=TYPED, stage=None, filed=3, blockers=2):
-    flow, *_ = make_flow(tmp_path, messages=messages)
-    flow.open("fix login", 1)
-    for boundary, key, verdict in (("new", DECISIONS, decisions), ("plan", PLAN_ROW, plan)):
-        if verdict:
-            file_doc(flow.record, boundary, key, digest(key[0]))
-            set_verdict(flow.record, key, verdict)
-            flow.record.filed_turn[boundary] = filed
-            flow.record.counts[boundary].blockers, flow.record.counts[boundary].used = blockers, 3
-            flow.record.counts[boundary].previous = blockers + 1
-    flow.record.stage = stage or ("plan" if plan else "new")
-    return flow
 
 
 def test_task_command_sentence_is_chosen_from_the_record_and_is_the_specs_own(tmp_path):
@@ -1260,75 +1241,6 @@ def test_wake_line_is_none_with_no_tasks_folder_or_a_linked_one(tmp_path):
     agent.mkdir(parents=True)
     (agent / "tasks").symlink_to(outside)
     assert verbs.wake_line(flow.docs) is None
-
-
-class FlowChannel:
-    channel_id = "terminal"
-
-    def __init__(self, levers=BOX):
-        self.notices, self.sent, self.echoed, self._levers = [], [], [], levers
-
-    def levers(self):
-        return self._levers
-
-    async def send_notice(self, line):
-        self.notices.append(line)
-
-    async def send_message(self, text, agent_id=None, metadata=None):
-        self.sent.append(text)
-
-    def box_set_queued(self, n):
-        pass
-
-    async def box_echo_prompt(self, text, annotation=""):
-        self.echoed.append((text, annotation))
-
-    def box_flash_decision(self, text):
-        pass
-
-
-class FlowAgent:
-    turn = 1
-    current_session_id = "s1"
-    _config = type("Config", (), {"name": "root", "context": type("Context", (), {"max_image_tokens": 100})()})()
-
-    def __init__(self, body):
-        self.body, self.calls, self.nudges = body, [], []
-
-    async def run_turn(self, task, on_token=None, subtype="request", **kw):
-        self.calls.append((task, subtype))
-        await self.body(task)
-
-    def stop_turn(self, task):
-        task.cancel()
-
-    def clear(self):
-        self.cleared = True
-
-    def push_user_nudge(self, text, subtype="request"):
-        self.nudges.append(text)
-
-
-def flow_repl(flow, body=None, levers=BOX):
-    from unittest.mock import AsyncMock
-
-    from localharness.cli.repl import OrchestratorREPL
-    from localharness.orchestrator.cards import AgentCardRegistry
-    from localharness.orchestrator.router import AgentCreationFlow
-
-    async def idle(task):
-        pass
-
-    channel, agent = FlowChannel(levers), FlowAgent(body or idle)
-    repl = OrchestratorREPL(orchestrator=AgentCreationFlow(AgentCardRegistry()), agent_loop=agent, channel=channel,
-                            bus=AsyncMock(), task_flow=flow)
-    return repl, channel, agent
-
-
-async def planned_flow(tmp_path):
-    flow, script, *_ = await planned(tmp_path)
-    flow.end_turn()
-    return flow
 
 
 async def test_repl_armed_run_starts_one_turn_and_an_unanswered_turn_prints_not_started(tmp_path):

@@ -56,7 +56,7 @@ from localharness.tools.capabilities import apply_root_capability_floor
 from localharness.tools.registry import ToolRegistry
 from tests.conftest import _minimal_config, live_target
 from tests.unit.test_skills_misc import VARIANT_A, VARIANT_B
-from tests.unit.test_task_flow_record import make_flow
+from tests.unit.task_support import make_flow
 
 pytestmark = pytest.mark.live_vllm
 
