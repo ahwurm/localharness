@@ -2,6 +2,7 @@
 import asyncio
 import dataclasses
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -591,3 +592,18 @@ def test_the_flow_reaches_the_critic_harness_only_through_the_panels_run_and_its
     used = {n.attr for n in ast.walk(ast.parse(inspect.getsource(flow_module)))
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Attribute) and n.value.attr == "panel"}
     assert used == {"run", "level", "limits", "reply_rows"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a folder name with a line break")
+async def test_task_tool_the_opened_and_written_results_carry_the_path_on_one_sanitised_line(tmp_path):
+    flow = make_flow(tmp_path / "a\x1b[31mb\nc")[0]
+    for out in (await flow.open(JOB), await flow.open("Job: second cut")):
+        assert "\x1b" not in out and out.splitlines()[1:] == [CLEAN_READ]
+
+
+async def test_task_tool_a_sink_that_raises_on_the_running_row_leaves_open_and_check_their_results(tmp_path):
+    flow, script, rows = make_flow(tmp_path, evidence=seen("h1"))
+    flow.emit = lambda *row: (_ for _ in ()).throw(RuntimeError("the screen is gone"))
+    assert (await flow.open(JOB)).splitlines() == [f"t1 opened · {flow.spine.path}", CLEAN_READ]
+    flow.turn_evidence = lambda: seen("h1", "h2")
+    assert await flow.check(CLAIM) == CLEAN_READ

@@ -59,10 +59,10 @@ class TaskFlow:
         self.counted.pop(task, None)
         return n
 
-    def _tell(self, line: str) -> None:
+    def _tell(self, line: str, state: str = "", commands: tuple = (), tail: str = "") -> None:
         if self.emit and self.panel.reply_rows:
             with suppress(Exception):
-                self.emit(line, "", (), "")
+                self.emit(line, state, commands, tail)
 
     async def open(self, doc: str | None) -> str:
         if doc is None:
@@ -82,7 +82,7 @@ class TaskFlow:
             if spine.in_project and not self.pointed:
                 self.pointed = True
                 self._tell(f"t{spine.n} · note at {spine.path}" + " · git ignores it" * spine.ignored)
-            said = f"t{spine.n} opened · {spine.path}"
+            said = f"t{spine.n} opened · {one_line(str(spine.path))}"
         else:
             try:
                 refusal = self.spine.write(doc, self.would_write, time.time())
@@ -90,7 +90,7 @@ class TaskFlow:
                 return one_line(str(error))
             if refusal is not None:
                 return refusal
-            said = f"t{self.spine.n} written · {self.spine.path}"
+            said = f"t{self.spine.n} written · {one_line(str(self.spine.path))}"
         return f"{said}\n{await self._read('open', '')}"
 
     async def check(self, doc: str | None) -> str:
@@ -109,9 +109,8 @@ class TaskFlow:
             return NOTHING_NEW
         turns = tuple(typed_turns(self.messages()))
         names, limits, row = panel_critics(boundary, self.panel.limits), self.panel.limits, LINES["running"]
-        if self.emit and self.panel.reply_rows:
-            self.emit(f"t{self.spine.n}", fill(row.state, {"unit": f"{boundary} panel"}), row.commands,
-                      fill(row.tail, {"bound": printed_bound(panel_minutes(names, limits))}))
+        self._tell(f"t{self.spine.n}", fill(row.state, {"unit": f"{boundary} panel"}), row.commands,
+                   fill(row.tail, {"bound": printed_bound(panel_minutes(names, limits))}))
         result = await self.panel.run(boundary, PanelInputs(reply_brief(turns[-1][1] if turns else "", paths, handles),
                                                             draft=claim, turns=turns, handles=tuple(handles)))
         # the mark moves only after a read that ran: a raise or a stop never gets here, a cut reader is unreviewed
