@@ -218,7 +218,8 @@ def typed_turns(messages: Iterable[dict[str, Any]]) -> list[tuple[int, str]]:
     return out
 
 
-_STEP = {"agent": "You asked a helper to", "write": "You wrote", "edit": "You edited", "bash_exec": "You ran", "task": "You opened a task for"}
+_STEP = {"agent": "You asked a helper to", "write": "You wrote", "edit": "You edited", "bash_exec": "You ran"}
+_TASK_STEP = {"open": ("You opened", "a task"), "check": ("You checked", "a piece of the task"), "close": ("You closed", "the task")}
 _LOOP_HEAD = re.compile(r"\bdo\s+(\S+)")
 _ITEM = re.compile(r"^[A-Z][0-9]{1,2} (\?|[0-9]{1,2})/10 ")
 _TIMES = {1: "once", 2: "twice"}
@@ -268,10 +269,13 @@ def trail(task: str, messages: Iterable[dict[str, Any]], rounds: list[int], verd
             args: Any = {}
             with suppress(ValueError, TypeError):
                 args = json.loads(function.get("arguments") or "{}")
-            kind = _STEP.get(name, "You looked at" if name in READ_TOOLS | WEB_TOOLS or name.startswith("browser_") else "You used")
+            args = args if isinstance(args, dict) else {}
+            kind, label = _TASK_STEP.get(str(args.get("stage")), ("You used", name)) if name == "task" else (
+                _STEP.get(name, "You looked at" if name in READ_TOOLS | WEB_TOOLS or name.startswith("browser_") else "You used"),
+                _label(name, args))
             if not (steps and steps[-1][0] == kind and kind != "They added"):
                 steps.append((kind, [], []))
-            steps[-1][2 if call.get("id") in failed else 1].append(_label(name, args if isinstance(args, dict) else {}))
+            steps[-1][2 if call.get("id") in failed else 1].append(label)
     lines = [f"The person asked: {one_line(task)[:200]}"]
     for kind, done, broke in steps:
         miss = f"{_listed(broke)} failed" if broke else ""

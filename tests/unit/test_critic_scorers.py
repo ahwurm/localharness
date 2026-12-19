@@ -159,6 +159,23 @@ def test_the_path_retells_the_turn_from_its_own_calls_additions_and_rounds():
         "- Three reviewers checked your answer; you revised it once, and it passed."]
 
 
+def test_the_path_names_a_task_call_by_its_stage():
+    from localharness.orchestrator.task_flow.panel import trail
+
+    def call(i, **args):
+        return {"role": "assistant", "tool_calls": [{"id": i, "function": {"name": "task", "arguments": json.dumps(args)}}]}
+
+    messages = [call("1", stage="open", doc="Job: export the orders"), call("2", stage="check", doc="the export runs"),
+                call("3", stage="check", doc="the totals match"), call("4", stage="close"),
+                call("5", stage="open")]
+    assert trail("export the orders", messages, [], None).splitlines() == [
+        "- The person asked: export the orders", "- You opened a task", "- You checked a piece of the task",
+        "- You closed the task", "- You opened a task"]
+    failed = [*messages[:1], {"role": "tool", "tool_call_id": "1", "content": "[tool error] no"}]
+    assert trail("x", failed, [], None).splitlines()[1] == "- You tried a task; it failed"
+    assert "for task" not in trail("x", messages, [], None)
+
+
 def test_the_compose_request_carries_the_job_the_path_and_the_open_points_in_plain_words():
     from localharness.orchestrator.task_flow.panel import compose_request
     block = Finding("BLOCKER", "A1 2/10 the count", "the list has 7, the reply says 6", False, "jtbd", 2, "count")
