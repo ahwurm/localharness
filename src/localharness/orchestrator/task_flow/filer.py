@@ -30,7 +30,9 @@ _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]{1,6})\.md")
 _CEILING = 999_999
 NOT_REWRITTEN = "the gate would not let this write to {path} through, so the note is as it was"
-_FOLDER_GONE = "the folder that held t{n} is gone; close the task and open it again"
+_NO_FOLDER = "no folder can hold a task note ({why}: {path}); no task can be opened until one can"
+_REOPEN = "the folder that held t{n} cannot be used ({why}); close the task and open it again"
+_NO_NOTE = "the folder that held t{n} cannot be used ({why}); no task note can be kept until it can"
 _SCRATCH_COUNT_CAP = 100
 NO_REVIEW = "no review yet"
 _SECTION_BREAK = re.compile(r"(?m)^(?=##(?!#))")
@@ -407,7 +409,7 @@ class Spine:
 
     @classmethod
     def make(cls, docs: Docs, project: Path | None, would_write: Callable[[str, str], bool], text: str, now: float) -> Spine:
-        """Makes the spine where the gate lets the model's own `write` go and the project's folder is there, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
+        """Makes the spine where the gate lets the model's own `write` go and the project's folder can be used, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
         ignored = False
         if project is not None:
             tasks = _tasks_in(project)
@@ -416,7 +418,7 @@ class Spine:
                     n = _free_spine(fd)
             except (Refused, OSError):
                 n = 1
-            with suppress(FileNotFoundError):
+            with suppress(FileNotFoundError, PermissionError):
                 for _ in range(_ATTEMPTS):
                     if n is None or not would_write(str(tasks / _spine_name(n)), text):
                         break
@@ -427,14 +429,17 @@ class Spine:
                         n = _free_spine(fd, n)
                 else:
                     raise Refused("no free task number")
-        with docs._dir("tasks", create=True) as fd:
-            n = _free_spine(fd)
-            for _ in range(_ATTEMPTS):
-                if n is None:
-                    break
-                if _place(fd, n, text):
-                    return cls(docs, project, n, _harness_tasks(docs) / _spine_name(n), text, now)
-                n = _free_spine(fd, n)
+        try:
+            with docs._dir("tasks", create=True) as fd:
+                n = _free_spine(fd)
+                for _ in range(_ATTEMPTS):
+                    if n is None:
+                        break
+                    if _place(fd, n, text):
+                        return cls(docs, project, n, _harness_tasks(docs) / _spine_name(n), text, now)
+                    n = _free_spine(fd, n)
+        except (FileNotFoundError, PermissionError) as error:
+            raise Refused(_NO_FOLDER.format(why=error.strerror, path=one_line(str(_harness_tasks(docs))))) from error
         raise Refused("no free task number")
 
     @classmethod
@@ -450,8 +455,9 @@ class Spine:
         try:
             with self._folder(create=True) as fd:
                 _write_in(fd, self.path.name, text)
-        except FileNotFoundError:
-            return _FOLDER_GONE.format(n=self.n)
+        except (FileNotFoundError, PermissionError) as error:
+            elsewhere = self.in_project and Path(self.project) != Path(self.docs.state_dir)
+            return (_REOPEN if elsewhere else _NO_NOTE).format(n=self.n, why=error.strerror)
         self.written, self.at = text, now
         return None
 

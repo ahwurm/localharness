@@ -197,25 +197,56 @@ async def test_spine_a_rewrite_after_tasks_or_the_file_is_deleted_asks_the_gate_
     assert (tasks / ".gitignore").read_text() == "*\n"
 
 
-@pytest.mark.parametrize("then", ["rewrite", "close_and_open"])
-async def test_spine_after_the_projects_folder_is_deleted_whole_open_says_so_or_opens_in_the_harness_folder(tmp_path, then):
-    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
-    await flow.open(JOB)
-    folder, written, at = tmp_path / "proj" / ".localharness", flow.spine.written, flow.spine.at
-    shutil.rmtree(folder)
-    if then == "rewrite":
-        assert await flow.open("Job: second cut") == "the folder that held t1 is gone; close the task and open it again"
-        assert (flow.spine.written, flow.spine.at) == (written, at)
-    else:
+LAYOUTS = ["shared", "apart", "none"]
+UNUSABLE = {"deleted": "No such file or directory", "mode_000": "Permission denied"}
+mode_000 = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="mode 000 does not stop root or Windows")
+
+
+def layout_flow(tmp_path, layout):
+    """The flow, the folder to make unusable, and the folder nothing may be added under."""
+    flow = make_flow(tmp_path, project=layout != "none", state=None if layout == "shared" else tmp_path / "state")[0]
+    folder = tmp_path / "state" if layout == "none" else tmp_path / "proj" / ".localharness"
+    return flow, folder, tmp_path / "proj" if layout == "apart" else tmp_path
+
+
+def tree(base: Path) -> list[str]:
+    """Every path under `base` but the scratch, which `close` removes."""
+    paths = (Path(d, n).relative_to(base) for d, dirs, files in os.walk(base) for n in dirs + files)
+    return sorted(str(p) for p in paths if p.parts[0] != "scratch")
+
+
+@pytest.mark.parametrize("how", ["deleted", pytest.param("mode_000", marks=mode_000)])
+@pytest.mark.parametrize("when", ["before_open", "between_open_and_rewrite", "between_close_and_open"])
+@pytest.mark.parametrize("layout", LAYOUTS)
+async def test_spine_a_folder_that_cannot_be_used_sends_open_to_the_runs_folder_or_says_so_in_one_sentence(tmp_path, layout, when, how):
+    flow, folder, kept = layout_flow(tmp_path, layout)
+    why, home = UNUSABLE[how], flow.docs.state_dir / "agents" / "a" / "tasks"
+    if when != "before_open":
+        await flow.open(JOB)
+    if when == "between_close_and_open":
         flow.close()
-        home = tmp_path / "state" / "agents" / "a" / "tasks" / "t1.md"
-        assert (await flow.open("Job: second cut")).startswith(f"t1 opened · {home}")
-        assert flow.spine.read()[0] == "Job: second cut"
-    assert not folder.exists()
+    shutil.rmtree(folder) if how == "deleted" else folder.chmod(0)
+    try:
+        seen = tree(kept)
+        if when == "between_open_and_rewrite":
+            then = "close the task and open it again" if layout == "apart" else "no task note can be kept until it can"
+            assert await flow.open("Job: second cut") == f"the folder that held t1 cannot be used ({why}); {then}"
+            assert flow.spine.written == JOB
+            flow.close()
+        out = await flow.open("Job: next")
+        if layout == "apart":
+            assert out.startswith(f"t1 opened · {home / 't1.md'}\n") and flow.spine.read()[0] == "Job: next"
+        else:
+            assert out == f"no folder can hold a task note ({why}: {home}); no task can be opened until one can" and flow.spine is None
+        assert tree(kept) == seen
+    finally:
+        if how == "mode_000":
+            folder.chmod(0o700)
 
 
-async def test_spine_a_link_put_where_the_deleted_projects_folder_was_is_still_the_walks_refusal(tmp_path):
-    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
+@pytest.mark.parametrize("layout", ["shared", "apart"])
+async def test_spine_a_link_put_where_the_deleted_projects_folder_was_is_still_the_walks_refusal(tmp_path, layout):
+    flow = make_flow(tmp_path, state=tmp_path / "state" if layout == "apart" else None)[0]
     await flow.open(JOB)
     folder, outside = tmp_path / "proj" / ".localharness", tmp_path / "outside"
     shutil.rmtree(folder)
