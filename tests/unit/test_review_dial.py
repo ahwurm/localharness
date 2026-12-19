@@ -75,10 +75,10 @@ def test_writing_a_level_keeps_the_entrys_other_records(tmp_path):
 def repl_at(tmp_path, channel=None, level=1, boundary=True):
     channel = channel if channel is not None else Chan([])
     repl, agent, _ = _build_repl(channel)
-    agent.reply_panel = SimpleNamespace(limits=SimpleNamespace(revisions={"reply": level}))
+    agent.reply_panel = SimpleNamespace(level=level)
     repl._gate = SimpleNamespace(boundary=tmp_path / "proj" if boundary else None)
     repl._config_dir = tmp_path / "cfg"
-    return repl, agent.reply_panel.limits.revisions, channel
+    return repl, agent.reply_panel, channel
 
 
 def saved(tmp_path):
@@ -91,9 +91,9 @@ def run(coro):
 
 @pytest.mark.parametrize("arg, level", [("2", 2), ("max", CEILING), ("off", 0)])
 def test_review_sets_the_session_level_saves_it_per_project_and_says_so(tmp_path, arg, level):
-    repl, revisions, channel = repl_at(tmp_path)
+    repl, panel, channel = repl_at(tmp_path)
     assert run(repl._handle_slash(f"/Review {arg.upper()}")) is True
-    assert revisions["reply"] == level and saved(tmp_path) == level
+    assert panel.level == level and saved(tmp_path) == level
     ((text, meta),) = channel.sent
     assert meta == INFO and text.startswith(f"review: {arg} — ") and text.endswith(REVIEW_SAVED_LINE)
     assert (level == 0) == ("send the draft as written" in text)
@@ -107,19 +107,19 @@ def test_review_one_names_the_default_and_that_its_fix_is_checked(tmp_path):
 
 
 def test_review_show_prints_the_level_and_what_it_does_and_changes_nothing(tmp_path):
-    repl, revisions, channel = repl_at(tmp_path, level=3)
+    repl, panel, channel = repl_at(tmp_path, level=3)
     run(repl._handle_review_cmd("show"))
     assert channel.sent == [("review: 3 — up to three fixes, each checked", INFO)]
-    assert revisions["reply"] == 3 and saved(tmp_path) == -1
+    assert panel.level == 3 and saved(tmp_path) == -1
 
 
 def test_an_unknown_level_names_the_levels_and_changes_nothing(tmp_path):
-    repl, revisions, channel = repl_at(tmp_path)
+    repl, panel, channel = repl_at(tmp_path)
     for arg in ("bogus", "11", "-1"):
         run(repl._handle_review_cmd(arg))
     assert channel.sent[0] == (REVIEW_UNKNOWN_TEMPLATE.format(arg="bogus"), ERROR)
     assert "off, 1, 2, 3, max" in channel.sent[0][0] and "/review show" in channel.sent[0][0]
-    assert len(channel.sent) == 3 and revisions["reply"] == 1 and saved(tmp_path) == -1
+    assert len(channel.sent) == 3 and panel.level == 1 and saved(tmp_path) == -1
 
 
 def test_a_failing_save_keeps_the_session_change_and_says_saving_failed(tmp_path, monkeypatch):
@@ -127,17 +127,17 @@ def test_a_failing_save_keeps_the_session_change_and_says_saving_failed(tmp_path
         raise OSError("disk full")
 
     monkeypatch.setattr(store, "write_review_level", boom)
-    repl, revisions, channel = repl_at(tmp_path)
+    repl, panel, channel = repl_at(tmp_path)
     run(repl._handle_review_cmd("3"))
-    assert revisions["reply"] == 3
+    assert panel.level == 3
     assert channel.sent[0] == (REVIEW_SAVE_FAILED_TEMPLATE.format(exc="disk full"), ERROR)
     assert REVIEW_SAVED_LINE not in channel.sent[-1][0]
 
 
 def test_with_no_project_the_level_holds_for_the_session_only(tmp_path):
-    repl, revisions, channel = repl_at(tmp_path, boundary=False)
+    repl, panel, channel = repl_at(tmp_path, boundary=False)
     run(repl._handle_review_cmd("2"))
-    assert revisions["reply"] == 2 and saved(tmp_path) == -1
+    assert panel.level == 2 and saved(tmp_path) == -1
     assert channel.sent[0][0].endswith(REVIEW_SESSION_ONLY_LINE)
 
 
@@ -149,31 +149,31 @@ def test_without_a_reply_panel_review_is_unavailable(tmp_path):
 
 
 def test_bare_review_without_a_picker_lists_the_levels_with_the_current_bracketed(tmp_path):
-    repl, revisions, channel = repl_at(tmp_path, level=2)
+    repl, panel, channel = repl_at(tmp_path, level=2)
     run(repl._handle_review_cmd(""))
-    assert channel.sent[0][0].startswith("review: off  1  [2]  3  max") and revisions["reply"] == 2
+    assert channel.sent[0][0].startswith("review: off  1  [2]  3  max") and panel.level == 2
 
 
 def test_the_terminal_picker_is_a_row_of_levels_with_the_highlighted_one_described_below(tmp_path, monkeypatch):
     channel = TerminalDouble("3")
-    repl, revisions, _ = repl_at(tmp_path, channel)
+    repl, panel, _ = repl_at(tmp_path, channel)
     monkeypatch.setattr(repl, "_use_input_box", lambda: True)
     run(repl._handle_review_cmd(""))
     ((options, current, notes),) = channel.picker_calls
     assert options == list(REVIEW_LEVELS) and current == "1"
     assert notes[0].endswith("send the draft as written") and "(default)" in notes[1]
-    assert revisions["reply"] == 3 and saved(tmp_path) == 3
+    assert panel.level == 3 and saved(tmp_path) == 3
 
 
 def test_the_phone_picker_carries_the_prompt_and_none_changes_nothing(tmp_path):
     channel = MobileDouble("max")
-    repl, revisions, _ = repl_at(tmp_path, channel)
+    repl, panel, _ = repl_at(tmp_path, channel)
     run(repl._handle_review_cmd(""))
-    assert channel.picker_calls[0][2] == REVIEW_PICKER_PROMPT and revisions["reply"] == CEILING
+    assert channel.picker_calls[0][2] == REVIEW_PICKER_PROMPT and panel.level == CEILING
     none = MobileDouble(None)
-    repl, revisions, _ = repl_at(tmp_path, none)
+    repl, panel, _ = repl_at(tmp_path, none)
     run(repl._handle_review_cmd(""))
-    assert revisions["reply"] == 1 and none.sent == []
+    assert panel.level == 1 and none.sent == []
 
 
 def completions(text):

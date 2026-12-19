@@ -3441,8 +3441,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         )
         if _boundary is not None:
             from localharness.config.project_records import read_review_level
-            flow.limits.revisions["reply"] = read_review_level(
-                _boundary, flow.limits.revisions["reply"], config_dir=config_dir)
+            flow.reply_panel.level = read_review_level(
+                _boundary, flow.reply_panel.level, config_dir=config_dir)
         await tool_registry.register(TaskTool(flow), scope="global")
         warnings.extend(limited(agent_config.task_flow, known=critic_names())[1])
         from localharness.tools.builtin.skill_tool import SkillTool

@@ -1635,9 +1635,8 @@ class OrchestratorREPL:
         if note:
             await self._send_info(note)
 
-    def _review_limits(self) -> Optional[dict]:
-        panel = getattr(self._agent, "reply_panel", None)
-        return panel.limits.revisions if panel is not None else None
+    def _review_panel(self) -> Any:
+        return getattr(self._agent, "reply_panel", None)
 
     @staticmethod
     def _review_phrase(level: int) -> str:
@@ -1652,13 +1651,13 @@ class OrchestratorREPL:
     async def _handle_review_cmd(self, arg: str) -> None:
         """`/review [off|1|2|3|max|show]` — set or read how many times a reply is checked and fixed."""
         from localharness.orchestrator.task_flow.limits import REVIEW_LEVELS, review_label, review_level
-        revisions = self._review_limits()
-        if revisions is None:
+        panel = self._review_panel()
+        if panel is None:
             await self._send_info(REVIEW_UNAVAILABLE_LINE)
             return
-        current = review_label(revisions["reply"])
+        current = review_label(panel.level)
         if arg == "show":
-            await self._send_info(REVIEW_SET_TEMPLATE.format(level=current, phrase=self._review_phrase(revisions["reply"])))
+            await self._send_info(REVIEW_SET_TEMPLATE.format(level=current, phrase=self._review_phrase(panel.level)))
             return
         if not arg:
             phrases = [self._review_phrase(review_level(lv)) for lv in REVIEW_LEVELS]
@@ -1681,13 +1680,13 @@ class OrchestratorREPL:
         if level is None:
             await self._channel.send_message(REVIEW_UNKNOWN_TEMPLATE.format(arg=arg), metadata={"style": "system.error"})
             return
-        await self._apply_review(level, revisions)
+        await self._apply_review(level, panel)
 
-    async def _apply_review(self, level: int, revisions: dict) -> None:
+    async def _apply_review(self, level: int, panel: Any) -> None:
         """Make `level` the session's review level, then save it for the project; the session change stands whatever saving does."""
         from localharness.config.project_records import write_review_level
         from localharness.orchestrator.task_flow.limits import review_label
-        revisions["reply"] = level
+        panel.level = level
         gate = self._session_gate()
         boundary = getattr(gate, "boundary", None)
         said = REVIEW_PRIVATE_LINE if is_private() else REVIEW_SAVED_LINE if boundary is not None else REVIEW_SESSION_ONLY_LINE

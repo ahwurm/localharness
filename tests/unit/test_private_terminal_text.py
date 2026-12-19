@@ -175,7 +175,7 @@ def test_the_startup_trust_question_in_a_private_run_keeps_the_effect_clauses_an
 async def test_review_says_a_private_session_saves_nothing(private_run):
     repl, channel, _ = _repl()
     repl._session_gate = lambda: SimpleNamespace(boundary=None)
-    await repl._apply_review(0, {})
+    await repl._apply_review(0, SimpleNamespace())
     assert REVIEW_PRIVATE_LINE in channel.sent[-1][0]
     assert REVIEW_PRIVATE_LINE == "this session only: a private session saves nothing"
 
@@ -183,7 +183,7 @@ async def test_review_says_a_private_session_saves_nothing(private_run):
 async def test_review_is_unchanged_in_a_normal_session():
     repl, channel, _ = _repl()
     repl._session_gate = lambda: SimpleNamespace(boundary=None)
-    await repl._apply_review(0, {})
+    await repl._apply_review(0, SimpleNamespace())
     assert "there is no project to save it for" in channel.sent[-1][0]
 
 

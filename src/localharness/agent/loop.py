@@ -3336,7 +3336,7 @@ class AgentLoop:
             self._live_turn[0].excluded_seconds += seconds
 
     def _review_level(self) -> int:
-        return self.reply_panel.limits.revisions["reply"] if self.reply_panel is not None else 0
+        return self.reply_panel.level if self.reply_panel is not None else 0
 
     def _compose(self, session: Session, task: str, verdict: str, findings: tuple) -> str:
         from localharness.orchestrator.task_flow.panel import compose_request, trail

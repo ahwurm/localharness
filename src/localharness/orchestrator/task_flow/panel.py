@@ -525,6 +525,7 @@ class Panel:
                  docs: Docs | None = None, web_tools: Iterable[str] = WEB_CRITIC_TOOLS) -> None:
         self._child, self.limits, self.cap, self.docs = run_child, limits, cap, docs
         self.web_tools = tuple(web_tools)
+        self.level = limits.revisions["reply"]
         self.card = ""
         self._last = ""
         self._parts: tuple[str, str, str, str] | None = None
@@ -577,7 +578,7 @@ class Panel:
 
     async def _ask(self, name: str, inputs: PanelInputs, budget: ChildBudget) -> tuple[Parsed, str]:
         brief = self._brief(inputs)
-        passing = pass_line(self.limits.revisions["reply"])
+        passing = pass_line(self.level)
         if name != "jtbd":
             web = self.web_tools if self._boundary == "reply" and name in WEB_CRITICS else ()
             return await run_critic(name, brief, self._child, budget, passing, inputs.handles, web), ""
@@ -629,8 +630,7 @@ class Panel:
 
     def say_moves(self, fixing: int, cycle: int) -> None:
         """The line that tells the person what the root did with the open items, and which cycle of the level it is."""
-        level = self.limits.revisions["reply"]
-        tail = f"{cycle}/{review_label(level)}" + (" · last round" if not at_max(level) and cycle == level else "")
+        tail = f"{cycle}/{review_label(self.level)}" + (" · last round" if not at_max(self.level) and cycle == self.level else "")
         with suppress(Exception):
             self._send("root", f"fixing {fixing}", tail, reply=True)
 

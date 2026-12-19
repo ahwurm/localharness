@@ -23,7 +23,7 @@ from localharness.core.caps import Caps
 from localharness.core.events import Action, TaskComplete
 from localharness.orchestrator.task_flow.panel import _MOVES, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
 from localharness.cli.repl import OrchestratorREPL
-from localharness.orchestrator.task_flow.limits import LIMITS as ROWS, Limits, limited
+from localharness.orchestrator.task_flow.limits import LIMITS as ROWS, limited
 from tests.unit.test_subagent_children import FakeLoop, config_child, make_runner
 from tests.unit.test_capabilities import _builtin_registry
 
@@ -73,13 +73,15 @@ def children(answers, delay=0.0):
     return run_child
 
 
-def at_level(n) -> Limits:
-    return limited(SimpleNamespace(revisions={"reply": n}))[0]
+def panel_at(run_child, level=None) -> Panel:
+    panel = Panel(run_child, LIMITS)
+    panel.level = LIMITS.revisions["reply"] if level is None else level
+    return panel
 
 
 def panel_of(answers=None, delay=0.0, level=None) -> Panel:
     run_child = children(answers or {}, delay)
-    panel = Panel(run_child, LIMITS if level is None else at_level(level))
+    panel = panel_at(run_child, level)
     panel.calls = run_child.calls
     return panel
 
@@ -439,7 +441,7 @@ async def test_a_fix_reply_is_checked_whole_and_the_round_asks_for_the_work(bus)
         briefs.append((config.name, task))
         return A1 if config.name == "factual" and len(briefs) <= 2 else NONE
 
-    panel = Panel(run_child, at_level(2))
+    panel = panel_at(run_child, 2)
     spoken = said_by_root(panel)
     fix = "Fixed reply.\nDisputed A1: which nmap printed nothing"
     session, summary = await turn(loop_of(Llm(["Draft reply.", fix, "Composed."]), bus, panel, fetched=True))
@@ -592,7 +594,7 @@ class Gate:
 
 
 def gated_loop(bus, gate, replies=("Hello there.",), level=None):
-    panel = Panel(gate, LIMITS if level is None else at_level(level))
+    panel = panel_at(gate, level)
     llm = Llm(replies)
     return loop_of(llm, bus, panel), llm
 
@@ -712,7 +714,7 @@ async def test_table_a_fix_whose_check_does_not_come_back_keeps_the_check_before
 
     async def fix(messages=None, tools=None, on_token=None, **kw):
         if way == "off" and llm.requests:
-            panel.limits.revisions["reply"] = 0
+            panel.level = 0
         return await generate(messages, tools, on_token)
 
     llm.stream_complete = fix

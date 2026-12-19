@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import inspect
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -128,7 +127,8 @@ async def test_the_dial_sets_the_line_the_panel_tags_a_critics_answer_by(critic,
     async def run_child(config, task, **kw):
         return DelegationResult(text="SUBAGENT RUN COMPLETE\n" + raw, raw=raw, terminated_reason=None)
 
-    panel = Panel(run_child, limited(SimpleNamespace(revisions={"reply": level}))[0])
+    panel = Panel(run_child, limited()[0])
+    panel.level = level
     inputs = PanelInputs(brief="b", draft="d", turns=((1, "ask"),), critics=(critic,))
     assert (await panel.run("reply", inputs)).verdict == verdict
 
