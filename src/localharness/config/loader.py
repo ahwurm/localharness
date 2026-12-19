@@ -1408,38 +1408,48 @@ class ConfigLoader:
     def _hold_tools_and_delegates(
         self, merged: dict, raw: dict, path: Path, note: Callable[[str, Any, str], None],
     ) -> None:
-        """A project's file may narrow the `tools` your agent file sets for its agent, never widen them."""
+        """A project's file may narrow the `tools` and `delegates` your agent file sets for its agent, never widen them."""
         stem = path.stem
 
         def said(subject: str, dropped: list[str]) -> None:
             note(subject, dropped, f"ignoring {subject} {_names_shown(dropped)} in {str(path)!r}: "
-                 f"a project may only narrow the tools your machine config sets for agent {stem!r}")
+                 f"a project may only narrow the {subject.split('.')[0]} your machine config sets for agent {stem!r}")
 
         ceiling = self._global_agent_section(stem, "tools")
-        if ceiling is _UNSET:
-            return
         tools = merged.get("tools")
-        inherit_up = _scopes(ceiling["inherit"] if "inherit" in ceiling else ["global"]) or []
-        add_up, deny_up = (_strings(ceiling.get(key, [])) or [] for key in ("add", "deny"))
-        if "tools" not in raw:
-            merged["tools"] = {**(tools if isinstance(tools, dict) else {}),
-                               "inherit": inherit_up, "add": add_up, "deny": deny_up}
+        if ceiling is not _UNSET and ("tools" not in raw or isinstance(tools, dict)):
+            inherit_up = _scopes(ceiling["inherit"] if "inherit" in ceiling else ["global"]) or []
+            add_up, deny_up = (_strings(ceiling.get(key, [])) or [] for key in ("add", "deny"))
+            if "tools" not in raw:
+                merged["tools"] = {**(tools if isinstance(tools, dict) else {}),
+                                   "inherit": inherit_up, "add": add_up, "deny": deny_up}
+            else:
+                inherit, add = _scopes(tools.get("inherit", ["global"])), _strings(tools.get("add", []))
+                deny = _strings(tools.get("deny", []))
+                held: dict[str, list[str]] = {}
+                if inherit is not None:
+                    held["inherit"] = [e for e in inherit if e in inherit_up]
+                if add is not None:
+                    held["add"] = add if "global" in inherit_up else [e for e in add if e in add_up]
+                if deny is not None:
+                    held["deny"] = [*deny, *(e for e in deny_up if e not in deny)]
+                merged["tools"] = {**tools, **held}
+                for key, before in (("inherit", inherit), ("add", add)):
+                    if key in held and key in raw["tools"] and (dropped := [e for e in before if e not in held[key]]):
+                        said(f"tools.{key}", dropped)
+
+        delegates = self._global_agent_value(stem, None, "delegates")
+        if delegates is _UNSET or delegates is None:
             return
-        if not isinstance(tools, dict):
-            return
-        inherit, add = _scopes(tools.get("inherit", ["global"])), _strings(tools.get("add", []))
-        deny = _strings(tools.get("deny", []))
-        held: dict[str, list[str]] = {}
-        if inherit is not None:
-            held["inherit"] = [e for e in inherit if e in inherit_up]
-        if add is not None:
-            held["add"] = add if "global" in inherit_up else [e for e in add if e in add_up]
-        if deny is not None:
-            held["deny"] = [*deny, *(e for e in deny_up if e not in deny)]
-        merged["tools"] = {**tools, **held}
-        for key, before in (("inherit", inherit), ("add", add)):
-            if key in held and key in raw["tools"] and (dropped := [e for e in before if e not in held[key]]):
-                said(f"tools.{key}", dropped)
+        allowed = _strings(delegates) or []
+        mine = _strings(merged.get("delegates"))
+        if raw.get("delegates") is None:
+            merged["delegates"] = list(allowed)
+        elif mine is not None:
+            known = {n.replace("_", "-") for n in allowed}
+            merged["delegates"] = [n for n in mine if n.replace("_", "-") in known]
+            if dropped := [n for n in mine if n not in merged["delegates"]]:
+                said("delegates", dropped)
 
     def load_harness(self) -> HarnessConfig:
         if self._harness_cache is not None:
@@ -2458,12 +2468,12 @@ class ConfigLoader:
             sections = {**sections, head: kept}
         return sections
 
-    def _global_agent_value(self, stem: str, head: str, key: str) -> Any:
-        """`<head>.<key>` as the GLOBAL layer alone sets it for agent `stem`: its agents/<stem>.yaml,
+    def _global_agent_value(self, stem: str, head: Optional[str], key: str) -> Any:
+        """`<head>.<key>` (a top-level `<key>` when no head) as the GLOBAL layer alone sets it for agent `stem`: its agents/<stem>.yaml,
         else the global overrides' `agent:` section, else _UNSET. Raw YAML, as
         `_global_layer_kill_file` reads it: a file that does not parse sets nothing."""
         def declared(data: Any) -> Any:
-            section = data.get(head) if isinstance(data, dict) else None
+            section = data.get(head) if head and isinstance(data, dict) else data
             return section[key] if isinstance(section, dict) and key in section else _UNSET
 
         def read(load: Callable[[], Any]) -> Any:

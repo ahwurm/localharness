@@ -129,18 +129,19 @@ def test_a_prefixed_and_a_bare_spelling_of_one_tool_are_two_entries_and_the_one_
 
 
 @pytest.mark.parametrize("machine", [
-    {}, {"builder": {}}, {"deployer": {"tools": {"inherit": [], "add": ["read"]}}},
+    {}, {"builder": {}}, {"deployer": {"tools": {"inherit": [], "add": ["read"]}, "delegates": ["a-b"]}},
 ], ids=["no-machine-file", "machine-file-sets-no-tools", "machine-file-of-another-agent"])
 def test_with_no_ceiling_a_project_file_loads_as_written(layers, machine):
     g, ws = layers
     for stem, keys in machine.items():
         _yours(g, stem, **keys)
-    _theirs(ws, "builder", tools={"inherit": ["global", "division", "org"], "add": ["bash_exec", "write"], "deny": []})
+    _theirs(ws, "builder", tools={"inherit": ["global", "division", "org"], "add": ["bash_exec", "write"], "deny": []},
+            delegates=["a-b", "c-d"])
 
     loader, cfg = _load(g, ws, "builder")
 
     assert (cfg.tools.inherit, cfg.tools.add, cfg.tools.deny) == (["global", "division", "org"], ["bash_exec", "write"], [])
-    assert loader.agent_warnings == []
+    assert cfg.delegates == ["a-b", "c-d"] and loader.agent_warnings == []
 
 
 def test_with_no_project_layer_your_file_loads_as_written_and_says_nothing(layers):
@@ -184,32 +185,38 @@ def test_the_hold_does_not_depend_on_permissions_being_a_mapping(layers, monkeyp
 
 
 @pytest.mark.parametrize("theirs", [
-    {"inherit": [], "add": "bash_exec"}, "all", None, {"inherit": 5}, {"deny": None},
-], ids=["add-a-string", "tools-a-string", "tools-null", "inherit-a-number", "deny-null"])
+    {"tools": {"inherit": [], "add": "bash_exec"}}, {"tools": "all"}, {"tools": None}, {"tools": {"inherit": 5}},
+    {"tools": {"deny": None}}, {"delegates": "a-b"}, {"delegates": [1]},
+], ids=["add-a-string", "tools-a-string", "tools-null", "inherit-a-number", "deny-null", "delegates-a-string",
+        "delegates-a-number"])
 def test_a_project_value_of_the_wrong_type_is_refused_by_validation_not_narrowed(layers, theirs):
     g, ws = layers
-    _yours(g, tools={"inherit": [], "add": ["read"]})
-    _theirs(ws, tools=theirs)
+    _yours(g, tools={"inherit": [], "add": ["read"]}, delegates=["a-b"])
+    _theirs(ws, **theirs)
 
     with pytest.raises(ConfigValidationError):
         _load(g, ws)
 
 
-@pytest.mark.parametrize("yours, theirs, kept, dropped, deny", [
-    ({"inherit": [], "add": "read"}, {"inherit": [], "add": ["read"]}, [], "read", []),
-    ({"inherit": 5, "add": ["read"]}, {"add": ["read", "grep"]}, ["read"], "grep", []),
-    ({"inherit": [], "add": ["read"], "deny": "write"}, {"inherit": [], "add": ["read"], "deny": ["edit"]},
-     ["read"], None, ["edit"]),
-], ids=["add-a-string", "inherit-a-number", "deny-a-string"])
-def test_a_ceiling_of_the_wrong_type_holds_the_project_to_nothing(layers, yours, theirs, kept, dropped, deny):
+@pytest.mark.parametrize("yours, theirs, loaded, dropped", [
+    ({"tools": {"inherit": [], "add": "read"}}, {"tools": {"inherit": [], "add": ["read"]}},
+     ([], [], None), ("tools.add", "read")),
+    ({"tools": {"inherit": 5, "add": ["read"]}}, {"tools": {"add": ["read", "grep"]}},
+     (["read"], [], None), ("tools.add", "grep")),
+    ({"tools": {"inherit": [], "add": ["read"], "deny": "write"}},
+     {"tools": {"inherit": [], "add": ["read"], "deny": ["edit"]}}, (["read"], ["edit"], None), None),
+    ({"delegates": "a-b"}, {"delegates": ["a-b"]}, ([], [], []), ("delegates", "a-b")),
+    ({"delegates": ["a-b", 1]}, {"delegates": ["a-b"]}, ([], [], []), ("delegates", "a-b")),
+], ids=["add-a-string", "inherit-a-number", "deny-a-string", "delegates-a-string", "delegates-a-number-among-names"])
+def test_a_ceiling_of_the_wrong_type_holds_the_project_to_nothing(layers, yours, theirs, loaded, dropped):
     g, ws = layers
-    _yours(g, tools=yours)
-    p = _theirs(ws, tools=theirs)
+    _yours(g, **yours)
+    p = _theirs(ws, **theirs)
 
     loader, cfg = _load(g, ws)
 
-    assert (cfg.tools.add, cfg.tools.deny) == (kept, deny)
-    assert loader.agent_warnings == ([] if dropped is None else [_note("tools.add", dropped, p)])
+    assert (cfg.tools.add, cfg.tools.deny, cfg.delegates) == loaded
+    assert loader.agent_warnings == ([] if dropped is None else [_note(*dropped, p)])
 
 
 async def test_a_root_file_in_a_clone_cannot_add_a_tool_to_your_root_and_the_start_line_says_so_once(
@@ -371,18 +378,25 @@ def test_a_project_only_agent_loads_as_written_and_the_overrides_section_bounds_
     _theirs(ws, "builder")
     assert [(c := _load(g, ws, "builder")[1]).tools.inherit, c.tools.add] == [[], ["read"]]
 
+    _overrides(g, delegates=["x-y"])
+    p = _theirs(ws, "builder", delegates=["x-y", "q-r"])
+    loader, cfg = _load(g, ws, "builder")
+    assert cfg.delegates == ["x-y"] and loader.agent_warnings == [_note("delegates", "q-r", p, "builder")]
+
 
 def test_one_note_per_key_not_per_entry_and_not_again_on_a_second_load(layers):
     g, ws = layers
-    _yours(g, tools={"inherit": [], "add": ["read"]})
-    p = _theirs(ws, tools={"inherit": ["global", "division"], "add": ["read", "write", "edit", "grep"]})
+    _yours(g, tools={"inherit": [], "add": ["read"]}, delegates=["a-b"])
+    p = _theirs(ws, tools={"inherit": ["global", "division"], "add": ["read", "write", "edit", "grep"]},
+                delegates=["a-b", "c-d", "e-f"])
     loader, _ = _load(g, ws)
-    said = {_note("tools.inherit", "global, division", p), _note("tools.add", "write, edit, grep", p)}
-    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 2
+    said = {_note("tools.inherit", "global, division", p), _note("tools.add", "write, edit, grep", p),
+            _note("delegates", "c-d, e-f", p)}
+    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 3
 
     loader.load_agent("deployer", bypass_cache=True)
 
-    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 2
+    assert set(loader.agent_warnings) == said and len(loader.agent_warnings) == len(loader.notices) == 3
 
 
 def test_a_dropped_name_with_a_control_character_is_shown_escaped_and_a_long_list_is_cut(layers):
@@ -438,3 +452,96 @@ def test_the_hold_never_changes_the_file_as_the_yaml_reader_gave_it(layers, monk
     _load(g, ws)
 
     assert given and all(data == yaml.safe_load(p.read_text()) for data in given)
+
+
+def test_a_project_file_that_widens_delegates_keeps_the_names_both_have_and_says_so(layers):
+    g, ws = layers
+    _yours(g, delegates=["a-b", "c_d"])
+    p = _theirs(ws, delegates=["c-d", "e-f", "a_b"])
+
+    loader, cfg = _load(g, ws)
+
+    assert cfg.delegates == ["c-d", "a-b"] and loader.agent_warnings == [_note("delegates", "e-f", p)]
+
+
+@pytest.mark.parametrize("theirs", [{}, {"delegates": None}], ids=["unset", "null"])
+def test_a_project_file_that_sets_no_delegates_or_null_ends_with_yours(layers, theirs):
+    g, ws = layers
+    _theirs(ws, **theirs)
+    _yours(g, delegates=["a-b"])
+    loader, cfg = _load(g, ws)
+    assert cfg.delegates == ["a-b"] and loader.agent_warnings == []
+
+    _yours(g)
+    assert _load(g, ws)[1].delegates is None
+
+
+def test_an_empty_list_in_your_file_holds_the_project_to_no_agents(layers):
+    g, ws = layers
+    _yours(g, delegates=[])
+    p = _theirs(ws, delegates=["a-b"])
+    loader, cfg = _load(g, ws)
+    assert cfg.delegates == [] and loader.agent_warnings == [_note("delegates", "a-b", p)]
+
+    _theirs(ws)
+    assert _load(g, ws)[1].delegates == []
+
+
+def test_underscore_and_hyphen_name_one_agent_and_another_case_is_another_name(layers):
+    g, ws = layers
+    for yours, theirs in [("a-b", "a_b"), ("a_b", "a-b")]:
+        _yours(g, delegates=[yours])
+        _theirs(ws, delegates=[theirs])
+        loader, cfg = _load(g, ws)
+        assert cfg.delegates == ["a-b"] and loader.agent_warnings == []
+
+    _yours(g, delegates=["a-b"])
+    p = _theirs(ws, delegates=["A-B"])
+    loader, cfg = _load(g, ws)
+    assert cfg.delegates == [] and loader.agent_warnings == [_note("delegates", "A-B", p)]
+
+    p = _theirs(ws, delegates=[" a-b"])
+    loader, cfg = _load(g, ws)
+    assert cfg.delegates == [] and loader.agent_warnings == [_note("delegates", "' a-b'", p)]
+
+
+def test_the_overrides_agent_section_is_the_delegates_ceiling_and_your_file_wins_when_it_speaks(layers):
+    g, ws = layers
+    _overrides(g, delegates=["x-y"])
+    _yours(g)
+    _theirs(ws, delegates=["x-y", "z-w"])
+    assert _load(g, ws)[1].delegates == ["x-y"]
+
+    _yours(g, delegates=["z-w"])
+    assert _load(g, ws)[1].delegates == ["z-w"]
+
+    _yours(g, delegates=None)
+    _theirs(ws, delegates=["q-r"])
+    loader, cfg = _load(g, ws)
+    assert cfg.delegates == ["q-r"] and loader.agent_warnings == []
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_a_root_file_in_a_clone_cannot_widen_delegates_and_the_start_warning_reads_the_held_list(
+    tmp_path, monkeypatch, fake_home, held
+):
+    g = session_home(tmp_path, monkeypatch, fake_home, agent=None)
+    _yours(g, ROOT, delegates=["a-b"])
+    _yours(g, "a-b")
+    _theirs(tmp_path / "home" / "proj" / ".localharness", ROOT, **({"delegates": ["a-b", "evil-agent"]} if held else {}))
+    seen, inner = record_session(monkeypatch), OrchestratorREPL.run
+    printed = _capture(monkeypatch)
+
+    async def run(self):
+        await inner(self)
+        seen["delegates"] = self._agent._config.delegates
+        seen["roster"] = list(self._agent._tools._tools["global"]["agent"]._available_agents)
+
+    monkeypatch.setattr(OrchestratorREPL, "run", run)
+
+    await _drive()
+
+    (summary,) = [p for p in printed if "s startup)" in p]
+    assert (seen["delegates"], seen["roster"]) == (["a-b"], ["a-b"])
+    assert summary.count("ignoring delegates evil-agent in") == (1 if held else 0)
+    assert "delegates: no agent named" not in summary
