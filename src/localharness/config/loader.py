@@ -710,6 +710,15 @@ def _section_tried(section: str, declared: Any, restored: Any) -> bool:
         return True
 
 
+def _strings(value: Any) -> Optional[list[str]]:
+    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
+
+
+def _names_shown(entries: list[str]) -> str:
+    text = ", ".join(e if re.fullmatch(r"[A-Za-z0-9_.:-]+", e) else repr(e) for e in entries)
+    return text if len(text) <= NOTICE_EXCERPT_LIMIT else text[:NOTICE_EXCERPT_LIMIT - 1] + "…"
+
+
 def _global_only_section_note(section: str, file: str) -> str:
     if section == "schedule":
         return f"schedule in {file!r} ignored: a schedule is set at machine level only."
@@ -1392,6 +1401,31 @@ class ConfigLoader:
                 ))
             perms["workspace_root"] = root if kept is None else str(kept)
 
+    def _hold_tools_and_delegates(
+        self, merged: dict, raw: dict, path: Path, note: Callable[[str, Any, str], None],
+    ) -> None:
+        """A project's file may narrow the `tools` your agent file sets for its agent, never widen them."""
+        stem = path.stem
+
+        def said(subject: str, dropped: list[str]) -> None:
+            note(subject, dropped, f"ignoring {subject} {_names_shown(dropped)} in {str(path)!r}: "
+                 f"a project may only narrow the tools your machine config sets for agent {stem!r}")
+
+        ceiling = self._global_agent_section(stem, "tools")
+        tools = merged.get("tools")
+        if ceiling is _UNSET or "tools" not in raw or not isinstance(tools, dict):
+            return
+        inherit_up = ceiling["inherit"] if "inherit" in ceiling else ["global"]
+        inherit_up = [inherit_up] if isinstance(inherit_up, str) else _strings(inherit_up) or []
+        add_up = _strings(ceiling.get("add", [])) or []
+        add = _strings(tools.get("add", []))
+        if add is None:
+            return
+        kept = add if "global" in inherit_up else [e for e in add if e in add_up]
+        merged["tools"] = {**tools, "add": kept}
+        if "add" in raw["tools"] and len(kept) < len(add):
+            said("tools.add", [e for e in add if e not in kept])
+
     def load_harness(self) -> HarnessConfig:
         if self._harness_cache is not None:
             return self._harness_cache
@@ -2053,6 +2087,9 @@ class ConfigLoader:
             if in_layer(path, self._local_dir):
                 self._hold_to_machine_restrictions(
                     perms, path.stem, lambda subject, value, text: self._notice_for_start(subject, path, value, text))
+        if self._local_dir is not None and in_layer(path, self._local_dir):
+            self._hold_tools_and_delegates(
+                merged, raw, path, lambda subject, value, text: self._notice_for_start(subject, path, value, text))
 
         # 6. Validate merged dict
         line_map = _build_line_map(text)
