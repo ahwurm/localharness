@@ -574,3 +574,49 @@ async def test_a_built_in_childs_agent_tool_is_not_told_to_delegate_to_the_crunc
     await runner("web-researcher", "t")
     assert SENTENCE not in tools[0].info().description
     assert SENTENCE in _description(ListedAgents(registry, names))
+
+
+def _summary(printed):
+    return next(line for line in printed if "startup)" in line)
+
+
+async def test_a_listed_name_that_no_agent_answers_to_is_one_start_warning_with_the_nearest_name(tmp_path, monkeypatch):
+    _, printed, _ = await _start(tmp_path, monkeypatch, {"delegates": ["web_reserch", "a-b", "explore"]}, "a-b")
+    summary = _summary(printed)
+    assert summary.count("delegates: no agent named 'web-reserch' (did you mean web-researcher?)") == 1
+    assert summary.count("delegates: no agent named") == 1
+
+
+def test_a_listed_built_in_a_card_and_an_mcp_agent_draw_no_warning():
+    from localharness.cli.start_cmd import _delegates_warnings
+
+    registry = AgentCardRegistry()
+    registry.register_generated(AgentConfig(name="a-b", role="r"))
+    registry.register_generated(server_agent("ctx", ["ctx__a"]))
+    assert _delegates_warnings(["explore", "a-b", "mcp-ctx", "zzzz"], registry) == ["delegates: no agent named 'zzzz'"]
+    assert len(_delegates_warnings(["mcp-late"], registry)) == 1
+    registry.register_generated(server_agent("late", ["late__x"]))
+    assert _delegates_warnings(["mcp-late"], registry) == []
+
+
+def test_the_start_warning_names_no_agent_when_none_is_close_and_cuts_a_long_name():
+    from localharness.cli.start_cmd import _delegates_warnings
+
+    registry = AgentCardRegistry()
+    registry.register_generated(AgentConfig(name="a-b", role="r"))
+    assert _delegates_warnings(["zzzz"], registry) == ["delegates: no agent named 'zzzz'"]
+    assert _delegates_warnings([""], registry) == ["delegates: no agent named ''"]
+    (upper,) = _delegates_warnings(["A-B"], registry)
+    assert upper.startswith("delegates: no agent named 'A-B'")
+    (long,) = _delegates_warnings(["q" * 200], registry)
+    assert repr("q" * 64) in long and "q" * 65 not in long
+
+
+@pytest.mark.parametrize("root", [{}, {"delegates": []}])
+async def test_no_warning_for_no_list_or_an_empty_list(tmp_path, monkeypatch, root):
+    from localharness.cli.start_cmd import _delegates_warnings
+
+    registry = AgentCardRegistry()
+    assert _delegates_warnings(None, registry) == [] and _delegates_warnings([], registry) == []
+    _, printed, _ = await _start(tmp_path, monkeypatch, root, "a-b")
+    assert "delegates: no agent named" not in _summary(printed)

@@ -1552,6 +1552,17 @@ def _warn_agent_problems(problems: list, opened: str, named: bool) -> None:
         err_console.print("[yellow]⚠ " + escape(line) + "[/yellow]", soft_wrap=True)
 
 
+def _delegates_warnings(delegates: list[str] | None, cards: Any) -> list[str]:
+    """One line for each name in `delegates` that is neither a built-in nor a registered card, with the nearest agent."""
+    from localharness.agent.subagent import agent_roster, closest_agents
+    lines = []
+    for name in delegates or ():
+        if name not in cards:
+            near = closest_agents(name, agent_roster(name, cards))
+            lines.append(f"delegates: no agent named {name[:64]!r}" + (f" (did you mean {near[0]}?)" if near else ""))
+    return lines
+
+
 def _migrate_legacy_root_agent_yaml(agents_dir: Path) -> None:
     """Phase 33.1 (ORCH-01/03): one-time root-agent rename on the global agents dir —
     agents/default.yaml -> agents/orchestrator.yaml with the name: field REWRITTEN
@@ -3488,6 +3499,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 mcp_connected = len(mcp_manager.connected_servers)
             except Exception as exc:
                 warnings.append(f"mcp: {exc}")
+        warnings.extend(_delegates_warnings(agent_config.delegates, card_registry))
         agent_config.tools.add[:] = [e for e in agent_config.tools.add if tool_registry.mcp_server_of(e) is None]
         if agent_config.delegates == [] and "agent" not in agent_config.tools.deny:
             agent_config.tools.deny.append("agent")
