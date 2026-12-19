@@ -219,6 +219,27 @@ async def test_spine_a_planted_name_of_more_than_six_digits_is_not_counted_and_o
     assert planted.read_text() == "planted\n" and (tasks / "t2.md").read_text() == "planted 2\n"
 
 
+@pytest.mark.parametrize("planted", [999999, 999998])
+async def test_spine_a_planted_number_at_the_six_digit_ceiling_sends_the_next_spine_to_the_harness_folder(tmp_path, planted):
+    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
+    tasks, home = tmp_path / "proj" / ".localharness" / "tasks", tmp_path / "state" / "agents" / "a" / "tasks"
+    tasks.mkdir()
+    (tasks / f"t{planted}.md").write_text("planted\n")
+    want = [home / "t1.md", home / "t2.md"] if planted == 999999 else [tasks / "t999999.md", home / "t1.md"]
+    for path in want:
+        assert (await flow.open(JOB)).startswith(f"{path.stem} opened · {path}") and flow.spine.read()[0] == JOB
+        flow.close()
+    assert listing(tasks) == sorted({f"t{planted}.md", *(p.name for p in want if p.parent == tasks)})
+
+
+def test_spine_the_harness_folder_refuses_a_number_past_six_digits(tmp_path):
+    harness_tasks(tmp_path).mkdir(parents=True)
+    (harness_tasks(tmp_path) / "t999999.md").write_text("planted\n")
+    with pytest.raises(Refused, match="no free task number"):
+        Spine.make(apart(tmp_path), None, no, JOB, 1.0)
+    assert listing(harness_tasks(tmp_path)) == ["t999999.md"]
+
+
 def test_spine_a_claim_that_races_moves_to_the_next_number(ws, monkeypatch):
     folder = ws / ".localharness"
     (folder / "tasks").mkdir()

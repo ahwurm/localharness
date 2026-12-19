@@ -28,6 +28,7 @@ _BOUND = Caps.DOC + len(TRUNCATION_MARKER.encode())
 _DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]{1,6})\.md")
+_CEILING = 999_999
 NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
 _SCRATCH_COUNT_CAP = 100
 NO_REVIEW = "no review yet"
@@ -408,7 +409,7 @@ class Spine:
             except (Refused, OSError):
                 n = 1
             for _ in range(_ATTEMPTS):
-                if not would_write(str(tasks / _spine_name(n)), text):
+                if n > _CEILING or not would_write(str(tasks / _spine_name(n)), text):
                     break
                 with _project_tasks(project, True) as (fd, wrote):
                     ignored = ignored or wrote
@@ -420,6 +421,8 @@ class Spine:
         with docs._dir("tasks", create=True) as fd:
             n = _highest_spine(fd) + 1
             for _ in range(_ATTEMPTS):
+                if n > _CEILING:
+                    break
                 if _place(fd, n, text):
                     return cls(docs, project, n, _harness_tasks(docs) / _spine_name(n), text, now)
                 n = max(n, _highest_spine(fd)) + 1
