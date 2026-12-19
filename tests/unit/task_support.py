@@ -46,7 +46,7 @@ class Script:
 
 
 def make_flow(tmp_path, answers=None, messages=TYPED, project=True, would_write=lambda path, text: True, evidence=None,
-              config=None, state=None):
+              config=None, state=None, runner=None):
     """`(flow, script, rows)`; `state` keeps the harness's own folder apart from the project's, as a private run's is."""
     root = tmp_path / "proj" / ".localharness"
     root.mkdir(parents=True, exist_ok=True)
@@ -54,7 +54,7 @@ def make_flow(tmp_path, answers=None, messages=TYPED, project=True, would_write=
         state.mkdir(parents=True, exist_ok=True)
     script, rows = Script(**(answers or {})), []
     emit, docs = (lambda *row: rows.append(row)), Docs(state or root, True, "a", tmp_path / "scratch")
-    flow = TaskFlow(panel=Panel.build(script, config or TaskFlowConfig(), emit=emit, docs=docs)[0], emit=emit, docs=docs,
+    flow = TaskFlow(panel=Panel.build(runner or script, config or TaskFlowConfig(), emit=emit, docs=docs)[0], emit=emit, docs=docs,
                     project=root if project else None, would_write=would_write, turn_evidence=lambda: evidence,
                     messages=lambda: messages)
     return flow, script, rows

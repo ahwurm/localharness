@@ -170,7 +170,6 @@ class Session:
     # a call goes through; at the terminal a second connection error in a row ends the turn.
     connection_retry_used: bool = False
     excluded_seconds: float = 0.0
-    # Spent by the first request built with its note; a request that goes without the note keeps it.
     just_compacted: bool = False
 
     @property
@@ -3525,7 +3524,7 @@ class AgentLoop:
             packed, budget = await self._pack_request(messages, tools, "")
             if self._ctx.last_commit is None:
                 self._ctx.last_commit = commit
-            return packed, budget
+            return packed, budget  # sent without its note, so `just_compacted` stays for the next request
         if self._live_turn:
             self._live_turn[0].just_compacted = False
         return built

@@ -15,6 +15,7 @@ from localharness.config.models import AgentConfig, BudgetConfig, ChildBudget, P
 from localharness.orchestrator.task_flow.panel import CRITIC_TOOLS, load_critic
 from localharness.tools.capabilities import GrantTargetError
 from localharness.tools.builtin.agent_tool import DelegationArgError
+from tests.unit.task_support import JOB, make_flow
 from tests.unit.test_capabilities import _builtin_registry
 
 
@@ -424,8 +425,6 @@ async def test_a_critic_config_with_a_dangerous_tool_and_tool_result_get_is_refu
     assert loops == []
 
 
-
-
 BLOCK = "\n".join([
     "task t1 · /work/t1.md · written 2 min ago",
     "```the agent's own note of the job, not the person's words",
@@ -441,21 +440,6 @@ def _fake_dispatch(briefs):
         briefs.append(task)
         return DelegationResult("ok")
     return dispatch
-
-
-def _flow_on(runner, tmp_path):
-    from localharness.config.models import TaskFlowConfig
-    from localharness.orchestrator.task_flow import TaskFlow
-    from localharness.orchestrator.task_flow.filer import Docs
-    from localharness.orchestrator.task_flow.panel import Panel
-    from tests.unit.task_support import TYPED
-
-    root = tmp_path / "proj" / ".localharness"
-    root.mkdir(parents=True)
-    emit, docs = (lambda *row: None), Docs(root, True, "a", tmp_path / "scratch")
-    panel = Panel.build(runner.run_config_child, TaskFlowConfig(), emit=emit, docs=docs)[0]
-    return TaskFlow(panel=panel, emit=emit, docs=docs, project=root, would_write=lambda path, text: True,
-                    messages=lambda: TYPED)
 
 
 async def test_spine_a_configured_helper_is_briefed_with_the_header_and_fence_once(base, loops):
@@ -518,12 +502,11 @@ async def test_spine_with_no_task_open_a_helpers_brief_is_the_brief_as_written(b
 
 @pytest.mark.parametrize("handed", [True, False])
 async def test_spine_a_reader_reached_through_the_panel_holds_one_spine_not_two(base, loops, tmp_path, handed):
-    from tests.unit.task_support import JOB
     from localharness.orchestrator.task_flow.runner import spine_block
 
     cell = []
     runner = make_runner(base, spine=(lambda: spine_block(cell[0])) if handed else None)
-    flow = _flow_on(runner, tmp_path)
+    flow = make_flow(tmp_path, runner=runner.run_config_child)[0]
     cell.append(flow)
     await flow.open(JOB)
     block = spine_block(flow)
@@ -532,13 +515,12 @@ async def test_spine_a_reader_reached_through_the_panel_holds_one_spine_not_two(
 
 
 async def test_spine_a_planted_fence_in_the_note_reaches_a_helper_as_the_request_note_carries_it(base, loops, tmp_path):
-    from tests.unit.task_support import JOB
     from tests.unit.test_spine import planted_spine
     from localharness.orchestrator.task_flow.runner import SPINE_CLOSE, spine_block
 
     cell = []
     runner = make_runner(base, spine=lambda: spine_block(cell[0]))
-    flow = _flow_on(runner, tmp_path)
+    flow = make_flow(tmp_path, runner=runner.run_config_child)[0]
     cell.append(flow)
     flow.panel.level = 0
     await flow.open(JOB)
