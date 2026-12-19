@@ -248,32 +248,62 @@ async def test_spine_a_planted_name_of_more_than_six_digits_is_not_counted_and_o
     assert planted.read_text() == "planted\n" and (tasks / "t2.md").read_text() == "planted 2\n"
 
 
-@pytest.mark.parametrize("planted", [999999, 999998])
-async def test_spine_a_planted_number_at_the_six_digit_ceiling_sends_the_next_spine_to_the_harness_folder(tmp_path, planted):
-    flow = make_flow(tmp_path, state=tmp_path / "state")[0]
-    tasks, home = tmp_path / "proj" / ".localharness" / "tasks", tmp_path / "state" / "agents" / "a" / "tasks"
+@pytest.mark.parametrize("layout", ["shared", "apart"])
+@pytest.mark.parametrize("planted, numbers", [
+    ([999999], [1, 2, 3, 4]),
+    ([999998], [999999, 1, 2, 3]),
+    ([999999, 999998, 1000000], [1, 2, 3, 4]),
+    ([1, 2, 3, 999998], [999999, 4, 5, 6]),
+    ([1, 2, 3, 999999], [4, 5, 6, 7]),
+])
+async def test_spine_a_planted_number_at_the_six_digit_ceiling_leaves_the_project_the_lowest_free_number(tmp_path, layout, planted, numbers):
+    flow = make_flow(tmp_path, state=tmp_path / "state" if layout == "apart" else None)[0]
+    tasks = tmp_path / "proj" / ".localharness" / "tasks"
     tasks.mkdir()
-    (tasks / f"t{planted}.md").write_text("planted\n")
-    want = [home / "t1.md", home / "t2.md"] if planted == 999999 else [tasks / "t999999.md", home / "t1.md"]
-    for path in want:
-        assert (await flow.open(JOB)).startswith(f"{path.stem} opened · {path}") and flow.spine.read()[0] == JOB
+    for p in planted:
+        (tasks / f"t{p}.md").write_text(HARD)
+    for n in numbers:
+        assert (await flow.open(JOB)).startswith(f"t{n} opened · {tasks / f't{n}.md'}") and HARD not in flow.note()
         flow.close()
-    assert listing(tasks) == sorted({f"t{planted}.md", *(p.name for p in want if p.parent == tasks)})
+    assert listing(tasks) == sorted({*(f"t{p}.md" for p in planted), *(f"t{n}.md" for n in numbers)})
+    assert all((tasks / f"t{p}.md").read_text() == HARD for p in planted) and not flow.docs.state_dir.joinpath("agents", "a", "tasks").exists()
 
 
-def test_spine_the_harness_folder_refuses_a_number_past_six_digits(tmp_path):
-    harness_tasks(tmp_path).mkdir(parents=True)
-    (harness_tasks(tmp_path) / "t999999.md").write_text("planted\n")
+@pytest.mark.parametrize("planted", ["both_folders", "harness_folder_and_the_gate_says_no"])
+async def test_spine_in_the_shared_folder_a_planted_ceiling_in_the_harness_folder_leaves_open_working(tmp_path, planted):
+    flow = make_flow(tmp_path, would_write=yes if planted == "both_folders" else no)[0]
+    root = tmp_path / "proj" / ".localharness"
+    home = root / "agents" / "a" / "tasks"
+    plants = [home / "t999999.md", *([root / "tasks" / "t999999.md"] if planted == "both_folders" else [])]
+    for p in plants:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(HARD)
+    where = root / "tasks" if planted == "both_folders" else home
+    for n in (1, 2, 3):
+        assert (await flow.open(JOB)).startswith(f"t{n} opened · {where / f't{n}.md'}") and HARD not in flow.note()
+        flow.close()
+    assert [p.read_text() for p in plants] == [HARD] * len(plants)
+    assert planted == "both_folders" or not (root / "tasks").exists()
+
+
+def test_spine_a_folder_with_every_number_taken_sends_the_spine_on_and_only_then_has_no_free_number(tmp_path, monkeypatch):
+    real, every = filer._listing, [f"t{i}.md" for i in range(1, 1_000_000)]
+    monkeypatch.setattr(filer, "_listing", lambda fd: every if "full" in real(fd) else real(fd))
+    folder = tmp_path / "proj" / ".localharness"
+    (folder / "tasks").mkdir(parents=True)
+    (folder / "tasks" / "full").write_text("")
+    assert Spine.make(apart(tmp_path), folder, yes, JOB, 1.0).path == harness_tasks(tmp_path) / "t1.md"
+    (harness_tasks(tmp_path) / "full").write_text("")
     with pytest.raises(Refused, match="no free task number"):
-        Spine.make(apart(tmp_path), None, no, JOB, 1.0)
-    assert listing(harness_tasks(tmp_path)) == ["t999999.md"]
+        Spine.make(apart(tmp_path), folder, yes, JOB, 1.0)
+    assert listing(harness_tasks(tmp_path)) == ["full", "t1.md"] and listing(folder / "tasks") == ["full"]
 
 
 def test_spine_a_claim_that_races_moves_to_the_next_number(ws, monkeypatch):
     folder = ws / ".localharness"
     (folder / "tasks").mkdir()
     (folder / "tasks" / "t1.md").write_text("planted\n")
-    monkeypatch.setattr(filer, "_highest_spine", lambda fd: 0)
+    monkeypatch.setattr(filer, "_listing", lambda fd: [])
     asked = []
     spine = Spine.make(project_docs(ws), folder, lambda path, text: asked.append(Path(path).name) or True, JOB, 1.0)
     assert spine.path.name == "t2.md" and asked == ["t1.md", "t2.md"] and (folder / "tasks" / "t1.md").read_text() == "planted\n"
@@ -320,7 +350,7 @@ def test_spine_a_link_at_the_name_is_never_read_and_the_new_spine_takes_the_next
     (folder / "tasks").mkdir()
     (folder / "tasks" / "t1.md").symlink_to(target)
     if stale:
-        monkeypatch.setattr(filer, "_highest_spine", lambda fd: 0)
+        monkeypatch.setattr(filer, "_listing", lambda fd: [])
     spine = Spine.make(project_docs(ws), folder, yes, JOB, 1.0)
     assert spine.path.name == "t2.md" and (folder / "tasks" / "t1.md").is_symlink() and target.read_text() == HARD
 

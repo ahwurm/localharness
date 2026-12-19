@@ -290,8 +290,11 @@ class Docs:
             in_background(_remove_and_close, gone, fd)
 
 
-def _highest_spine(fd: int | Path) -> int:
-    return max((int(m[1]) for n in _listing(fd) if (m := _SPINE.fullmatch(n))), default=0)
+def _free_spine(fd: int | Path, tried: int = 0) -> int | None:
+    """The highest number taken plus one while it fits six digits, else the lowest one free; `tried` counts as taken."""
+    taken = {tried, *(int(m[1]) for n in _listing(fd) if (m := _SPINE.fullmatch(n)))}
+    n = max(taken) + 1
+    return n if n <= _CEILING else next((i for i in range(1, _CEILING + 1) if i not in taken), None)
 
 
 def _close(fd: int | Path) -> None:
@@ -410,28 +413,28 @@ class Spine:
             tasks = _tasks_in(project)
             try:
                 with _project_tasks(project, False) as (fd, _):
-                    n = _highest_spine(fd) + 1
+                    n = _free_spine(fd)
             except (Refused, OSError):
                 n = 1
             with suppress(FileNotFoundError):
                 for _ in range(_ATTEMPTS):
-                    if n > _CEILING or not would_write(str(tasks / _spine_name(n)), text):
+                    if n is None or not would_write(str(tasks / _spine_name(n)), text):
                         break
                     with _project_tasks(project, True) as (fd, wrote):
                         ignored = ignored or wrote
                         if _place(fd, n, text):
                             return cls(docs, project, n, tasks / _spine_name(n), text, now, ignored)
-                        n = max(n, _highest_spine(fd)) + 1
+                        n = _free_spine(fd, n)
                 else:
                     raise Refused("no free task number")
         with docs._dir("tasks", create=True) as fd:
-            n = _highest_spine(fd) + 1
+            n = _free_spine(fd)
             for _ in range(_ATTEMPTS):
-                if n > _CEILING:
+                if n is None:
                     break
                 if _place(fd, n, text):
                     return cls(docs, project, n, _harness_tasks(docs) / _spine_name(n), text, now)
-                n = max(n, _highest_spine(fd)) + 1
+                n = _free_spine(fd, n)
         raise Refused("no free task number")
 
     @classmethod
