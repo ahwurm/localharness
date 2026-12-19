@@ -354,6 +354,10 @@ def _harness_tasks(docs: Docs) -> Path:
     return docs.state_dir / "agents" / docs.agent / "tasks"
 
 
+def _tasks_in(project: Path) -> Path:
+    return Path(project) / "tasks"
+
+
 def _place(fd: int | Path, n: int, text: str) -> bool:
     """Claims `tN.md` and writes `text` to it; False when the name is taken, and a claim whose write fails is unlinked."""
     name = _spine_name(n)
@@ -387,7 +391,7 @@ class Spine:
 
     @property
     def in_project(self) -> bool:
-        return self.project is not None and self.path.parent == Path(self.project) / "tasks"
+        return self.project is not None and self.path.parent == _tasks_in(self.project)
 
     @contextmanager
     def _folder(self, create: bool = False):
@@ -403,7 +407,7 @@ class Spine:
         """Makes the spine where the gate lets the model's own `write` go and the project's folder is there, else in the harness's folder; a link at the project's folders is `Refused`, not a reason to fall back."""
         ignored = False
         if project is not None:
-            tasks = Path(project) / "tasks"
+            tasks = _tasks_in(project)
             try:
                 with _project_tasks(project, False) as (fd, _):
                     n = _highest_spine(fd) + 1
@@ -433,7 +437,7 @@ class Spine:
     @classmethod
     def carried(cls, docs: Docs, project: Path | None, n: int, path: Path, written: str | None, at: float | None) -> Spine | None:
         """The spine a rebuild carries, only when it is `tN.md` directly in the project's `tasks/` or the harness's task folder."""
-        homes = (_harness_tasks(docs), *(() if project is None else (Path(project) / "tasks",)))
+        homes = (_harness_tasks(docs), *(() if project is None else (_tasks_in(project),)))
         return cls(docs, project, n, path, written, at) if path.name == _spine_name(n) and path.parent in homes else None
 
     def write(self, text: str, would_write: Callable[[str, str], bool], now: float) -> str | None:
