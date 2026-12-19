@@ -41,22 +41,15 @@ class TaskFlow:
         self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
         self.mark: frozenset[str] | None = None
         self.started, self.spine, self.pointed = time.time(), None, False
-        self.said, self.told, self.counted = set[str](), set[Path](), dict[int, int]()
+        self.said, self.told = set[str](), set[Path]()
         if carried is not None and (spine := Spine.carried(docs, project, *carried[:4])) is not None:
             self.spine, self.started, self.pointed = spine, carried[4], spine.in_project
             self.told.update([spine.path] if carried[5] else [])
 
-    def scratch_count(self, task: int) -> int:
-        """The task's scratch file count, scanned once a turn."""
-        if task not in self.counted:
-            self.counted[task] = self.docs.scratch_files(task)
-        return self.counted[task]
-
     def drop_scratch(self, task: int) -> int:
         """Removes a task's scratch and returns how many files it held."""
-        n = self.scratch_count(task)
+        n = self.docs.scratch_files(task)
         self.docs.remove_scratch(task)
-        self.counted.pop(task, None)
         return n
 
     def _tell(self, line: str, state: str = "", commands: tuple = (), tail: str = "") -> None:
@@ -140,5 +133,4 @@ class TaskFlow:
         return root_note(self)
 
     def end_turn(self) -> None:
-        self.counted.clear()
         self.said.clear()

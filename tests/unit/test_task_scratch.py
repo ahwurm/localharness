@@ -62,18 +62,11 @@ async def test_the_notes_the_briefs_and_the_tool_carry_the_path_and_the_one_sent
     assert SCRATCH_SENTENCE in TaskTool(flow).info().description
 
 
-async def test_the_count_is_taken_once_a_turn_and_caps_at_a_hundred_and_more(tmp_path):
+async def test_the_count_caps_at_a_hundred_and_more(tmp_path):
     flow = make_flow(tmp_path)[0]
     await flow.open(JOB)
-    put(flow, 1, 3)
-    assert flow.scratch_count(1) == 3
-    put(flow, 1, 5)
-    assert flow.scratch_count(1) == 3
-    flow.end_turn()
-    assert flow.scratch_count(1) == 5
     put(flow, 1, 150)
-    flow.end_turn()
-    assert flow.scratch_count(1) == 101 and scratch_clause(101) == "100+ scratch files"
+    assert flow.drop_scratch(1) == 101 and scratch_clause(101) == "100+ scratch files"
 
 
 async def test_the_session_end_removes_the_scratch_a_task_made(tmp_path):

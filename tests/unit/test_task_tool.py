@@ -580,7 +580,7 @@ def test_the_flow_keeps_only_the_open_close_check_and_note_calls():
 
     public = {n for n in vars(TaskFlow) if not n.startswith("_")}
     assert {"open", "check", "close", "note", "end", "end_turn"} <= public
-    assert public <= {"open", "check", "close", "note", "end", "end_turn", "scratch_count", "drop_scratch"}
+    assert public <= {"open", "check", "close", "note", "end", "end_turn", "drop_scratch"}
 
 
 def test_the_flow_reaches_the_critic_harness_only_through_the_panels_run_and_its_settings():

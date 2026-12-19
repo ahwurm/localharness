@@ -1584,7 +1584,7 @@ async def test_a_children_fetch_reaches_the_root_through_the_agent_tool_and_draw
     result = await root._tools.dispatch("agent", {"agent_id": "web", "task": "look"}, "reply-agent", "", root._config.tools)
     assert result.metadata["fetched"] is True and root.fetched is False
     assert await dispatch(root, "agent", agent_id="web", task="look") is True
-    assert sense([("agent", "trusted")], root.fetched) == ("jtbd", "factual")
+    assert sense(root.fetched) == ("jtbd", "factual")
 
 
 async def test_a_local_childs_delegation_leaves_the_roots_flag_down(bus):

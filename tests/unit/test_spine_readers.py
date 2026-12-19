@@ -96,7 +96,7 @@ async def the_five_briefs(tmp_path, task, text=None):
     else:
         await flow.panel.run("open", inputs())
         await flow.panel.run("check", inputs(CLAIM))
-    await flow.panel.run("reply", inputs("Done.", critics=sense([], True)))
+    await flow.panel.run("reply", inputs("Done.", critics=sense(True)))
     added, reply = script.named("jtbd")
     return flow, {"open": script.named("big-picture")[-1].task, "check": script.named("spec-compliance")[0].task,
                   "added jtbd": added.task, "reply jtbd": reply.task, "reply factual": script.named("factual")[0].task}

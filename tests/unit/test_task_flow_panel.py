@@ -421,25 +421,15 @@ def test_turns_block_cuts_a_single_oversized_turn_at_the_block_cap():
     assert len(panel.turns_block([(1, "z" * 9_000)])) == Caps.BLOCK
 
 
-def calls(*names):
-    return [(n, "trusted") for n in names]
-
-
-@pytest.mark.parametrize("tool", ["read", "grep", "write", "edit", "bash_exec", "agent", "remember", "task", "skill"])
-def test_sense_without_a_fetch_is_jtbd_whatever_the_tools(tool):
-    assert panel.sense(calls(tool), False) == ("jtbd",)
-
-
 def test_sense_adds_factual_only_when_the_turn_fetched():
-    assert panel.sense([], False) == ("jtbd",)
-    assert panel.sense(calls("web_search"), True) == ("jtbd", "factual")
-    assert panel.sense(calls("write", "web_search", "read"), True) == ("jtbd", "factual")
+    assert panel.sense(False) == ("jtbd",)
+    assert panel.sense(True) == ("jtbd", "factual")
 
 
 def test_sense_follows_the_sensed_critics_with_the_configured_additions():
     limits, _ = limited(SimpleNamespace(panels={"reply": ["security", "spec-compliance"]}))
-    assert panel.sense(calls("read"), True, limits=limits) == ("jtbd", "factual", "security", "spec-compliance")
-    assert panel.sense([], False, limits=limits) == ("jtbd", "security", "spec-compliance")
+    assert panel.sense(True, limits=limits) == ("jtbd", "factual", "security", "spec-compliance")
+    assert panel.sense(False, limits=limits) == ("jtbd", "security", "spec-compliance")
 
 
 def test_the_class_tables_are_disjoint_code_constants():

@@ -346,7 +346,7 @@ def turns_block(turns: list[tuple[int, str]]) -> str:
     return "\n".join(shown)
 
 
-def sense(calls: Iterable[tuple], fetched: bool, limits: Limits | None = None) -> tuple[str, ...]:
+def sense(fetched: bool, limits: Limits | None = None) -> tuple[str, ...]:
     """The reply panel's critics: jtbd, plus factual when the turn fetched from outside the machine."""
     return panel_critics("reply", limits or limited()[0], ("factual",) if fetched else ())
 
