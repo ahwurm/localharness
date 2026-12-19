@@ -3075,12 +3075,7 @@ class AgentLoop:
                     ))
                     continue
 
-                # Counted only now, on the ALLOWED side of the gate. A call a human refused is
-                # not an action the agent took: it never ran, so it must not spend the task's
-                # action budget, must not appear in the "completed N tool calls" line, and must
-                # not push the turn toward max_actions — which is exactly what the dispatch-cap
-                # comment above already promises for a budget refusal. The stuck rule still reads
-                # every refusal, so a model that keeps retrying a disallowed call is still stopped.
+                # A call that never ran spends no action; the stuck rule still reads every refusal.
                 if refusal is None:
                     session.actions_taken += 1
                     self._mark_instruction_calls(tool_call)
