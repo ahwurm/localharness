@@ -169,7 +169,7 @@ class AgentTool(Tool):
                 "If you only hold a LARGE document as a handle (you saw a stub like "
                 "\"[tool result evicted — call tool_result_get('<id>')]\" or a 'pg-N' page), pass "
                 "that id in grant_handles to let the subagent read the full body by handle — the "
-                "bytes never enter your or its prompt. Delegate over-window analysis to 'cruncher'. "
+                f"bytes never enter your or its prompt. {"Delegate over-window analysis to 'cruncher'. " if "cruncher" in self._available_agents else ""}"
                 "For substantial work, add purpose/inputs/constraints/expected_output/checks/"
                 "stop_condition: the subagent gets a structured assignment and ends with a "
                 "HANDOFF block."

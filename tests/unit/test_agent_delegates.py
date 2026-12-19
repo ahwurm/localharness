@@ -499,3 +499,78 @@ def test_the_close_names_come_from_one_function():
     assert _not_wired_text("web-reserch", "web-reserch", []).split("\n")[0].startswith(
         "no agent 'web-reserch'. Agents: web-researcher, ")
     assert inspect.getsource(subagent).count("get_close_matches") == 1
+
+
+SENTENCE = "Delegate over-window analysis to 'cruncher'."
+
+
+class _Live:
+    def __init__(self):
+        self.names = ["explore"]
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self):
+        return len(self.names)
+
+
+def _description(roster=None, **kw):
+    from unittest.mock import AsyncMock
+
+    return AgentTool(agent_runner=AsyncMock(), available_agents=roster, **kw).info().description
+
+
+def test_the_cruncher_sentence_is_written_only_when_the_cruncher_is_an_available_agent():
+    from unittest.mock import AsyncMock
+
+    registry = AgentCardRegistry()
+    registry.register_from_config(AgentConfig(name="a-b", role="r"))
+    live = _Live()
+    present = _description(["explore", "cruncher"])
+    assert SENTENCE in present
+    assert "bytes never enter your or its prompt. Delegate over-window analysis to 'cruncher'. For substantial work, add purpose/" in present
+    assert SENTENCE in _description(ListedAgents(registry, ["cruncher"]))
+    assert SENTENCE not in _description(live)
+    live.names.append("cruncher")
+    assert SENTENCE in _description(live)
+    live.names.remove("cruncher")
+    assert SENTENCE not in _description(live)
+    for roster in (["explore"], ["search-verifier"], [], None, ListedAgents(registry, ["a-b"])):
+        absent = _description(roster)
+        assert SENTENCE not in absent
+        assert "bytes never enter your or its prompt. For substantial work, add purpose/" in absent
+    assert SENTENCE not in AgentTool(agent_runner=AsyncMock()).info().description
+
+
+@pytest.mark.parametrize(
+    "root,told",
+    [({}, True), ({"delegates": ["a-b", "cruncher"]}, True), ({"delegates": ["a-b"]}, False)],
+    ids=["no_list", "list_with_cruncher", "list_without"],
+)
+async def test_a_roots_list_decides_whether_the_agent_tool_tells_it_to_delegate_to_the_cruncher(
+    tmp_path, monkeypatch, root, told
+):
+    loop, _, _ = await _start(tmp_path, monkeypatch, root, "a-b")
+    description = loop._tools.schema_of("agent").description
+    assert (SENTENCE in description) is told
+    if not told:
+        assert "Available agents: a-b. " in description
+
+
+async def test_a_built_in_childs_agent_tool_is_not_told_to_delegate_to_the_cruncher(monkeypatch):
+    from localharness.agent import subagent
+
+    registry = AgentCardRegistry()
+    names = ["web-researcher", "cruncher"]
+    tools: list = []
+
+    async def web(task, **kw):
+        tools.append(kw["child_agent_tool"])
+        return "[web research] ok"
+
+    monkeypatch.setattr(subagent, "dispatch_web_subagent", web)
+    runner = _runner(subagent, available_agents=ListedAgents(registry, names), delegatees=names)
+    await runner("web-researcher", "t")
+    assert SENTENCE not in tools[0].info().description
+    assert SENTENCE in _description(ListedAgents(registry, names))
