@@ -32,6 +32,7 @@ from localharness.config.models import TaskFlowConfig
 from localharness.config.plugin_sections import CORE_HARNESS_KEYS, global_only_paths
 from localharness.config.skills import MAX_ENTRIES, ORIGINS
 from localharness.config.trust import LAUNCH_KEYS, LAUNCH_MODEL_KEYS, LAUNCH_MODEL_KIND
+from localharness.core.caps import Caps
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.orchestrator.task_flow.limits import FLOORS, LIMITS
 from localharness.plugins.api import Plugin, plugin_summary
@@ -1736,7 +1737,7 @@ def test_links_bites():
 
 TASK_FLOW_NEEDLES = (
     "held between a floor and a ceiling fixed in code", "never from org.children_budget",
-    "can still raise each number to its ceiling")
+    "can still raise each to its ceiling")
 
 
 def check_task_flow_doc(security_text: str) -> list[str]:
@@ -1788,6 +1789,7 @@ REPLY_PANEL_NEEDLES = (
     f"`{_source_constant(_PANEL, 'FENCE_LABEL')}`", f"`{_source_constant(_PANEL, 'FENCE_CLOSE')}`",
     "the same class as the laundered influence above",
     "the first open point reaches a paired phone's lock screen as the push body",
+    "a held reply's `◆ reply` line carries it too, on screen and in chats: a critic's words after the harness's mark",
     "cut to 60 characters and encrypted to the device",
     f"goes back to the root with its tools for as many rounds as the session's review level allows (`/review`: "
     f"{_ONE_TO_TEN[LIMITS['revisions.reply'].default]} by default, none at `off`, at most {_ONE_TO_TEN[LIMITS['revisions.reply'].ceiling]} checks at `max`)",
@@ -1894,7 +1896,21 @@ SPINE_NEEDLES = (
     ("## Files the harness writes", "a restart in process carries it in memory"),
     ("## Files the harness writes",
      "written only where the harness made `tasks/`, is a convention the model can edit and `git add -f` passes, not a control"),
-    ("## Files the harness writes", "`/task clear` removes only its scratch"))
+    ("## Files the harness writes", "`/task clear` removes only its scratch"),
+    ("## Threat model: prompt injection",
+     "in a project is a file outside the deny class the model, you and any process there can change"),
+    ("## Threat model: prompt injection", "(a checkout tracking `tasks/t1.md` replaces an ignored one)"),
+    ("## Threat model: prompt injection",
+     f"Its first {Caps.BLOCK:,} bytes ride, sanitised, fenced and labelled as the agent's own note that decides nothing"),
+    ("## Threat model: prompt injection",
+     "each reader's brief and once an `explore`, `web-researcher` or configured helper's (not its helpers')"),
+    ("## Threat model: prompt injection", "so a wrong or planted line rides while the task is open"),
+    ("## Threat model: prompt injection",
+     "the other controls are the header's `edited since the tool wrote it`, the line saying a task opened and `/task`"),
+    ("## Threat model: prompt injection", "is host-dangerous as it writes one, family `allow`"),
+    ("## Threat model: prompt injection",
+     "(the model's own `write` of that path and text: yes only on allow, never without `write`) stands in for a family"),
+    ("## Threat model: prompt injection", "meet the rule above by declaration, not by what a spine holds"))
 
 
 def check_spine_doc(security_text: str) -> list[str]:
@@ -1929,27 +1945,22 @@ _WEB_PAIR = ", ".join(f"`{t}`" for t in _web_pair[:-1]) + f" and `{_web_pair[-1]
 _FACT_CRITICS = " and ".join(f"`{n}`" for n in _fact_critics)
 TASK_RUN_NEEDLES = (
     ("## Threat model: prompt injection", "The `task` tool declares its results untrusted, a label"),
-    ("## Threat model: prompt injection",
-     "`research.md`, `plan.md`, `decisions.md`, the step logs and a research `question` are written by the model from repository files"),
-    ("## Threat model: prompt injection",
-     "An executor's summarizer reads its own tool output into a harness-origin message, new on a child agent that holds host tools, the same class as the root's exposure"),
     ("## Files the harness writes", "A wake begins with no task: the sleep file carries no task record"),
     ("## Human approval gate",
      "The session's state folder, a project's `.localharness/` when it has one, is on that list from start"),
-    ("## Threat model: prompt injection", "No person's go-ahead stands between a plan and its steps"),
-    ("## Threat model: prompt injection", "so an executor's ordinary repository writes and commands run unasked"),
-    ("## Threat model: prompt injection", "The root already held the same tools, so no capability is new"),
     ("## Threat model: prompt injection", f"holds {_CRITIC_TOOLS}, a read-only set fixed in code"),
     ("## Threat model: prompt injection", f"plus {_WEB_PAIR} for the {_FACT_CRITICS} critic on a reply only"),
     ("## Threat model: prompt injection",
      "its role is read from the package's own critic files, never from your config, a project or an overlay"),
     ("## Threat model: prompt injection",
      "and nothing else of the conversation: no earlier assistant message, no reasoning; on a reply it also carries the steps the turn took and each critic is granted a handle to each tool result of the turn"),
+    ("## Threat model: prompt injection", "the files read and an open task's spine"),
+    ("## Threat model: prompt injection", "(bar `task` and `skill`; at `open` and `check` too)"),
     ("### Settings a project may only lower", "A critic's budget comes from `task_flow.*` alone"))
 
 
 def check_task_run_doc(security_text: str) -> list[str]:
-    """SECURITY.md says, each in its section, what the task pipeline adds and leaves to the person: the label, the paths, the gone go-ahead, a wake with no task, and the gate's list."""
+    """SECURITY.md says, each in its section, the `task` label, the state folder on the gate's list, a wake with no task, what a critic holds and reads, and where a critic's budget comes from."""
     bodies = {h: " ".join((section(security_text, h) or "").split()) for h, _ in TASK_RUN_NEEDLES}
     return [f"SECURITY.md's {h} section does not say {n}" for h, n in TASK_RUN_NEEDLES if n not in bodies[h]]
 
