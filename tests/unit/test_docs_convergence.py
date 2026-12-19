@@ -2092,7 +2092,7 @@ METAHARNESS_NEEDLES = (
     "A reply panel prints no bound", f"{_FACT_CRITICS} also holds {_WEB_PAIR}",
     "scoring under 7 is a blocker, and under 8 with the review level at `max`",
     "scores under 7 (under 8 with the review level at `max`); a `?` passes", _source_constant(_TASK_TOOL, "PURPOSE"),
-    _source_constant(_RUNNER, "AFTER_COMPACTION"))
+    _source_constant(_RUNNER, "AFTER_COMPACTION"), _source_constant("src/localharness/config/migrate.py", "TASK_FLOW_DROPPED"))
 
 
 def _budget(b) -> str:
