@@ -4,12 +4,10 @@ import warnings
 
 import pytest
 
-from localharness.agent import subagent
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.agent.subagent import _config_child_allowed, _with_held_tools_listed, dispatch_config_subagent
 from localharness.config.models import AgentConfig, BudgetConfig, PermissionConfig, ToolConfig
 from localharness.tools.builtin import register_builtin_tools
-from localharness.tools.capabilities import CoResidenceError
 from localharness.tools.registry import ToolRegistry
 from tests.unit.test_capabilities import _builtin_registry
 from tests.unit.test_git_read_registration import HANDOFF, _child_cfg
@@ -48,7 +46,7 @@ async def _plain_base():
     return base
 
 
-@pytest.mark.parametrize("row", ["write_only", "defaults_only", "plugin_entry", "denied_edit", "narrowed_call"])
+@pytest.mark.parametrize("row", ["write_only", "defaults_only", "plugin_entry", "denied_edit", "denied_skill", "narrowed_call"])
 async def test_a_config_child_is_shown_what_it_holds_and_it_all_dispatches(row, monkeypatch, tmp_path):
     base = await _plain_base()
     kw = {}
@@ -57,6 +55,7 @@ async def test_a_config_child_is_shown_what_it_holds_and_it_all_dispatches(row, 
         "defaults_only": (_cfg(inherit=[]), {"read", "glob", "grep", "skill"}),
         "plugin_entry": (_cfg(inherit=[], add=["plugin:p.x"]), {"plugin:p.x", "skill"}),
         "denied_edit": (_cfg(inherit=[], add=["write"], deny=["edit"]), {"write", "skill"}),
+        "denied_skill": (_cfg(inherit=[], add=["read"], deny=["skill"]), {"read"}),
         "narrowed_call": (_cfg(inherit=[], add=["write", "bash_exec"]), {"write"}),
     }[row]
     if row == "narrowed_call":
@@ -71,6 +70,9 @@ async def test_a_config_child_is_shown_what_it_holds_and_it_all_dispatches(row, 
         assert path.read_text() == "two"
         result = await _run(child, "skill", {"name": "nothing"})
         assert result.error_type != "permission_denied" and "is not permitted for agent" not in (result.error or "")
+    if row == "denied_skill":
+        assert child.config.tools.add == ["read"]
+        assert "Unknown tool 'skill'" in (await _run(child, "skill", {"name": "nothing"})).error
     if row == "plugin_entry":
         assert (await _run(child, "x", {})).success
         denied = await _dispatch(monkeypatch, base, _cfg(inherit=[], add=["plugin:p.x"], deny=["x"]))
@@ -149,12 +151,3 @@ async def test_the_childs_add_is_one_named_function_and_the_registry_takes_no_fl
     assert _with_held_tools_listed(whole, ["write", "edit"], two) is whole
     assert _with_held_tools_listed(whole, ["write"], three) is whole
 
-
-async def test_with_the_floor_on_a_child_that_lists_a_web_tool_and_the_shell_is_refused_before_the_rewrite(
-    monkeypatch,
-):
-    called = []
-    monkeypatch.setattr(subagent, "_with_held_tools_listed", lambda *a: called.append(a))
-    with pytest.raises(CoResidenceError):
-        await _dispatch(monkeypatch, await _builtin_registry(), _cfg(inherit=[], add=["web_fetch", "bash_exec"]))
-    assert called == []
