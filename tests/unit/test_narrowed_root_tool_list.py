@@ -97,3 +97,30 @@ async def test_a_root_with_eviction_off_is_not_given_a_tool_that_is_not_register
     assert add == ["read"]
     assert held is False
     assert shown == {"read"}
+
+
+HELD_ONLY_WHEN_LISTED = ("skill", "task", "memory_get", "memory_search")
+
+
+async def test_a_narrowed_root_that_lists_skill_task_and_the_memory_tools_holds_them(tmp_path, monkeypatch):
+    async def probe(agent):
+        return _shown(agent), {n: (_lookup(agent, n), (await _call(agent, n, {})).error_type) for n in HELD_ONLY_WHEN_LISTED}
+
+    shown, held = await _root(
+        tmp_path, monkeypatch, probe, tools={"inherit": [], "add": ["read", *HELD_ONLY_WHEN_LISTED]}
+    )
+    assert shown == {"read", "tool_result_get", *HELD_ONLY_WHEN_LISTED}
+    for name, (found, error_type) in held.items():
+        assert found is not None and error_type == "validation_error", name
+
+
+async def test_a_narrowed_root_that_lists_none_of_them_is_shown_none_and_is_refused_each(tmp_path, monkeypatch):
+    async def probe(agent):
+        return _shown(agent), {n: (_lookup(agent, n), await _call(agent, n, {})) for n in HELD_ONLY_WHEN_LISTED}
+
+    shown, held = await _root(tmp_path, monkeypatch, probe, tools={"inherit": [], "add": ["read"]})
+    assert shown == {"read", "tool_result_get"}
+    for name, (found, result) in held.items():
+        assert found is None, name
+        assert result.success is False and result.error_type == "permission_denied", name
+        assert result.error == f"Tool '{name}' exists but is not permitted for agent 'solo'"
