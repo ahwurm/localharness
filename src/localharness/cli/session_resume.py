@@ -34,11 +34,14 @@ import os
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from localharness.core.content import drop_images
 from localharness.core.private_files import READ_CAP, atomic_write_text, read_capped
 from localharness.core.types import MessageProvenance, is_harness_message
+
+if TYPE_CHECKING:
+    from localharness.orchestrator.task_flow import Carry
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +78,7 @@ class Resume:
     skipped_check: str = ""          # from the step: its first skipped row, when none failed
     step_stopped: bool = False       # the step was stopped (Ctrl-C, Ctrl-D, a refusal or an error)
     turn: int = 0                    # AgentLoop.turn: the rebuilt loop's next turn is this plus one
-    task: Any = None                 # the open task: number, path, text and time last written, session start, /clear line said; memory only
+    task: Carry | None = None        # the open task; memory only
     hooks: tuple = ()                # this session's session-start results, carried across a /plugins rebuild; never written to the file
 
     @property

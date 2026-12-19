@@ -3422,7 +3422,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             result_origin=tool_registry.result_origin,
         )
         await tool_registry.register(agent_tool, scope="global")
-        from localharness.orchestrator.task_flow import TaskFlow
+        from localharness.orchestrator.task_flow import TaskFlow, carry_of
         from localharness.agent.subagent import builtin_toolset
         from localharness.orchestrator.task_flow.filer import Docs, Refused
         from localharness.orchestrator.task_flow.panel import Panel
@@ -3918,7 +3918,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 action=request, agent_name=agent_name_str, conversation=tuple(conversation),
                 prior_context=prior, eviction_store=eviction_store, queued=repl.queued,
                 gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn,
-                task=(spine.n, spine.path, spine.written, spine.at, flow.started, spine.path in flow.told) if (spine := flow.spine) else None,
+                task=carry_of(flow),
                 hooks=hook_runs))
             if request == SLEEP_ACTION:
                 write_asleep(asleep_file, restart_request.resume, workspace=os.getcwd())

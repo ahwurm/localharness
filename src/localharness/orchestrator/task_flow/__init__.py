@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, NamedTuple
 
 from localharness.channels.base import one_line
 from localharness.core.caps import Caps
@@ -14,7 +14,7 @@ from localharness.orchestrator.task_flow.panel import UNREADABLE, Panel, PanelIn
 from localharness.orchestrator.task_flow.runner import root_note, spine_block
 from localharness.orchestrator.task_flow.verbs import LINES, fill
 
-__all__ = ["TaskFlow"]
+__all__ = ["Carry", "TaskFlow", "carry_of"]
 
 NO_TASK = 'no task is open; task(stage="open", doc=…) opens one'
 NOTHING_NEW = "nothing new since the last read"
@@ -29,6 +29,15 @@ def _too_long(doc: str) -> str | None:
     return f"a doc is at most {Caps.BLOCK} bytes; this one is {size}" if size > Caps.BLOCK else None
 
 
+class Carry(NamedTuple):
+    n: int
+    path: Path
+    written: str | None
+    at: float | None
+    started: float
+    told: bool
+
+
 class TaskFlow:
     """The open task and its spine, the three calls on it, and the host's callables they reach through."""
 
@@ -36,7 +45,7 @@ class TaskFlow:
                  project: Path | None = None, would_write: Callable[[str, str], bool] = lambda path, text: False,
                  turn_evidence: Callable[[], tuple | None] = lambda: None,
                  messages: Callable[[], Iterable[dict]] = lambda: (), just_compacted: Callable[[], bool] = lambda: False,
-                 carried: tuple | None = None) -> None:
+                 carried: Carry | None = None) -> None:
         self.panel, self.emit, self.docs, self.project = panel, emit, docs, project
         panel.spine = lambda: spine_block(self)
         self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
@@ -45,9 +54,9 @@ class TaskFlow:
         self.was_open = False  # a task was open when the note was last composed
         self.started, self.spine, self.pointed = time.time(), None, False
         self.said, self.told = set[str](), set[Path]()
-        if carried is not None and (spine := Spine.carried(docs, project, *carried[:4])) is not None:
-            self.spine, self.started, self.pointed = spine, carried[4], spine.in_project
-            self.told.update([spine.path] if carried[5] else [])
+        if carried is not None and (spine := Spine.carried(docs, project, carried.n, carried.path, carried.written, carried.at)):
+            self.spine, self.started, self.pointed = spine, carried.started, spine.in_project
+            self.told.update([spine.path] if carried.told else [])
 
     def drop_scratch(self, task: int) -> int:
         """Removes a task's scratch and returns how many files it held."""
@@ -137,3 +146,8 @@ class TaskFlow:
 
     def end_turn(self) -> None:
         self.said.clear()
+
+
+def carry_of(flow: TaskFlow) -> Carry | None:
+    spine = flow.spine
+    return None if spine is None else Carry(spine.n, spine.path, spine.written, spine.at, flow.started, spine.path in flow.told)

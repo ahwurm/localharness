@@ -227,13 +227,13 @@ async def test_spine_a_link_put_where_the_deleted_projects_folder_was_is_still_t
 
 
 async def test_spine_a_carried_task_keeps_its_clear_line_said_its_path_line_said_and_its_header(tmp_path):
-    from localharness.orchestrator.task_flow import TaskFlow
+    from localharness.orchestrator.task_flow import Carry, TaskFlow
     from localharness.orchestrator.task_flow.verbs import clear_line
 
     flow = make_flow(tmp_path)[0]
     await flow.open(JOB)
     assert clear_line(flow) and flow.pointed
-    again = TaskFlow(panel=flow.panel, emit=flow.emit, docs=flow.docs, project=flow.project, carried=(1, flow.spine.path, JOB, flow.spine.at, flow.started, True))
+    again = TaskFlow(panel=flow.panel, emit=flow.emit, docs=flow.docs, project=flow.project, carried=Carry(1, flow.spine.path, JOB, flow.spine.at, flow.started, True))
     assert clear_line(again) == "" and again.pointed and again.spine.shown(again.started, flow.spine.at)[0] == flow.spine.shown(flow.started, flow.spine.at)[0]
 
 
