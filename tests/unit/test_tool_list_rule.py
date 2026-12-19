@@ -78,9 +78,7 @@ _TABLE = {
     "inherit_nothing_with_add": ("base", "a", "", ToolConfig(inherit=[], add=["read", "edit"])),
     "deny_read": ("base", "a", "", ToolConfig(deny=["read"])),
     "deny_names_nothing": ("base", "a", "", ToolConfig(deny=["bash"])),
-    "own_tool": ("base", "a", "", ToolConfig(inherit=[])),
     "division_tool_hides_global_tool": ("base", "a", "div", ToolConfig(inherit=["global"])),
-    "division_tool_shared_name_inherited": ("base", "a", "div", ToolConfig(inherit=["global", "division"])),
     "server_agent_on_base": ("base", "mcp-ctx", "", _own()),
     "server_agent_on_child": ("server", "mcp-ctx", "", _own()),
     "server_agent_deny_prefixed_on_base": ("base", "mcp-ctx", "", _own(deny=["mcp:ctx__a"])),
@@ -102,7 +100,7 @@ async def test_the_table_shows_what_it_is_meant_to_show(regs):
     def shown(row):
         return set(regs[_TABLE[row][0]].get_tools_for_agent(*_TABLE[row][1:]))
 
-    assert "mine" in shown("own_tool") and "read" not in shown("own_tool")
+    assert "mine" in shown("inherit_nothing") and "read" not in shown("inherit_nothing")
     assert {"x", "plugin:p.x"} <= shown("child_default_inherit_with_entries")
     assert shown("child_inherit_nothing_with_entry") == {"plugin:p.x"}
     assert "read" not in shown("deny_read") and "bash_exec" in shown("deny_names_nothing")
@@ -207,3 +205,6 @@ async def test_the_entries_of_a_servers_agent_are_resolved_once_per_call(monkeyp
     calls.clear()
     assert reg.lookup_tool("ctx__t7", "mcp-ctx", "", cfg) is not None
     assert len(calls) == 1
+    calls.clear()
+    assert reg._agent_has_ingest("mcp-ctx", "", cfg)
+    assert len(calls) == 2
