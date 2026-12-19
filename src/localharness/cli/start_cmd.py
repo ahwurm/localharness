@@ -2939,6 +2939,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             if agent_config.context.tool_result_eviction:
                 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
                 await tool_registry.register(ToolResultGetTool(eviction_store), scope="global")
+                from localharness.tools.registry import allowed_by_config
+                if "tool_result_get" not in agent_config.tools.deny and not allowed_by_config(agent_config.tools, "tool_result_get", "global"):
+                    agent_config.tools.add.append("tool_result_get")
         except Exception as exc:
             warnings.append(f"queryable-handle tools: {exc}")
 
