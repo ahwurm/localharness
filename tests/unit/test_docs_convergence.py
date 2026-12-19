@@ -1889,11 +1889,15 @@ def test_stop_doc_bites():
         assert check_stop_doc(_swap(text, needle, "x")) == [f"SECURITY.md's prompt-injection section does not say {needle}"]
     assert len(check_stop_doc("## Nothing\n")) == len(STOP_NEEDLES)
 
+_GIVEN_THE_NOTE = " or ".join(
+    f"`{n}`" for n in _source_constant("src/localharness/tools/builtin/agent_tool.py", "BUILTIN_AGENT_NAMES")
+    if n not in _source_constant("src/localharness/agent/subagent.py", "_NOT_GIVEN_THE_NOTE"))
 SPINE_NEEDLES = (
     ("## Trust boundaries", "nor at a project's `.localharness`, `tasks` or spine"),
     ("## Trust boundaries", "A spine with a second link or not a regular file is not read, and a rewrite replaces a link at its name"),
     ("## Trust boundaries", "on Windows a folder is checked, then used, by path, a file rechecked once open"),
-    ("## Files the harness writes", "if the gate's question (below) is yes, else `agents/<name>/tasks/tN.md`, inside the deny class"),
+    ("## Files the harness writes",
+     "if the gate's question (below) is yes, else, unasked, `agents/<name>/tasks/tN.md`, inside the deny class (agent tools only"),
     ("## Files the harness writes", "The harness reads only one it made this session, at that path"),
     ("## Files the harness writes", "a restart in process carries it in memory"),
     ("## Files the harness writes",
@@ -1903,15 +1907,16 @@ SPINE_NEEDLES = (
      "in a project is a file outside the deny class the model, you and any process there can change"),
     ("## Threat model: prompt injection", "(a checkout tracking `tasks/t1.md` replaces an ignored one)"),
     ("## Threat model: prompt injection",
-     f"Its first {Caps.BLOCK:,} bytes ride, sanitised, fenced and labelled as the agent's own note that decides nothing"),
+     f"Its first {Caps.BLOCK:,} bytes ride, sanitised, fenced and labelled as the agent's own note, yielding to your words"),
     ("## Threat model: prompt injection",
-     "each reader's brief and once an `explore`, `web-researcher` or configured helper's (not its helpers')"),
-    ("## Threat model: prompt injection", "so a wrong or planted line rides while the task is open"),
+     f"each reader's brief and once an {_GIVEN_THE_NOTE} or configured helper's, whatever its tools (not its helpers')"),
+    ("## Threat model: prompt injection",
+     "so a wrong or planted line rides while the task is open, with no trust question, marking no agent"),
     ("## Threat model: prompt injection",
      "the other controls are the header's `edited since the tool wrote it`, the line saying a task opened and `/task`"),
     ("## Threat model: prompt injection", "is host-dangerous as it writes one, family `allow`"),
     ("## Threat model: prompt injection",
-     "(the model's own `write` of that path and text: yes only on allow, never without `write`) stands in for a family"),
+     "before each project write (the model's own `write` of that path and text: yes only on allow, never without `write`) stands in for a family"),
     ("## Threat model: prompt injection", "meet the rule above by declaration, not by what a spine holds"))
 
 
@@ -1980,13 +1985,12 @@ def test_task_run_doc_bites():
 
 PHONE_TASK_NEEDLES = (
     ("### A paired phone or Discord account", "A paired phone's `/task clear` is outside the `remote_unattended` lock"),
-    ("### A paired phone or Discord account", "one phone message can spend the root's action cap in `task` calls"),
     ("### A paired phone or Discord account", "On Discord no reader's rows or task lines are sent"),
     ("### A paired phone or Discord account", "only a blocked, not re-read or unreviewed reply gets a line"))
 
 
 def check_phone_task_doc(security_text: str) -> list[str]:
-    """SECURITY.md's paired-phone section says a phone's `/task clear` sits outside the `remote_unattended` lock, what a phone message can spend, and what Discord is sent."""
+    """SECURITY.md's paired-phone section says a phone's `/task clear` sits outside the `remote_unattended` lock and what Discord is sent."""
     bodies = {h: " ".join((section(security_text, h) or "").split()) for h, _ in PHONE_TASK_NEEDLES}
     return [f"SECURITY.md's {h} section does not say {n}" for h, n in PHONE_TASK_NEEDLES if n not in bodies[h]]
 
