@@ -505,7 +505,7 @@ class _Named(Tool):
         return self.ok("named")
 
 
-_SITES = ["turn"]
+_SITES = ["turn", "step"]
 
 
 async def _both(cls=_CountingRegistry):
@@ -571,7 +571,11 @@ async def _rig(
 
 async def _drive(site, loop):
     session = Session(agent_id=loop._config.name, session_id="s", messages=[])
-    await loop._execute_loop(session, "t", None)
+    if site == "turn":
+        await loop._execute_loop(session, "t", None)
+    else:
+        session.push({"role": "user", "content": "t"})
+        session.step_result = await loop.step(session)
     return session
 
 
@@ -583,10 +587,16 @@ def _model_text(session) -> list[str]:
     return [t.split(BUDGET_NOTE_PREFIX)[0] for t in _told(session)]
 
 
-def _is_refused_before_the_gate(rig, session):
+def _executed(site, session, count: int) -> None:
+    if site == "step":
+        assert session.step_result.action == "tool_calls" and session.step_result.tool_calls_executed == count
+
+
+def _is_refused_before_the_gate(rig, session, site):
     assert rig.gate.checked == [] and rig.asked == []
     assert rig.registry.dispatched == [] and rig.marks == []
     assert session.actions_taken == 0 and rig.shell.ran == []
+    _executed(site, session, 0)
 
 
 def _not_permitted(name: str) -> str:
@@ -616,7 +626,7 @@ async def test_a_root_that_does_not_hold_the_tool_is_refused_with_todays_line_an
     rig = await _rig(bus, tmp_path, _call(name, command="cargo build"), tools=cfg, extra=extra, answer="allow_always")
     session = await _drive(site, rig.loop)
 
-    _is_refused_before_the_gate(rig, session)
+    _is_refused_before_the_gate(rig, session, site)
     (text,) = _model_text(session)
     if case == "another_servers_mcp_tool":
         refused = await ToolRegistry.dispatch(rig.registry, name, {}, "brief", "", cfg)
@@ -633,7 +643,7 @@ async def test_a_name_nothing_answers_to_is_refused_with_the_unknown_line_and_th
     rig = await _rig(bus, tmp_path, _call("Bash", command="cargo build"), answer="allow_always")
     session = await _drive(site, rig.loop)
 
-    _is_refused_before_the_gate(rig, session)
+    _is_refused_before_the_gate(rig, session, site)
     assert _model_text(session) == ["[tool error] Unknown tool 'Bash'. Did you mean: bash_exec?"]
 
 
@@ -650,6 +660,7 @@ async def test_a_childs_registry_refuses_a_tool_outside_its_list_before_the_gate
     assert rig.gate.checked == ["peek"] and rig.asked == []
     assert rig.registry.dispatched == ["peek"] and rig.marks == ["peek"] and rig.shell.ran == []
     assert session.actions_taken == 1
+    _executed(site, session, 1)
     assert _model_text(session) == ["[tool error] Unknown tool 'bash_exec'. Callable tools: peek.", "peeked"]
 
 
@@ -664,7 +675,7 @@ async def test_a_refused_call_asks_nobody_stores_nothing_and_stages_nothing_in_e
     )
     session = await _drive(site, rig.loop)
 
-    _is_refused_before_the_gate(rig, session)
+    _is_refused_before_the_gate(rig, session, site)
     assert bus.history(event_types=[PermissionAsked, PermissionStaged, PermissionResolved]) == []
     assert not (tmp_path / "grants.yaml").exists()
     assert _model_text(session) == [_not_permitted("bash_exec")]
@@ -689,6 +700,7 @@ async def test_a_call_the_agent_holds_is_asked_counted_and_run_as_before(bus, tm
         assert rig.asked == []
     assert rig.registry.dispatched == ["bash_exec"] and rig.marks == ["bash_exec"]
     assert rig.shell.ran == ["cargo build"] and session.actions_taken == 1
+    _executed(site, session, 1)
     assert _model_text(session) == ["ran"]
 
 
@@ -721,7 +733,8 @@ async def test_a_registry_that_cannot_say_still_ends_in_a_refusal_through_the_ga
     assert rig.gate.checked == ["bash_exec"] and len(rig.asked) == 1
     assert rig.registry.dispatched == ["bash_exec"] and rig.marks == ["bash_exec"]
     assert session.actions_taken == 1 and rig.shell.ran == []
-    assert _model_text(session) == [_not_permitted("bash_exec")]
+    _executed(site, session, 1)
+    assert _model_text(session) == [_not_permitted("bash_exec") if site == "turn" else ""]
 
 
 @pytest.mark.asyncio

@@ -3941,6 +3941,9 @@ class AgentLoop:
 
         executed = 0
         for tool_call in tool_calls:
+            if (refusal := self._refusal(tool_call)) is not None:
+                session.push(_tool_message(tool_call, self._masked(f"[tool error] {refusal.error}"), ok=False))
+                continue
             perm = await self._gate_check(session, tool_call)
             if not perm.allowed:
                 # Neither counter moves for a refused call: it did not run. `executed` fed
