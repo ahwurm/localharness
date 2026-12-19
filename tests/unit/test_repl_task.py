@@ -221,6 +221,14 @@ def test_task_bare_with_no_task_open_says_so(tmp_path):
     assert command(flow, "") == ("◆ no task open",) == show(flow)
 
 
+def test_the_name_after_show_is_case_folded_like_the_verb(tmp_path):
+    flow = make_flow(tmp_path)[0]
+    flow.docs.write_session("reply-review.md", "## round 1 · blockers 1\n")
+    for name in ("reply", "job", "review"):
+        assert command(flow, f"SHOW {name.upper()}") == command(flow, f"show {name.capitalize()}") == show(flow, name)
+    assert command(flow, "show Reply")[1].startswith("## round 1")
+
+
 def test_task_show_reply_job_and_review_print_with_no_task_open(tmp_path):
     flow = make_flow(tmp_path)[0]
     assert show(flow, "reply") == ("reply-review.md", "no review yet")

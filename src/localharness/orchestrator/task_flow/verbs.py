@@ -127,7 +127,7 @@ def mid_turn(flow: Any, levers: Levers, route: str) -> str:
 def task_command(flow: Any, args: str, *, levers: Levers, phone: bool = False) -> tuple[str, ...]:
     """The person's /task as finished lines; synchronous, and no turn follows."""
     verb, *rest = args.split(maxsplit=1) or [""]
-    verb, arg = verb.lower(), "".join(rest).strip()
+    verb, arg = verb.lower(), "".join(rest).strip().lower()
     if verb in GONE_VERBS:
         return (GONE.format(verb=verb),)
     try:
