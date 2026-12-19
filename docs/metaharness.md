@@ -116,7 +116,7 @@ A reader's findings reach the model fenced as data. The reply's reader is the on
 | `/task show reply` · `job` · `review` | Prints the last reply review, the job `jtbd` keeps, or what the `open` and `check` readers said. Each prints with no task open, and `no review yet` or `no job yet` when there is none. |
 | `/task clear` | Closes the open task, removes its scratch and keeps its note. |
 
-`/task` and `/task show …` change nothing, so they are answered at once while a turn runs, on the terminal, the phone and in Zed. On the terminal and the phone `/task clear` and every other command wait for the turn; in Zed any other `/task` typed during a turn is answered with the running line and not run, so type it again when the turn ends.
+`/task` and `/task show …` change nothing, so they are answered at once while a turn runs, in the terminal's input box, on the phone and in Zed. In the terminal's input box and on the phone every other `/task` command waits for the turn; in Zed any other `/task` typed during a turn is answered with the running line and not run, so type it again when the turn ends.
 
 A typed `new`, `research`, `plan`, `run`, `accept` or `stop` prints `/task plan is gone: tell the agent what you want · /task prints the note · /task clear closes it` (with the word you typed) and starts nothing: the agent opens and runs a task itself.
 
