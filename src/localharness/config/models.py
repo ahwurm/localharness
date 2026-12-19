@@ -120,7 +120,7 @@ class ToolConfig(BaseModel):
         default=["global"],
         description=(
             "Which tool scopes to inherit. 'global' always provides the built-in tools "
-            "(glob, grep, read, write, edit, bash). 'division' inherits the division's tool list. "
+            "(glob, grep, read, write, edit, bash_exec). 'division' inherits the division's tool list. "
             "'org' inherits the org-level tool list."
         ),
     )
@@ -138,7 +138,7 @@ class ToolConfig(BaseModel):
         default_factory=list,
         description=(
             "Tool names to explicitly deny. Denial takes precedence over any 'add' or 'inherit'. "
-            "Can also be a glob pattern, e.g. 'bash' or 'mcp_*'."
+            "Entries are exact tool names such as 'bash_exec' or 'mcp:ctx__a', not patterns."
         ),
     )
 

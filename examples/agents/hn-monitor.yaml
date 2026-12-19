@@ -23,12 +23,12 @@ temperature: 0.3        # low — this is summarization, not brainstorming
 max_tokens: 2048
 
 # --- Tool access ---
-# `inherit: [global]` grants the built-ins (read, write, glob, grep, bash).
+# `inherit: [global]` grants the built-ins (read, write, glob, grep, bash_exec).
 # `deny` always wins: a summarizer has no business running a shell, so we drop
-# bash — least privilege by construction.
+# bash_exec — least privilege by construction.
 tools:
   inherit: [global]
-  deny: [bash]
+  deny: [bash_exec]
   # add: [<registered-or-mcp-tool>]   # e.g. a web-fetch MCP tool to pull HN live
 
 # --- Permissions (deny-first) ---
