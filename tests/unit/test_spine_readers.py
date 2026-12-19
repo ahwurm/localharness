@@ -7,10 +7,12 @@ import pytest
 
 from localharness.config.models import TaskFlowConfig
 from localharness.config.skills import SkillSet
+from localharness.core.events import TaskComplete
 from localharness.core.types import human_message
 from localharness.orchestrator.task_flow.limits import FLOORS
 from localharness.orchestrator.task_flow.panel import PanelInputs, critic_names, load_critic, reply_brief, sense
 from tests.unit.task_support import JOB, answered, command, make_flow
+from tests.unit.test_reply_panel import Llm, events, loop_of, turn
 from tests.unit.test_spine import SPINE_CLOSE, SPINE_LABEL, planted_spine
 
 CLAIM = "the export writes one file per month"
@@ -227,7 +229,7 @@ async def test_spine_readers_task_review_holds_what_the_open_and_check_readers_s
     assert command(flow, "show review")[1].startswith("## round 1 · blockers 1")
 
 
-async def test_spine_readers_a_reader_that_raised_or_a_panel_with_the_review_off_writes_no_section(tmp_path):
+async def test_spine_readers_a_review_that_is_off_writes_no_section(tmp_path):
     flow, script, rows = make_flow(tmp_path, evidence=seen("h1"))
     flow.panel.level = 0
     await flow.open(JOB)
@@ -245,3 +247,49 @@ async def test_spine_readers_on_a_quiet_channel_the_findings_reach_the_model_and
     assert rows == []
     held = flow.docs.read_session("task-review.md")
     assert held.count("## round") == 2 and "(big-picture)" in held and "(spec-compliance)" in held
+
+
+TWO_ASKS = "Job: export the orders as CSV\nAsks:\n- one file per month\n- a header row"
+PER_MONTH = "A1 9/10 one file per month — the reply shows the files — to 9: none"
+
+
+async def a_reply_reviewed(bus, tmp_path, reply, answer, task=True):
+    """`(script, done)`: a reply reviewed at level 1 by a `jtbd` that answers `answer(brief)`, with TWO_ASKS open or not."""
+
+    async def reader(config, brief):
+        return answer(brief)
+
+    flow, script, rows = make_flow(tmp_path, answers={"jtbd": reader})
+    if task:
+        await flow.open(TWO_ASKS)
+    flow.panel.level = 1
+    await turn(loop_of(Llm([reply]), bus, flow.panel))
+    (done,) = events(bus, TaskComplete)
+    return script, done
+
+
+def silent_about_the_header(brief):
+    if SPINE_LABEL in brief and "- a header row" in brief:
+        return f"{PER_MONTH}\nA2 0/10 the header row — the reply is silent about it — to 9: say whether the header is written\nSCORE 0/10"
+    return f"{PER_MONTH}\nSCORE 9/10"
+
+
+async def test_spine_readers_a_reply_that_says_done_and_is_silent_about_an_ask_of_the_spine_is_blocked(bus, tmp_path):
+    script, done = await a_reply_reviewed(bus, tmp_path / "open", "The export is done.", silent_about_the_header)
+    (call, *_) = script.named("jtbd")
+    assert call.task.count(SPINE_LABEL) == 1 and "- a header row" in call.task
+    assert (done.verdict, done.blockers) == ("blocked", 1)
+    assert "the header row" in done.finding
+
+    script, done = await a_reply_reviewed(bus.__class__(), tmp_path / "none", "The export is done.", silent_about_the_header, task=False)
+    assert all(SPINE_LABEL not in call.task for call in script.named("jtbd"))
+    assert (done.verdict, done.blockers) == ("pass", 0)
+
+
+async def test_spine_readers_a_reply_that_says_an_ask_is_not_done_yet_is_not_blocked_by_it(bus, tmp_path):
+    def not_done_yet(brief):
+        return f"{PER_MONTH}\nA2 ?/10 the header row — the reply says it is not done yet — to 9: write it\nSCORE 9/10"
+
+    script, done = await a_reply_reviewed(bus, tmp_path, "The files are written; the header row is not done yet.", not_done_yet)
+    assert SPINE_LABEL in script.named("jtbd")[0].task
+    assert (done.verdict, done.blockers) == ("pass", 0)
