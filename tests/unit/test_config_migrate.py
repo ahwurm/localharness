@@ -1037,6 +1037,33 @@ def test_task_flow_and_self_check_in_one_file_are_each_said_once(tmp_path):
     assert len(list((tmp_path / "agents").glob("scout.yaml.bak-*"))) == 1
 
 
+def test_task_flow_retired_entry_is_dropped_even_while_the_init_nulls_step_is_held_back(tmp_path):
+    import os
+
+    from localharness.config import migrate
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes a read-only file")
+    cfg = _write_config(tmp_path, PermissionConfig().deny_patterns)
+    agent = _agent_with_task_flow(tmp_path, "scout", {"executor": {"actions": 30, "minutes": 20}, "reply_opening": False})
+    data = yaml.safe_load(agent.read_text())
+    data["permissions"]["budget"] = {"max_actions": 100}
+    agent.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    cfg.chmod(0o444)
+    try:
+        original, p = migrate.load_plan(cfg)
+        assert p is not None and p.init_nulls_due
+        try:
+            migrate.apply(cfg, original, p)
+        except migrate.PartialMigrationError as exc:
+            assert exc.nulls_held
+    finally:
+        cfg.chmod(0o644)
+    on_disk = yaml.safe_load(agent.read_text())
+    assert on_disk["task_flow"] == {"reply_opening": False}
+    assert on_disk["permissions"]["budget"]["max_actions"] == 100, "init's value waits for the stamp"
+
+
 def test_task_flow_dry_run_lists_the_drop_once_and_writes_nothing(tmp_path):
     from localharness.config.migrate import TASK_FLOW_DROPPED
 

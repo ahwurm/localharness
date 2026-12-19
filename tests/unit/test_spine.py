@@ -268,6 +268,18 @@ async def test_spine_a_carried_task_keeps_its_clear_line_said_its_path_line_said
     assert clear_line(again) == "" and again.pointed and again.spine.shown(again.started, flow.spine.at)[0] == flow.spine.shown(flow.started, flow.spine.at)[0]
 
 
+async def test_spine_a_rebuild_from_carry_of_says_the_still_open_line_only_if_it_was_not_said_before(tmp_path):
+    from localharness.orchestrator.task_flow import TaskFlow, carry_of
+    from localharness.orchestrator.task_flow.verbs import clear_line
+
+    flow = make_flow(tmp_path)[0]
+    await flow.open(JOB)
+    rebuilt = lambda: TaskFlow(panel=flow.panel, emit=flow.emit, docs=flow.docs, project=flow.project, carried=carry_of(flow))
+    assert clear_line(rebuilt())
+    assert clear_line(flow)
+    assert clear_line(rebuilt()) == ""
+
+
 @pytest.mark.parametrize("digits", [7, 251])
 async def test_spine_a_planted_name_of_more_than_six_digits_is_not_counted_and_open_takes_the_next_real_number(tmp_path, digits):
     flow = make_flow(tmp_path)[0]
