@@ -871,6 +871,22 @@ async def test_spine_sentence_comes_for_a_compaction_with_no_task_after_an_earli
     assert sent[0][0].startswith("task t1 · ") and sent[1:] == [[], [SENTENCE], []]
 
 
+async def test_spine_sentence_in_a_whole_turn_comes_after_its_own_compaction_not_one_from_the_turn_before(
+        ws, tmp_path, mock_llm_client):
+    call = {"id": "e1", "type": "function", "function": {"name": "edit", "arguments": "{}"}}
+    R, ctx = mock_llm_client.Response, Compacting()
+    llm = mock_llm_client([R(content="The export has three columns."), R(tool_calls=[call]),
+                           R(tool_calls=[{**call, "id": "e2"}]), R(content="The parser reads all three columns.")])
+    seen = capture(llm)
+    loop = (await live(ws, tmp_path, llm=llm, ctx=ctx))[3]
+    loop._config.act_guard = False
+    ctx.commit_next = (3, 1)
+    await loop.run_turn("what columns does the export have")
+    ctx.commit_next = (3, 1)
+    await loop.run_turn("make the parser read them")
+    assert [noted(r) for r in seen] == [[], [], [SENTENCE], []]
+
+
 @pytest.mark.parametrize("turn_start_idx", [10, 4, 2])
 def test_spine_absorbing_a_commit_flags_the_turn_wherever_the_commit_falls(turn_start_idx):
     from localharness.agent.loop import _absorb_commit
