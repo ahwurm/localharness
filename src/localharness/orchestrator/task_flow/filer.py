@@ -104,6 +104,10 @@ def _listing(fd: int | Path) -> list[str]:
 
 
 # A folder handle is an open descriptor on POSIX and a checked Path on Windows (see `_walk`); these act on a name inside one.
+def _enter(fd: int | Path, name: str) -> int | Path:
+    return _check_dir(fd / name, True) if isinstance(fd, Path) else _open_dir(name, True, fd)
+
+
 def _mkdir_in(fd: int | Path, name: str) -> None:
     os.mkdir(fd / name, PRIVATE_DIR_MODE) if isinstance(fd, Path) else os.mkdir(name, PRIVATE_DIR_MODE, dir_fd=fd)
 
@@ -115,9 +119,13 @@ def _unlink_in(fd: int | Path, name: str) -> None:
 def _open_regular_in(fd: int | Path, name: str) -> int:
     if not isinstance(fd, Path):
         return open_regular(name, dir_fd=fd)
-    if _is_link(os.lstat(fd / name)):
+    if _is_link(checked := os.lstat(fd / name)):
         raise OSError(errno.ELOOP, "a link", str(fd / name))
-    return open_regular(fd / name)
+    descriptor = open_regular(fd / name)
+    if not os.path.samestat(checked, os.fstat(descriptor)):
+        os.close(descriptor)
+        raise OSError(errno.ELOOP, "not the file that was checked", str(fd / name))
+    return descriptor
 
 
 def _write_in(fd: int | Path, name: str, text: str) -> None:
@@ -317,7 +325,7 @@ def _project_tasks(project: Path, create: bool):
             _mkdir_in(parent, "tasks")
         except FileExistsError:
             made = False
-        handle = _walk(project, True, ("tasks",), False)
+        handle = _enter(parent, "tasks")
         try:
             ignored = False
             if made:

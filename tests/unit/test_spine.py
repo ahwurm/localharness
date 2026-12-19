@@ -308,6 +308,36 @@ def test_spine_a_read_takes_at_most_the_cap_whatever_the_size_and_names_the_size
     assert spine.read() == ("b" * 100, 100) and sum(returned) == 100 and max(asked) <= Caps.BLOCK
 
 
+def test_spine_on_the_path_walk_a_file_swapped_between_the_check_and_the_open_is_not_readable(ws, tmp_path, monkeypatch):
+    monkeypatch.setattr(filer, "_walk", filer._walk_paths)
+    spine = Spine.make(project_docs(ws), ws / ".localharness", yes, JOB, 1.0)
+    assert spine.read() == (JOB, len(JOB.encode()))
+    real = filer.open_regular
+
+    def swapped(path, **kw):
+        (other := tmp_path / "other.md").write_text(HARD)
+        os.replace(other, path)
+        return real(path, **kw)
+
+    monkeypatch.setattr(filer, "open_regular", swapped)
+    assert spine.read() is None and spine.path.read_text() == HARD
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the descriptor walk")
+def test_spine_tasks_is_opened_in_the_folder_the_harness_made_it_in_not_by_a_second_walk(ws, tmp_path, monkeypatch):
+    folder, moved, real = ws / ".localharness", tmp_path / "moved", filer._mkdir_in
+
+    def then_swap(fd, name):
+        real(fd, name)
+        if name == "tasks":
+            folder.rename(moved)
+            (folder / "tasks").mkdir(parents=True)
+
+    monkeypatch.setattr(filer, "_mkdir_in", then_swap)
+    Spine.make(project_docs(ws), folder, yes, JOB, 1.0)
+    assert listing(folder / "tasks") == [] and listing(moved / "tasks") == [".gitignore", "t1.md"]
+
+
 @pytest.mark.parametrize("case", ["normal", "second_hard_link", "read_raises"])
 def test_spine_a_read_closes_its_descriptor_on_every_path(ws, tmp_path, monkeypatch, case):
     spine = Spine.make(project_docs(ws), ws / ".localharness", yes, JOB, 1.0)
