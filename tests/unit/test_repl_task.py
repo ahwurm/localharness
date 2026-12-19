@@ -348,9 +348,35 @@ async def end(repl):
 async def test_repl_every_other_slash_typed_mid_turn_queues_and_clear_removes_nothing(tmp_path):
     flow, repl, channel, agent = await running_repl(tmp_path)
     await repl._route_during_turn("/task clear", False)
-    await repl._route_during_turn("/task show", False)
-    assert list(repl._fifo) == ["/task clear", "/task show"] and flow.spine is not None and flow.spine.path.exists()
+    await repl._route_during_turn("/task plan add a cache", False)
+    assert list(repl._fifo) == ["/task clear", "/task plan add a cache"]
+    assert flow.spine is not None and flow.spine.path.exists()
     assert channel.notices == ["◆ t1 queued · Ctrl+C (now) · after this turn · a command waits"] * 2
+    await end(repl)
+
+
+async def test_repl_a_task_read_typed_mid_turn_is_answered_at_once_through_the_idle_command(tmp_path):
+    flow, repl, channel, agent = await running_repl(tmp_path)
+    await repl._route_during_turn("/task", False)
+    await repl._route_during_turn("/TASK show job", False)
+    await repl._route_during_turn("/task show", False)
+    assert channel.notices == [*command(flow, ""), *command(flow, "show job"), *command(flow, "")]
+    assert channel.notices[0].startswith("task t1 · ") and JOB in channel.notices[1]
+    assert not repl._fifo and agent.nudges == [] and flow.spine is not None
+    await end(repl)
+
+
+async def test_repl_a_task_read_mid_turn_with_no_task_open_says_so_and_queues_nothing(tmp_path):
+    flow, *_ = make_flow(tmp_path)
+
+    async def waiting(task):
+        await asyncio.Event().wait()
+
+    repl, channel, agent = flow_repl(flow, waiting)
+    repl._turn_task = await repl._dispatch_input("go on")
+    await asyncio.sleep(0)
+    await repl._route_during_turn("/task", False)
+    assert channel.notices == list(command(flow, "")) and not repl._fifo
     await end(repl)
 
 
@@ -411,7 +437,7 @@ async def test_repl_nudge_from_channel_prints_heard_and_the_queued_hook_prints_w
     repl._turn_task = asyncio.ensure_future(asyncio.sleep(30))
     assert await repl._nudge_from_channel("try the cache first") and agent.nudges == ["try the cache first"]
     repl._queued_from_channel("also log it")
-    repl._queued_from_channel("/task show")
+    repl._queued_from_channel("/task clear")
     await asyncio.sleep(0.01)
     assert channel.notices == [verbs.render("heard", BOX, task="t1"), verbs.render("queued phone", BOX, task="t1"),
                                verbs.render("queued slash", BOX, task="t1")]

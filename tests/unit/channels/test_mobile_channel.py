@@ -763,13 +763,33 @@ async def test_a_phones_nudge_says_heard_and_a_message_queued_mid_turn_says_what
     repl._turn_task, channel._turn_running = asyncio.ensure_future(asyncio.sleep(30)), True
     assert await channel.nudge("try the cache first") and agent.nudges == ["try the cache first"]
     channel.submit("also log it")
-    channel.submit("/task show")
+    channel.submit("/task clear")
     await asyncio.sleep(0.05)
     assert _notices(client) == [
         "◆ t1 heard · stop (now)",
         "◆ t1 queued · stop (now) · after this turn",
         "◆ t1 queued · stop (now) · after this turn · a command waits",
     ]
+    repl._turn_task.cancel()
+
+
+async def test_a_task_read_from_the_phone_mid_turn_is_answered_at_once_and_not_queued(tmp_path):
+    from localharness.orchestrator.task_flow import verbs
+
+    flow = await opened(tmp_path)
+    repl, channel, agent, client = await _phone_repl(flow)
+    repl._turn_task, channel._turn_running = asyncio.ensure_future(asyncio.sleep(30)), True
+    channel.submit("/task")
+    channel.submit("/Task show job")
+    await asyncio.sleep(0.05)
+    assert _notices(client) == [*verbs.task_command(flow, "", levers=channel.levers(), phone=True),
+                                *verbs.task_command(flow, "show job", levers=channel.levers(), phone=True)]
+    assert channel._inbound.empty() and agent.calls == [] and flow.spine is not None
+    channel.submit("/task clear")
+    channel.submit("/task plan add a cache")
+    await asyncio.sleep(0.05)
+    assert _notices(client) == ["◆ t1 queued · stop (now) · after this turn · a command waits"] * 2
+    assert channel._inbound.qsize() == 2
     repl._turn_task.cancel()
 
 

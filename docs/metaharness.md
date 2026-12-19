@@ -108,6 +108,8 @@ A reader's findings reach the model fenced as data. The reply's reader is the on
 | `/task show reply` · `job` · `review` | Prints the last reply review, the job `jtbd` keeps, or what the `open` and `check` readers said. Each prints with no task open, and `no review yet` or `no job yet` when there is none. |
 | `/task clear` | Closes the open task, removes its scratch and keeps its note. |
 
+`/task` and `/task show …` change nothing, so they are answered at once while a turn runs, on the terminal, the phone and in Zed; `/task clear` and every other command wait for the turn.
+
 A typed `new`, `research`, `plan`, `run`, `accept` or `stop` prints `/task plan is gone: tell the agent what you want · /task prints the note · /task clear closes it` (with the word you typed) and starts nothing: the agent opens and runs a task itself.
 
 `/clear` clears the conversation and leaves an open task open, with its note in every request after it. The first `/clear` with a task open says so: `◆ t3 · still open, its note stays in every request · /task clear closes it`.
@@ -119,7 +121,7 @@ A typed `new`, `research`, `plan`, `run`, `accept` or `stop` prints `/task plan 
 | Box mode | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | routed: heard, or queued |
 | Classic path | `Ctrl+C` | `Ctrl+C` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | not read |
 | Phone | `stop` | `stop` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | routed: heard, or queued |
-| ACP | `cancel` | `cancel` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | not read; a `/task` form is answered with the running line |
+| ACP | `cancel` | `cancel` delivers the draft unchecked; in a fix's check, the fix with its `unproven (not re-read)` line | not read; `/task` and `/task show …` print at once, `/task clear` is answered with the running line |
 
 Cancel ends what is running at once, a reader included. A task's note is not touched by a cancel.
 

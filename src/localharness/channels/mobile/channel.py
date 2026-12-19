@@ -303,7 +303,7 @@ class MobileChannel(ChannelAdapter):
     _pending_resolver: Optional[Callable[[str, int], Awaitable[None]]] = None
     _nudge_resolver: Optional[Callable[[str, str], Awaitable[bool]]] = None
     _cancel_resolver: Optional[Callable[[], Awaitable[bool]]] = None
-    _queued_resolver: Optional[Callable[[str], None]] = None
+    _queued_resolver: Optional[Callable[[str], bool]] = None
     _full_card: Optional[Callable[[Any], Awaitable[str]]] = None
     _model_list_resolver: Optional[Callable[[], Awaitable[dict]]] = None
 
@@ -1061,12 +1061,13 @@ class MobileChannel(ChannelAdapter):
 
         This IS `intent=queue`: the classic REPL loop does not read input while a turn runs, so a
         message posted mid-turn simply waits for the turn to end and then runs as the next one.
-        Nothing is dropped and nothing interleaves.
+        Nothing is dropped and nothing interleaves; a `/task` that only reads is answered at once
+        by the resolver and not queued.
         """
         self._sleep_event.clear()  # a person spoke: whatever idle watch was about to sleep, this comes first
+        if self._turn_running and self._queued_resolver is not None and self._queued_resolver(text):
+            return
         self._inbound.put_nowait((text, list(parts or []), line_id, self.bringup_private if private is None else private))
-        if self._turn_running and self._queued_resolver is not None:
-            self._queued_resolver(text)
 
     def request_sleep(self, *, now: bool = False) -> None:
         """End the session at its next idle moment, keeping the thread: the REPL's `read_input` reads

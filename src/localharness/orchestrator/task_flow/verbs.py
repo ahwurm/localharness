@@ -112,6 +112,13 @@ def running_now(flow: Any, levers: Levers) -> str:
     return notice(_label(flow), flow.panel.status_text() or "turn running", [levers[1]])
 
 
+def task_read(text: str) -> str | None:
+    """The arguments of a typed `/task` that only reads (bare, or `show …`), which a running turn does not hold back; else None."""
+    name, *rest = text.split(maxsplit=1) or [""]
+    args = "".join(rest)
+    return args if name.lower() == "/task" and (args.split(maxsplit=1) or [""])[0].lower() in ("", "show") else None
+
+
 def mid_turn(flow: Any, levers: Levers, route: str) -> str:
     """The `heard` or `queued` row for a message typed while a turn runs, empty with no open task."""
     return render(route, levers, task=_label(flow)) if flow.spine else ""

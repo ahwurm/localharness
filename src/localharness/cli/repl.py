@@ -48,7 +48,7 @@ from localharness.core.events import (
 )
 from localharness.core.interrupt import sigint_cancels
 from localharness.core.run_folder import is_private
-from localharness.orchestrator.task_flow.verbs import clear_line, mid_turn, render, task_command, turn_end
+from localharness.orchestrator.task_flow.verbs import clear_line, mid_turn, render, task_command, task_read, turn_end
 from localharness.provider.runtimes import RUNTIMES, row_of
 from localharness.provider.server import key_destination
 
@@ -637,11 +637,14 @@ class OrchestratorREPL:
         await self._mid_turn("heard")
         return True
 
-    def _queued_from_channel(self, text: str) -> None:
-        """A channel's message queued behind the running turn: says what waits, without holding the channel."""
-        sent = asyncio.ensure_future(self._mid_turn("queued slash" if text.startswith("/") else "queued phone"))
+    def _queued_from_channel(self, text: str) -> bool:
+        """A channel's message behind the running turn: a `/task` read is answered now and not queued (True); else says what waits."""
+        args = task_read(text)
+        sent = asyncio.ensure_future(self._slash_task(args, args.lower()) if args is not None
+                                     else self._mid_turn("queued slash" if text.startswith("/") else "queued phone"))
         self._queued_notices.add(sent)
         sent.add_done_callback(self._queued_notices.discard)
+        return args is not None
 
     async def _cancel_from_channel(self) -> bool:
         """Cancel the in-flight turn from a channel's own surface.
@@ -1192,6 +1195,9 @@ class OrchestratorREPL:
         words = clean.lower().split()
         if not forced and len(words) == 2 and words[0] == "/pending" and words[1].isdecimal():
             await self._handle_pending_cmd(words[1])
+            return
+        if not forced and (task_args := task_read(clean)) is not None:
+            await self._slash_task(task_args, task_args.lower())
             return
         # Slash commands mid-turn are session-level actions — queue them deterministically
         # (run between turns), never spend an LLM classification call on a command.

@@ -1555,10 +1555,10 @@ async def test_running_line_a_verb_mid_turn_names_the_turn_then_the_reader_and_s
     channel, conn = _task_channel(tmp_path, flow, body)
     first = asyncio.create_task(channel.prompt("sess", _words("hello")))
     await started.wait()
-    assert (await channel.prompt("sess", _words("/task show"))).stop_reason == "end_turn"
+    assert (await channel.prompt("sess", _words("/task clear"))).stop_reason == "end_turn"
     release.set()
     await inside.wait()
-    await channel.prompt("sess", _words("/task clear"))
+    await channel.prompt("sess", _words("/task plan add a cache"))
     assert conn.texts() == [
         "◆ t1 turn running · cancel (now)",
         "◆ t1 checking 1/1 · spec-compliance · typing waits · cancel (now)",
@@ -1567,6 +1567,30 @@ async def test_running_line_a_verb_mid_turn_names_the_turn_then_the_reader_and_s
     freed.set()
     await first
     assert channel._agent_loop.calls == [("hello", "typed")]
+
+
+async def test_a_task_read_mid_turn_prints_the_note_or_the_doc_and_leaves_the_turn_running(tmp_path):
+    from tests.unit.task_support import command
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def body(task):
+        started.set()
+        await release.wait()
+
+    flow = await opened(tmp_path)
+    flow.said.add("typing")
+    channel, conn = _task_channel(tmp_path, flow, body)
+    first = asyncio.create_task(channel.prompt("sess", _words("hello")))
+    await started.wait()
+    for text, args in (("/task", ""), ("/task show", ""), ("/TASK show job", "show job"), ("/task show review", "show review")):
+        assert (await channel.prompt("sess", _words(text))).stop_reason == "end_turn"
+        assert conn.texts()[-len(command(flow, args)):] == list(command(flow, args))
+    assert "Job: export the orders" in conn.texts()[1] and not any("turn running" in t for t in conn.texts())
+    assert flow.said == {"typing"} and channel._turn_task is not None and not channel._turn_task.done()
+    release.set()
+    await first
+    assert channel._agent_loop.calls == [("hello", "typed")] and flow.said == set()
 
 
 async def test_an_ordinary_turn_ends_through_the_turn_end_on_an_error_too(tmp_path):
