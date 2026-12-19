@@ -765,6 +765,25 @@ def apply(config_file: Path, original: bytes, migration: MigrationPlan) -> list[
     return backups
 
 
+class _TextDumper(yaml.SafeDumper):
+    pass
+
+
+_TextDumper.add_representer(str, lambda dumper, text: dumper.represent_scalar(
+    "tag:yaml.org,2002:str", text, style="|" if "\n" in text else None))
+
+
+def _dump(data: dict) -> str:
+    """`data` with its text as written and multi-line text as a block, if that loads back to `data`."""
+    escaped = yaml.safe_dump(data, default_flow_style=False, sort_keys=False)
+    try:
+        kind = yaml.dump(data, Dumper=_TextDumper, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        back = yaml.safe_load(kind)
+    except Exception:
+        return escaped
+    return kind if back == data and repr(back) == repr(data) else escaped  # == ignores key order
+
+
 def _write_with_backup(path: Path, original: bytes, updated: dict) -> Path:
     """Timestamped backup of `original` beside `path`, then `updated` dumped over `path`.
 
@@ -787,8 +806,7 @@ def _write_with_backup(path: Path, original: bytes, updated: dict) -> Path:
         touch_private(backup)
         backup.write_bytes(original)
         restrict_config_file(backup)
-        atomic_write_text(path, yaml.safe_dump(updated, default_flow_style=False, sort_keys=False),
-                          refuse_read_only=True, follow_links=True)
+        atomic_write_text(path, _dump(updated), refuse_read_only=True, follow_links=True)
     except BaseException:
         if made:
             backup.unlink(missing_ok=True)

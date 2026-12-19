@@ -12,6 +12,7 @@ import logging
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -1053,3 +1054,63 @@ def test_task_flow_dry_run_lists_the_drop_once_and_writes_nothing(tmp_path):
     assert result.exit_code == 0, result.output
     done = " ".join(_plain(result.output).split("✓")[-1].split())
     assert done.startswith("Added") and done.count(TASK_FLOW_DROPPED) == 1
+
+
+AGENT_BY_HAND = """\
+# reviewer for the parser package
+name: scout
+role: |
+  You read the parser's diff — line by line.
+  You name each naïve shortcut you find.
+  You reply with a list.
+purpose: '0123'
+act_guard: true
+temperature: 0.3
+skills: [lint, tests]
+permissions:
+  mode: guarded
+  deny_patterns:
+  - write(*/build/*)
+task_flow:
+  executor: {actions: 30, minutes: 20}
+  reply_opening: false
+"""
+
+
+def _key_order(value):
+    if isinstance(value, dict):
+        return [(k, _key_order(v)) for k, v in value.items()]
+    return [_key_order(v) for v in value] if isinstance(value, list) else None
+
+
+def test_a_rewrite_keeps_a_hand_written_role_as_a_block_with_its_characters_as_written(tmp_path):
+    cfg = _current_config(tmp_path)
+    agent = tmp_path / "agents" / "scout.yaml"
+    agent.parent.mkdir(parents=True)
+    agent.write_text(AGENT_BY_HAND, encoding="utf-8")
+    expected = {**yaml.safe_load(AGENT_BY_HAND), "task_flow": {"reply_opening": False}}
+
+    _start_receipt(cfg)
+    text = agent.read_text(encoding="utf-8")
+    assert "role: |\n  You read the parser's diff — line by line.\n  You name each naïve shortcut you find.\n" \
+           "  You reply with a list.\n" in text
+    assert "executor" not in text
+    after = yaml.safe_load(text)
+    assert after == expected and _key_order(after) == _key_order(expected)
+    backups = list(agent.parent.glob("scout.yaml.bak-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == AGENT_BY_HAND.encode()
+
+
+@pytest.mark.parametrize("odd, falls_back", [
+    ("one \ntwo\n", False), ("one\r\ntwo\n", False), ("\tone\ntwo\n", False), ("one\x07\ntwo\n", False),
+    ("one\x85two\nthree\n", True), ("one\ntwo\x85", True), ("one\x85two", True)])
+def test_a_rewrite_writes_the_escaped_form_when_the_block_form_would_not_load_back_equal(tmp_path, odd, falls_back):
+    from localharness.config.migrate import _write_with_backup
+
+    path = tmp_path / "scout.yaml"
+    data = {"name": "scout", "role": "one — two\nthree\n", "skills": [odd]}
+    _write_with_backup(path, b"name: scout\n", data)
+    text = path.read_text(encoding="utf-8")
+    assert yaml.safe_load(text) == data
+    assert (text == yaml.safe_dump(data, default_flow_style=False, sort_keys=False)) is falls_back
+    assert ("role: |\n  one — two\n  three\n" in text) is not falls_back
