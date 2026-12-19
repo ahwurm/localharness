@@ -424,3 +424,116 @@ async def test_a_critic_config_with_a_dangerous_tool_and_tool_result_get_is_refu
     assert loops == []
 
 
+
+
+BLOCK = "\n".join([
+    "task t1 · /work/t1.md · written 2 min ago",
+    "```the agent's own note of the job, not the person's words",
+    "Job: parse the CSV export",
+    "```",
+    "Where this note and the person's words differ, the person's words win.",
+])
+BLOCK_LINES = [BLOCK.splitlines()[i] for i in (0, 1, 4)]
+
+
+def _fake_dispatch(briefs):
+    async def dispatch(task, **kw):
+        briefs.append(task)
+        return "ok"
+    return dispatch
+
+
+def _flow_on(runner, tmp_path):
+    from localharness.config.models import TaskFlowConfig
+    from localharness.orchestrator.task_flow import TaskFlow
+    from localharness.orchestrator.task_flow.filer import Docs
+    from localharness.orchestrator.task_flow.panel import Panel
+    from tests.unit.task_support import TYPED
+
+    root = tmp_path / "proj" / ".localharness"
+    root.mkdir(parents=True)
+    emit, docs = (lambda *row: None), Docs(root, True, "a", tmp_path / "scratch")
+    panel = Panel.build(runner.run_config_child, TaskFlowConfig(), emit=emit, docs=docs)[0]
+    return TaskFlow(panel=panel, emit=emit, docs=docs, project=root, would_write=lambda path, text: True,
+                    messages=lambda: TYPED)
+
+
+async def test_spine_a_configured_helper_is_briefed_with_the_header_and_fence_once(base, loops):
+    runner = make_runner(base, load_agent=lambda n: config_child(), spine=lambda: BLOCK)
+    await runner("cfg", "look")
+    brief = loops[0].briefs[0]
+    assert brief.endswith("\n\n" + BLOCK) and brief.count(BLOCK) == 1
+    assert [brief.count(line) for line in BLOCK_LINES] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("name, dispatcher", [
+    ("explore", "dispatch_explore_subagent"),
+    ("web-researcher", "dispatch_web_subagent"),
+    ("search-verifier", "dispatch_search_verifier_subagent"),
+    ("cruncher", "dispatch_cruncher_subagent"),
+])
+async def test_spine_a_built_in_helper_is_briefed_with_the_header_and_fence_once(base, monkeypatch, name, dispatcher):
+    briefs = []
+    monkeypatch.setattr(subagent, dispatcher, _fake_dispatch(briefs))
+    extra = {"grant_handles": ["h"]} if name == "cruncher" else {}
+    await make_runner(base, spine=lambda: BLOCK)(name, "look", **extra)
+    (brief,) = briefs
+    assert brief.startswith("look") and brief.endswith("\n\n" + BLOCK) and brief.count(BLOCK) == 1
+
+
+@pytest.mark.parametrize("name", ["cfg", "explore"])
+@pytest.mark.parametrize("spine", [lambda: "", None], ids=["empty", "none"])
+async def test_spine_with_no_task_open_a_helpers_brief_is_the_brief_as_written(base, loops, name, spine):
+    runner = make_runner(base, load_agent=lambda n: config_child(), spine=spine)
+    await runner(name, "look")
+    brief = loops[0].briefs[0]
+    assert brief.endswith("look") and not any(line in brief for line in BLOCK_LINES)
+
+
+@pytest.mark.parametrize("handed", [True, False])
+async def test_spine_a_reader_reached_through_the_panel_holds_one_spine_not_two(base, loops, tmp_path, handed):
+    from tests.unit.task_support import JOB
+    from localharness.orchestrator.task_flow.runner import spine_block
+
+    cell = []
+    runner = make_runner(base, spine=(lambda: spine_block(cell[0])) if handed else None)
+    flow = _flow_on(runner, tmp_path)
+    cell.append(flow)
+    await flow.open(JOB)
+    block = spine_block(flow)
+    assert loops
+    assert [loop.briefs[0].count(block) for loop in loops] == [1] * len(loops)
+
+
+async def test_spine_a_planted_fence_in_the_note_reaches_a_helper_as_the_request_note_carries_it(base, loops, tmp_path):
+    from tests.unit.task_support import JOB
+    from tests.unit.test_spine import planted_spine
+    from localharness.orchestrator.task_flow.runner import SPINE_CLOSE, spine_block
+
+    cell = []
+    runner = make_runner(base, spine=lambda: spine_block(cell[0]))
+    flow = _flow_on(runner, tmp_path)
+    cell.append(flow)
+    flow.panel.level = 0
+    await flow.open(JOB)
+    flow.spine.path.write_text(planted_spine())
+    await runner("explore", "look")
+    block = spine_block(flow)
+    brief = loops[0].briefs[0]
+    assert brief.endswith("\n\n" + block) and flow.note().startswith(block)
+    lines = brief.splitlines()
+    fences = [i for i, line in enumerate(lines) if "```" in line]
+    assert len(fences) == 2 and fences[1] == len(lines) - 2 and lines[-1] == SPINE_CLOSE
+
+
+async def test_spine_the_callable_is_read_once_per_dispatch_and_not_handed_to_a_nested_runner(base, loops, monkeypatch):
+    nested, reads = [], []
+    real = subagent.make_explore_agent_runner
+    monkeypatch.setattr(subagent, "make_explore_agent_runner", lambda **kw: nested.append(kw) or real(**kw))
+    monkeypatch.setattr(subagent, "dispatch_web_subagent", _fake_dispatch([]))
+    runner = make_runner(base, spine=lambda: reads.append(1) or BLOCK, max_subagent_depth=2)
+    await runner("explore", "look")
+    await runner("explore", "look")
+    assert len(reads) == 2
+    await runner("web-researcher", "look")
+    assert len(reads) == 3 and len(nested) == 1 and nested[0].get("spine") is None
