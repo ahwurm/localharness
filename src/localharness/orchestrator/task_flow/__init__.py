@@ -37,6 +37,7 @@ class TaskFlow:
                  turn_evidence: Callable[[], tuple | None] = lambda: None,
                  messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple[int, Path] | None = None) -> None:
         self.panel, self.emit, self.docs, self.project = panel, emit, docs, project
+        panel.spine = lambda: spine_block(self)
         self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
         # a carried path is one this session made; nothing is read from disk to rebuild it
         self.spine = None if carried is None else Spine(docs, project, *carried)

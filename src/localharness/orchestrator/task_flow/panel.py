@@ -480,6 +480,8 @@ class Panel:
         self.reply_rows = True
         self.reply_opening = True
         self.stop = ""
+        self.spine: Callable[[], str] = lambda: ""
+        self.reads = 0
         self.announce: Callable[[str], Awaitable[None]] | None = None
         self.emit: Callable[[str, str, tuple, str], None] | None = None
         self.round = 1
@@ -516,22 +518,23 @@ class Panel:
         return block
 
     def _brief(self, inputs: PanelInputs) -> str:
-        if not inputs.draft:
-            return inputs.brief
-        return "\n\n".join((inputs.brief, self._draft(inputs, "the reply under review")))
+        label = "the claim under review" if self._boundary == "check" else "the reply under review"
+        return "\n\n".join(p for p in (inputs.brief, inputs.draft and self._draft(inputs, label), self.spine()) if p)
 
     async def _ask(self, name: str, inputs: PanelInputs, budget: ChildBudget) -> tuple[Parsed, str]:
-        brief = self._brief(inputs)
         passing = pass_line(self.level)
+        block = turns_block(list(inputs.turns)) or "none: no typed turn this session"
         if name != "jtbd":
             web = self.web_tools if self._boundary == "reply" and name in WEB_CRITICS else ()
+            turns = [_data("the person's typed turns this session", block)] if self._boundary == "open" else []
+            brief = "\n\n".join([*turns, self._brief(inputs)])
             return await run_critic(name, brief, self._child, budget, passing, inputs.handles, web), ""
-        block = turns_block(list(inputs.turns)) or "none: no typed turn this session"
         shown = {n for n, _ in inputs.turns if re.search(rf"(?m)^turn {n}:", block)}
         job = self.docs.read_session("jtbd.md").strip() if self.docs else ""
         brief = "\n\n".join((_data("the person's typed turns this session", block),
                               _data("the current jtbd.md", job or "none yet"),
-                              brief if self._boundary == "reply" else self._draft(inputs, "the draft or doc under review")))
+                              self._brief(inputs) if self._boundary == "reply"
+                              else "\n\n".join(p for p in (self._draft(inputs, "the draft or doc under review"), self.spine()) if p)))
         result = await _ask(name, brief, self._child, budget, inputs.handles)
         head, tail = (_JOB_RULE.split(_HARNESS_NOTE.sub("", result.raw), maxsplit=1) + [""])[:2]
         parsed, job = apply_jtbd(parse(name, head, result.terminated_reason, passing), tail, shown, self.docs if inputs.turns else None)
@@ -636,6 +639,10 @@ class Panel:
         if boundary == "reply":
             self._rounds(draft, run, verdict)
             self.rounds.append(len(names))
+        elif self.docs:
+            self.reads += 1
+            with suppress(Refused, OSError):
+                self.docs.append_session("task-review.md", render_section(self.reads, run.findings, verdict, run.blockers, boundary, run.cut))
         first = next((f for f in run.findings if f.tag == "BLOCKER"), None)
         return PanelResult(verdict, run.findings, run.blockers, run.finished, draft,
                            finding_text(first._replace(rule=_item(first.rule))) if first and verdict == "blocked" else "", job)
