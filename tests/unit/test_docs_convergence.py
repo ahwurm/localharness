@@ -1840,17 +1840,15 @@ def test_sleep_file_doc_bites():
 
 
 TYPED_TURN_NEEDLES = (
-    "Six places mark a turn as the person's `typed` words",
+    "Four places mark a turn as the person's `typed` words",
     "a line typed at the terminal or sent from the phone",
     "a `localharness run` task, a due schedule",
     "an ACP prompt that is not a command",
-    "the objective of `/task new <objective>` and the change of `/task plan <change>`",
-    "a missed caller demotes a turn rather than promotes it",
-    "Only the person's `/task new` and `/task plan` give the model one more call on their stage")
+    "a missed caller demotes a turn rather than promotes it")
 
 
 def check_typed_turn_doc(security_text: str) -> list[str]:
-    """SECURITY.md's prompt-injection section names the six places a turn is the person's `typed` words, says a missed caller demotes, and says which verbs give the model one more call."""
+    """SECURITY.md's prompt-injection section names the four places a turn is the person's `typed` words and says a missed caller demotes."""
     body = " ".join((section(security_text, "## Threat model: prompt injection") or "").split())
     return [f"SECURITY.md's prompt-injection section does not say {n}" for n in TYPED_TURN_NEEDLES if n not in body]
 
@@ -1867,13 +1865,12 @@ def test_typed_turn_doc_bites():
 
 
 STOP_NEEDLES = (
-    "`/task stop` ends the run after the running unit",
-    "Ctrl+C, the phone's stop and ACP's cancel end the running unit at once and can leave its files half-edited",
-    "nothing reverts what the unit wrote")
+    "Ctrl+C, the phone's stop and ACP's cancel end the turn at once and can leave its files half-edited",
+    "nothing reverts what it wrote")
 
 
 def check_stop_doc(security_text: str) -> list[str]:
-    """SECURITY.md's prompt-injection section says `/task stop` ends the run after the unit and a hard cancel can leave files half-edited."""
+    """SECURITY.md's prompt-injection section says a hard cancel ends the turn and can leave files half-edited."""
     body = " ".join((section(security_text, "## Threat model: prompt injection") or "").split())
     return [f"SECURITY.md's prompt-injection section does not say {n}" for n in STOP_NEEDLES if n not in body]
 
@@ -1966,14 +1963,14 @@ def test_task_run_doc_bites():
 
 
 PHONE_TASK_NEEDLES = (
-    ("### A paired phone or Discord account", "A paired phone can also type `/task new <objective>`"),
-    ("### A paired phone or Discord account", "outside the `remote_unattended` lock"),
-    ("### A paired phone or Discord account", "ACP's `/task run` and `/task accept` are the local operator's"),
-    ("### `localharness mobile`", "closes both paths, though not `/task new`, `run` or `accept`"))
+    ("### A paired phone or Discord account", "A paired phone's `/task clear` is outside the `remote_unattended` lock"),
+    ("### A paired phone or Discord account", "one phone message can spend the root's action cap in `task` calls"),
+    ("### A paired phone or Discord account", "On Discord no reader's rows or task lines are sent"),
+    ("### A paired phone or Discord account", "only a blocked, not re-read or unreviewed reply gets a line"))
 
 
 def check_phone_task_doc(security_text: str) -> list[str]:
-    """SECURITY.md says, each in its section, that a paired phone's `/task new`, `run` and `accept` sit outside the `remote_unattended` lock and that ACP's are the local operator's."""
+    """SECURITY.md's paired-phone section says a phone's `/task clear` sits outside the `remote_unattended` lock, what a phone message can spend, and what Discord is sent."""
     bodies = {h: " ".join((section(security_text, h) or "").split()) for h, _ in PHONE_TASK_NEEDLES}
     return [f"SECURITY.md's {h} section does not say {n}" for h, n in PHONE_TASK_NEEDLES if n not in bodies[h]]
 
