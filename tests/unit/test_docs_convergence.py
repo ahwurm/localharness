@@ -1736,7 +1736,7 @@ def test_links_bites():
 
 TASK_FLOW_NEEDLES = (
     "held between a floor and a ceiling fixed in code", "never from org.children_budget",
-    "can still hold one turn for the flow cap")
+    "can still raise each number to its ceiling")
 
 
 def check_task_flow_doc(security_text: str) -> list[str]:
@@ -1759,7 +1759,7 @@ def test_task_flow_doc_bites():
 
 FILER_WALK_NEEDLES = (
     "follows no link below `agents/`", "a machine config folder or `agents/` folder that is itself a link keeps working",
-    "A task folder is created fresh", "`sessions/jtbd.md`",
+    "`sessions/jtbd.md`",
     "each written through that no-follow walk and replaced atomically, never through a link")
 
 
@@ -1885,28 +1885,33 @@ def test_stop_doc_bites():
         assert check_stop_doc(_swap(text, needle, "x")) == [f"SECURITY.md's prompt-injection section does not say {needle}"]
     assert len(check_stop_doc("## Nothing\n")) == len(STOP_NEEDLES)
 
-TASK_DOCS_NEEDLES = (
-    "`/task show` prints a task doc only after its digest matches what was filed",
-    "A folder this session did not make is shown read-only, headed `not adopted · not made by this session`",
-    "The header `/task accept` prints first is display, not a confirmation",
-    "`/task clear` removes only the open task's folder and an old `task.json`")
+SPINE_NEEDLES = (
+    ("## Trust boundaries", "nor at a project's `.localharness`, `tasks` or spine"),
+    ("## Trust boundaries", "A spine with a second link or not a regular file is not read, and a rewrite replaces a link at its name"),
+    ("## Trust boundaries", "on Windows a folder is checked, then used, by path, a file rechecked once open"),
+    ("## Files the harness writes", "if the gate's question (below) is yes, else `agents/<name>/tasks/tN.md`, inside the deny class"),
+    ("## Files the harness writes", "The harness reads only one it made this session, at that path"),
+    ("## Files the harness writes", "a restart in process carries it in memory"),
+    ("## Files the harness writes",
+     "written only where the harness made `tasks/`, is a convention the model can edit and `git add -f` passes, not a control"),
+    ("## Files the harness writes", "`/task clear` removes only its scratch"))
 
 
-def check_task_docs_doc(security_text: str) -> list[str]:
-    """SECURITY.md's file-writes section says how `/task show`, `/task accept` and `/task clear` treat a task doc and a folder."""
-    body = " ".join((section(security_text, "## Files the harness writes") or "").split())
-    return [f"SECURITY.md's file-writes section does not say {n}" for n in TASK_DOCS_NEEDLES if n not in body]
+def check_spine_doc(security_text: str) -> list[str]:
+    """SECURITY.md says, each in its section, how a spine's links are handled, where it is kept and read, that its `.gitignore` is no control, what rides and what its controls are, and what `task`'s declaration does."""
+    bodies = {h: " ".join((section(security_text, h) or "").split()) for h, _ in SPINE_NEEDLES}
+    return [f"SECURITY.md's {h} section does not say {n}" for h, n in SPINE_NEEDLES if n not in bodies[h]]
 
 
-def test_task_docs_doc_live():
-    assert check_task_docs_doc(_read("SECURITY.md")) == []
+def test_spine_doc_live():
+    assert check_spine_doc(_read("SECURITY.md")) == []
 
 
-def test_task_docs_doc_bites():
+def test_spine_doc_bites():
     text = _read("SECURITY.md")
-    for needle in TASK_DOCS_NEEDLES:
-        assert check_task_docs_doc(_swap(text, needle, "x")) == [f"SECURITY.md's file-writes section does not say {needle}"]
-    assert len(check_task_docs_doc("## Nothing\n")) == len(TASK_DOCS_NEEDLES)
+    for heading, needle in SPINE_NEEDLES:
+        assert check_spine_doc(_swap(text, needle, "x")) == [f"SECURITY.md's {heading} section does not say {needle}"]
+    assert len(check_spine_doc("## Nothing\n")) == len(SPINE_NEEDLES)
 
 
 _critic_tools = _source_constant(_PANEL, "CRITIC_TOOLS")
@@ -1928,8 +1933,7 @@ TASK_RUN_NEEDLES = (
      "`research.md`, `plan.md`, `decisions.md`, the step logs and a research `question` are written by the model from repository files"),
     ("## Threat model: prompt injection",
      "An executor's summarizer reads its own tool output into a harness-origin message, new on a child agent that holds host tools, the same class as the root's exposure"),
-    ("## Files the harness writes",
-     "A wake begins with no task: the sleep file carries no task record, and an unfinished task folder is named, never resumed"),
+    ("## Files the harness writes", "A wake begins with no task: the sleep file carries no task record"),
     ("## Human approval gate",
      "The session's state folder, a project's `.localharness/` when it has one, is on that list from start"),
     ("## Threat model: prompt injection", "No person's go-ahead stands between a plan and its steps"),
@@ -1941,8 +1945,7 @@ TASK_RUN_NEEDLES = (
      "its role is read from the package's own critic files, never from your config, a project or an overlay"),
     ("## Threat model: prompt injection",
      "and nothing else of the conversation: no earlier assistant message, no reasoning; on a reply it also carries the steps the turn took and each critic is granted a handle to each tool result of the turn"),
-    ("### Settings a project may only lower",
-     "The task pipeline's critics, explorers and executors do not take their budgets from it"))
+    ("### Settings a project may only lower", "A critic's budget comes from `task_flow.*` alone"))
 
 
 def check_task_run_doc(security_text: str) -> list[str]:
