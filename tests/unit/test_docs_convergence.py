@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterable
 import pytest
 
 from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES
+from localharness.channels.base import finding_item
 from localharness.cli.model_switch import LAUNCH_NO, LAUNCH_YES, ROW_LOCKED, ROW_WITHHELD
 from localharness.cli.plugins_cmd import CONSENT, THIRD_PARTY_CONFIRM
 from localharness.config.loader import (
@@ -35,6 +36,7 @@ from localharness.config.trust import LAUNCH_KEYS, LAUNCH_MODEL_KEYS, LAUNCH_MOD
 from localharness.core.caps import Caps
 from localharness.core.content import MAX_REFERENCE_BYTES
 from localharness.orchestrator.task_flow.limits import FLOORS, LIMITS
+from localharness.orchestrator.task_flow.verbs import GONE_VERBS
 from localharness.plugins.api import Plugin, plugin_summary
 from localharness.plugins import hook_runner
 from localharness.plugins.builtin import BUILTIN_PLUGINS
@@ -2209,6 +2211,97 @@ def test_channel_docs_bites():
     for rel, needle in CHANNEL_DOC_NEEDLES:
         assert check_channel_docs({**texts, rel: _swap(texts[rel], needle, "x")}) == [f"{rel} does not say {needle}"]
     assert len(check_channel_docs({rel: "" for rel in texts})) == len(CHANNEL_DOC_NEEDLES)
+
+
+RETIRED_TASK_FLOW_KEYS = ("executor", "explorer", "flow_cap_minutes")
+GONE_PIPELINE_WORDS = ("executor", "explorer", "flow cap", "task pipeline", "stage pipeline", "running unit", "between units")
+TASK_PAGES = ("README.md", "SECURITY.md", "docs/mobile.md", "docs/zed.md", "docs/task-context.md", "docs/plugins/dispatch.md")
+
+
+def check_gone_task_words(texts: dict[str, str]) -> list[str]:
+    """No page names a `/task` verb that is gone or a word of the stage pipeline that went with them."""
+    out = []
+    for rel, text in texts.items():
+        flat = " ".join(text.split()).lower()
+        out += [f"{rel} names `/task {v}`, which is gone" for v in GONE_VERBS if f"/task {v}" in flat]
+        out += [f"{rel} names {w}, which is gone" for w in GONE_PIPELINE_WORDS if w in flat]
+    return out
+
+
+def test_gone_task_words_live():
+    assert check_gone_task_words({rel: _read(rel) for rel in TASK_PAGES}) == []
+
+
+def test_gone_task_words_bites():
+    for verb in GONE_VERBS:
+        assert check_gone_task_words({"README.md": f"Type /task {verb} to go on.\n"}) == [f"README.md names `/task {verb}`, which is gone"]
+    for word in GONE_PIPELINE_WORDS:
+        assert check_gone_task_words({"docs/zed.md": f"The {word.upper()} stops here.\n"}) == [f"docs/zed.md names {word}, which is gone"]
+    assert check_gone_task_words({"README.md": "Type /task show to read the note.\n"}) == []
+
+
+def check_changelog_removals(text: str) -> list[str]:
+    """The unreleased changelog entry names each `/task` verb and each `task_flow` key that is gone, says there is nothing to do, and the keys are no longer fields."""
+    entry = re.search(r"^## \[Unreleased\].*?(?=^## \[|\Z)", text, re.M | re.S)
+    flat = " ".join(entry.group(0).split()) if entry else ""
+    out = [f"the unreleased entry does not name the gone verb `{v}`" for v in GONE_VERBS if f"`{v}`" not in flat]
+    out += [f"the unreleased entry does not name `task_flow.{k}`" for k in RETIRED_TASK_FLOW_KEYS if f"`task_flow.{k}`" not in flat]
+    out += [f"TaskFlowConfig still has {k}" for k in RETIRED_TASK_FLOW_KEYS if k in TaskFlowConfig.model_fields]
+    return out + ([] if "so there is nothing to do" in flat else ["the unreleased entry does not say there is nothing to do"])
+
+
+def test_changelog_removals_live():
+    assert check_changelog_removals(_read("CHANGELOG.md")) == []
+
+
+def test_changelog_removals_bites():
+    text = _read("CHANGELOG.md")
+    for verb in GONE_VERBS:
+        assert check_changelog_removals(_swap(text, f"`{verb}`", "x")) == [f"the unreleased entry does not name the gone verb `{verb}`"]
+    for key in RETIRED_TASK_FLOW_KEYS:
+        assert check_changelog_removals(_swap(text, f"`task_flow.{key}`", "x")) == [f"the unreleased entry does not name `task_flow.{key}`"]
+    assert check_changelog_removals(_swap(text, "so there is nothing to do", "x")) == ["the unreleased entry does not say there is nothing to do"]
+    assert len(check_changelog_removals("# Changelog\n")) == len(GONE_VERBS) + len(RETIRED_TASK_FLOW_KEYS) + 1
+
+
+def check_reply_line_cut(security_text: str) -> list[str]:
+    """SECURITY.md says a held reply's first open point is cut to the length the code cuts it to."""
+    needle = f"cut to {len(finding_item('x' * 500))} characters and encrypted to the device"
+    return [] if needle in " ".join(security_text.split()) else [f"SECURITY.md does not say {needle}"]
+
+
+def test_reply_line_cut_live():
+    assert check_reply_line_cut(_read("SECURITY.md")) == []
+
+
+def test_reply_line_cut_bites():
+    text = _read("SECURITY.md")
+    assert check_reply_line_cut(_swap(text, "cut to 60 characters", "cut to 80 characters")) == [
+        f"SECURITY.md does not say cut to {len(finding_item('x' * 500))} characters and encrypted to the device"]
+
+
+BUILD_ID = re.compile(r"\b[A-Z]{3,6}-\d\d\b|\b(?:5[4-9]|6\d)-\d\d\b")
+
+
+def check_no_build_ids(texts: dict[str, str]) -> list[str]:
+    """No page of this release and no line of the unreleased changelog entry carries a build or requirement id."""
+    return [f"{rel}: id {m.group(0)!r}" for rel, text in texts.items() for m in BUILD_ID.finditer(text)]
+
+
+def _release_pages() -> dict[str, str]:
+    entry = re.search(r"^## \[Unreleased\].*?(?=^## \[|\Z)", _read("CHANGELOG.md"), re.M | re.S)
+    return {**{rel: _read(rel) for rel in (*TASK_PAGES, "docs/metaharness.md")}, "CHANGELOG.md [Unreleased]": entry.group(0) if entry else ""}
+
+
+def test_no_build_ids_live():
+    pages = _release_pages()
+    assert pages["CHANGELOG.md [Unreleased]"] and check_no_build_ids(pages) == []
+
+
+def test_no_build_ids_bites():
+    for text in ("covered by ABC-12 here", "see 58-03 for it", "XYZ-07 says so"):
+        assert check_no_build_ids({"README.md": text}) == [f"README.md: id {BUILD_ID.search(text).group(0)!r}"]
+    assert check_no_build_ids({"README.md": "Dated 2026-12-19, UTF-8 text, range 10-20.\n"}) == []
 
 
 # ---------------------------------------------------------------- check: what a plugin's session-start commands do
