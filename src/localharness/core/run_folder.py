@@ -36,7 +36,7 @@ except ImportError:  # Windows
 log = logging.getLogger(__name__)
 
 SCRATCH_SENTENCE = (
-    "Scratch is for files only you need; it is deleted when the task is cleared or replaced, or the "
+    "Scratch is for files only you need; it is deleted when the task is closed or cleared, or the "
     "session ends, so do not delete it yourself. Anything you hand the person goes in the project; "
     "name scratch files to the person by file name."
 )

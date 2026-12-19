@@ -146,7 +146,7 @@ def told_line(names: Sequence[str], *, phone: bool = False, tail: bool = True) -
         head = name.split("/")[0]
         folder = head if "/" in name and _TASK_FOLDER.fullmatch(head) else ""
         groups.setdefault(folder, []).append('"' + one_line(name.rsplit("/", 1)[-1])[:Caps.LINE] + '"')
-    parts = [f"scratch, gone when {f'{folder} is cleared or replaced, ' + ('' if phone else 'or ') if folder else ''}{end}: " + ", ".join(quoted)
+    parts = [f"scratch, gone when {f'{folder} is closed or cleared, ' + ('' if phone else 'or ') if folder else ''}{end}: " + ", ".join(quoted)
              for folder, quoted in groups.items()]
     return f"{NOTICE_MARK} " + " ".join(["; ".join(parts), *shown[_TOLD_NAMES:]]) + (" · ask for a copy in your project to keep it" if tail else "")
 

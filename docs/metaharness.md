@@ -104,7 +104,7 @@ A reader's findings reach the model fenced as data. The reply's reader is the on
 
 | Form | What it does |
 |------|--------------|
-| `/task` | The open task's note, with its header; with none open, `◆ task no task open`. `/task show` alone does the same. |
+| `/task` | The open task's note, with its header; with none open, `◆ no task open`. `/task show` alone does the same. |
 | `/task show reply` · `job` · `review` | Prints the last reply review, the job `jtbd` keeps, or what the `open` and `check` readers said. Each prints with no task open, and `no review yet` or `no job yet` when there is none. |
 | `/task clear` | Closes the open task, removes its scratch and keeps its note. |
 
@@ -132,7 +132,7 @@ The note is `tasks/tN.md` in the project's `.localharness/`, or `agents/<name>/t
 - The harness reads only a note it made in this session, at the path it made. A cloned repository can ship a `tN.md`; it is never read, and a new task takes the next free number.
 - A session starts with no task open and reads nothing from `tasks/`. To go on with an old job, point the model at the file as at any file, and it opens a task with what it finds. An in-process restart keeps the open task, and a wake from disk does not.
 - The old `agents/<name>/tasks/t<n>/` folders from before the three calls stay on disk, and nothing reads them.
-- A task's scratch is `.localharness/run/<id>/scratch/t<n>/` in the project (the config folder's `run/` for a session with no project), and the agent is told its path. It is removed when the task is closed or cleared and when the session ends. `/task clear` counts the files it removed (`◆ task cleared · t1 (2 scratch files) · note kept at <path>`; a count past 100 reads `100+`, and a zero count leaves the clause out). When a reply names a scratch file the turn made, one dim line follows it with the file's lifetime (`scratch, gone when t3 is cleared or replaced, or the session ends: "out.csv"`) and, the first time, `ask for a copy in your project to keep it`; on the phone it says `chat` and adds `or the server stops`. A session confined by `permissions.workspace_root` has scratch only when that root holds the project's `.localharness/`.
+- A task's scratch is `.localharness/run/<id>/scratch/t<n>/` in the project (the config folder's `run/` for a session with no project), and the agent is told its path. It is removed when the task is closed or cleared and when the session ends. `/task clear` counts the files it removed (`◆ task cleared · t1 (2 scratch files) · note kept at <path>`; a count past 100 reads `100+`, and a zero count leaves the clause out). When a reply names a scratch file the turn made, one dim line follows it with the file's lifetime (`scratch, gone when t3 is closed or cleared, or the session ends: "out.csv"`) and, the first time, `ask for a copy in your project to keep it`; on the phone it says `chat` and adds `or the server stops`. A session confined by `permissions.workspace_root` has scratch only when that root holds the project's `.localharness/`.
 - The refusal on the harness's own task and session folders: the agent's writes there are refused as harness state. The note under the project's `tasks/` is not in that class: the model may write and edit it as it does any project file the gate allows.
 
 ## Settings

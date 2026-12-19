@@ -61,14 +61,19 @@ def test_the_walk_is_bounded_and_follows_no_link(tmp_path):
 def test_names_are_grouped_by_folder_with_each_folders_lifetime_and_quoted():
     line = told_line(("out.csv", "t3/plot.png", "t3/a.txt"))
     assert line == ('◆ scratch, gone when the session ends: "out.csv"; '
-                    'scratch, gone when t3 is cleared or replaced, or the session ends: "plot.png", "a.txt"'
+                    'scratch, gone when t3 is closed or cleared, or the session ends: "plot.png", "a.txt"'
                     " · ask for a copy in your project to keep it")
+
+
+def test_the_model_is_told_scratch_goes_when_the_task_is_closed_or_cleared():
+    assert "when the task is closed or cleared, or the session ends" in " ".join(SCRATCH_SENTENCE.split())
+    assert "replaced" not in SCRATCH_SENTENCE
 
 
 def test_the_phone_says_chat_and_the_server_stops():
     assert told_line(("out.csv", "t3/a.txt"), phone=True, tail=False) == (
         '◆ scratch, gone when the chat ends or the server stops: "out.csv"; '
-        'scratch, gone when t3 is cleared or replaced, the chat ends or the server stops: "a.txt"')
+        'scratch, gone when t3 is closed or cleared, the chat ends or the server stops: "a.txt"')
 
 
 def test_more_than_five_names_end_and_n_more_and_none_is_no_line():

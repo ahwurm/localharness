@@ -35,7 +35,7 @@ def fill(text: str, fields: dict[str, Any]) -> str:
 def render(key: str, levers: Levers, **fields: Any) -> str:
     """The `LINES` row as the finished line a channel prints."""
     line, fields = LINES[key], {"cancel": levers[1], **fields}
-    return notice(fields.get("task", "task"), fill(line.state, fields), [fill(c, fields) for c in line.commands],
+    return notice(fields.get("task", ""), fill(line.state, fields), [fill(c, fields) for c in line.commands],
                   fill(line.tail, fields))
 
 

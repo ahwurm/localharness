@@ -211,9 +211,14 @@ async def test_task_bare_prints_the_header_and_the_note_and_one_notice_on_the_ph
     assert command(flow, "SHOW ") == command(flow, "")
 
 
+def test_the_no_task_row_is_said_once_through_the_same_rendering_as_the_others():
+    assert verbs.render("no task", BOX) == "◆ no task open"
+    assert verbs.render("no task", BOX, task="t3") == "◆ t3 no task open"
+
+
 def test_task_bare_with_no_task_open_says_so(tmp_path):
     flow = make_flow(tmp_path)[0]
-    assert command(flow, "") == ("◆ task no task open",) == show(flow)
+    assert command(flow, "") == ("◆ no task open",) == show(flow)
 
 
 def test_task_show_reply_job_and_review_print_with_no_task_open(tmp_path):
@@ -245,7 +250,7 @@ async def test_task_clear_closes_the_task_keeps_the_note_and_says_the_scratch_co
     assert command(flow, "clear") == (f"◆ task cleared · t1 (2 scratch files) · note kept at {path}",)
     assert flow.spine is None and flow.note() == "" and path.read_text() == JOB
     assert command(flow, "clear") == ("◆ task nothing to remove",)
-    assert command(flow, "") == ("◆ task no task open",)
+    assert command(flow, "") == ("◆ no task open",)
 
 
 async def test_task_clear_with_no_scratch_files_names_only_the_task_and_its_note(tmp_path):
@@ -305,7 +310,7 @@ async def test_repl_without_a_flow_says_no_task(tmp_path):
     repl = OrchestratorREPL(orchestrator=AgentCreationFlow(AgentCardRegistry()), agent_loop=FlowAgent(None),
                             channel=channel, bus=AsyncMock())
     await repl._handle_slash("/task show")
-    assert channel.notices == ["◆ task no task open"] and repl._slash_followup is None
+    assert channel.notices == ["◆ no task open"] and repl._slash_followup is None
 
 
 def test_channel_adapter_levers_come_from_the_stop_word_and_notice_falls_back_to_send_message():
