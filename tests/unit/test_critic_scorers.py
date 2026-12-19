@@ -13,7 +13,6 @@ from localharness.orchestrator.task_flow import panel as panel_module
 from localharness.orchestrator.task_flow.panel import (Finding, Panel, PanelInputs, PanelRun, load_critic, parse,
                                                        revision_request, FENCE_CLOSE)
 from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, limited, pass_line
-from localharness.orchestrator.task_flow.record import Unit
 from localharness.config.models import TaskFlowConfig
 
 MAX = LIMITS["revisions.reply"].ceiling
@@ -131,7 +130,7 @@ async def test_the_dial_sets_the_line_the_panel_tags_a_critics_answer_by(critic,
 
     panel = Panel(run_child, limited(SimpleNamespace(revisions={"reply": level}))[0])
     inputs = PanelInputs(brief="b", draft="d", turns=((1, "ask"),), critics=(critic,))
-    assert (await panel.run(Unit("reply", "panel"), inputs)).verdict == verdict
+    assert (await panel.run("reply", inputs)).verdict == verdict
 
 
 def _inputs():

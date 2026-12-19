@@ -194,7 +194,7 @@ async def _panel(flow: TaskFlow, unit: Unit) -> PanelResult:
     state = f"step {unit.step}/{steps} checking" if unit.boundary == "step" else f"{STAGES[unit.boundary].stage or 'task'} panel running"
     _running(flow, state, printed_bound(unit_minutes(unit, flow.limits), flow.cap.remaining()))
     inputs = PanelInputs(_brief(flow, unit), turns=tuple(typed_turns(flow.messages())), on_run=report)
-    return await flow.reply_panel.run(unit, inputs)
+    return await flow.reply_panel.run(unit.boundary, inputs)
 
 
 def _done(flow: TaskFlow, boundary: str, unit: Unit, filed=(), child: str = "", result: PanelResult | None = None,

@@ -24,7 +24,6 @@ from localharness.core.events import Action, TaskComplete
 from localharness.orchestrator.task_flow.panel import _MOVES, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
 from localharness.cli.repl import OrchestratorREPL
 from localharness.orchestrator.task_flow.limits import LIMITS as ROWS, Limits, limited
-from localharness.orchestrator.task_flow.record import Unit
 from tests.unit.test_subagent_children import FakeLoop, config_child, make_runner
 from tests.unit.test_capabilities import _builtin_registry
 
@@ -201,14 +200,14 @@ async def test_the_panel_judges_the_draft_the_person_would_receive(bus):
     seen = []
     real = panel.run
 
-    async def spy(unit, inputs, revise=None):
-        seen.append((unit, inputs, revise))
-        return await real(unit, inputs, revise)
+    async def spy(boundary, inputs):
+        seen.append((boundary, inputs))
+        return await real(boundary, inputs)
 
     panel.run = spy
     await turn(loop_of(Llm(["Hello there."]), bus, panel))
-    (unit, inputs, _), = seen
-    assert (unit.boundary, unit.kind) == ("reply", "panel")
+    (boundary, inputs), = seen
+    assert boundary == "reply"
     assert inputs.draft == "Hello there." and inputs.turns == ((0, "hello"),)
     assert inputs.critics == ("jtbd",) and "hello" in inputs.brief
 
@@ -1205,7 +1204,7 @@ def test_wire_reply_panel_hands_the_panel_the_stop_word_and_the_sink_and_compose
     _wire_reply_panel(ch, SimpleNamespace(stream_snapshot=lambda: {"phase": "writing"}), panel)
     assert panel.stop == word and panel.announce == ch.panel_started
     if hasattr(ch, "progress_source"):
-        panel._parts, panel._reply = ("checking reply", " 1/2", "factual", "up to 4 min"), True
+        panel._parts, panel._boundary = ("checking reply", " 1/2", "factual", "up to 4 min"), "reply"
         assert ch.progress_source()["text"].endswith(f"{word} delivers it unchecked")
 
 
@@ -1259,7 +1258,7 @@ async def test_status_tick_text_ends_with_the_phones_stop_clause_through_the_wir
     channel = await mobile_channel()
     panel = panel_of()
     _wire_reply_panel(channel, SimpleNamespace(stream_snapshot=lambda: None), panel)
-    panel._parts, panel._reply = ("checking reply", " 1/2", "factual", "up to 4 min"), True
+    panel._parts, panel._boundary = ("checking reply", " 1/2", "factual", "up to 4 min"), "reply"
     text = channel.status_frame().text
     assert text.endswith("stop delivers it unchecked") and len(text) <= Caps.LINE
     assert await channel.panel_started("checking reply") is None
@@ -1279,7 +1278,7 @@ async def test_acp_line_is_announced_once_through_the_message_channel_with_the_c
     panel = panel_of()
     _wire_reply_panel(channel, SimpleNamespace(stream_snapshot=lambda: None), panel)
     assert not hasattr(channel, "progress_source") or channel.progress_source is None
-    await panel.run(Unit("reply", "panel"), PanelInputs(brief="b", draft="Hello.", critics=("factual", "jtbd")))
+    await panel.run("reply", PanelInputs(brief="b", draft="Hello.", critics=("factual", "jtbd")))
     assert sent == ["checking reply · 2 critics · cancel delivers it unchecked"]
 
 
@@ -1641,11 +1640,11 @@ async def test_jtbd_reads_the_turns_steps_and_checks_on_a_reply_and_the_draft_al
 
     brief = reply_brief("ask", ["/w/a.md"], ["h1"], "", "Keep every scene.", "- You wrote a.md")
     inputs = PanelInputs(brief, draft="the draft", turns=((1, "ask"),), critics=("jtbd",))
-    await Panel(child, LIMITS).run(Unit("reply", "panel"), inputs)
+    await Panel(child, LIMITS).run("reply", inputs)
     text = seen["jtbd"][0]
     for needle in ("You wrote a.md", "Keep every scene.", "/w/a.md", "h1", "the reply under review"):
         assert needle in text
     assert text.index("the person's typed turns") < text.index("the current jtbd.md") < text.index("Today is")
-    await Panel(child, LIMITS).run(Unit("plan", "panel"), PanelInputs("PLANBRIEF", draft="the plan", turns=((1, "ask"),), critics=("jtbd",)))
+    await Panel(child, LIMITS).run("plan", PanelInputs("PLANBRIEF", draft="the plan", turns=((1, "ask"),), critics=("jtbd",)))
     stage = seen["jtbd"][1]
     assert "the draft or doc under review" in stage and "PLANBRIEF" not in stage and "You wrote a.md" not in stage

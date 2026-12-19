@@ -112,7 +112,7 @@ async def test_only_the_fact_critics_on_a_reply_panel_hold_the_web_tools(unit, w
         return NONE
 
     critics = ("jtbd", "factual", "big-picture")
-    await Panel(child, LIMITS, cap=FlowCap(180)).run(Unit(unit, "panel"), PanelInputs("d", turns=JOB, critics=critics))
+    await Panel(child, LIMITS, cap=FlowCap(180)).run(unit, PanelInputs("d", turns=JOB, critics=critics))
     with_web = [*panel.CRITIC_TOOLS, *panel.WEB_CRITIC_TOOLS]
     assert {n for n, tools in held.items() if tools == with_web} == web
     assert all(tools in (list(panel.CRITIC_TOOLS), with_web) for tools in held.values())
@@ -458,7 +458,7 @@ def test_the_class_tables_are_disjoint_code_constants():
     assert panel.CLASSLESS_TOOLS == {"task", "skill"} and panel.WRITE_TOOLS == {"write", "edit"}
 
 
-PLAN = Unit("plan", "panel")
+PLAN = "plan"
 JOB = ((1, "fix the login bug"),)
 
 
@@ -507,7 +507,7 @@ async def test_panel_run_passes_a_clean_readable_panel():
     assert (result.verdict, result.blockers, result.finding, result.draft) == ("pass", 0, "", "d")
 
 
-REPLY = Unit("reply", "panel")
+REPLY = "reply"
 LIMITS = limited(None)[0]
 
 
@@ -664,7 +664,7 @@ async def test_empty_panel_configs_still_run_the_floor(unit):
     limits, _ = limited(TaskFlowConfig(panels={"reply": [], "plan": []}))
     child = sequenced({})
     await Panel(child, limits).run(unit, PanelInputs("p", turns=JOB))
-    assert [n for n, _ in child.calls] == list(panel_critics(unit.boundary, LIMITS))
+    assert [n for n, _ in child.calls] == list(panel_critics(unit, LIMITS))
 
 
 async def test_a_fourth_addition_never_runs():
@@ -1009,7 +1009,7 @@ async def test_a_refusal_from_the_report_never_replaces_a_cancel():
         raise Refused("t1 is read-only")
 
     inputs = PanelInputs("brief", critics=("factual",), on_run=refuse)
-    running = asyncio.create_task(Panel(hang, LIMITS).run(Unit("plan", "panel"), inputs))
+    running = asyncio.create_task(Panel(hang, LIMITS).run("plan", inputs))
     await started.wait()
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1022,7 +1022,7 @@ async def test_a_refusal_from_the_report_on_the_normal_path_reaches_the_caller()
 
     child = sequenced({"factual": ["NONE"]})
     with pytest.raises(Refused):
-        await Panel(child, LIMITS).run(Unit("plan", "panel"), PanelInputs("brief", critics=("factual",), on_run=refuse))
+        await Panel(child, LIMITS).run("plan", PanelInputs("brief", critics=("factual",), on_run=refuse))
 
 
 def briefing(answers=None):

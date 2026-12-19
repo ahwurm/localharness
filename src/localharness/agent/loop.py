@@ -3464,7 +3464,6 @@ class AgentLoop:
     ) -> tuple[str, str | None, str, int, int, tuple]:
         """The reply panel's judgment of a draft the turn's tool calls shaped: (the summary to deliver, the verdict, the finding, blockers, notes, the findings); a draft written with no tool call goes as it is."""
         from localharness.orchestrator.task_flow.panel import CLASSLESS_TOOLS, PanelInputs, finding_text, reply_brief, sense, trail, typed_turns
-        from localharness.orchestrator.task_flow.record import Unit
         from localharness.tools.builtin.skill_tool import review_of
         panel = self.reply_panel
         summary = _clean_summary(_format_completion_summary(session, content))
@@ -3492,7 +3491,7 @@ class AgentLoop:
                     critics=critics or sense(calls, self.fetched, panel.jtbd_stood, panel.limits),
                 )
                 async with cut:
-                    result = await panel.run(Unit("reply", "panel"), inputs)
+                    result = await panel.run("reply", inputs)
                 verdict, finding, findings = result.verdict, result.finding, result.findings
                 blockers, notes = result.blockers, len(result.findings) - result.blockers
                 if verdict == "unreviewed":

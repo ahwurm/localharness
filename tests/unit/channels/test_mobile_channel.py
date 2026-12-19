@@ -817,7 +817,7 @@ async def test_status_tick_text_carries_the_panels_text_and_typing_waits_while_a
     flow.reply_panel.set_phase("step 2/5 executing · up to 25 min")
     text = channel.status_frame().text
     assert text == "step 2/5 executing · up to 25 min · typing waits" and channel.status_frame().phase == "writing"
-    flow.reply_panel._reply, flow.reply_panel.stop = True, "stop"
+    flow.reply_panel._boundary, flow.reply_panel.stop = "reply", "stop"
     assert channel.status_frame().text.endswith("stop delivers it unchecked")
 
 

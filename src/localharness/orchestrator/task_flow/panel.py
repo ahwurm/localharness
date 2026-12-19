@@ -529,7 +529,7 @@ class Panel:
         self._last = ""
         self._parts: tuple[str, str, str, str] | None = None
         self._phase: str | None = None
-        self._reply = False
+        self._boundary: str | None = None
         self.reply_rows = True
         self.reply_opening = True
         self.jtbd_stood = False
@@ -541,7 +541,7 @@ class Panel:
         self.on_delivered: Callable[[str | None], None] | None = None
 
     def _tail(self) -> str:
-        if not self._reply:
+        if self._boundary != "reply":
             return "typing waits"
         return f"{self.stop} delivers it unchecked" if self.stop else ""
 
@@ -579,14 +579,14 @@ class Panel:
         brief = self._brief(inputs)
         passing = pass_line(self.limits.revisions["reply"])
         if name != "jtbd":
-            web = self.web_tools if self._reply and name in WEB_CRITICS else ()
+            web = self.web_tools if self._boundary == "reply" and name in WEB_CRITICS else ()
             return await run_critic(name, brief, self._child, budget, passing, inputs.handles, web), ""
         block = turns_block(list(inputs.turns)) or "none: no typed turn this session"
         shown = {n for n, _ in inputs.turns if re.search(rf"(?m)^turn {n}:", block)}
         job = self.docs.read_session("jtbd.md").strip() if self.docs else ""
         brief = "\n\n".join((_data("the person's typed turns this session", block),
                               _data("the current jtbd.md", job or "none yet"),
-                              brief if self._reply else self._draft(inputs, "the draft or doc under review")))
+                              brief if self._boundary == "reply" else self._draft(inputs, "the draft or doc under review")))
         result = await _ask(name, brief, self._child, budget, inputs.handles)
         head, tail = (_JOB_RULE.split(_HARNESS_NOTE.sub("", result.raw), maxsplit=1) + [""])[:2]
         parsed, job = apply_jtbd(parse(name, head, result.terminated_reason, passing), tail, shown, self.docs if inputs.turns else None)
@@ -645,10 +645,10 @@ class Panel:
         try:
             for f in one.findings:
                 if f.tag != "NOTE":
-                    self._send(name, f"{f.tag.lower()} {f.rule}", " — to 9: ".join(p for p in (f.evidence, f.fix) if p), reply=self._reply)
+                    self._send(name, f"{f.tag.lower()} {f.rule}", " — to 9: ".join(p for p in (f.evidence, f.fix) if p), reply=self._boundary == "reply")
             notes = sum(f.tag == "NOTE" for f in one.findings)
             if one.clean or not any(f.tag != "NOTE" for f in one.findings):
-                self._send(name, "pass", f"{notes} note{'s' * (notes != 1)}" if notes else "", reply=self._reply)
+                self._send(name, "pass", f"{notes} note{'s' * (notes != 1)}" if notes else "", reply=self._boundary == "reply")
         except Exception:
             log.warning("a critic line failed", exc_info=True)
 
@@ -690,26 +690,26 @@ class Panel:
         except Exception:
             log.warning("the reply panel's start announcement failed", exc_info=True)
 
-    async def run(self, unit: Unit, inputs: PanelInputs) -> PanelResult:
+    async def run(self, boundary: str, inputs: PanelInputs) -> PanelResult:
         """One panel over one draft or doc; a blocked reply goes back to the root for another round, never revised here."""
-        names = tuple(inputs.critics) if inputs.critics is not None else panel_critics(unit.boundary, self.limits)
-        cap = self.cap if unit.boundary != "reply" else None
+        names = tuple(inputs.critics) if inputs.critics is not None else panel_critics(boundary, self.limits)
+        cap = self.cap if boundary != "reply" else None
         draft, used, verdict = inputs.draft, 0, None
-        self._reply = unit.boundary == "reply"
+        self._boundary = boundary
         try:
-            if self.announce and self._reply:
+            if self.announce and boundary == "reply":
                 await self._announce(names, 0)
             run, job = await self._once(inputs, names, "checking", 0, cap)
         finally:
-            self._parts, self._reply = None, False
-        if job and self.emit and unit.boundary == "reply" and inputs.turns:
+            self._parts, self._boundary = None, None
+        if job and self.emit and boundary == "reply" and inputs.turns:
             tail = f"turn {inputs.turns[-1][0]}"
             try:
                 self._send("job", f"now: {job.lstrip('# ')[:Caps.LINE - len(f'◆ job now:  · {tail}')]}", tail, reply=True)
             except Exception:
                 log.warning("the job line failed", exc_info=True)
         verdict = verdict or run.verdict
-        if unit.boundary == "reply":
+        if boundary == "reply":
             self._rounds(draft, run, verdict)
             self.rounds.append(len(names))
         first = next((f for f in run.findings if f.tag == "BLOCKER"), None)
