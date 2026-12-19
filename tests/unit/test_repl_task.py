@@ -379,6 +379,17 @@ async def test_repl_a_task_read_typed_mid_turn_is_answered_at_once_through_the_i
     await end(repl)
 
 
+@pytest.mark.parametrize("line, read", [
+    ("/task", True), ("/TASK", True), ("/task show", True), ("/Task SHOW reply", True), ("/task show job", True),
+    ("/task show Review", True), ("/task\tshow", False), ("/task\nshow me what to do\nand then", False),
+    ("/task\x1fshow", False), ("/task clear", False), ("/tasks", False), ("/task shown", False)])
+def test_a_task_read_mid_turn_is_a_line_the_idle_slash_table_takes_as_a_read(line, read):
+    from localharness.cli.slash_commands import find_row
+
+    assert (verbs.task_read(line) is not None) is read
+    assert not read or find_row(line.lower().strip()).name == "/task"
+
+
 async def test_repl_a_task_read_mid_turn_with_no_task_open_says_so_and_queues_nothing(tmp_path):
     flow, *_ = make_flow(tmp_path)
 

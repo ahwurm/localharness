@@ -50,6 +50,7 @@ def progress(flow: Any, subject: str, state: str, commands: tuple[str, ...], tai
 USAGE = "usage: /task · /task show [reply|job|review] · /task clear"
 GONE_VERBS = ("new", "research", "plan", "run", "accept", "stop")
 GONE = "/task {verb} is gone: tell the agent what you want · /task prints the note · /task clear closes it"
+READS = ("", "show")
 SHOW = {"reply": ("reply-review.md", NO_REVIEW), "job": ("jtbd.md", "no job yet"), "review": ("task-review.md", NO_REVIEW)}
 
 
@@ -112,11 +113,15 @@ def running_now(flow: Any, levers: Levers) -> str:
     return notice(_label(flow), flow.panel.status_text() or "turn running", [levers[1]])
 
 
+def reads(args: str) -> bool:
+    return (args.split(maxsplit=1) or [""])[0].lower() in READS
+
+
 def task_read(text: str) -> str | None:
-    """The arguments of a typed `/task` that only reads (bare, or `show …`), which a running turn does not hold back; else None."""
-    name, *rest = text.split(maxsplit=1) or [""]
-    args = "".join(rest)
-    return args if name.lower() == "/task" and (args.split(maxsplit=1) or [""])[0].lower() in ("", "show") else None
+    """The arguments of a `/task` that only reads, in the slash table's form (`/task` alone or then a space), which a running turn does not hold back; else None."""
+    line = text.strip()
+    args = line[len("/task"):]
+    return args if (line.lower() + " ").startswith("/task ") and reads(args) else None
 
 
 def mid_turn(flow: Any, levers: Levers, route: str) -> str:
@@ -131,9 +136,7 @@ def task_command(flow: Any, args: str, *, levers: Levers, phone: bool = False) -
     if verb in GONE_VERBS:
         return (GONE.format(verb=verb),)
     try:
-        if verb == "":
-            return _bare(flow, levers, phone)
-        if verb == "show":
+        if verb in READS:
             return _show(flow, arg, levers, phone)
         if verb == "clear":
             return _clear(flow)

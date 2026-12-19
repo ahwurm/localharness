@@ -89,7 +89,7 @@ from localharness.core.events import (
     TurnFailed,
 )
 from localharness.core.run_folder import begin, end
-from localharness.orchestrator.task_flow.verbs import render, running_now, task_command, task_read, turn_end
+from localharness.orchestrator.task_flow.verbs import reads, render, running_now, task_command, turn_end
 
 log = logging.getLogger(__name__)
 
@@ -780,10 +780,7 @@ class AcpChannel(ChannelAdapter):
         task_arg = _task_command(text)
         if task_arg is not None:
             if self._turn_running():
-                if task_read(text) is None:
-                    await self.send_notice(running_now(self._flow, self.levers()))
-                else:
-                    await self._verb(task_arg)
+                await (self._verb(task_arg) if reads(task_arg) else self.send_notice(running_now(self._flow, self.levers())))
                 return PromptResponse(stop_reason="end_turn")
             return await self._await_turn(asyncio.create_task(self._task_verb(task_arg)))
         return await self._await_turn(
