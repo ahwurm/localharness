@@ -841,7 +841,7 @@ def _task_flow_notes(config_dir: Path, name: str = "scout") -> tuple[str, ...]:
 def test_task_flow_executor_in_an_agent_file_is_dropped_the_agent_loads_and_the_receipt_is_said_once(tmp_path):
     import pytest
 
-    from localharness.config.loader import ConfigLoader, ConfigValidationError
+    from localharness.config.loader import RETIRED_KEY_HINT, ConfigLoader, ConfigValidationError
     from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
 
     cfg = _current_config(tmp_path)
@@ -851,7 +851,8 @@ def test_task_flow_executor_in_an_agent_file_is_dropped_the_agent_loads_and_the_
     before, original = agent.read_bytes(), yaml.safe_load(agent.read_text())
     with pytest.raises(ConfigValidationError) as refused:
         ConfigLoader(config_dir=tmp_path, local_config_dir=None).load_agent("scout")
-    assert "task_flow.executor" in str(refused.value) and "Extra inputs are not permitted" in str(refused.value)
+    line = agent.read_text().splitlines().index("  executor:") + 1
+    assert f"task_flow.executor (line {line}): {RETIRED_KEY_HINT}" in str(refused.value)
 
     _original, p = load_plan(cfg)
     assert p is not None and [s.path for s in p.sidecars] == [agent]
@@ -979,8 +980,8 @@ def test_task_flow_in_a_file_that_cannot_be_written_stays_and_the_receipt_is_not
 
     import pytest
 
-    from localharness.config.loader import ConfigLoader, ConfigValidationError
-    from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
+    from localharness.config.loader import RETIRED_KEY_HINT, ConfigLoader, ConfigValidationError
+    from localharness.config.migrate import RETIRED_TASK_FLOW_KEYS, TASK_FLOW_DROPPED, load_plan
 
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         pytest.skip("root writes a read-only file")
@@ -991,12 +992,35 @@ def test_task_flow_in_a_file_that_cannot_be_written_stays_and_the_receipt_is_not
     try:
         out = _start_receipt(cfg)
         err = " ".join(capsys.readouterr().err.split())
-        assert "Could not finish updating the config" in err and str(agent) in err
+        assert err.count("Could not finish updating the config") == 1 and str(agent) in err
+        assert err.endswith(f"continuing with the current config, but no agent {agent} sets will load "
+                            "until its retired task_flow key is deleted.")
         assert TASK_FLOW_DROPPED not in out and TASK_FLOW_DROPPED not in err
         assert agent.read_bytes() == before and list((tmp_path / "agents").glob("scout.yaml.bak-*")) == []
         assert [s.path for s in load_plan(cfg)[1].sidecars] == [agent]
-        with pytest.raises(ConfigValidationError):
+        with pytest.raises(ConfigValidationError) as refused:
             ConfigLoader(config_dir=tmp_path, local_config_dir=None).load_agent("scout")
+        assert all(f"task_flow.{key} (line" in str(refused.value) for key in RETIRED_TASK_FLOW_KEYS)
+        assert str(refused.value).count(RETIRED_KEY_HINT) == len(RETIRED_TASK_FLOW_KEYS)
+    finally:
+        agent.chmod(0o644)
+
+
+def test_task_flow_a_file_that_cannot_be_written_and_loads_anyway_keeps_the_shared_sentence(tmp_path, capsys):
+    import os
+
+    import pytest
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes a read-only file")
+    cfg = _current_config(tmp_path)
+    agent = _agent_with_task_flow(tmp_path, "scout", {"revisions": {"reply": 2, "plan": 3}})
+    agent.chmod(0o444)
+    try:
+        _start_receipt(cfg)
+        err = " ".join(capsys.readouterr().err.split())
+        assert str(agent) in err and err.endswith("Run 'localharness config migrate' to finish; "
+                                                  "continuing with the current config.")
     finally:
         agent.chmod(0o644)
 

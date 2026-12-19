@@ -162,6 +162,7 @@ SELF_CHECK_DROPPED = "agent.self_check dropped from config; the critics replace 
 
 TASK_FLOW_DROPPED = "task_flow.executor, explorer, flow_cap_minutes and revisions or panels entries for a removed stage dropped from config; the stage pipeline is gone"
 """The receipt line when a global file's retired task_flow entries were dropped."""
+RETIRED_TASK_FLOW_KEYS = ("executor", "explorer", "flow_cap_minutes")
 
 
 SIDECAR_DIRS: tuple[str, ...] = ("agents", "divisions")
@@ -391,7 +392,7 @@ def _drop_retired_task_flow(section: object) -> tuple[object, tuple[str, ...]]:
     kept: dict = {}
     dropped: list[str] = []
     for key, value in flow.items():
-        if key in ("executor", "explorer", "flow_cap_minutes"):
+        if key in RETIRED_TASK_FLOW_KEYS:
             dropped.append(f"task_flow.{key}")
         elif key in live and isinstance(value, dict):
             kept[key] = {k: v for k, v in value.items() if live[key](k)}

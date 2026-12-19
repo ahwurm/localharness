@@ -43,8 +43,12 @@ from localharness.config.redact import (
 from localharness.config.plugin_sections import (
     CORE_AGENT_KEYS, CORE_HARNESS_KEYS, split_plugin_keys, unowned_hint,
 )
+from localharness.config.migrate import RETIRED_TASK_FLOW_KEYS
 
 log = logging.getLogger(__name__)
+
+RETIRED_KEY_HINT = ("retired with the stage pipeline; delete it, or make the file writable and run "
+                    "'localharness config migrate'")
 
 
 def _narrowing_notice(subject: str, file: Any, value: Any, text: str) -> Notice:
@@ -321,6 +325,9 @@ def _field_error(field_path: str, err: Any, message: str, yaml_line: Optional[in
     """One pydantic error as a ConfigFieldError that is safe to print (R16): its message scrubbed of
     `secrets` (what the data `model` validated holds at secret fields), its value masked on or
     inside a secret field, and withheld for a key the model does not have."""
+    loc = tuple(err["loc"])
+    if err["type"] == "extra_forbidden" and loc[-2:-1] == ("task_flow",) and loc[-1] in RETIRED_TASK_FLOW_KEYS:
+        message = RETIRED_KEY_HINT
     return ConfigFieldError(field_path, err.get("input"), scrub(message, secrets), yaml_line,
                             secrets=secrets, secret=at_secret(model, err["loc"]),
                             withheld=err["type"] == "extra_forbidden", kind=str(err["type"]))
