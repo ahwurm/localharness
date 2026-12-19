@@ -353,7 +353,7 @@ class ToolRegistry:
         for name in dict.fromkeys([*self._tools["global"], *self._division_tools.get(division_id, {}),
                                    *self._agent_tools.get(agent_id, {}), *add]):
             tool, under_its_own_name = hold(name)
-            if under_its_own_name:
+            if tool is not None and under_its_own_name:
                 resolved[name] = tool
 
         for entry in add:
