@@ -29,7 +29,7 @@ _DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 _ATTEMPTS = 8
 _SPINE = re.compile(r"t([0-9]{1,6})\.md")
 _CEILING = 999_999
-NOT_REWRITTEN = "the gate would not let a write to {path} through now, so the note is as it was"
+NOT_REWRITTEN = "the gate would not let this write to {path} through, so the note is as it was"
 _FOLDER_GONE = "the folder that held t{n} is gone; close the task and open it again"
 _SCRATCH_COUNT_CAP = 100
 NO_REVIEW = "no review yet"
@@ -439,7 +439,7 @@ class Spine:
     def write(self, text: str, would_write: Callable[[str, str], bool], now: float) -> str | None:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
         if self.in_project and not would_write(str(self.path), text):
-            return NOT_REWRITTEN.format(path=self.path)
+            return NOT_REWRITTEN.format(path=one_line(str(self.path)))
         try:
             with self._folder(create=True) as fd:
                 _write_in(fd, self.path.name, text)

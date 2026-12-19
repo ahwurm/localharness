@@ -11,7 +11,6 @@ from localharness.agent.subagent import _config_child_allowed
 from localharness.config.models import AgentConfig, TaskFlowConfig, ToolConfig
 from localharness.core.run_folder import SCRATCH_SENTENCE
 from localharness.orchestrator.task_flow import CHECK_TAKES, CLEAN_READ, NO_TASK, NOTHING_NEW, READER_GONE, REVIEW_OFF_READ
-from localharness.orchestrator.task_flow.filer import NOT_REWRITTEN
 from localharness.orchestrator.task_flow.panel import PanelInputs
 from localharness.orchestrator.task_flow.runner import NO_SCRATCH, scratch_line
 from localharness.tools.builtin.task_tool import TaskTool, description
@@ -242,7 +241,7 @@ async def test_task_tool_a_session_that_turns_read_only_refuses_the_next_rewrite
     assert path == project / ".localharness" / "tasks" / "t1.md"
     gate.mode = "read-only"
     rows.clear()
-    assert await run(flow, "open", "Job: something else") == NOT_REWRITTEN.format(path=path)
+    assert await run(flow, "open", "Job: something else") == f"the gate would not let this write to {path} through, so the note is as it was"
     assert path.read_text() == JOB and flow.spine.written == JOB and len(script.calls) == 1 and rows == []
     assert JOB in flow.note()
 
@@ -607,10 +606,13 @@ def test_the_flow_reaches_the_critic_harness_only_through_the_panels_run_and_its
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a folder name with a line break")
-async def test_task_tool_the_opened_and_written_results_carry_the_path_on_one_sanitised_line(tmp_path):
+async def test_task_tool_the_opened_written_refused_and_closed_results_carry_the_path_on_one_sanitised_line(tmp_path):
     flow = make_flow(tmp_path / "a\x1b[31mb\nc")[0]
     for out in (await flow.open(JOB), await flow.open("Job: second cut")):
         assert "\x1b" not in out and out.splitlines()[1:] == [CLEAN_READ]
+    flow.would_write = lambda path, text: False
+    for out in (await flow.open("Job: third cut"), flow.close()):
+        assert "\x1b" not in out and len(out.splitlines()) == 1
 
 
 async def test_task_tool_a_sink_that_raises_on_the_running_row_leaves_open_and_check_their_results(tmp_path):

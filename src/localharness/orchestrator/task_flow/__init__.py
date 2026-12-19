@@ -130,7 +130,7 @@ class TaskFlow:
             return "no task is open"
         n, path, _ = ended
         self._tell(f"t{n} · closed by the agent · note kept at {path}")
-        return f"t{n} closed; its note stays at {path}"
+        return f"t{n} closed; its note stays at {one_line(str(path))}"
 
     def note(self) -> str:
         return root_note(self)
