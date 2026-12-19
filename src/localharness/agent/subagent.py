@@ -1993,6 +1993,7 @@ def make_explore_agent_runner(
     ) = None,
     token_counter: Any = None,
     window: Callable[[], int | None] | None = None,
+    spine: Callable[[], str] | None = None,
     depth: int = 0,
     max_subagent_depth: int = MAX_DEPTH,
     available_agents: Iterable[str] | None = None,
@@ -2226,6 +2227,8 @@ def make_explore_agent_runner(
                          grant_handles: list[str] | None = None,
                          shape: str | None = None, tools: list[str] | None = None) -> DelegationResult:
         name = _sanitize_agent_name(agent_id)
+        if spine is not None and (block := spine()):
+            task = f"{task}\n\n{block}"
         if delegatees is not None and name not in delegatees:
             raise DelegationArgError(
                 f"you may delegate only to {', '.join(delegatees)}, not {agent_id[:64]!r}. "

@@ -422,6 +422,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
     from localharness.orchestrator.task_flow import TaskFlow
     from localharness.orchestrator.task_flow.filer import Docs
     from localharness.orchestrator.task_flow.panel import Panel
+    from localharness.orchestrator.task_flow.runner import spine_block
     from localharness.tools.registry import ToolRegistry
 
     if agent_config is None:
@@ -618,6 +619,7 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
                 # (_cruncher_chunk_chars) tracks the REAL served window, not an aspirational one.
                 token_counter=token_counter,
                 window=lambda: effective_max_context_tokens,
+                spine=lambda: spine_block(flow) if flow is not None else "",
                 depth=0,
                 available_agents=_bench_agents,
                 parent_store=bench_store,

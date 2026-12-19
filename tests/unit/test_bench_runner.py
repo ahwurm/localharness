@@ -1255,6 +1255,40 @@ async def test_task_flow_loop_binds_the_spine_sentence_flag_to_the_bench_loop(tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_flow", [True, False])
+async def test_spine_bench_hands_a_helper_the_open_tasks_note(tmp_path, monkeypatch, with_flow):
+    import tempfile
+    import localharness.agent.subagent as subagent
+    from localharness.bench import runner as bench_runner
+    from localharness.core.bus import EventBus
+    from localharness.orchestrator.task_flow.runner import SPINE_LABEL, spine_block
+
+    briefs = []
+
+    async def record(task, **kwargs):
+        briefs.append(task)
+        return "ok"
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(subagent, "dispatch_explore_subagent", record)
+    loop = await bench_runner._build_agent_loop(
+        bus=EventBus(), llm_client=None, scenario=_flow_scen(task_flow=with_flow, tools_allowed=["agent"]))
+    try:
+        (tool,) = [t for t in loop._tools.global_tools() if t.info().name == "agent"]
+        if with_flow:
+            await loop._flow.open("Job: export the orders as CSV\nAsks: one file per month")
+        await tool._agent_runner("explore", "look")
+        brief = briefs[0]
+        if with_flow:
+            block = spine_block(loop._flow)
+            assert brief.startswith("look") and brief.endswith("\n\n" + block) and brief.count(block) == 1
+        else:
+            assert brief.endswith("look") and SPINE_LABEL not in brief
+    finally:
+        await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
+
+
+@pytest.mark.asyncio
 async def test_scenario_without_task_flow_builds_no_panel_no_state_dir(tmp_path, monkeypatch):
     import tempfile
     from localharness.bench import runner as bench_runner

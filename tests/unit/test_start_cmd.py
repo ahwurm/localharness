@@ -3644,6 +3644,35 @@ async def test_task_flow_start_binds_the_spine_sentence_flag_to_the_running_loop
     assert flow.note() == (AFTER_COMPACTION if compacted else "")
 
 
+async def test_spine_start_hands_a_helper_the_open_tasks_note_once(tmp_path, monkeypatch):
+    import localharness.agent.subagent as subagent
+    from localharness.cli.start_cmd import _start_async
+    from localharness.orchestrator.task_flow.runner import SPINE_LABEL, spine_block
+
+    briefs = []
+
+    async def record(task, **kwargs):
+        briefs.append(task)
+        return "ok"
+
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    seen = _capture_start(monkeypatch)
+    monkeypatch.setattr(subagent, "dispatch_explore_subagent", record)
+    await _start_async(None, False, False, str(tmp_path))
+    kw = seen["loop"][0]
+    flow = kw["request_note"].__self__
+    (tool,) = [t for t in kw["tool_registry"].global_tools() if t.info().name == "agent"]
+    flow.panel.level = 0
+    await flow.open("Job: export the orders as CSV\nAsks: one file per month")
+    await tool._agent_runner("explore", "look")
+    block = spine_block(flow)
+    assert briefs[0].startswith("look") and briefs[0].endswith("\n\n" + block)
+    assert briefs[0].count(block) == 1 and briefs[0].count(SPINE_LABEL) == 1
+    flow.close()
+    await tool._agent_runner("explore", "look")
+    assert briefs[1].endswith("look") and SPINE_LABEL not in briefs[1]
+
+
 async def test_task_flow_start_holds_no_spine_makes_no_tasks_folder_and_reads_none_that_is_there(tmp_path, monkeypatch):
     from localharness.cli.start_cmd import _start_async
 

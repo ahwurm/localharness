@@ -3378,6 +3378,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             load_builtin_override=_override_builtin,
             token_counter=token_counter,
             window=lambda: ctx_mgr.max_context_tokens,
+            spine=lambda: spine_block(flow),
             # Real, config-capped recursion depth: the orchestrator is depth 0; a non-leaf child
             # (e.g. web-researcher) may nest a grandchild (search-verifier) up to this cap.
             depth=0,
@@ -3425,6 +3426,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.agent.subagent import builtin_toolset
         from localharness.orchestrator.task_flow.filer import Docs, Refused
         from localharness.orchestrator.task_flow.panel import Panel
+        from localharness.orchestrator.task_flow.runner import spine_block
         from localharness.tools.builtin.task_tool import TaskTool
         flow_sink: list = []  # the channel fills it once it exists
         emit = lambda *row: flow_sink[0](*row) if flow_sink else None  # noqa: E731
