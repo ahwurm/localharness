@@ -650,7 +650,8 @@ async def _build_agent_loop(bus: EventBus, llm_client: Any, scenario: ScenarioSp
             docs = Docs(flow_dir, False, agent_config.name, flow_dir / "scratch")
             flow = TaskFlow(
                 panel=Panel.build(_agent_runner.run_config_child, agent_config.task_flow, emit=emit, docs=docs)[0],
-                emit=emit, docs=docs, turn_evidence=lambda: loop.turn_evidence(), messages=lambda: loop.messages())
+                emit=emit, docs=docs, turn_evidence=lambda: loop.turn_evidence(), messages=lambda: loop.messages(),
+                just_compacted=lambda: loop.just_compacted())
         if flow is not None and "task" in scenario.tools_allowed:
             from localharness.tools.builtin.task_tool import TaskTool
             tool_registry._tools["global"]["task"] = TaskTool(flow)

@@ -3439,6 +3439,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             would_write=lambda path, text: agent_loop.would_write(path, text),
             turn_evidence=lambda: agent_loop.turn_evidence(),
             messages=lambda: agent_loop.messages(),
+            just_compacted=lambda: agent_loop.just_compacted(),
             carried=resume.task if resume is not None and not resume.slept else None,
         )
         await tool_registry.register(TaskTool(flow), scope="global")

@@ -3630,6 +3630,20 @@ async def test_task_flow_start_hands_the_loop_the_panel_and_the_note_and_registe
     assert kw["tool_registry"].schema_of("task").result_origin == "untrusted"
 
 
+@pytest.mark.parametrize("compacted", [True, False])
+async def test_task_flow_start_binds_the_spine_sentence_flag_to_the_running_loop(tmp_path, monkeypatch, compacted):
+    from localharness.agent.loop import AgentLoop
+    from localharness.cli.start_cmd import _start_async
+    from localharness.orchestrator.task_flow.runner import AFTER_COMPACTION
+
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    seen = _capture_start(monkeypatch)
+    monkeypatch.setattr(AgentLoop, "just_compacted", lambda self: compacted)
+    await _start_async(None, False, False, str(tmp_path))
+    flow = seen["loop"][0]["request_note"].__self__
+    assert flow.note() == (AFTER_COMPACTION if compacted else "")
+
+
 async def test_task_flow_start_holds_no_spine_makes_no_tasks_folder_and_reads_none_that_is_there(tmp_path, monkeypatch):
     from localharness.cli.start_cmd import _start_async
 

@@ -1235,6 +1235,26 @@ async def test_task_flow_loop_holds_a_flow_with_no_project_and_its_spine_stays_i
 
 
 @pytest.mark.asyncio
+async def test_task_flow_loop_binds_the_spine_sentence_flag_to_the_bench_loop(tmp_path, monkeypatch):
+    import tempfile
+    from localharness.agent.loop import AgentLoop
+    from localharness.bench import runner as bench_runner
+    from localharness.core.bus import EventBus
+    from localharness.orchestrator.task_flow.runner import AFTER_COMPACTION
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(AgentLoop, "just_compacted", lambda self: True)
+    loop = await bench_runner._build_agent_loop(bus=EventBus(), llm_client=None, scenario=_flow_scen())
+    try:
+        assert loop._flow.note() == AFTER_COMPACTION
+        await loop._flow.open("Job: export the orders as CSV\nAsks: one file per month")
+        note = loop._flow.note()
+        assert note.startswith("task t1 · ") and AFTER_COMPACTION not in note
+    finally:
+        await bench_runner._stop_bench_memory(None, loop.__dict__.get("_flow_dir"))
+
+
+@pytest.mark.asyncio
 async def test_scenario_without_task_flow_builds_no_panel_no_state_dir(tmp_path, monkeypatch):
     import tempfile
     from localharness.bench import runner as bench_runner
