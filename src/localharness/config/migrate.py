@@ -160,6 +160,9 @@ the top of the file rather than quoted inline three times."""
 SELF_CHECK_DROPPED = "agent.self_check dropped from config; the critics replace it"
 """The receipt line when a dropped `self_check` setting had `enabled: true`."""
 
+TASK_FLOW_DROPPED = "task_flow.executor, explorer, flow_cap_minutes and revisions or panels entries for a removed stage dropped from config; the stage pipeline is gone"
+"""The receipt line when a global file's retired task_flow entries were dropped."""
+
 
 SIDECAR_DIRS: tuple[str, ...] = ("agents", "divisions")
 """The global config dir's per-agent and per-division files, which sit on the SAME permission
@@ -307,10 +310,11 @@ class SidecarPlan:
     ONE plan, one write and one backup per file, because the backup name is stamped to the second
     and a second write would overwrite the first backup with already-rewritten bytes.
 
-    `stripped` is the mapping with the dead key and `self_check` removed and nothing else (None
-    when the file has neither): what is written when the init-nulls step is held back (SEC-01,
-    :func:`apply`). `self_check` is None when the file had no such setting, else whether it was
-    enabled."""
+    `stripped` is the mapping with the dead key, `self_check` and the retired `task_flow` entries
+    removed and nothing else (None when the file has none of them): what is written when the
+    init-nulls step is held back (SEC-01, :func:`apply`). `self_check` is None when the file had no
+    such setting, else whether it was enabled. `task_flow` names the retired `task_flow` entries
+    dropped, empty when there were none."""
 
     path: Path
     removed: Optional[list]
@@ -318,6 +322,7 @@ class SidecarPlan:
     nulled: tuple[str, ...] = ()
     stripped: Optional[dict] = None
     self_check: Optional[bool] = None
+    task_flow: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -375,6 +380,27 @@ def _drop_self_check(section: object) -> tuple[object, Optional[bool]]:
     return kept, isinstance(old, dict) and old.get("enabled") is True
 
 
+def _drop_retired_task_flow(section: object) -> tuple[object, tuple[str, ...]]:
+    """`section` without the `task_flow` entries the stage pipeline used, and their dotted names."""
+    from localharness.orchestrator.task_flow.limits import FLOORS, LIMITS
+
+    flow = section.get("task_flow") if isinstance(section, dict) else None
+    if not isinstance(flow, dict):
+        return section, ()
+    live = {"revisions": lambda k: f"revisions.{k}" in LIMITS, "panels": lambda k: k in FLOORS}
+    kept: dict = {}
+    dropped: list[str] = []
+    for key, value in flow.items():
+        if key in ("executor", "explorer", "flow_cap_minutes"):
+            dropped.append(f"task_flow.{key}")
+        elif key in live and isinstance(value, dict):
+            kept[key] = {k: v for k, v in value.items() if live[key](k)}
+            dropped += [f"task_flow.{key}.{k}" for k in value if not live[key](k)]
+        else:
+            kept[key] = value
+    return ({**section, "task_flow": kept}, tuple(dropped)) if dropped else (section, ())
+
+
 def scan_sidecars(config_dir: Path, *, init_nulls_due: bool = False,
                   init_nulls_owed: "tuple[str, ...]" = (),
                   init_nulls_since: int = 0) -> list[SidecarPlan]:
@@ -410,17 +436,19 @@ def scan_sidecars(config_dir: Path, *, init_nulls_due: bool = False,
                 updated["permissions"] = updated_perms
                 removed = list(dead) if isinstance(dead, list) else []
             self_check = None
+            retired: tuple[str, ...] = ()
             if name == "agents":
                 updated, self_check = _drop_self_check(updated)
-            stripped = updated if removed is not None or self_check is not None else None  # _init_nulls never mutates it
+                updated, retired = _drop_retired_task_flow(updated)
+            stripped = updated if removed is not None or self_check is not None or retired else None  # _init_nulls never mutates it
             nulled: tuple[str, ...] = ()
             if init_nulls_due or _sidecar_name(path) in init_nulls_owed:
                 owed_file = _sidecar_name(path) in init_nulls_owed
                 updated, nulled = _init_nulls(
                     updated, scope="sidecar", since=0 if owed_file else init_nulls_since)
-            if removed is None and not nulled and self_check is None:
+            if removed is None and not nulled and self_check is None and not retired:
                 continue
-            found.append(SidecarPlan(path, removed, updated, nulled, stripped, self_check))
+            found.append(SidecarPlan(path, removed, updated, nulled, stripped, self_check, retired))
     return found
 
 

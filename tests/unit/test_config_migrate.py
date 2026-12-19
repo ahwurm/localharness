@@ -795,3 +795,72 @@ def test_self_check_dry_run_lists_the_drop_and_writes_nothing(tmp_path):
 
     _agent_with_self_check(tmp_path, "scout", {"enabled": False})
     assert SELF_CHECK_DROPPED not in " ".join(_plain(_run(tmp_path, "--dry-run").output).split())
+
+
+# --------------------------------------------------------------------------- #
+# the retired `task_flow` entries: migrate drops them from the global agent files and the global
+# overrides' `agent:` section, and says so once.
+# --------------------------------------------------------------------------- #
+
+RETIRED_TASK_FLOW = {
+    "executor": {"actions": 30, "minutes": 20}, "explorer": {"actions": 12, "minutes": 8}, "flow_cap_minutes": 120,
+    "revisions": {"reply": 2, "plan": 3, "run": 1}, "panels": {"reply": ["factual"], "plan": ["factual"]},
+    "critics": {"jtbd": {"actions": 12, "minutes": 10}}, "reply_opening": False,
+}
+KEPT_TASK_FLOW = {
+    "revisions": {"reply": 2}, "panels": {"reply": ["factual"]},
+    "critics": {"jtbd": {"actions": 12, "minutes": 10}}, "reply_opening": False,
+}
+
+
+def _agent_with_task_flow(config_dir: Path, name: str, task_flow) -> Path:
+    path = config_dir / "agents" / f"{name}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"name": name, "role": f"{name} agent.", "permissions": {"mode": "guarded"},
+                                    "task_flow": task_flow}, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _overrides_with_task_flow(config_dir: Path, task_flow) -> Path:
+    path = config_dir / "overrides.yaml"
+    path.write_text(yaml.safe_dump({"agent": {"task_flow": task_flow, "baton_gate": {"enabled": True}}},
+                                   sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _task_flow_notes(config_dir: Path, name: str = "scout") -> tuple[str, ...]:
+    from localharness.config.loader import ConfigLoader
+    from localharness.orchestrator.task_flow.limits import limited
+    from localharness.orchestrator.task_flow.panel import critic_names
+
+    return limited(ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(name).task_flow,
+                   known=critic_names())[1]
+
+
+def test_task_flow_executor_in_an_agent_file_is_dropped_the_agent_loads_and_the_receipt_is_said_once(tmp_path):
+    import pytest
+
+    from localharness.config.loader import ConfigLoader, ConfigValidationError
+    from localharness.config.migrate import TASK_FLOW_DROPPED, load_plan
+
+    cfg = _current_config(tmp_path)
+    task_flow = {"executor": {"actions": 30, "minutes": 20}, "critics": {"jtbd": {"actions": 12, "minutes": 10}},
+                 "reply_opening": False}
+    agent = _agent_with_task_flow(tmp_path, "scout", task_flow)
+    before, original = agent.read_bytes(), yaml.safe_load(agent.read_text())
+    with pytest.raises(ConfigValidationError) as refused:
+        ConfigLoader(config_dir=tmp_path, local_config_dir=None).load_agent("scout")
+    assert "task_flow.executor" in str(refused.value) and "Extra inputs are not permitted" in str(refused.value)
+
+    _original, p = load_plan(cfg)
+    assert p is not None and [s.path for s in p.sidecars] == [agent]
+    assert p.sidecars[0].task_flow == ("task_flow.executor",)
+
+    assert _start_receipt(cfg).count(TASK_FLOW_DROPPED) == 1
+    assert yaml.safe_load(agent.read_text()) == {
+        **original, "task_flow": {k: v for k, v in task_flow.items() if k != "executor"}}
+    backups = list((tmp_path / "agents").glob("scout.yaml.bak-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == before
+    assert list(tmp_path.glob("config.yaml.bak-*")) == []
+    assert _task_flow_notes(tmp_path) == ()
+    assert load_plan(cfg)[1] is None and _start_receipt(cfg) == ""

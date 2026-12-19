@@ -1650,6 +1650,8 @@ def _migration_clauses(plan: Any, config_file: Path,
             )
     if any(sc.self_check is True and done(sc.path) for sc in plan.sidecars):
         removed_note += "; " + _migrate.SELF_CHECK_DROPPED
+    if any(sc.task_flow and done(sc.path) for sc in plan.sidecars):
+        removed_note += "; " + _migrate.TASK_FLOW_DROPPED
     # A launched vLLM server that predates server.bind_all keeps listening on every interface, as
     # it did: written for the user once, said once, and doctor's row says how to undo it.
     if config_done and plan.bind_all_paths:
