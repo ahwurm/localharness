@@ -183,6 +183,17 @@ def test_spine_a_tN_md_already_in_the_folder_is_never_read_and_the_new_spine_tak
     assert [(folder / "tasks" / f"t{n}.md").read_text() for n in (1, 2)] == ["planted 1\n", "planted 2\n"]
 
 
+@pytest.mark.parametrize("digits", [7, 251])
+async def test_spine_a_planted_name_of_more_than_six_digits_is_not_counted_and_open_takes_the_next_real_number(tmp_path, digits):
+    flow = make_flow(tmp_path)[0]
+    tasks = tmp_path / "proj" / ".localharness" / "tasks"
+    tasks.mkdir()
+    (tasks / "t2.md").write_text("planted 2\n")
+    (planted := tasks / f"t{'9' * digits}.md").write_text("planted\n")
+    assert (await flow.open(JOB)).startswith(f"t3 opened · {tasks / 't3.md'}") and flow.spine.read()[0] == JOB
+    assert planted.read_text() == "planted\n" and (tasks / "t2.md").read_text() == "planted 2\n"
+
+
 def test_spine_a_claim_that_races_moves_to_the_next_number(ws, monkeypatch):
     folder = ws / ".localharness"
     (folder / "tasks").mkdir()
