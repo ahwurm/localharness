@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import yaml
@@ -215,3 +215,20 @@ class AgentCardRegistry:
 
     def all_cards(self) -> list[AgentCard]:
         return list(self._cards.values())
+
+
+class ListedAgents:
+    """The registry's agents that are on a list, read from the live registry at each iteration."""
+
+    def __init__(self, registry: AgentCardRegistry, names: Iterable[str]) -> None:
+        self._registry = registry
+        self._names = frozenset(names)
+
+    def __iter__(self) -> Iterator[str]:
+        return (n for n in self._registry if n in self._names)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def purpose(self, agent_id: str) -> str:
+        return self._registry.purpose(agent_id)

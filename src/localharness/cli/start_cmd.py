@@ -3216,7 +3216,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
 
         # --- 9. Orchestrator layer ---
         from localharness.orchestrator.router import AgentCreationFlow
-        from localharness.orchestrator.cards import AgentCardRegistry
+        from localharness.orchestrator.cards import AgentCardRegistry, ListedAgents
         card_registry = AgentCardRegistry(loader=loader, root_name=agent_config.name)
         _warn_agent_problems(card_registry.refresh(), agent_name_str, bool(agent_name))
         orchestrator = AgentCreationFlow(card_registry=card_registry)
@@ -3372,6 +3372,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         # D-21: ONE supplier for the root loop and every child; the REPL fills the cell below.
         repl_cell: list = []
         server_recovery_fn = _server_recovery_supplier(repl_cell)
+        listed_agents = card_registry if agent_config.delegates is None else ListedAgents(card_registry, agent_config.delegates)
         _run_agent = make_explore_agent_runner(
             llm=llm,
             # D-51: children get the instructions too unless the machine opted out
@@ -3399,7 +3400,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             # (e.g. web-researcher) may nest a grandchild (search-verifier) up to this cap.
             depth=0,
             max_subagent_depth=agent_config.max_subagent_depth,
-            available_agents=card_registry,
+            available_agents=listed_agents,
+            delegatees=agent_config.delegates,
             memory_handle=memory_slot.bind_subagent,  # bound per delegation (PAPI-04); the slot answers None when empty
             # Grant keystone: the root's ContentStore is the parent store children read through when the
             # model delegates with grant_handles (it IS `eviction_store` — start_cmd:315/406 — so an
@@ -3432,7 +3434,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
 
         agent_tool = AgentTool(
             agent_runner=_run_agent,
-            available_agents=card_registry,
+            available_agents=listed_agents,
             machine_agents_dir=loader.agents_dir("machine"),
             project_agents_dir=loader.agents_dir("project"),
             result_origin=tool_registry.result_origin,

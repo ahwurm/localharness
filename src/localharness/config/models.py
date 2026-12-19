@@ -1272,6 +1272,14 @@ class AgentConfig(BaseModel):
         description="The skills this agent may load, narrowing the default of every skill whose declared tools it holds; [] loads none.",
     )
 
+    delegates: Optional[list[str]] = Field(
+        default=None,
+        description=(
+            "The agents this agent's `agent` tool may call, by name; unset allows every agent, [] none and the "
+            "agent then holds no `agent` tool. Only the agent a session starts reads it."
+        ),
+    )
+
     tools_required: bool = Field(
         default=False,
         description=(
@@ -1475,6 +1483,11 @@ class AgentConfig(BaseModel):
         if v and not is_segment(v):
             raise ValueError("must be a name, not a path")
         return v
+
+    @field_validator("delegates")
+    @classmethod
+    def validate_delegates_hyphens(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        return None if v is None else list(dict.fromkeys(n.replace("_", "-") for n in v))
 
     @field_validator("model")
     @classmethod

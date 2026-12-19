@@ -2081,7 +2081,7 @@ def make_explore_agent_runner(
     loop of the child that owns it (`_build_child_agent_tool`), not the root's. None reads as an
     infinite parent: the child keeps its own ceiling and carries the org rung as its remote fallback.
 
-    `delegatees`: the only names this runner starts; None, the root's, starts any.
+    `delegatees`: the only names this runner starts; None starts any.
 
     `parent_store`: the PARENT agent's ContentStore. When the model delegates with grant_handles,
     the child is built with ContentStore(parent=parent_store, granted=frozenset(grant_handles)) so
