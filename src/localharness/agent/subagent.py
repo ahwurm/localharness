@@ -795,6 +795,16 @@ CONFIG_CHILD_DEFAULT_TOOLS: list[str] = ["read", "glob", "grep", "git_read"]
 OPTIONAL_BUILTIN_TOOLS: tuple[str, ...] = ("git_read", "skill")
 
 
+def _with_held_tools_listed(agent_config: Any, allowed: list[str], child_registry: Any) -> Any:
+    """Append to `tools.add` each allowed name the child registry holds that the file did not write, so what it runs it is shown."""
+    tool_cfg = getattr(agent_config, "tools", None)
+    add = list(getattr(tool_cfg, "add", None) or [])
+    extra = [n for n in dict.fromkeys(allowed) if n not in add and child_registry.has(n)]
+    if not extra:
+        return agent_config
+    return agent_config.model_copy(update={"tools": tool_cfg.model_copy(update={"add": [*add, *extra]})})
+
+
 def _without_unoffered_optional_tools(agent_config: Any, child_registry: Any, narrowed: bool = False) -> Any:
     """Drop from `tools.add` an optional built-in, or under narrowing any tool, the child registry does not hold."""
     tool_cfg = getattr(agent_config, "tools", None)
@@ -985,6 +995,7 @@ async def dispatch_config_subagent(
         allowed, base_registry=base_registry,
         agent_id=agent_config.name if isinstance(agent_config, ServerAgentConfig) and not narrowed else None)
     agent_config = _without_unoffered_optional_tools(agent_config, child_registry, narrowed)
+    agent_config = _with_held_tools_listed(agent_config, allowed, child_registry)
     child_bus = _ParentIdBus(bus, parent_session_id) if parent_session_id is not None else bus
     # A config child takes the `default` rung (a writable agents/chunk-summarizer.yaml must not inherit that built-in's rung by name) unless the caller gives a row budget.
     if budget is None:

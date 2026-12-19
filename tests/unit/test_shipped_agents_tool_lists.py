@@ -5,7 +5,8 @@ import pytest
 import yaml
 
 from localharness.agent.subagent import (
-    CHUNK_SUMMARIZER_TOOLS, _advertised_tools, _config_child_allowed, _without_unoffered_optional_tools,
+    CHUNK_SUMMARIZER_TOOLS, _advertised_tools, _config_child_allowed, _with_held_tools_listed,
+    _without_unoffered_optional_tools,
     build_chunk_summarizer_config, build_cruncher_config, build_explore_config, build_search_verifier_config,
     build_web_researcher_config, builtin_toolset,
 )
@@ -38,8 +39,9 @@ async def _base() -> ToolRegistry:
 
 def _child(base, cfg):
     agent_id = cfg.name if isinstance(cfg, ServerAgentConfig) else None
-    child = ToolRegistry.from_allowed(_config_child_allowed(cfg), base_registry=base, agent_id=agent_id)
-    return child, _without_unoffered_optional_tools(cfg, child)
+    allowed = _config_child_allowed(cfg)
+    child = ToolRegistry.from_allowed(allowed, base_registry=base, agent_id=agent_id)
+    return child, _with_held_tools_listed(_without_unoffered_optional_tools(cfg, child), allowed, child)
 
 
 def _held(reg, cfg, expected):
