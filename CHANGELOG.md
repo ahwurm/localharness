@@ -4,7 +4,7 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.35.0] — 2026-12-19
 
 **On a long job the agent keeps one short note of what the job is and what will show it done, the harness puts that note in every request, and a reply to a turn that used tools is read by fresh critics before you see it.** The stage pipeline is gone, and with it `/task new`, `research`, `plan`, `run`, `accept` and `stop`: you tell the agent what you want in plain messages, and it opens, checks and closes a task itself. `/task` prints the note, `/task show reply` the last review of a reply and `/task clear` closes the task. The first start drops the retired `task_flow` keys from your global agent files and `overrides.yaml`, keeps a backup beside each and says so once, so there is nothing to do on upgrade.
 

@@ -828,7 +828,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -837,7 +837,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1560,6 +1560,41 @@ def test_the_0_34_2_changelog_entry_bites():
     assert check_0_34_2_entry(_swap(good, RELEASE_0_34_2_HEADER, "## [0.34.2] — 2026-12-11")) == missing
 
 
+RELEASE_0_35_0_HEADER = "## [0.35.0] — 2026-12-19"
+RELEASE_0_35_0_NEEDLES = (
+    "### Added", "### Removed", "### Known limitations",
+    "On a long job the agent keeps one short note of what the job is and what will show it done",
+    "and with it `/task new`, `research`, `plan`, `run`, `accept` and `stop`",
+    "so there is nothing to do on upgrade",
+    "A task is one note the agent keeps, and it rides with every request",
+    "A helper the agent starts is given the task's note",
+    "After a compaction with no task open, the model is told once how to set one up",
+    "The `task` tool is judged as `write` is",
+    "the task note has not been run against a live model",
+)
+
+
+def check_0_35_0_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.35.0 entry exists and names the task note, the removed verbs, what a helper is given, the sentence after a compaction and the known limit."""
+    found = re.search(rf"^{re.escape(RELEASE_0_35_0_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_35_0_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.35.0 entry does not say {n}" for n in RELEASE_0_35_0_NEEDLES if n not in flat]
+
+
+def test_the_0_35_0_changelog_entry_live():
+    assert check_0_35_0_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_35_0_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_35_0_NEEDLES:
+        assert check_0_35_0_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.35.0 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_35_0_HEADER} entry"]
+    assert check_0_35_0_entry(_swap(good, RELEASE_0_35_0_HEADER, "## [0.35.0] — 2026-12-11")) == missing
+
+
 def _good_changelog() -> str:
     return (
         "# Changelog\n\n## [Unreleased]\n\nThis release adds plugins.\n\n### Added\n"
@@ -2245,13 +2280,13 @@ def test_gone_task_words_bites():
 
 
 def check_changelog_removals(text: str) -> list[str]:
-    """The unreleased changelog entry names each `/task` verb and each `task_flow` key that is gone, says there is nothing to do, and the keys are no longer fields."""
-    entry = re.search(r"^## \[Unreleased\].*?(?=^## \[|\Z)", text, re.M | re.S)
+    """The 0.35.0 changelog entry names each `/task` verb and each `task_flow` key that is gone, says there is nothing to do, and the keys are no longer fields."""
+    entry = re.search(r"^## \[0\.35\.0\].*?(?=^## \[|\Z)", text, re.M | re.S)
     flat = " ".join(entry.group(0).split()) if entry else ""
-    out = [f"the unreleased entry does not name the gone verb `{v}`" for v in GONE_VERBS if f"`{v}`" not in flat]
-    out += [f"the unreleased entry does not name `task_flow.{k}`" for k in RETIRED_TASK_FLOW_KEYS if f"`task_flow.{k}`" not in flat]
+    out = [f"the 0.35.0 entry does not name the gone verb `{v}`" for v in GONE_VERBS if f"`{v}`" not in flat]
+    out += [f"the 0.35.0 entry does not name `task_flow.{k}`" for k in RETIRED_TASK_FLOW_KEYS if f"`task_flow.{k}`" not in flat]
     out += [f"TaskFlowConfig still has {k}" for k in RETIRED_TASK_FLOW_KEYS if k in TaskFlowConfig.model_fields]
-    return out + ([] if "so there is nothing to do" in flat else ["the unreleased entry does not say there is nothing to do"])
+    return out + ([] if "so there is nothing to do" in flat else ["the 0.35.0 entry does not say there is nothing to do"])
 
 
 def test_changelog_removals_live():
@@ -2261,10 +2296,10 @@ def test_changelog_removals_live():
 def test_changelog_removals_bites():
     text = _read("CHANGELOG.md")
     for verb in GONE_VERBS:
-        assert check_changelog_removals(_swap(text, f"`{verb}`", "x")) == [f"the unreleased entry does not name the gone verb `{verb}`"]
+        assert check_changelog_removals(_swap(text, f"`{verb}`", "x")) == [f"the 0.35.0 entry does not name the gone verb `{verb}`"]
     for key in RETIRED_TASK_FLOW_KEYS:
-        assert check_changelog_removals(_swap(text, f"`task_flow.{key}`", "x")) == [f"the unreleased entry does not name `task_flow.{key}`"]
-    assert check_changelog_removals(_swap(text, "so there is nothing to do", "x")) == ["the unreleased entry does not say there is nothing to do"]
+        assert check_changelog_removals(_swap(text, f"`task_flow.{key}`", "x")) == [f"the 0.35.0 entry does not name `task_flow.{key}`"]
+    assert check_changelog_removals(_swap(text, "so there is nothing to do", "x")) == ["the 0.35.0 entry does not say there is nothing to do"]
     assert len(check_changelog_removals("# Changelog\n")) == len(GONE_VERBS) + len(RETIRED_TASK_FLOW_KEYS) + 1
 
 
@@ -2288,18 +2323,18 @@ BUILD_ID = re.compile(r"\b[A-Z]{3,6}-\d\d\b|\b(?:5[4-9]|6\d)-\d\d\b")
 
 
 def check_no_build_ids(texts: dict[str, str]) -> list[str]:
-    """No page of this release and no line of the unreleased changelog entry carries a build or requirement id."""
+    """No page of this release and no line of the 0.35.0 changelog entry carries a build or requirement id."""
     return [f"{rel}: id {m.group(0)!r}" for rel, text in texts.items() for m in BUILD_ID.finditer(text)]
 
 
 def _release_pages() -> dict[str, str]:
-    entry = re.search(r"^## \[Unreleased\].*?(?=^## \[|\Z)", _read("CHANGELOG.md"), re.M | re.S)
-    return {**{rel: _read(rel) for rel in (*TASK_PAGES, "docs/metaharness.md")}, "CHANGELOG.md [Unreleased]": entry.group(0) if entry else ""}
+    entry = re.search(r"^## \[0\.35\.0\].*?(?=^## \[|\Z)", _read("CHANGELOG.md"), re.M | re.S)
+    return {**{rel: _read(rel) for rel in (*TASK_PAGES, "docs/metaharness.md")}, "CHANGELOG.md [0.35.0]": entry.group(0) if entry else ""}
 
 
 def test_no_build_ids_live():
     pages = _release_pages()
-    assert pages["CHANGELOG.md [Unreleased]"] and check_no_build_ids(pages) == []
+    assert pages["CHANGELOG.md [0.35.0]"] and check_no_build_ids(pages) == []
 
 
 def test_no_build_ids_bites():
