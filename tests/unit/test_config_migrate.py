@@ -1165,3 +1165,16 @@ def test_a_rewrite_writes_the_escaped_form_when_the_block_form_would_not_load_ba
     assert yaml.safe_load(text) == data
     assert (text == yaml.safe_dump(data, default_flow_style=False, sort_keys=False)) is falls_back
     assert ("role: |\n  one — two\n  three\n" in text) is not falls_back
+
+
+def test_a_rewrite_of_a_file_that_holds_itself_writes_the_escaped_form_and_drops_the_retired_entry(tmp_path):
+    cfg = _current_config(tmp_path)
+    agent = tmp_path / "agents" / "scout.yaml"
+    agent.parent.mkdir(parents=True)
+    agent.write_text("name: scout\nrole: one\nloop: &r [*r]\ntask_flow:\n  executor: {actions: 30, minutes: 20}\n",
+                     encoding="utf-8")
+
+    _start_receipt(cfg)
+    text = agent.read_text(encoding="utf-8")
+    assert "executor" not in text and "&id001" in text
+    assert len(list(agent.parent.glob("scout.yaml.bak-*"))) == 1

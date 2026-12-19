@@ -780,9 +780,9 @@ def _dump(data: dict) -> str:
     try:
         kind = yaml.dump(data, Dumper=_TextDumper, default_flow_style=False, sort_keys=False, allow_unicode=True)
         back = yaml.safe_load(kind)
+        return kind if back == data and repr(back) == repr(data) else escaped  # == ignores key order
     except Exception:
         return escaped
-    return kind if back == data and repr(back) == repr(data) else escaped  # == ignores key order
 
 
 def _write_with_backup(path: Path, original: bytes, updated: dict) -> Path:
