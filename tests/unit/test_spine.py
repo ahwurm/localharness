@@ -196,6 +196,17 @@ async def test_spine_a_rewrite_after_tasks_or_the_file_is_deleted_asks_the_gate_
     assert (tasks / ".gitignore").read_text() == "*\n"
 
 
+async def test_spine_a_carried_task_keeps_its_clear_line_said_its_path_line_said_and_its_header(tmp_path):
+    from localharness.orchestrator.task_flow import TaskFlow
+    from localharness.orchestrator.task_flow.verbs import clear_line
+
+    flow = make_flow(tmp_path)[0]
+    await flow.open(JOB)
+    assert clear_line(flow) and flow.pointed
+    again = TaskFlow(panel=flow.panel, emit=flow.emit, docs=flow.docs, project=flow.project, carried=(1, flow.spine.path, JOB, flow.spine.at, flow.started, True))
+    assert clear_line(again) == "" and again.pointed and again.spine.shown(again.started, flow.spine.at)[0] == flow.spine.shown(flow.started, flow.spine.at)[0]
+
+
 @pytest.mark.parametrize("digits", [7, 251])
 async def test_spine_a_planted_name_of_more_than_six_digits_is_not_counted_and_open_takes_the_next_real_number(tmp_path, digits):
     flow = make_flow(tmp_path)[0]

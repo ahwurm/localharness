@@ -3915,7 +3915,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 action=request, agent_name=agent_name_str, conversation=tuple(conversation),
                 prior_context=prior, eviction_store=eviction_store, queued=repl.queued,
                 gate_mode=gate.mode, previous_sitting_id=sitting_id, turn=agent_loop.turn,
-                task=(flow.spine.n, flow.spine.path) if flow.spine else None,
+                task=(spine.n, spine.path, spine.written, spine.at, flow.started, spine.path in flow.told) if (spine := flow.spine) else None,
                 hooks=hook_runs))
             if request == SLEEP_ACTION:
                 write_asleep(asleep_file, restart_request.resume, workspace=os.getcwd())

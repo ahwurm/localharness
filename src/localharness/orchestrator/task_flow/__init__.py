@@ -35,16 +35,16 @@ class TaskFlow:
     def __init__(self, *, panel: Panel, emit: Callable[[str, str, tuple, str], None] | None, docs: Docs,
                  project: Path | None = None, would_write: Callable[[str, str], bool] = lambda path, text: False,
                  turn_evidence: Callable[[], tuple | None] = lambda: None,
-                 messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple[int, Path] | None = None) -> None:
+                 messages: Callable[[], Iterable[dict]] = lambda: (), carried: tuple | None = None) -> None:
         self.panel, self.emit, self.docs, self.project = panel, emit, docs, project
         panel.spine = lambda: spine_block(self)
         self.would_write, self.turn_evidence, self.messages = would_write, turn_evidence, messages
-        # a carried path is one this session made; nothing is read from disk to rebuild it
-        self.spine = None if carried is None else Spine(docs, project, *carried)
         self.mark: frozenset[str] | None = None
-        self.started = time.time()
+        self.started, self.spine, self.pointed = time.time(), None, False
         self.said, self.told, self.counted = set[str](), set[Path](), dict[int, int]()
-        self.pointed = False
+        if carried is not None and (spine := Spine.carried(docs, project, *carried[:4])) is not None:
+            self.spine, self.started, self.pointed = spine, carried[4], spine.in_project
+            self.told.update([spine.path] if carried[5] else [])
 
     def scratch_count(self, task: int) -> int:
         """The task's scratch file count, scanned once a turn."""

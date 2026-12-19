@@ -3778,7 +3778,7 @@ async def test_wake_begins_with_no_task_even_when_the_handle_carries_one(tmp_pat
     _stub_start_boundaries(tmp_path, monkeypatch)
     seen = _capture_start(monkeypatch)
     path = _spine_at(tmp_path, 3, "Job: export the orders as CSV")
-    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(SLEEP_ACTION, task=(3, path)))
+    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(SLEEP_ACTION, task=(3, path, None, None, 0.0, False)))
     flow = seen["repl"][0]["task_flow"]
     assert flow.spine is None and flow.note() == ""
 
@@ -3802,7 +3802,7 @@ async def test_rebuild_hands_the_open_tasks_number_and_path_and_the_note_rides_a
     _stub_start_boundaries(tmp_path, monkeypatch)
     seen = _capture_start(monkeypatch)
     path = _spine_at(tmp_path, 3, "Job: export the orders as CSV")
-    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(("enable", "x"), task=(3, path)))
+    await _start_async(None, False, False, str(tmp_path), resume=_resume_of(("enable", "x"), task=(3, path, None, None, 0.0, False)))
     flow = seen["repl"][0]["task_flow"]
     assert flow.spine.n == 3 and flow.spine.path == path
     assert "Job: export the orders as CSV" in flow.note() and flow.note().startswith("task t3 · ")
@@ -3821,7 +3821,8 @@ async def test_the_restart_constructor_carries_the_open_tasks_number_and_path_an
     seen = _capture_start(monkeypatch)
     restart = await _start_async(None, False, False, str(tmp_path))
     flow = seen["repl"][0]["task_flow"]
-    assert restart.resume.task == (flow.spine.n, flow.spine.path) == (1, tmp_path / "agents" / "orchestrator" / "tasks" / "t1.md")
+    assert restart.resume.task[:2] == (flow.spine.n, flow.spine.path) == (1, tmp_path / "agents" / "orchestrator" / "tasks" / "t1.md")
+    assert restart.resume.task[2:] == ("Job: export the orders as CSV", flow.spine.at, flow.started, False)
     assert restart.resume.turn == 7
 
 
@@ -3834,6 +3835,42 @@ async def test_the_restart_constructor_carries_no_task_when_none_is_open(tmp_pat
     _stub_start_boundaries(tmp_path, monkeypatch, repl_run=run)
     restart = await _start_async(None, False, False, str(tmp_path))
     assert restart.resume.task is None
+
+
+async def _rebuilt(tmp_path, monkeypatch, at=None):
+    """`(flows, restart)`: a start opens a task and edits it by hand, the rebuild carries it, or a carry whose path is `at`."""
+    import dataclasses
+
+    from localharness.cli.session_resume import RELOAD_ACTION
+    from localharness.cli.start_cmd import _start_async
+
+    async def run(self):
+        if self._flow.spine is None and not seen["repl"][1:]:
+            self._flow.panel.level = 0
+            await self._flow.open("Job: export the orders as CSV")
+            self._flow.spine.path.write_text("Job: by hand")
+            self.restart_request = RELOAD_ACTION
+    _stub_start_boundaries(tmp_path, monkeypatch, repl_run=run)
+    seen = _capture_start(monkeypatch)
+    restart = await _start_async(None, False, False, str(tmp_path))
+    task = restart.resume.task if at is None else (restart.resume.task[0], at, *restart.resume.task[2:])
+    await _start_async(None, False, False, str(tmp_path), resume=dataclasses.replace(restart.resume, task=task))
+    return [kw["task_flow"] for kw in seen["repl"]]
+
+
+async def test_a_rebuild_keeps_the_open_tasks_age_and_that_it_was_edited_since_the_tool_wrote_it(tmp_path, monkeypatch):
+    first, rebuilt = await _rebuilt(tmp_path, monkeypatch)
+    assert rebuilt.spine.path == first.spine.path
+    assert rebuilt.note().splitlines()[0] == f"task t1 · {first.spine.path} · written 0 min ago · edited since the tool wrote it"
+
+
+@pytest.mark.parametrize("where", ["outside_both_folders", "another_number"])
+async def test_a_rebuild_honours_a_carried_task_only_at_its_own_name_in_one_of_the_two_task_folders(tmp_path, monkeypatch, where):
+    planted = tmp_path / "elsewhere" / "t1.md" if where == "outside_both_folders" else _spine_at(tmp_path, 2, "")
+    planted.parent.mkdir(exist_ok=True)
+    planted.write_text("Job: planted")
+    first, rebuilt = await _rebuilt(tmp_path, monkeypatch, at=planted)
+    assert rebuilt.spine is None and rebuilt.note() == "" and planted.read_text() == "Job: planted"
 
 
 @pytest.mark.parametrize("no_input, code", [(True, 78), (False, 0)])

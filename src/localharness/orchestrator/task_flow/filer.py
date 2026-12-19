@@ -417,6 +417,12 @@ class Spine:
                 n = max(n, _highest_spine(fd)) + 1
         raise Refused("no free task number")
 
+    @classmethod
+    def carried(cls, docs: Docs, project: Path | None, n: int, path: Path, written: str | None, at: float | None) -> Spine | None:
+        """The spine a rebuild carries, only when it is `tN.md` directly in the project's `tasks/` or the harness's task folder."""
+        homes = (docs.state_dir / "agents" / docs.agent / "tasks", *(() if project is None else (Path(project) / "tasks",)))
+        return cls(docs, project, n, path, written, at) if path.name == f"t{n}.md" and path.parent in homes else None
+
     def write(self, text: str, would_write: Callable[[str, str], bool], now: float) -> str | None:
         """Replaces the spine with `text`; a project spine the gate would no longer let through is left as it was, and the sentence says so."""
         if self.in_project and not would_write(str(self.path), text):
