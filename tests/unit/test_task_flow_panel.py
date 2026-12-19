@@ -22,8 +22,8 @@ from localharness.orchestrator.task_flow import panel
 from localharness.orchestrator.task_flow.filer import Docs, Refused
 from localharness.orchestrator.task_flow.panel import (
     FENCE_CLOSE, FENCE_LABEL, FlowCap, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic, unit_floor)
-from localharness.orchestrator.task_flow.record import (
-    LIMITS as TABLE, Unit, limited, need, panel_critics, panel_minutes, printed_bound)
+from localharness.orchestrator.task_flow.limits import LIMITS as TABLE, limited, panel_critics, panel_minutes, printed_bound
+from localharness.orchestrator.task_flow.record import Unit, need
 from tests.unit.task_support import NONE, answered, sequenced
 
 

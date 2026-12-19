@@ -23,7 +23,8 @@ from localharness.core.caps import Caps
 from localharness.core.events import Action, TaskComplete
 from localharness.orchestrator.task_flow.panel import _MOVES, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
 from localharness.cli.repl import OrchestratorREPL
-from localharness.orchestrator.task_flow.record import LIMITS as ROWS, Limits, Unit, limited
+from localharness.orchestrator.task_flow.limits import LIMITS as ROWS, Limits, limited
+from localharness.orchestrator.task_flow.record import Unit
 from tests.unit.test_subagent_children import FakeLoop, config_child, make_runner
 from tests.unit.test_capabilities import _builtin_registry
 

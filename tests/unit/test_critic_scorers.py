@@ -12,7 +12,8 @@ from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow import panel as panel_module
 from localharness.orchestrator.task_flow.panel import (Finding, Panel, PanelInputs, PanelRun, load_critic, parse,
                                                        revision_request, FENCE_CLOSE)
-from localharness.orchestrator.task_flow.record import LIMITS, STAGES, Unit, limited, pass_line
+from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, limited, pass_line
+from localharness.orchestrator.task_flow.record import Unit
 from localharness.config.models import TaskFlowConfig
 
 MAX = LIMITS["revisions.reply"].ceiling

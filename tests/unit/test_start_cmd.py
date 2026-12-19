@@ -3875,7 +3875,7 @@ def test_the_panel_shows_working_unless_the_channel_says_it_does_not():
 
     from localharness.cli.start_cmd import _wire_reply_panel
     from localharness.orchestrator.task_flow.panel import Panel
-    from localharness.orchestrator.task_flow.record import limited
+    from localharness.orchestrator.task_flow.limits import limited
     from tests.unit.task_support import sequenced
 
     llm = SimpleNamespace(stream_snapshot=lambda: None)

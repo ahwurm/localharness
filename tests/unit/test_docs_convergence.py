@@ -34,7 +34,7 @@ from localharness.config.skills import MAX_ENTRIES, ORIGINS
 from localharness.config.trust import LAUNCH_KEYS, LAUNCH_MODEL_KEYS, LAUNCH_MODEL_KIND
 from localharness.core.caps import Caps
 from localharness.core.content import MAX_REFERENCE_BYTES
-from localharness.orchestrator.task_flow.record import LIMITS, STAGES, panel_minutes, printed_bound
+from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, panel_minutes, printed_bound
 from localharness.plugins.api import Plugin, plugin_summary
 from localharness.plugins import hook_runner
 from localharness.plugins.builtin import BUILTIN_PLUGINS

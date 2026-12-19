@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from localharness.config.loader import AGENT_CORE_GLOBAL_ONLY_SECTIONS, ConfigLoader
 from localharness.config.models import ChildBudget, TaskFlowConfig
-from localharness.orchestrator.task_flow.record import limited
+from localharness.orchestrator.task_flow.limits import limited
 
 DEFAULT = TaskFlowConfig()
 NOTE = "only the global config may set it"

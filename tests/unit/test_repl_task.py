@@ -15,8 +15,8 @@ from localharness.core.types import human_message
 from localharness.orchestrator.task_flow import runner, verbs
 from localharness.orchestrator.task_flow.filer import PLAN_SHAPE, digest, parse_plan, render_section, rerecord
 from localharness.orchestrator.task_flow.panel import Finding, FlowCap
-from localharness.orchestrator.task_flow.record import (
-    LIMITS, LINES, STAGES, Row, Unit, file_doc, need, panel_minutes, printed_bound, set_verdict, stop_step)
+from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, panel_minutes, printed_bound
+from localharness.orchestrator.task_flow.record import LINES, Row, Unit, file_doc, need, set_verdict, stop_step
 from tests.unit.task_support import (
     BLOCKER_LINE, BOX, DECISIONS, PLAN_ROW, PLAN_TWO, FlowAgent, FlowChannel, command, flow_repl, make_flow, planned,
     planned_flow, staged,

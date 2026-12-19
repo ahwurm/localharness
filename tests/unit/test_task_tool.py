@@ -7,7 +7,8 @@ from localharness.agent.subagent import _config_child_allowed
 from localharness.core.caps import Caps
 from localharness.core.run_folder import SCRATCH_SENTENCE
 from localharness.orchestrator.task_flow import FOLLOW_UP
-from localharness.orchestrator.task_flow.record import STAGES, TOOL_STAGES, Row
+from localharness.orchestrator.task_flow.limits import STAGES
+from localharness.orchestrator.task_flow.record import TOOL_STAGES, Row
 from localharness.tools.builtin.task_tool import TaskTool
 from localharness.tools import base
 from tests.unit.task_support import TYPED, make_flow, planned

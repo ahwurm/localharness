@@ -16,7 +16,7 @@ from localharness.config.models import AgentConfig, BudgetConfig, ChildBudget, P
 from localharness.orchestrator.task_flow import TaskFlow, runner as task_runner
 from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.panel import CRITIC_TOOLS, load_critic
-from localharness.orchestrator.task_flow.record import limited
+from localharness.orchestrator.task_flow.limits import limited
 from localharness.orchestrator.task_flow.runner import CHILD_SENTENCE, build_executor_config, executor_note, explorer_config
 from localharness.tools.capabilities import GrantTargetError
 from localharness.tools.builtin.agent_tool import DelegationArgError

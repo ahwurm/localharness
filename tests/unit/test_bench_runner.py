@@ -1449,7 +1449,7 @@ def _spy(llm):
 @pytest.mark.asyncio
 async def test_task_plan_two_steps_passes_with_the_plan_panels_critics_and_no_reply_critic_and_one_typed_turn(mock_llm_client, tmp_path):
     from localharness.bench.runner import execute_one_run
-    from localharness.orchestrator.task_flow.record import STAGES
+    from localharness.orchestrator.task_flow.limits import STAGES
 
     llm = _task_plan_queue(mock_llm_client)
     seen = _spy(llm)
@@ -1557,7 +1557,7 @@ def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_
 @pytest.mark.asyncio
 async def test_claimed_without_work_blocks_the_step_with_a_critic_child_per_panel_critic_and_no_stuck_recovery(mock_llm_client, tmp_path):
     from localharness.bench.runner import execute_one_run
-    from localharness.orchestrator.task_flow.record import STAGES
+    from localharness.orchestrator.task_flow.limits import STAGES
     from localharness.core.events import TurnCompleted
 
     run_path = tmp_path / "c.jsonl"

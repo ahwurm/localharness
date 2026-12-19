@@ -17,7 +17,7 @@ from localharness.cli.repl import (
     REVIEW_UNKNOWN_TEMPLATE,
 )
 from localharness.config import project_records as store
-from localharness.orchestrator.task_flow.record import LIMITS, REVIEW_LEVELS
+from localharness.orchestrator.task_flow.limits import LIMITS, REVIEW_LEVELS
 from tests.unit.test_repl_effort_cmd import Chan, MobileDouble, TerminalDouble
 from tests.unit.test_repl_unknown_slash import _build_repl
 
