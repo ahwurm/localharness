@@ -460,6 +460,9 @@ def test_task_flow_a_value_exactly_at_a_floor_or_a_ceiling_earns_no_note() -> No
     {"revisions": {"reply": "long"}},
     {"reply_opening": "maybe"},
     {"reply_opening": [True]},
+    {"executor": {"actions": 5, "minutes": 5}},
+    {"explorer": {"actions": 5, "minutes": 5}},
+    {"flow_cap_minutes": 30},
 ])
 def test_task_flow_a_structurally_invalid_value_is_refused(given) -> None:
     with pytest.raises(ValidationError):

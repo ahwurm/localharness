@@ -547,3 +547,47 @@ async def test_task_tool_the_same_turn_on_a_channel_that_shows_working_rows_is_s
     assert any("open panel running" in line for line in told_lines)
     assert "◆ big-picture pass" in chan.sent and "◆ spec-compliance pass" in chan.sent
     assert chan.sent[-2:] == ["Hello.", "◆ reply pass · /task show reply"]
+
+
+RETIRED = {
+    "STAGES", "BOUNDARY", "BOUNDARIES", "TOOL_STAGES", "Unit", "Stage", "Record", "StepLog", "FlowCap", "parse_plan", "run_unit",
+    "build_executor_config", "explorer_config", "executor_note", "open_for_model", "_exclude", "cancel_row", "settle_close",
+    "jtbd_stood", "rerecord", "new_task", "open_task", "file_doc", "_explore", "_file", "_task_verb", "next_unit",
+}
+
+
+def test_the_stage_pipeline_stays_gone_from_the_flow_the_tool_the_bench_and_the_start():
+    import ast
+    import importlib
+    import pathlib
+
+    import localharness
+
+    root = pathlib.Path(localharness.__file__).parent
+    files = [*(root / "orchestrator" / "task_flow").glob("*.py"), root / "tools" / "builtin" / "task_tool.py",
+             root / "bench" / "runner.py", root / "cli" / "start_cmd.py"]
+    back = {(f.name, name) for f in files for node in ast.walk(ast.parse(f.read_text()))
+            for name in ([node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                         else [t.id for t in getattr(node, "targets", []) if isinstance(t, ast.Name)]) if name in RETIRED}
+    assert back == set()
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("localharness.orchestrator.task_flow.record")
+
+
+def test_the_flow_keeps_only_the_open_close_check_and_note_calls():
+    from localharness.orchestrator.task_flow import TaskFlow
+
+    public = {n for n in vars(TaskFlow) if not n.startswith("_")}
+    assert {"open", "check", "close", "note", "end", "end_turn"} <= public
+    assert public <= {"open", "check", "close", "note", "end", "end_turn", "scratch_count", "drop_scratch"}
+
+
+def test_the_flow_reaches_the_critic_harness_only_through_the_panels_run_and_its_settings():
+    import ast
+    import inspect
+
+    import localharness.orchestrator.task_flow as flow_module
+
+    used = {n.attr for n in ast.walk(ast.parse(inspect.getsource(flow_module)))
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Attribute) and n.value.attr == "panel"}
+    assert used == {"run", "level", "limits", "reply_rows"}
