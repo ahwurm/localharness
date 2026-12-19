@@ -1057,13 +1057,7 @@ class MobileChannel(ChannelAdapter):
 
     def submit(self, text: str, parts: Optional[list[dict]] = None, *, line_id: Optional[str] = None,
                private: Optional[bool] = None) -> None:
-        """Queue a user message for the REPL's next `read_input()`.
-
-        This IS `intent=queue`: the classic REPL loop does not read input while a turn runs, so a
-        message posted mid-turn simply waits for the turn to end and then runs as the next one.
-        Nothing is dropped and nothing interleaves; a `/task` that only reads is answered at once
-        by the resolver and not queued.
-        """
+        """Queue a user message for the REPL's next `read_input()`, unless the resolver answered it mid-turn."""
         self._sleep_event.clear()  # a person spoke: whatever idle watch was about to sleep, this comes first
         if self._turn_running and self._queued_resolver is not None and self._queued_resolver(text):
             return
