@@ -9,20 +9,23 @@ silent.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from localharness.agent.context import ContextManager
+from localharness.agent.context import BUDGET_NOTE_PREFIX, ContextManager
 from localharness.agent.gate import GATE_ERROR_REASON, PermissionGate
 from localharness.agent.gate_types import DEFAULT_MODE, Decision, PermissionRequest
 from localharness.agent.loop import AgentLoop, Session
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.config.grants import GrantStore
-from localharness.config.models import AgentConfig
-from localharness.core.events import PermissionAsked, PermissionResolved
+from localharness.config.models import AgentConfig, ToolConfig
+from localharness.core.events import Action, Escalation, Observation, PermissionAsked, PermissionResolved, PermissionStaged, TurnFailed
+from localharness.core.masking import Masker
 from localharness.tools import Tool, ToolRegistry, ToolResult, ToolSchema
 from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
+from tests.unit.test_registry import _mcp_tool
 
 
 class _Shell(Tool):
@@ -68,7 +71,7 @@ def _gate(tmp_path: Path, workspace: Path, **kw) -> PermissionGate:
     a question reaches a human, that the answer reaches the tool, that a grant makes the second
     call silent — so the mode that asks is the one they have to run in.
     """
-    return PermissionGate(
+    return kw.pop("cls", PermissionGate)(
         boundary=kw.pop("boundary", workspace),
         workspace=workspace,
         grants=kw.pop("grants", GrantStore(tmp_path / "grants.yaml")),
@@ -462,3 +465,302 @@ async def test_step_excludes_denied_calls_from_tool_calls_executed(bus, tmp_path
     assert result.tool_calls_executed == 0
     assert session.actions_taken == 0
     assert tool.ran == []
+
+
+# ------------------------------------------- a call the agent cannot make is refused before the gate
+
+class _Counting(PermissionGate):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.checked: list[str] = []
+
+    async def check(self, tool_name, *a, **kw):
+        self.checked.append(tool_name)
+        return await super().check(tool_name, *a, **kw)
+
+
+class _CountingRegistry(ToolRegistry):
+    def __init__(self):
+        super().__init__()
+        self.dispatched: list[str] = []
+
+    async def dispatch(self, name, *a, **kw):
+        self.dispatched.append(name)
+        return await super().dispatch(name, *a, **kw)
+
+
+class _Named(Tool):
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self._name = name
+
+    def info(self) -> ToolSchema:
+        return ToolSchema(
+            name=self._name, description="Read something.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            group="fs.read", gate_family="allow", ingest="none", host="safe",
+        )
+
+    async def _execute(self, **kwargs: Any) -> ToolResult:
+        return self.ok("named")
+
+
+_SITES = ["turn"]
+
+
+async def _both(cls=_CountingRegistry):
+    registry, shell = cls(), _Shell()
+    await registry.register(shell, scope="global")
+    await registry.register(_Reader(), scope="global")
+    return registry, shell
+
+
+def _asker(asked: list, kind: str):
+    async def asker(request: PermissionRequest) -> Decision:
+        asked.append(request)
+        return Decision(kind=kind)
+
+    return asker
+
+
+def _call(name: str, **arguments) -> list[FakeLLMResponse]:
+    return _calls((name, arguments))
+
+
+def _calls(*pairs: tuple[str, dict]) -> list[FakeLLMResponse]:
+    return [
+        FakeLLMResponse(content=None, tool_calls=[
+            FakeToolCall(id=f"tc-{i}", name=name, arguments=arguments) for i, (name, arguments) in enumerate(pairs)
+        ]),
+        FakeLLMResponse(content="Done."),
+    ]
+
+
+async def _rig(
+    bus, tmp_path, calls, *, tools=None, extra=None, mode="guarded", answer="allow_once", cls=_CountingRegistry,
+    wrap=None, name="brief",
+):
+    workspace = tmp_path / "project"
+    workspace.mkdir(exist_ok=True)
+    registry, shell = await _both(cls)
+    if extra:
+        tool, kw = extra()
+        await registry.register(tool, **kw)
+        if kw["scope"] == "mcp":
+            registry.own("mcp-ctx", "mcp/ctx")
+    if wrap:
+        registry = wrap(registry)
+    asked: list[PermissionRequest] = []
+    grants = GrantStore(tmp_path / "grants.yaml")
+    gate = _gate(
+        tmp_path, workspace, cls=_Counting, mode=mode, grants=grants, bus=bus,
+        asker=_asker(asked, answer) if answer else None,
+    )
+    loop = AgentLoop(
+        config=AgentConfig(name=name, role="Test agent.", tools=tools or ToolConfig()),
+        llm=MockLLMClient(calls), bus=bus, context_manager=ContextManager(), tool_registry=registry,
+        permission_evaluator=PermissionEvaluator(), gate=gate,
+    )
+    marks: list[str] = []
+    loop._mark_instruction_calls = lambda tool_call: marks.append(tool_call.name)
+    return SimpleNamespace(
+        loop=loop, gate=gate, registry=registry, shell=shell, asked=asked, marks=marks, grants=grants,
+        workspace=workspace,
+    )
+
+
+async def _drive(site, loop):
+    session = Session(agent_id=loop._config.name, session_id="s", messages=[])
+    await loop._execute_loop(session, "t", None)
+    return session
+
+
+def _told(session) -> list[str]:
+    return [m["content"] for m in session.messages if m.get("role") == "tool"]
+
+
+def _model_text(session) -> list[str]:
+    return [t.split(BUDGET_NOTE_PREFIX)[0] for t in _told(session)]
+
+
+def _is_refused_before_the_gate(rig, session):
+    assert rig.gate.checked == [] and rig.asked == []
+    assert rig.registry.dispatched == [] and rig.marks == []
+    assert session.actions_taken == 0 and rig.shell.ran == []
+
+
+def _not_permitted(name: str) -> str:
+    return f"[tool error] Tool '{name}' exists but is not permitted for agent 'brief'"
+
+
+_ROOT_CASES = {
+    "not_listed": (ToolConfig(inherit=[], add=["peek"]), "bash_exec", None),
+    "denied": (ToolConfig(deny=["bash_exec"]), "bash_exec", None),
+    "another_agents_tool": (
+        ToolConfig(), "rival_only", lambda: (_Named("rival_only"), {"scope": "agent", "agent_id": "rival"})),
+    "another_divisions_tool": (
+        ToolConfig(), "elsewhere_only",
+        lambda: (_Named("elsewhere_only"), {"scope": "division", "division_id": "elsewhere"})),
+    "another_servers_mcp_tool": (ToolConfig(), "ctx__a", lambda: (_mcp_tool(), {"scope": "mcp"})),
+}
+_NOT_LISTED = _ROOT_CASES["not_listed"][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("case", _ROOT_CASES)
+async def test_a_root_that_does_not_hold_the_tool_is_refused_with_todays_line_and_the_gate_is_not_asked(
+    bus, tmp_path, site, case,
+):
+    cfg, name, extra = _ROOT_CASES[case]
+    rig = await _rig(bus, tmp_path, _call(name, command="cargo build"), tools=cfg, extra=extra, answer="allow_always")
+    session = await _drive(site, rig.loop)
+
+    _is_refused_before_the_gate(rig, session)
+    (text,) = _model_text(session)
+    if case == "another_servers_mcp_tool":
+        refused = await ToolRegistry.dispatch(rig.registry, name, {}, "brief", "", cfg)
+        assert text.startswith("[tool error] Unknown tool 'ctx__a'.") and text == f"[tool error] {refused.error}"
+    else:
+        assert text == _not_permitted(name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_name_nothing_answers_to_is_refused_with_the_unknown_line_and_the_gate_is_not_asked(
+    bus, tmp_path, site,
+):
+    rig = await _rig(bus, tmp_path, _call("Bash", command="cargo build"), answer="allow_always")
+    session = await _drive(site, rig.loop)
+
+    _is_refused_before_the_gate(rig, session)
+    assert _model_text(session) == ["[tool error] Unknown tool 'Bash'. Did you mean: bash_exec?"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_childs_registry_refuses_a_tool_outside_its_list_before_the_gate(bus, tmp_path, site):
+    calls = _calls(("bash_exec", {"command": "cargo build"}), ("peek", {}))
+    rig = await _rig(
+        bus, tmp_path, calls, tools=ToolConfig(add=["peek"]),
+        wrap=lambda base: type(base).from_allowed(["peek"], base_registry=base),
+    )
+    session = await _drive(site, rig.loop)
+
+    assert rig.gate.checked == ["peek"] and rig.asked == []
+    assert rig.registry.dispatched == ["peek"] and rig.marks == ["peek"] and rig.shell.ran == []
+    assert session.actions_taken == 1
+    assert _model_text(session) == ["[tool error] Unknown tool 'bash_exec'. Callable tools: peek.", "peeked"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("mode", ["guarded", "auto", "trusted", "read-only", "unattended"])
+async def test_a_refused_call_asks_nobody_stores_nothing_and_stages_nothing_in_every_mode(
+    bus, tmp_path, site, mode,
+):
+    rig = await _rig(
+        bus, tmp_path, _call("bash_exec", command="cargo build"), tools=_NOT_LISTED, mode=mode, answer="allow_always",
+    )
+    session = await _drive(site, rig.loop)
+
+    _is_refused_before_the_gate(rig, session)
+    assert bus.history(event_types=[PermissionAsked, PermissionStaged, PermissionResolved]) == []
+    assert not (tmp_path / "grants.yaml").exists()
+    assert _model_text(session) == [_not_permitted("bash_exec")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("mode", ["guarded", "unattended"])
+async def test_a_call_the_agent_holds_is_asked_counted_and_run_as_before(bus, tmp_path, site, mode):
+    rig = await _rig(
+        bus, tmp_path, _call("bash_exec", command="cargo build"), mode=mode,
+        answer="allow_always" if mode == "guarded" else None,
+    )
+    session = await _drive(site, rig.loop)
+
+    assert rig.gate.checked == ["bash_exec"]
+    if mode == "guarded":
+        assert len(rig.asked) == 1
+        for klass, key in rig.asked[0].grant_keys:
+            assert rig.grants.lookup(rig.workspace, klass, key) is not None
+    else:
+        assert rig.asked == []
+    assert rig.registry.dispatched == ["bash_exec"] and rig.marks == ["bash_exec"]
+    assert rig.shell.ran == ["cargo build"] and session.actions_taken == 1
+    assert _model_text(session) == ["ran"]
+
+
+class _RefusalRaises(_CountingRegistry):
+    def refusal(self, *args):
+        raise RuntimeError("boom")
+
+
+class _NoRefusal(_CountingRegistry):
+    refusal = None
+
+
+class _RefusalIsAString(_CountingRegistry):
+    def refusal(self, *args):
+        return "refused"
+
+
+class _RefusalSaysSuccess(_CountingRegistry):
+    def refusal(self, *args):
+        return ToolResult(output="ok")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("cls", [_RefusalRaises, _NoRefusal, _RefusalIsAString, _RefusalSaysSuccess])
+async def test_a_registry_that_cannot_say_still_ends_in_a_refusal_through_the_gate(bus, tmp_path, site, cls):
+    rig = await _rig(bus, tmp_path, _call("bash_exec", command="cargo build"), tools=_NOT_LISTED, cls=cls)
+    session = await _drive(site, rig.loop)
+
+    assert rig.gate.checked == ["bash_exec"] and len(rig.asked) == 1
+    assert rig.registry.dispatched == ["bash_exec"] and rig.marks == ["bash_exec"]
+    assert session.actions_taken == 1 and rig.shell.ran == []
+    assert _model_text(session) == [_not_permitted("bash_exec")]
+
+
+@pytest.mark.asyncio
+async def test_the_person_sees_a_refused_call_and_its_error_on_the_bus(bus, tmp_path):
+    rig = await _rig(bus, tmp_path, _call("bash_exec", command="cargo build"), tools=_NOT_LISTED)
+    await _drive("turn", rig.loop)
+
+    (action,) = [e for e in bus.history(event_types=[Action]) if e.action_type == "tool_call"]
+    assert (action.tool_name, action.tool_call_id) == ("bash_exec", "tc-0")
+    (seen,) = [e for e in bus.history(event_types=[Observation]) if e.observation_type == "tool_result"]
+    assert seen.output == seen.error == _not_permitted("bash_exec")
+    assert bus.history(event_types=[PermissionAsked]) == []
+
+
+@pytest.mark.asyncio
+async def test_the_same_refused_call_repeated_trips_the_stuck_rule(bus, tmp_path):
+    again = [
+        FakeLLMResponse(content=None, tool_calls=[FakeToolCall(id="tc-1", name="bash_exec", arguments={"command": "x"})])
+    ] * 10
+    rig = await _rig(bus, tmp_path, again, tools=_NOT_LISTED)
+    await rig.loop.run_turn("task")
+
+    assert rig.loop.last_terminated_reason == "stuck"
+    assert [e.reason for e in bus.history(event_types=[Escalation])] == ["stuck_detected"]
+    assert [e.reason for e in bus.history(event_types=[TurnFailed])] == ["stuck_detected"]
+    assert rig.gate.checked == [] and rig.registry.dispatched == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_the_refused_text_is_masked_as_a_denials_is(bus, tmp_path, site):
+    secret = "cfg-secret-value"
+    rig = await _rig(bus, tmp_path, _call(secret))
+    masker = Masker()
+    masker.add_config([secret])
+    rig.registry.set_masker(masker)
+    session = await _drive(site, rig.loop)
+
+    assert all(secret not in t for t in _told(session))
+    assert _model_text(session)[0].startswith("[tool error] Unknown tool '")
+    for seen in bus.history(event_types=[Observation]):
+        assert secret not in (seen.output or "") and secret not in (seen.error or "")

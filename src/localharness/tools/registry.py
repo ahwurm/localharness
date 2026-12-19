@@ -564,6 +564,12 @@ class ToolRegistry:
         """
         return self._get_tool_for_agent(name, agent_id, division_id, tool_config)
 
+    def refusal(self, name: str, agent_id: str, division_id: str, tool_config: Any) -> ToolResult | None:
+        """What `dispatch` would answer for a name the agent cannot call, without running anything; None for a tool it holds."""
+        if self._get_tool_for_agent(name, agent_id, division_id, tool_config) is not None:
+            return None
+        return self._unknown_tool(name, agent_id, division_id, tool_config)
+
     async def dispatch(
         self,
         name: str,

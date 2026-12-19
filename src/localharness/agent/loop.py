@@ -50,6 +50,7 @@ from localharness.agent.context import (
     BUDGET_NOTE_PREFIX, ActiveReferenceError, ActiveReferenceOverflow, repeats,
 )
 from localharness.plugins.api import ContextBudget
+from localharness.tools.base import ToolResult
 from localharness.tools.builtin.agent_tool import FOREGROUND, resolved
 from localharness.tools.capabilities import CoResidenceError, fetches
 from localharness.tools.registry import ToolRegistry
@@ -1729,6 +1730,17 @@ class AgentLoop:
             self._warn_unknown_tool_meta(tool_call.name)
             return UNKNOWN_TOOL_META, None
 
+    def _refusal(self, tool_call: Any) -> ToolResult | None:
+        """The registry's refusal of a call the agent cannot make; None for anything else, including a registry that cannot say."""
+        ask = getattr(self._tools, "refusal", None)
+        if ask is None:
+            return None
+        try:
+            refusal = ask(tool_call.name, self._config.name, self._config.division or "", self._config.tools)
+        except Exception:  # noqa: BLE001
+            return None
+        return refusal if isinstance(refusal, ToolResult) and refusal.success is False else None
+
     def _declares_purpose(self, name: str) -> bool:
         try:
             tool = self._tools.lookup_tool(name, self._config.name, self._config.division or "", self._config.tools)
@@ -3031,8 +3043,9 @@ class AgentLoop:
                 # outcome carries `pending`, the reason tells the model to carry on without the
                 # step, and the HUMAN is told by the gate's own PermissionStaged bus event —
                 # this loop holds no channel handle, so it cannot tell anyone anything.
-                perm_result = await self._gate_check(session, tool_call)
-                if not perm_result.allowed:
+                refusal = self._refusal(tool_call)
+                perm_result = None if refusal is not None else await self._gate_check(session, tool_call)
+                if perm_result is not None and not perm_result.allowed:
                     denied_text = self._masked(f"{DENIED_OBSERVATION_PREFIX}{perm_result.reason}")
                     staged = getattr(perm_result, "pending", None) is not None
                     session.push(_tool_message(tool_call, denied_text, ok=False, denied=True, staged=staged))
@@ -3054,8 +3067,9 @@ class AgentLoop:
                 # not push the turn toward max_actions — which is exactly what the dispatch-cap
                 # comment above already promises for a budget refusal. The stuck rule still reads
                 # every refusal, so a model that keeps retrying a disallowed call is still stopped.
-                session.actions_taken += 1
-                self._mark_instruction_calls(tool_call)
+                if refusal is None:
+                    session.actions_taken += 1
+                    self._mark_instruction_calls(tool_call)
 
                 # Dispatch the tool call against the agent's registry.
                 result_content = ""
@@ -3065,7 +3079,10 @@ class AgentLoop:
                 original_length: int | None = None
                 artifact: ArtifactRef | None = None
                 delegation_status: DelegationStatus | None = None
-                if self._tools is not None:
+                if refusal is not None:
+                    result_content = self._masked(f"[tool error] {refusal.error}")
+                    is_error = True
+                elif self._tools is not None:
                     cut = budget.cut(session)
                     try:
                         async with cut:

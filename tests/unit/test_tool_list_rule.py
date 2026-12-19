@@ -208,3 +208,41 @@ async def test_the_entries_of_a_servers_agent_are_resolved_once_per_call(monkeyp
     calls.clear()
     assert reg._agent_has_ingest("mcp-ctx", "", cfg)
     assert len(calls) == 2
+
+
+class _Recorded(_Plain):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.runs: list[str] = []
+
+    async def _execute(self) -> ToolResult:
+        self.runs.append(self._name)
+        return self.ok("ran")
+
+
+async def test_refusal_is_none_for_every_name_that_runs_and_is_what_dispatch_answers_for_every_other(regs):
+    answers = set()
+    for row, (which, agent, division, cfg) in _TABLE.items():
+        reg = regs[which]
+        names = {*reg._tools["global"], *reg._division_tools.get(division, {}), *reg._agent_tools.get(agent, {}),
+                 *reg.mcp_tools_for(agent), "Bash", "nothing_answers_to_this", "plugin:p.read", "mcp:ctx__a", "ctx__a"}
+        for name in names:
+            refusal = reg.refusal(name, agent, division, cfg)
+            if reg.lookup_tool(name, agent, division, cfg) is not None:
+                assert refusal is None, (row, name)
+            else:
+                assert refusal == await reg.dispatch(name, {}, agent, division, cfg), (row, name)
+            answers.add(refusal.error_type if refusal else None)
+    assert answers == {None, "permission_denied", "not_found"}
+
+
+async def test_refusal_runs_nothing():
+    reg, tool, pre, post = ToolRegistry(), _Recorded("rec"), [], []
+    await reg.register(tool, scope="global")
+    await reg.register(_Recorded("other"), scope="global")
+    reg.register_pre_hook(lambda **kw: pre.append(kw))
+    reg.register_post_hook(lambda **kw: post.append(kw))
+    cfg = ToolConfig(inherit=[], add=["rec"])
+    assert reg.refusal("rec", "a", "", cfg) is None
+    assert reg.refusal("other", "a", "", cfg).error_type == "permission_denied"
+    assert tool.runs == [] and pre == [] and post == []
