@@ -419,10 +419,10 @@ async def test_task_tool_the_model_may_open_in_a_turn_nobody_typed(tmp_path):
     assert len(lines_told(rows, "opened by the agent")) == 2 and script.calls[0].task.count("fix login") == 0
 
 
-def test_task_tool_the_timeout_is_the_larger_panel_of_open_and_check(tmp_path):
-    assert TaskTool(make_flow(tmp_path)[0]).timeout_s == 600.0
+def test_task_tool_the_timeout_is_the_larger_panel_of_open_and_check_with_a_minute_for_the_panel_to_return(tmp_path):
+    assert TaskTool(make_flow(tmp_path)[0]).timeout_s == 10 * 60.0 + 60
     config = TaskFlowConfig(panels={"check": ["security"]})
-    assert TaskTool(make_flow(tmp_path / "two", config=config)[0]).timeout_s == 20 * 60.0
+    assert TaskTool(make_flow(tmp_path / "two", config=config)[0]).timeout_s == 20 * 60.0 + 60
 
 
 async def test_task_tool_a_running_reader_shows_the_running_row(tmp_path):

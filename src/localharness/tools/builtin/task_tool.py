@@ -22,6 +22,7 @@ CALLS = (
     'task(stage="close"): The job is over, or has changed. The file stays.',
 )
 STAGE_NAMES = ("open", "check", "close")
+PANEL_RETURN_S = 60
 
 
 def description(flow: TaskFlow) -> str:
@@ -33,7 +34,7 @@ class TaskTool(Tool):
     def __init__(self, flow: TaskFlow) -> None:
         self._flow = flow
         limits = flow.panel.limits
-        self.timeout_s = max(panel_minutes(panel_critics(b, limits), limits) for b in ("open", "check")) * 60
+        self.timeout_s = max(panel_minutes(panel_critics(b, limits), limits) for b in ("open", "check")) * 60 + PANEL_RETURN_S
 
     def info(self) -> ToolSchema:
         return ToolSchema(
