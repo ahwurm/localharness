@@ -111,8 +111,8 @@ class TaskFlow:
         names, limits, row = panel_critics(boundary, self.panel.limits), self.panel.limits, LINES["running"]
         self._tell(f"t{self.spine.n}", fill(row.state, {"unit": f"{boundary} panel"}), row.commands,
                    fill(row.tail, {"bound": printed_bound(panel_minutes(names, limits))}))
-        result = await self.panel.run(boundary, PanelInputs(reply_brief(turns[-1][1] if turns else "", paths, handles),
-                                                            draft=claim, turns=turns, handles=tuple(handles)))
+        brief = reply_brief(turns[-1][1] if turns else "", paths, handles, subject="the note" if boundary == "open" else "the claim")
+        result = await self.panel.run(boundary, PanelInputs(brief, draft=claim, turns=turns, handles=tuple(handles)))
         # the mark moves only after a read that ran: a raise or a stop never gets here, a cut reader is unreviewed
         if evidence is not None and result.verdict != "unreviewed":
             self.mark = frozenset(handles)

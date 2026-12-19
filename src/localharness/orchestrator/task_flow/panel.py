@@ -429,8 +429,8 @@ def revision_request(findings: Iterable[Finding], card: str = "") -> str:
 
 
 def reply_brief(request: str, paths: Iterable[str] = (), handles: Iterable[str] = (), provenance: str = "",
-                checks: str = "", steps: str = "") -> str:
-    """The reply critics' brief: today's date, the person's request, what the review is asked to check, the turn's steps, the files it read, saved or wrote, the granted handles and the harness's provenance measure."""
+                checks: str = "", steps: str = "", subject: str = "the reply") -> str:
+    """The reader's brief: today's date, the person's request, what the review is asked to check, the turn's steps, the files it read, saved or wrote, the granted handles and the harness's provenance measure; `subject` is what the reader confirms."""
     paths = tuple(paths)
     blocks = [f"Today is {date.today().isoformat()}.", _data("the person's request this turn", request[:Caps.BLOCK])]
     if checks:
@@ -440,7 +440,7 @@ def reply_brief(request: str, paths: Iterable[str] = (), handles: Iterable[str] 
     for label, items in (("the files this turn read, saved or wrote", paths), ("the result handles granted to you", handles)):
         if names := ", ".join(one_line(i)[:Caps.FINDING] for i in items):
             blocks.append(_data(label, names))
-    blocks.append("Confirm what the reply says from the steps, files and handles above; open anything else only when they cannot answer it.")
+    blocks.append(f"Confirm what {subject} says from the steps, files and handles above; open anything else only when they cannot answer it.")
     if provenance:
         blocks.append(f"Measured by the harness: {provenance}")
     return "\n".join(blocks)

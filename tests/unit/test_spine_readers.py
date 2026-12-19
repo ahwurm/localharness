@@ -155,6 +155,18 @@ async def test_spine_readers_the_check_reader_reads_the_claim_as_a_claim(tmp_pat
     assert "the reply under review" not in brief
 
 
+async def test_spine_readers_the_open_reader_is_told_to_confirm_the_note_and_the_check_reader_the_claim(tmp_path):
+    flow, script, rows = make_flow(tmp_path, evidence=seen("h1"))
+    await flow.open(JOB)
+    flow.turn_evidence = lambda: seen("h1", "h2")
+    await flow.check(CLAIM)
+    opened, checked = script.named("big-picture")[0].task, script.named("spec-compliance")[0].task
+    tail = " from the steps, files and handles above; open anything else only when they cannot answer it."
+    assert "Confirm what the note says" + tail in opened.splitlines()
+    assert "Confirm what the claim says" + tail in checked.splitlines()
+    assert "the reply says" not in opened + checked
+
+
 async def test_spine_readers_the_open_reader_gets_the_persons_typed_turns(tmp_path):
     flow, script, rows = make_flow(tmp_path, evidence=seen("h1"), messages=TYPED)
     await flow.open(JOB)
