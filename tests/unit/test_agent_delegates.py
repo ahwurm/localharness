@@ -450,3 +450,52 @@ async def test_deny_patterns_still_match_the_name_as_written_and_the_list_adds_n
     patterns = listed._config.permissions.deny_patterns
     assert patterns == plain._config.permissions.deny_patterns and patterns
     assert not any(p.startswith("agent(") for p in patterns)
+
+
+def test_the_refusal_for_an_agent_nothing_answers_to_leaves_out_a_built_in_that_is_not_on_the_list():
+    from localharness.agent.subagent import _not_wired_text
+
+    def first(**kw):
+        return _not_wired_text("zzzz", "zzzz", [], **kw).split("\n")[0]
+
+    cards = ["a-b", "c-d"]
+    assert first(available_agents=cards, delegatees=["a-b", "explore"]) == "no agent 'zzzz'. Agents: explore, a-b, c-d."
+    open_line = "no agent 'zzzz'. Agents: explore, web-researcher, cruncher, search-verifier, a-b, c-d."
+    assert first(available_agents=cards, delegatees=None) == first(available_agents=cards) == open_line
+    assert first(available_agents=cards, delegatees=[]) == "no agent 'zzzz'. Agents: a-b, c-d."
+
+
+async def test_a_root_whose_list_names_an_agent_with_no_file_is_told_only_the_listed_agents():
+    from localharness.agent import subagent
+
+    registry = AgentCardRegistry()
+    registry.register_from_config(AgentConfig(name="a-b", role="r"))
+    names = ["ghost-x", "a-b"]
+    listed = _runner(subagent, load_agent=registry.load, available_agents=ListedAgents(registry, names), delegatees=names)
+    with pytest.raises(ValueError) as err:
+        await listed("ghost-x", "t")
+    assert str(err.value).split("\n")[0] == "no agent 'ghost-x'. Agents: a-b."
+    open_runner = _runner(subagent, load_agent=registry.load, available_agents=registry, delegatees=None)
+    with pytest.raises(ValueError) as err:
+        await open_runner("ghost-x", "t")
+    assert str(err.value).split("\n")[0].startswith("no agent 'ghost-x'. Agents: explore, ")
+
+
+def test_an_empty_roster_reads_none():
+    from localharness.agent.subagent import _not_wired_text
+
+    line = _not_wired_text("zzzz", "zzzz", [], available_agents=[], delegatees=["zzzz"]).split("\n")[0]
+    assert line == "no agent 'zzzz'. Agents: none."
+
+
+def test_the_close_names_come_from_one_function():
+    import inspect
+
+    from localharness.agent import subagent
+    from localharness.agent.subagent import _not_wired_text, closest_agents
+
+    assert closest_agents("web-reserch", ["explore", "web-researcher", "cruncher"])[0] == "web-researcher"
+    assert closest_agents("zzzz", ["explore", "web-researcher"]) == []
+    assert _not_wired_text("web-reserch", "web-reserch", []).split("\n")[0].startswith(
+        "no agent 'web-reserch'. Agents: web-researcher, ")
+    assert inspect.getsource(subagent).count("get_close_matches") == 1

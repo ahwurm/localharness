@@ -189,12 +189,24 @@ def _sanitize_agent_name(name: str) -> str:
 _NOT_WIRED_FALLBACK_NAMES = 8
 
 
+def closest_agents(agent_id: str, roster: list[str]) -> list[str]:
+    """The names in `roster` nearest to `agent_id`, at most three."""
+    return difflib.get_close_matches(agent_id, roster, n=3, cutoff=0.6)
+
+
+def agent_roster(name: str, available_agents: Iterable[str] | None, delegatees: Iterable[str] | None = None) -> list[str]:
+    """The agents a refusal or a warning may name: the built-ins on `delegatees` (all when None), then `available_agents`."""
+    builtins = [n for n in BUILTIN_AGENT_NAMES if delegatees is None or n in delegatees]
+    return [n for n in dict.fromkeys([*builtins, *(available_agents or ())]) if n not in ("orchestrator", name)]
+
+
 def _not_wired_text(
     agent_id: str,
     name: str,
     searched_paths: list[str],
     available_agents: Iterable[str] | None = None,
     reason: str | None = None,
+    delegatees: Iterable[str] | None = None,
 ) -> str:
     """The refusal for an agent id nothing can dispatch: the agents that exist, where the loader looked, and the reason when one is given."""
     dirs: list[str] = []
@@ -202,15 +214,15 @@ def _not_wired_text(
         d = str(Path(sp).parent)
         if d not in dirs:
             dirs.append(d)
-    roster = [n for n in dict.fromkeys([*BUILTIN_AGENT_NAMES, *(available_agents or ())]) if n not in ("orchestrator", name)]
-    closest = difflib.get_close_matches(agent_id, roster, n=3, cutoff=0.6)
+    roster = agent_roster(name, available_agents, delegatees)
+    closest = closest_agents(agent_id, roster)
     names = capped([*closest, *(n for n in roster if n not in closest)], _NOT_WIRED_FALLBACK_NAMES)
     clauses = [f"searched: {', '.join(repr(d) for d in dirs) if dirs else 'none'}"]
     if len(searched_paths) == 1:
         clauses.append("no project layer in this session")
     if agent_id != name:
         clauses.append(f"looked for {f'{name}.yaml'!r} (_ becomes -)")
-    text = f"no agent {agent_id[:64]!r}. Agents: {', '.join(names)}.\n" + "; ".join(clauses)
+    text = f"no agent {agent_id[:64]!r}. Agents: {', '.join(names) or 'none'}.\n" + "; ".join(clauses)
     return f"{text}\n{reason}" if reason else text
 
 
@@ -2263,7 +2275,7 @@ def make_explore_agent_runner(
             if cfg is None:
                 if load_failure is not None:
                     raise ValueError(load_failure)
-                raise ValueError(_not_wired_text(agent_id, name, searched, available_agents, reason))
+                raise ValueError(_not_wired_text(agent_id, name, searched, available_agents, reason, delegatees))
             return await run_config_child(cfg, task, grant_handles=grant_handles, tools=tools, shape=shape)
         slot: list = [None]  # the built-in child's own remaining_budget, once its loop is built
         child_agent_tool = _build_child_agent_tool(name, slot)
