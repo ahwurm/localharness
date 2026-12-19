@@ -3425,7 +3425,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         from localharness.agent.subagent import builtin_toolset
         from localharness.orchestrator.task_flow.filer import Docs, Refused
         from localharness.orchestrator.task_flow.panel import critic_names
-        from localharness.orchestrator.task_flow.record import limited
+        from localharness.orchestrator.task_flow.limits import limited
         from localharness.tools.builtin.task_tool import TaskTool
         flow_sink: list = []  # the channel fills it once it exists
         flow = TaskFlow(

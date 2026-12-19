@@ -410,7 +410,7 @@ def write_instructions(
 
 def read_review_level(root: Any, fallback: int, *, config_dir: Any = None) -> int:
     """The review level saved for the root, or ``fallback`` for anything but an int inside the review row; never raises."""
-    from localharness.orchestrator.task_flow.record import LIMITS
+    from localharness.orchestrator.task_flow.limits import LIMITS
 
     row, key = LIMITS["revisions.reply"], _normalize_root(root)
     try:

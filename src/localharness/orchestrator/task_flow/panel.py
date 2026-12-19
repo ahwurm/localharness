@@ -22,8 +22,9 @@ from localharness.core.caps import Caps
 from localharness.core.content import text_of
 from localharness.core.events import DELEGATION_WORDS, DelegationStatus
 from localharness.orchestrator.task_flow.filer import FENCE_RUN, Refused, flat, render_section
-from localharness.orchestrator.task_flow.record import (LIMITS, Limits, Unit, at_max, limited, panel_critics,
-                                                        panel_minutes, pass_line, printed_bound, review_label)
+from localharness.orchestrator.task_flow.limits import (LIMITS, Limits, at_max, limited, panel_critics, panel_minutes, pass_line, printed_bound,
+                                                       review_label)
+from localharness.orchestrator.task_flow.record import Unit
 
 if TYPE_CHECKING:
     from localharness.orchestrator.task_flow.filer import Docs

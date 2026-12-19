@@ -340,7 +340,7 @@ class SlashCommandCompleter(Completer):
                     yield Completion(name, start_position=-len(text), display=name, display_meta=desc)
             return
         if head.lower() == "/review" and " " not in tail:
-            from localharness.orchestrator.task_flow.record import REVIEW_LEVELS
+            from localharness.orchestrator.task_flow.limits import REVIEW_LEVELS
             for level in (*REVIEW_LEVELS, "show"):
                 if level.startswith(tail.lower()):
                     yield Completion(level, start_position=-len(tail), display=level)

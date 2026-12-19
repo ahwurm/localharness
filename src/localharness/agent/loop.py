@@ -2910,7 +2910,7 @@ class AgentLoop:
 
                 from localharness.channels.base import REVIEW_OFF
                 from localharness.orchestrator.task_flow.panel import ASKS, revision_request
-                from localharness.orchestrator.task_flow.record import at_max
+                from localharness.orchestrator.task_flow.limits import at_max
                 panel, level = self.reply_panel, self._review_level()
                 if session.pending_fix is not None:
                     verdict, finding, blockers, notes, findings, draft = session.pending_fix

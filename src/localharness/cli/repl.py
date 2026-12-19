@@ -1641,7 +1641,7 @@ class OrchestratorREPL:
 
     @staticmethod
     def _review_phrase(level: int) -> str:
-        from localharness.orchestrator.task_flow.record import LIMITS, at_max
+        from localharness.orchestrator.task_flow.limits import LIMITS, at_max
         row = LIMITS["revisions.reply"]
         times = {1: "check, fix once, check the fix", 2: "up to two fixes, each checked", 3: "up to three fixes, each checked"}
         phrase = ("send the draft as written" if level <= row.floor
@@ -1651,7 +1651,7 @@ class OrchestratorREPL:
 
     async def _handle_review_cmd(self, arg: str) -> None:
         """`/review [off|1|2|3|max|show]` — set or read how many times a reply is checked and fixed."""
-        from localharness.orchestrator.task_flow.record import REVIEW_LEVELS, review_label, review_level
+        from localharness.orchestrator.task_flow.limits import REVIEW_LEVELS, review_label, review_level
         revisions = self._review_limits()
         if revisions is None:
             await self._send_info(REVIEW_UNAVAILABLE_LINE)
@@ -1686,7 +1686,7 @@ class OrchestratorREPL:
     async def _apply_review(self, level: int, revisions: dict) -> None:
         """Make `level` the session's review level, then save it for the project; the session change stands whatever saving does."""
         from localharness.config.project_records import write_review_level
-        from localharness.orchestrator.task_flow.record import review_label
+        from localharness.orchestrator.task_flow.limits import review_label
         revisions["reply"] = level
         gate = self._session_gate()
         boundary = getattr(gate, "boundary", None)

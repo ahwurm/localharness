@@ -18,10 +18,11 @@ from localharness.core.events import CompactionTriggered, Observation
 from localharness.core.run_folder import SCRATCH_SENTENCE
 from localharness.orchestrator.task_flow.filer import (
     Refused, StepLog, answered, file_answer, last_section, manifest, parse_plan, render_section, rerecord)
+from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, printed_bound
 from localharness.orchestrator.task_flow.panel import Finding, PanelInputs, PanelResult, PanelRun, fence, typed_turns, unit_floor
 from localharness.orchestrator.task_flow.record import (
-    DOCS, LIMITS, LINES, PLAN_KEY, STAGES, Need, Record, Row, Unit, boundary_of, can_revise, consume_flag, file_doc, following,
-    need, next_line, next_unit, note_run, pointed, precondition, printed_bound, reopen, review_of, set_stage,
+    DOCS, LINES, PLAN_KEY, Need, Record, Row, Unit, boundary_of, can_revise, consume_flag, file_doc, following,
+    need, next_line, next_unit, note_run, pointed, precondition, reopen, review_of, set_stage,
     set_verdict, stop_step, unit_minutes, valid_question)
 
 if TYPE_CHECKING:

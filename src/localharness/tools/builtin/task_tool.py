@@ -7,7 +7,8 @@ from localharness.core.caps import Caps
 from localharness.core.run_folder import SCRATCH_SENTENCE
 from localharness.orchestrator.task_flow import TaskFlow
 from localharness.orchestrator.task_flow.runner import NO_SCRATCH
-from localharness.orchestrator.task_flow.record import STAGES, TOOL_STAGES, valid_question
+from localharness.orchestrator.task_flow.limits import STAGES
+from localharness.orchestrator.task_flow.record import TOOL_STAGES, valid_question
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
 BOUNDARY = {row.stage: boundary for boundary, row in STAGES.items() if row.stage}

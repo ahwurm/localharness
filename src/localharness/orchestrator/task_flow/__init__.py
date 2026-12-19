@@ -8,7 +8,8 @@ from localharness.orchestrator.task_flow.filer import Docs, Refused
 from localharness.channels.base import one_line
 from localharness.core.caps import Caps
 from localharness.orchestrator.task_flow.panel import WEB_CRITIC_TOOLS, FlowCap, Panel, critic_names, typed_turns
-from localharness.orchestrator.task_flow.record import Record, Row, clear_turn, limited, open_task, scratch_clause, set_stage
+from localharness.orchestrator.task_flow.limits import limited
+from localharness.orchestrator.task_flow.record import Record, Row, clear_turn, open_task, scratch_clause, set_stage
 from localharness.orchestrator.task_flow.runner import FOLLOW_UP, root_note, run_unit
 
 __all__ = ["TaskFlow"]

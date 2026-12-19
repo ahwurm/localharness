@@ -8,10 +8,11 @@ from typing import Any
 from localharness.channels.base import notice, one_line, sanitize_for_display
 from localharness.core.caps import Caps
 from localharness.orchestrator.task_flow.filer import NO_REVIEW, Refused, cut, digest, last_section, parse_plan, render_section, rerecord
+from localharness.orchestrator.task_flow.limits import STAGES, printed_bound
 from localharness.orchestrator.task_flow.panel import turns_block, typed_turns
 from localharness.orchestrator.task_flow.record import (
-    DOC_NAME, DOCS, LINES, PLAN_KEY, STAGES, Need, Record, Row, Unit, PASSED, executed, fill, next_step, sections, counts_of,
-    file_doc, following, need, next_unit, pointed, precondition, printed_bound, reopen, review_of, scratch_clause, set_stage, unit_minutes)
+    DOC_NAME, DOCS, LINES, PLAN_KEY, Need, Record, Row, Unit, PASSED, executed, fill, next_step, sections, counts_of,
+    file_doc, following, need, next_unit, pointed, precondition, reopen, review_of, scratch_clause, set_stage, unit_minutes)
 from localharness.orchestrator.task_flow.runner import INTERVIEW_SENTENCE
 
 Levers = tuple[str, str]
