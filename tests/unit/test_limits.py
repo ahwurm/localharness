@@ -8,7 +8,7 @@ import pytest
 
 from localharness.config.models import ChildBudget
 from localharness.orchestrator.task_flow.limits import (
-    CRITICS_AT_FLOOR, FLOORS, LIMITS, REVIEW_LEVELS, Limit, Limits, at_max, limited, panel_critics, pass_line,
+    FLOORS, LIMITS, REVIEW_LEVELS, Limit, Limits, at_max, limited, panel_critics, pass_line,
     printed_bound, review_label, review_level)
 
 
@@ -32,7 +32,6 @@ def test_limit_budgets_are_the_shipped_numbers():
     limits, _ = limited()
     assert (LIMITS["critic"].floor.actions, LIMITS["critic"].floor.minutes) == (3, 1)
     assert (LIMITS["critic"].default, LIMITS["critic"].ceiling) == (ChildBudget(actions=24, minutes=10),) * 2
-    assert CRITICS_AT_FLOOR == frozenset()
     assert all(limits.critic(n) == LIMITS["critic"].default for n in ("jtbd", "answer", "factual"))
     assert (LIMITS["additions"].floor, LIMITS["additions"].ceiling) == (0, 3)
 
@@ -52,13 +51,11 @@ def test_the_line_is_seven_and_eight_at_max_and_review_label_asks_the_same_defin
     assert all((review_label(n) == "max") == at_max(n) for n in range(row.floor, row.ceiling + 1))
 
 
-def test_printed_bound_rounds_down_and_never_promises_more_than_the_remainder():
-    assert printed_bound(25, 600) == 10
-    assert printed_bound(13, 13 * 60) == 13
-    assert printed_bound(25, 9.9 * 60) == 9
+def test_printed_bound_rounds_down_to_whole_minutes():
     assert printed_bound(25) == 25
+    assert printed_bound(13) == 13
     assert printed_bound(1.5) == 1
-    assert isinstance(printed_bound(25, 600), int)
+    assert isinstance(printed_bound(9.9), int) and printed_bound(9.9) == 9
 
 
 def test_limited_without_a_config_or_with_every_field_unset_gives_the_defaults():

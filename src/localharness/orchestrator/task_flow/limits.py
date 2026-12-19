@@ -17,7 +17,6 @@ class Limit(NamedTuple):
     ceiling: Any
 
 
-CRITICS_AT_FLOOR: frozenset[str] = frozenset()
 _CRITIC = ChildBudget(actions=24, minutes=10)
 _FLOOR = ChildBudget(actions=3, minutes=1)
 
@@ -56,7 +55,7 @@ class Limits:
     review_level: int
 
     def critic(self, name: str) -> ChildBudget:
-        return self.critics.get(name, LIMITS["critic"].floor if name in CRITICS_AT_FLOOR else LIMITS["critic"].default)
+        return self.critics.get(name, LIMITS["critic"].default)
 
 
 def _clip(value: Any, low: Any, high: Any) -> Any:
@@ -138,6 +137,5 @@ def panel_minutes(critics: tuple[str, ...], limits: Limits | None = None) -> flo
     return sum(limits.critic(name).minutes for name in critics)
 
 
-def printed_bound(minutes: float, remainder_seconds: float | None = None) -> int:
-    seconds = minutes * 60 if remainder_seconds is None else min(minutes * 60, remainder_seconds)
-    return math.floor(seconds / 60)
+def printed_bound(minutes: float) -> int:
+    return math.floor(minutes)
