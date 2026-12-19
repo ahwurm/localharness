@@ -20,8 +20,8 @@ from localharness.core.types import harness_message, human_message
 from localharness.orchestrator.task_flow import panel
 from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow.panel import (
-    FENCE_CLOSE, FENCE_LABEL, FlowCap, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic)
-from localharness.orchestrator.task_flow.limits import LIMITS as TABLE, limited, panel_critics, panel_minutes, printed_bound
+    FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, apply_jtbd, fence, parse, run_critic)
+from localharness.orchestrator.task_flow.limits import LIMITS as TABLE, limited, panel_critics
 from tests.unit.task_support import NONE, answered, sequenced
 
 
@@ -110,7 +110,7 @@ async def test_only_the_fact_critics_on_a_reply_panel_hold_the_web_tools(unit, w
         return NONE
 
     critics = ("jtbd", "factual", "big-picture")
-    await Panel(child, LIMITS, cap=FlowCap(180)).run(unit, PanelInputs("d", turns=JOB, critics=critics))
+    await Panel(child, LIMITS).run(unit, PanelInputs("d", turns=JOB, critics=critics))
     with_web = [*panel.CRITIC_TOOLS, *panel.WEB_CRITIC_TOOLS]
     assert {n for n, tools in held.items() if tools == with_web} == web
     assert all(tools in (list(panel.CRITIC_TOOLS), with_web) for tools in held.values())
@@ -472,12 +472,12 @@ async def test_panel_run_plan_panel_blocks_on_one_blocker_and_reports_once():
     assert subject.status_text() is None
 
 
-async def test_status_text_names_each_critic_with_its_computed_bound():
+async def test_status_text_names_each_critic_and_says_typing_waits():
     seen = []
     subject = watching({"jtbd": NONE, "big-picture": NONE, "parsimony": NONE}, seen)
     await subject.run(PLAN, PanelInputs("the plan", turns=JOB))
     names = panel_critics("plan", LIMITS)
-    assert [s[1] for s in seen] == [f"checking {i}/3 · {n} · {up_to(*names[i - 1:])} · typing waits"
+    assert [s[1] for s in seen] == [f"checking {i}/3 · {n} · typing waits"
                                     for i, n in enumerate(names, 1)]
     assert subject.status_text() is None
 
@@ -502,11 +502,7 @@ LIMITS = limited(None)[0]
 
 
 def task_panel(child):
-    return Panel(child, LIMITS, cap=FlowCap(TABLE["flow_cap_minutes"].default))
-
-
-def up_to(*critics):
-    return f"up to {printed_bound(panel_minutes(critics, LIMITS))} min"
+    return Panel(child, LIMITS)
 
 
 def draft_inputs(**kw):
@@ -583,7 +579,7 @@ async def test_a_critic_name_in_the_status_text_is_cleaned_to_one_line():
 
     subject = task_panel(child)
     await subject.run(PLAN, PanelInputs("p", turns=JOB, critics=("security",)))
-    assert seen == [f"checking 1/1 · security · {up_to('security')} · typing waits"]
+    assert seen == ["checking 1/1 · security · typing waits"]
 
 
 @pytest.mark.parametrize("answers, verdict", [
@@ -619,7 +615,7 @@ async def test_a_cancel_mid_panel_reports_the_unfinished_run_then_propagates():
     subject = task_panel(child)
     task = asyncio.create_task(subject.run(PLAN, PanelInputs("p", turns=JOB, on_run=runs.append)))
     await started.wait()
-    assert subject.status_text() == f"checking 2/3 · big-picture · {up_to('big-picture', 'parsimony')} · typing waits"
+    assert subject.status_text() == "checking 2/3 · big-picture · typing waits"
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -958,7 +954,7 @@ async def test_a_task_units_panel_never_carries_the_stop_clause():
     subject._child = watched(subject, seen)
     subject.stop = "Ctrl+C"
     await subject.run(PLAN, PanelInputs("p", turns=JOB, critics=("security",)))
-    assert seen == [f"checking 1/1 · security · {up_to('security')} · typing waits"]
+    assert seen == ["checking 1/1 · security · typing waits"]
 
 
 def announcing(subject):
@@ -1068,7 +1064,7 @@ async def test_typing_waits_ends_a_stage_panels_status_text_and_no_reply_panels(
         subject = task_panel(child)
         await subject.run(unit, PanelInputs("p", turns=JOB, critics=("jtbd",)))
         assert subject.status_text() is None
-    assert stage == [f"checking 1/1 · jtbd · {up_to('jtbd')} · typing waits"] and reply == ["checking 1/1 · jtbd"]
+    assert stage == ["checking 1/1 · jtbd · typing waits"] and reply == ["checking 1/1 · jtbd"]
 
 
 def test_typing_waits_follows_the_runner_phase_and_the_cut_keeps_it():

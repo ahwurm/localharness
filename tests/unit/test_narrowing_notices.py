@@ -172,7 +172,7 @@ def test_a_lower_only_budget_raise_in_an_agent_file_is_a_notice(tmp_path):
 
 def test_a_workspace_task_flow_in_an_agent_file_is_a_notice(tmp_path):
     loader, ws = _layers(tmp_path)
-    path = _agent_file(ws, AGENT, {"task_flow": {"flow_cap_minutes": 50}})
+    path = _agent_file(ws, AGENT, {"task_flow": {"reply_opening": False}})
     loader.load_agent(AGENT)
 
     [notice] = loader.notices
@@ -430,7 +430,7 @@ def test_without_a_reporter_the_notice_lands_on_the_loader_once(tmp_path, caplog
 
 
 @pytest.mark.parametrize("ws_file, subject", [
-    ({"task_flow": {"flow_cap_minutes": 50}}, "task_flow"),
+    ({"task_flow": {"reply_opening": False}}, "task_flow"),
     ({"schedule": {"cron": "0 9 * * *", "task": "Say what day it is"}}, "schedule"),
     ({"permissions": {"budget": {"max_actions": 99}}}, "permissions.budget.max_actions"),
     ({"permissions": {"budget": {"max_duration_minutes": 9999.0}}},

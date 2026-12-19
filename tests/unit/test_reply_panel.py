@@ -423,11 +423,9 @@ async def test_max_runs_ten_checks_and_nine_fixes_with_no_stall_exit_then_delive
 
 async def test_level_off_runs_no_critic_streams_live_and_publishes_unreviewed(bus):
     panel = panel_of({"factual": [answered(BLOCKER)]}, level=0)
-    settled = []
-    panel.on_delivered = settled.append
     log, _, on_token = recorder()
     llm, _, summary = await streamed_turn(bus, [gen("Hello there.", call=False)], panel, on_token=on_token)
-    assert summary == "Hello there." and panel.calls == [] and settled == [] and llm.during[0] is None
+    assert summary == "Hello there." and panel.calls == [] and llm.during[0] is None
     assert llm.requests[0]["on_token"] is on_token and log
     (done,) = events(bus, TaskComplete)
     assert (done.verdict, done.finding, done.ending) == ("unreviewed", REVIEW_OFF, None)

@@ -11,7 +11,7 @@ from localharness.orchestrator.task_flow.filer import Docs
 from localharness.orchestrator.task_flow import panel as panel_module
 from localharness.orchestrator.task_flow.panel import (Finding, Panel, PanelInputs, PanelRun, load_critic, parse,
                                                        revision_request, FENCE_CLOSE)
-from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, limited, pass_line
+from localharness.orchestrator.task_flow.limits import LIMITS, limited, panel_critics, pass_line
 from localharness.config.models import TaskFlowConfig
 
 MAX = LIMITS["revisions.reply"].ceiling
@@ -44,7 +44,7 @@ def test_old_shaped_lines_still_parse():
 def test_every_critic_carries_the_shared_contract_and_the_reply_floor_is_jtbd():
     assert "SCORE <lowest item score>/10" in load_critic("jtbd").role
     assert load_critic("factual", ("web_search", "browser_open")).tools.add[-2:] == ["web_search", "browser_open"]
-    assert STAGES["reply"].floor == ("jtbd",)
+    assert panel_critics("reply", limited()[0]) == ("jtbd",)
 
 
 def test_revision_sends_the_card_and_only_the_items_under_the_line():
