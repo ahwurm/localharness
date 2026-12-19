@@ -1226,6 +1226,7 @@ class AgentLoop:
         self.relayed_from: str | None = None
         # Tools whose schema could not be read; one warning each per session (_tool_facts).
         self._unknown_tool_meta_warned: set[str] = set()
+        self._refusal_check_warned: set[str] = set()
         # Dynamic per-call output cap. None = the client's configured max_tokens — which is
         # itself None unless someone configured one, and then no cap is sent at all. Raised by
         # _grow_output_cap after an output-ceiling cut (finish_reason="length") and kept for the
@@ -1737,15 +1738,21 @@ class AgentLoop:
             return None
         try:
             refusal = ask(tool_call.name, self._config.name, self._config.division or "", self._config.tools)
-            if not (isinstance(refusal, ToolResult) and refusal.success is False):
-                return None
+        except Exception:  # noqa: BLE001 — the call takes the gate path, which dispatch refuses
+            if (key := str(tool_call.name)[:64]) not in self._refusal_check_warned:
+                self._refusal_check_warned.add(key)
+                log.warning("could not check tool %r against the registry; the call takes the gate path", key)
+            return None
+        if not (isinstance(refusal, ToolResult) and refusal.success is False):
+            return None
+        try:
             logged, name = getattr(self._gate, "refused_logged", set()), tool_call.name[:64]
             if (self._config.name, name) not in logged:
                 logged.add((self._config.name, name))
                 hint = "; add it to tools.add in the agent's file to allow it" if refusal.error_type == "permission_denied" else ""
                 log.warning("agent %r was refused tool %r%s", self._config.name, name, hint)
-        except Exception:  # noqa: BLE001
-            return None
+        except Exception:  # noqa: BLE001 — a fault in the log memory must not undo the refusal
+            pass
         return refusal
 
     def _declares_purpose(self, name: str) -> bool:

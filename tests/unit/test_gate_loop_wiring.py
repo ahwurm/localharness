@@ -875,13 +875,24 @@ class _LogMemoryFails:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("site", _SITES)
-async def test_a_failure_while_logging_falls_through_to_the_gate_path(bus, tmp_path, caplog, site):
+async def test_a_failure_while_logging_leaves_the_refusal_standing(bus, tmp_path, caplog, site):
     caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
     rig = await _rig(bus, tmp_path, _call("bash_exec", command="cargo build"), tools=_NOT_LISTED)
     rig.gate.refused_logged = _LogMemoryFails()
     session = await _drive(site, rig.loop)
 
     assert _refusals(caplog) == []
-    assert rig.gate.checked == ["bash_exec"] and len(rig.asked) == 1
-    assert rig.registry.dispatched == ["bash_exec"] and session.actions_taken == 1 and rig.shell.ran == []
-    assert _model_text(session) == [_not_permitted("bash_exec") if site == "turn" else ""]
+    _is_refused_before_the_gate(rig, session, site)
+    assert _model_text(session) == [_not_permitted("bash_exec")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_registry_that_raises_is_warned_about_once_per_tool(bus, tmp_path, caplog, site):
+    caplog.set_level(logging.WARNING, logger="localharness.agent.loop")
+    calls = _calls(("bash_exec", {"command": "one"}), ("bash_exec", {"command": "two"}))
+    rig = await _rig(bus, tmp_path, calls, tools=_NOT_LISTED, cls=_RefusalRaises)
+    await _drive(site, rig.loop)
+
+    (record,) = [r for r in caplog.records if "against the registry" in r.getMessage()]
+    assert "'bash_exec'" in record.getMessage()
