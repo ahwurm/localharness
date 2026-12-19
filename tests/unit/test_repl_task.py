@@ -11,14 +11,13 @@ import pytest
 from localharness.channels.base import notice
 from localharness.core import caps as caps_module
 from localharness.core.caps import Caps
-from localharness.core.types import human_message
-from localharness.orchestrator.task_flow import runner, verbs
-from localharness.orchestrator.task_flow.filer import PLAN_SHAPE, digest, parse_plan, render_section, rerecord
+from localharness.orchestrator.task_flow import verbs
+from localharness.orchestrator.task_flow.filer import digest, parse_plan, render_section, rerecord
 from localharness.orchestrator.task_flow.panel import Finding, FlowCap
 from localharness.orchestrator.task_flow.limits import LIMITS, STAGES, panel_minutes, printed_bound
 from localharness.orchestrator.task_flow.record import LINES, Row, Unit, file_doc, need, set_verdict, stop_step
 from tests.unit.task_support import (
-    BLOCKER_LINE, BOX, DECISIONS, PLAN_ROW, PLAN_TWO, FlowAgent, FlowChannel, command, flow_repl, make_flow, planned,
+    BLOCKER_LINE, BOX, DECISIONS, PLAN_TWO, FlowAgent, FlowChannel, command, flow_repl, make_flow, planned,
     planned_flow, staged,
 )
 
@@ -246,8 +245,8 @@ PLACEHOLDER = re.compile(r"<(stop|cancel|verb|stage|verdict|doc|n|bound|next|why
 MODEL_ONLY = ("person decides", "decisions unfiled", "research full", "nothing to review")
 
 
-def FIRST(command):
-    return command.split(" (")[0]
+def FIRST(row):
+    return row.split(" (")[0]
 
 
 @pytest.mark.parametrize("task", ("t3", "t10"))
@@ -374,319 +373,33 @@ def test_a_stage_other_than_plan_gets_no_plan_extras():
     assert out == notice("t3", "new pass", ["/task plan"], "up to 1 min")
 
 
-PLAN_UNFILED = ('Call task(stage="plan") to read the decisions and the plan\'s shape, '
-                'then call it again with doc= your plan.')
-
-
-def asked(*turns):
-    return [human_message(text, subtype, n) for n, subtype, text in turns]
-
-
-def test_task_command_new_opens_the_task_and_the_objective_is_the_typed_turn(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    reply = command(flow, "new fix the Login bug")
-    assert (flow.record.id, flow.record.objective, flow.record.turn) == (1, "fix the Login bug", 2)
-    assert reply.lines == ("◆ t1 interview open · /task plan (skips the questions)",)
-    assert reply.turn == ("fix the Login bug", "typed")
-    assert flow.armed is None and flow.said == set()
-
-
-def test_task_command_new_with_only_whitespace_is_bare_new_and_with_no_task_says_so(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    reply = command(flow, "new   ")
-    assert reply == verbs.Reply(("◆ task no task · /task new <objective>",))
-    assert flow.record is None
-
-
-def test_task_command_matches_the_verb_lower_cased_and_keeps_the_objective_as_typed(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    reply = command(flow, "NeW   Fix İt ΣΑΣ  now ")
-    assert reply.turn == ("Fix İt ΣΑΣ  now", "typed") and flow.record.objective == "Fix İt ΣΑΣ  now"
-
-
-def test_task_command_plan_files_the_skip_from_the_typed_turns_and_arms_the_plan(tmp_path):
-    messages = asked((2, "typed", "fix the Login bug"), (3, "typed", "use the existing session table"),
-                     (3, "steering", "and keep the cookie name"))
-    flow, *_ = make_flow(tmp_path, messages=messages)
-    flow.turn = lambda: 4
-    command(flow, "new fix the Login bug")
-    reply = command(flow, "plan", turn=4)
-    text = "fix the Login bug (turn 2)\nturn 3: use the existing session table\nturn 3: and keep the cookie name"
-    assert flow.docs.read(1, "decisions.md") == text
-    row = flow.record.filed[DECISIONS]
-    assert (row.verdict, row.digest, flow.record.filed_turn["new"]) == ("unreviewed", digest(text), 4)
-    assert reply.lines == ("◆ t1 decisions filed · from 3 turns", "◆ t1 plan armed · /task stop (after this unit) · cap 180 min")
-    assert reply.turn == (PLAN_UNFILED, "request")
-    assert flow.armed == "plan" and "cap" in flow.said and flow.record.paused is False
-
-
-def test_task_command_skip_counts_only_the_objective_when_nothing_else_was_typed(tmp_path):
-    flow, *_ = make_flow(tmp_path, messages=asked((2, "typed", "fix login"), (1, "typed", "before the task")))
-    command(flow, "new fix login")
-    reply = command(flow, "plan", turn=3)
-    assert flow.docs.read(1, "decisions.md") == "fix login (turn 2)"
-    assert reply.lines[0] == "◆ t1 decisions filed · from 1 turn"
-
-
-def test_task_command_armed_plan_with_decisions_filed_prints_no_skip_line_and_clears_the_pause(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    flow.open("fix login", 1)
-    flow.docs.write(1, "decisions.md", "d")
-    file_doc(flow.record, "new", DECISIONS, digest("d"))
-    flow.record.paused = True
-    reply = command(flow, "plan", levers=PHONE)
-    assert reply.lines == ("◆ t1 plan armed · stop (now) · cap 180 min",)
-    assert flow.docs.read(1, "decisions.md") == "d" and flow.record.paused is False
-
-
-@pytest.mark.parametrize(
-    ("keys", "newest"),
-    [((), None), (("decisions.md",), "decisions"), (("decisions.md", "research.md"), "research"),
-     (("decisions.md", "plan.md"), "plan"), (("plan.md", "step-2.md", "step-10.md"), "step-10"),
-     (("plan.md", "step-1.md", "review.md"), "review")])
-def test_task_command_new_closes_the_open_task_naming_its_newest_doc_and_opens_one_past_the_highest(tmp_path, keys, newest):
-    flow, *_ = make_flow(tmp_path)
-    flow.open("a", 1), flow.open("b", 1), flow.open("c", 1)
-    for key in keys:
-        flow.docs.write(3, key, "x")
-        flow.record.filed[(key, None)] = Row(digest("x"))
-    reply = command(flow, "new next one")
-    shown = f" · /task show t3/{newest}" * bool(newest)
-    assert reply.lines == (f"◆ t3 closed{shown} · not resumable, docs kept",
-                           "◆ t4 interview open · /task plan (skips the questions)")
-    assert flow.record.id == 4 and flow.docs.path(3, "").is_dir()
-    assert reply.turn == ("next one", "typed")
-
-
 def test_task_command_is_synchronous():
     assert not asyncio.iscoroutinefunction(verbs.task_command)
 
 
-SENTENCE_FOR = {
-    "research": ('Call task(stage="research", question=...) once per question the plan needs answered from the '
-                 'repository, then task(stage="research") to review the answers.'),
-    "new blocked": 'Call task(stage="new") to read the findings, then call it again with doc= your revised decisions.',
-    "new unreviewed": 'Call task(stage="new").',
-    "new reopened": ('Call task(stage="new") to read the decisions, then call it again with doc= the decisions '
-                     "revised as the person's messages since they were filed ask."),
-    "plan unfiled": PLAN_UNFILED,
-    "plan unreviewed": 'Call task(stage="plan").',
-    "plan blocked": 'Call task(stage="plan") to read the findings, then call it again with doc= your revised plan.',
-    "plan reopened": ('Call task(stage="plan") to read the plan, then call it again with doc= the plan revised '
-                      "as the person's messages since it was filed ask."),
-    "run": 'Call task(stage="run") and call it again after each result until it says done, blocked or halted.',
-}
-ARMED = "◆ t1 {} armed · /task stop (after this unit) · cap 180 min"
+@pytest.mark.parametrize("verb", verbs.GONE_VERBS)
+@pytest.mark.parametrize("form", ("{v}", "{v} fix the login form", "{V}", "{V} Fix It", "{v} \x1b[2J\n◆ t9 forged"))
+async def test_a_removed_verb_prints_the_one_line_and_starts_nothing(tmp_path, verb, form):
+    repl, channel, agent = flow_repl(staged(tmp_path))
+    assert await repl._dispatch_input("/task " + form.format(v=verb, V=verb.upper())) is None
+    assert channel.notices == [f"/task {verb} is gone: tell the agent what you want · /task prints the note · /task clear closes it"]
+    assert agent.calls == [] and repl._slash_followup is None
 
 
-def test_task_command_sentence_is_chosen_from_the_record_and_is_the_specs_own(tmp_path):
+def test_an_unknown_task_word_prints_the_usage(tmp_path):
     flow = staged(tmp_path)
-    record = flow.record
-    assert verbs.sentence("research", record) == SENTENCE_FOR["research"]
-    assert verbs.sentence("plan", record) == SENTENCE_FOR["plan unfiled"]
-    for verdict, key in (("blocked", "blocked"), ("unreviewed", "unreviewed"), ("pass", "reopened"), ("accepted", "reopened")):
-        for boundary, row in (("new", DECISIONS), ("plan", PLAN_ROW)):
-            record.filed[row] = Row("d", verdict)
-            assert verbs.sentence(boundary, record) == SENTENCE_FOR[f"{boundary} {key}"]
-    assert verbs.sentence("step", record) == SENTENCE_FOR["run"]
+    for args in ("frobnicate", "stopping", "show-plan", "accepting"):
+        assert command(flow, args) == (verbs.USAGE,)
 
 
-def test_task_command_reopen_of_a_passed_plan_with_a_typed_turn_since_the_filing_sets_the_flag(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="pass", messages=asked((2, "typed", "fix login"), (5, "typed", "smaller steps")))
-    reply = command(flow, "plan", turn=6)
-    assert flow.record.flags == {"new": False, "plan": True}
-    assert reply.lines == ("◆ t1 plan reopened · Ctrl+C (now)", ARMED.format("plan"))
-    assert reply.turn == (SENTENCE_FOR["plan reopened"], "request") and flow.sentence == ""
-    assert flow.armed == "plan" and flow.said == {"cap"}
-
-
-@pytest.mark.parametrize("verdict", ("pass", "accepted"))
-def test_task_command_nothing_to_revise_arms_nothing_when_no_typed_turn_came_after_the_filing(tmp_path, verdict):
-    flow = staged(tmp_path, decisions="pass", plan=verdict, messages=asked((2, "typed", "fix login"), (3, "typed", "at the filing")))
-    reply = command(flow, "plan", turn=6)
-    assert reply == verbs.Reply(("◆ t1 nothing to revise · /task plan <change>",))
-    assert flow.record.flags["plan"] is False and flow.armed is None and flow.said == set()
-
-
-@pytest.mark.parametrize("verdict", ("pass", "accepted", "unreviewed", "blocked"))
-def test_task_command_plan_change_is_the_typed_turn_and_the_sentence_rides_the_note(tmp_path, verdict):
-    flow = staged(tmp_path, decisions="pass", plan=verdict)
-    reply = command(flow, "plan Add a Retry step")
-    assert reply.turn == ("Add a Retry step", "typed")
-    expected = {"pass": "reopened", "accepted": "reopened", "unreviewed": "unreviewed", "blocked": "blocked"}[verdict]
-    assert flow.sentence == SENTENCE_FOR[f"plan {expected}"]
-    assert flow.record.flags["plan"] is (verdict != "blocked") and reply.lines[-1] == ARMED.format("plan")
-
-
-@pytest.mark.parametrize("stage", ("plan", "task"))
-def test_task_command_reopen_of_a_blocked_plan_or_a_blocked_task_review_resets_the_count_and_keeps_the_blockers(tmp_path, stage):
-    flow = staged(tmp_path, decisions="pass", plan="blocked", stage=stage)
-    reply = command(flow, "plan")
-    counts = flow.record.counts["plan"]
-    assert (counts.used, counts.previous, counts.blockers, counts.revised) == (0, None, 2, False)
-    assert flow.record.flags["plan"] is False
-    assert reply.lines == (ARMED.format("plan"),) and reply.turn == (SENTENCE_FOR["plan blocked"], "request")
-
-
-def test_task_command_reopen_of_an_unreviewed_plan_sets_the_flag_and_names_the_panel_call(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="unreviewed")
-    reply = command(flow, "plan")
-    assert flow.record.flags["plan"] is True and reply.turn == ('Call task(stage="plan").', "request")
-    assert reply.lines == ("◆ t1 plan reopened · Ctrl+C (now)", ARMED.format("plan"))
-
-
-def test_task_command_bare_new_reopens_the_decisions_by_their_row(tmp_path):
-    flow = staged(tmp_path)
-    reply = command(flow, "new")
-    assert reply.lines == ("◆ t1 interview open · /task plan (skips the questions)", ARMED.format("new"))
-    assert reply.turn == (runner.INTERVIEW_SENTENCE, "request") and flow.record.flags["new"] is False
-    for verdict in ("blocked", "unreviewed", "pass", "accepted"):
-        flow = staged(tmp_path / verdict, decisions=verdict)
-        reply = command(flow, "new")
-        flagged = verdict != "blocked"
-        assert flow.record.flags["new"] is flagged
-        assert reply.lines == (("◆ t1 new reopened · Ctrl+C (now)",) * flagged + (ARMED.format("new"),))
-        assert reply.turn[1] == "request" and (flow.record.counts["new"].used == 0) is (not flagged)
-
-
-def test_task_command_bare_new_once_the_plan_is_filed_says_open_and_not_blocked(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="pass")
-    reply = command(flow, "new")
-    assert reply == verbs.Reply(("◆ t1 open and not blocked · /task plan (revises) · new <objective> (closes t1)",))
-    assert flow.record.flags == {"new": False, "plan": False} and flow.armed is None
-
-
-def test_task_command_research_arms_with_its_sentence_after_the_skip(tmp_path):
-    flow = staged(tmp_path, messages=asked((1, "typed", "fix login")))
-    reply = command(flow, "research", turn=2)
-    assert flow.docs.read(1, "decisions.md") == "fix login (turn 1)"
-    assert reply.lines == ("◆ t1 decisions filed · from 1 turn", ARMED.format("research"))
-    assert reply.turn == (SENTENCE_FOR["research"], "request") and flow.armed == "research"
-
-
-async def test_task_command_run_arms_the_step_boundary_with_the_run_sentence(tmp_path):
-    flow, *_ = await planned(tmp_path)
-    flow.end_turn()
-    reply = command(flow, "run")
-    assert reply.lines == (ARMED.format("run"),) and reply.turn == (SENTENCE_FOR["run"], "request")
-    assert flow.armed == "step"
-
-
-async def test_task_command_run_on_a_step_blocked_past_its_limit_prints_the_row_and_arms_nothing(tmp_path):
-    flow, *_ = await planned(tmp_path)
-    flow.end_turn()
-    row = flow.record.filed[("plan.md", "step-1")]
-    row.verdict, row.counts.blockers, row.counts.used = "blocked", 2, 1
-    reply = command(flow, "run")
-    assert reply == verbs.Reply(("◆ t1 step 1/2 blocked · /task run (retries) · show · accept · 2 blockers",))
-    assert flow.armed is None and flow.said == set()
-
-
-async def test_task_command_refile_flag_is_left_by_a_read_and_a_refused_doc_and_consumed_by_the_refile(tmp_path):
-    flow, script, *_ = await planned(tmp_path)
-    flow.end_turn()
-    command(flow, "plan")
-    assert flow.record.flags["plan"] is True
-    await flow.run("plan", None, by="model")
-    await flow.run("plan", "not a plan", by="model")
-    assert flow.record.flags["plan"] is True
-    panels = len(script.named("big-picture"))
-    await flow.run("plan", PLAN_TWO, by="model")
-    assert flow.record.flags["plan"] is False and len(script.named("big-picture")) == panels + 1
-
-
-async def test_task_command_reopen_flag_is_cleared_when_the_turn_ends(tmp_path):
-    flow, *_ = await planned(tmp_path)
-    flow.end_turn()
-    command(flow, "plan")
-    flow.end_turn()
-    assert flow.record.flags == {"new": False, "plan": False} and flow.armed is None
-
-
-NO_TASK = verbs.Reply(("◆ task no task · /task new <objective>",))
-DONE = verbs.Reply(("◆ t1 done · /task show review · new <objective>",))
+NO_TASK = ("◆ task no task · /task new <objective>",)
 UNSET = {"new": False, "plan": False}
-
-
-@pytest.mark.parametrize("args", ("research", "plan", "run", "new", "plan change it", "run now", "research why"))
-def test_task_command_no_task_every_verb_but_new_objective_prints_the_no_task_line(tmp_path, args):
-    flow, *_ = make_flow(tmp_path)
-    assert command(flow, args) == NO_TASK
-    assert flow.record is None and flow.armed is None and flow.said == set()
-
-
-@pytest.mark.parametrize("args", ("research", "plan", "run", "new", "plan change it", "run now"))
-def test_task_command_done_every_verb_but_new_objective_prints_the_done_line(tmp_path, args):
-    flow = staged(tmp_path, decisions="pass", plan="accepted", stage="done")
-    assert command(flow, args) == DONE
-    assert flow.armed is None and flow.said == set() and flow.record.flags == UNSET and flow.sentence == ""
-
-
-def test_task_command_done_new_objective_opens_the_next_task_without_a_closed_line(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="accepted", stage="done")
-    reply = command(flow, "new the next job")
-    assert reply.lines == ("◆ t2 interview open · /task plan (skips the questions)",)
-    assert reply.turn == ("the next job", "typed")
-
-
-def test_task_command_need_decisions_blocked_refuses_plan_and_research(tmp_path):
-    flow = staged(tmp_path, decisions="blocked")
-    line = verbs.Reply(("◆ t1 decisions blocked · /task new (reopens) · accept",))
-    assert command(flow, "plan") == line and command(flow, "research") == line
-    assert flow.armed is None and flow.record.counts["new"].used == 3
-
-
-def test_task_command_need_research_closed_points_at_the_research_or_else_the_plan(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="pass")
-    flow.record.filed[("step-1.md", None)] = Row("x")
-    assert command(flow, "research") == verbs.Reply(("◆ t1 research closed · /task show plan · new <objective> (closes t1)",))
-    flow.record.filed[("research.md", None)] = Row("r")
-    assert command(flow, "research") == verbs.Reply(("◆ t1 research closed · /task show research · new <objective> (closes t1)",))
-    assert flow.armed is None
-
-
-def test_task_command_need_run_without_a_plan_says_what_it_needs(tmp_path):
-    flow = staged(tmp_path, decisions="pass")
-    assert command(flow, "run") == verbs.Reply(("◆ t1 run needs a plan · /task plan",))
-    assert flow.armed is None and flow.said == set()
-
-
-@pytest.mark.parametrize(("stage", "blockers", "line"), [
-    ("plan", 2, "◆ t1 plan blocked · /task plan (reopens) · show plan · accept · 2 blockers"),
-    ("plan", 1, "◆ t1 plan blocked · /task plan (reopens) · show plan · accept · 1 blocker"),
-    ("task", 1, "◆ t1 review blocked · /task plan · show review · accept (ends t1) · 1 blocker")])
-def test_task_command_blocked_plan_refuses_run_with_its_row_and_the_count(tmp_path, stage, blockers, line):
-    flow = staged(tmp_path, decisions="pass", plan="blocked", stage=stage, blockers=blockers)
-    assert command(flow, "run") == verbs.Reply((line,))
-    assert flow.armed is None and flow.record.flags == UNSET and flow.record.counts["plan"].used == 3
-
-
-def test_task_command_stale_plan_names_the_file_and_the_accept_name(tmp_path):
-    flow = staged(tmp_path, decisions="pass", plan="pass")
-    assert command(flow, "run") == verbs.Reply(("◆ t1 plan.md edited since filed · /task accept plan (uses your edit)",))
-    assert flow.armed is None and flow.said == set() and flow.record.flags == UNSET
 
 
 def test_task_command_stale_doc_with_a_name_accept_cannot_take_suggests_no_accept(tmp_path):
     flow = staged(tmp_path, decisions="pass", plan="pass")
     line = verbs._refusal(flow, flow.record, need("edited since filed", doc="odd name.md"))
     assert line == "◆ t1 odd name.md edited since filed"
-
-
-def test_task_command_a_refused_folder_write_is_a_line_not_a_crash(tmp_path):
-    flow = staged(tmp_path)
-    flow.docs.adopted.clear()
-    reply = command(flow, "plan")
-    assert reply.turn is None and reply.lines == ("◆ t1 t1 was not made by this session; it is read-only",)
-    assert flow.armed is None
-
-
-def test_task_command_an_unknown_verb_prints_the_usage_line(tmp_path):
-    flow = staged(tmp_path)
-    for args in ("frobnicate", "stopping", "show-plan", "accepting"):
-        assert command(flow, args) == verbs.Reply((verbs.USAGE,))
-    assert all(word in verbs.USAGE for word in ("new", "research", "plan", "run", "show", "accept", "stop", "clear"))
-    assert flow.armed is None and flow.record.flags == UNSET
 
 
 PLAN_FILED = ("plan.md", None)
@@ -721,7 +434,7 @@ def executed(flow, n=1, verdict="blocked", blockers=1):
 
 
 def show(flow, args="", phone=False):
-    return verbs.task_command(flow, f"show {args}".rstrip(), turn=2, running=False, levers=BOX, phone=phone).lines
+    return verbs.task_command(flow, f"show {args}".rstrip(), levers=BOX, phone=phone)
 
 
 def foreign_folder(flow, n=9, **docs):
@@ -846,7 +559,7 @@ def test_show_bare_prints_the_pointed_doc_and_while_new_has_no_doc_the_interview
 
 def test_show_bare_with_no_task_prints_the_newest_doc_of_the_highest_unadopted_folder(tmp_path):
     flow, *_ = make_flow(tmp_path)
-    assert show(flow) == NO_TASK.lines
+    assert show(flow) == NO_TASK
     foreign_folder(flow, 5, decisions_md="old", plan_md="old plan", plan_review_md="r")
     foreign_folder(flow, 3, plan_md="lower")
     assert show(flow) == (f"t5/plan.md · {FOREIGN}", "old plan")
@@ -854,7 +567,7 @@ def test_show_bare_with_no_task_prints_the_newest_doc_of_the_highest_unadopted_f
 
 def test_show_a_task_doc_with_no_task_open_is_the_no_task_line(tmp_path):
     flow, *_ = make_flow(tmp_path)
-    assert show(flow, "plan") == NO_TASK.lines
+    assert show(flow, "plan") == NO_TASK
 
 
 def test_show_an_unadopted_folders_doc_prints_alone_headed_and_is_never_adopted(tmp_path):
@@ -915,192 +628,11 @@ def test_show_a_body_with_bidi_zero_width_or_a_leading_mark_prints_neutralised(t
     assert not any(line.startswith("◆") for line in "\n".join(show(flow, "t9/plan")).splitlines())
 
 
-def accept(flow, args=""):
-    return verbs.task_command(flow, f"accept {args}".rstrip(), turn=2, running=False, levers=BOX)
-
-
-def review_text(flow, doc):
-    return flow.docs.read(1, doc)
-
-
-def test_accept_bare_on_a_blocked_plan_accepts_the_row_files_the_section_and_prints_the_accepted_row(tmp_path):
-    flow = shelf(tmp_path)
-    before = flow.record.counts["plan"].blockers
-    reply = accept(flow)
-    row, text = flow.record.filed[PLAN_FILED], review_text(flow, "plan-review.md")
-    assert row.verdict == "accepted" and row.digest == digest(PLAN_TWO) and flow.record.counts["plan"].blockers == before
-    assert text.rstrip().endswith("## accepted by the person\nverdict: accepted") and "## round 1" in text
-    assert flow.record.filed[("plan-review.md", None)].digest == digest(text) and flow.docs.verified(flow.record, ("plan-review.md", None))
-    assert reply.lines == ("◆ t1 plan accepted · /task run · plan <change> (revises) · up to 25 min",) and reply.turn is None
-    assert flow.record.stage == "plan"
-
-
-@pytest.mark.parametrize("verdict", ("pass", "accepted", "unreviewed"))
-def test_accept_bare_on_nothing_blocked_prints_the_row_and_changes_nothing(tmp_path, verdict):
-    flow = shelf(tmp_path, verdict)
-    before, doc = dict(flow.record.filed), review_text(flow, "plan-review.md")
-    assert accept(flow).lines == ("◆ t1 nothing blocked · /task show",)
-    assert flow.record.filed == before and review_text(flow, "plan-review.md") == doc
-
-
-def test_accept_bare_with_no_task_is_the_no_task_line(tmp_path):
-    flow, *_ = make_flow(tmp_path)
-    assert accept(flow) == NO_TASK
-
-
-def test_accept_bare_on_a_blocked_step_accepts_its_section_row_and_files_into_its_review(tmp_path):
-    flow = shelf(tmp_path, "pass")
-    executed(flow, 1)
-    reply = accept(flow)
-    assert flow.record.filed[("plan.md", "step-1")].verdict == "accepted"
-    assert review_text(flow, "step-1-review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
-    assert reply.lines == ("◆ t1 step 1/2 accepted · /task run · up to 25 min",)
-    assert flow.record.filed[PLAN_FILED].verdict == "pass" and accept(flow).lines == ("◆ t1 nothing blocked · /task show",)
-
-
-def test_accept_bare_on_a_blocked_task_review_ends_the_task_when_every_step_passed_or_was_accepted(tmp_path):
-    flow = shelf(tmp_path, stage="task")
-    for n, verdict in ((1, "pass"), (2, "accepted")):
-        flow.record.filed[("plan.md", f"step-{n}")].verdict = verdict
-    flow.record.filed[("review.md", None)] = Row(flow.docs.write(1, "review.md", "## round 1 · blockers 2\nverdict: blocked\n")[0])
-    reply = accept(flow)
-    assert flow.record.stage == "done" and flow.record.filed[PLAN_FILED].verdict == "accepted"
-    assert review_text(flow, "review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
-    assert review_text(flow, "plan-review.md").count("accepted by the person") == 0
-    assert reply.lines == ("◆ t1 done · /task show review",)
-
-
-def test_accept_bare_on_a_blocked_task_review_with_a_step_left_accepts_the_plan_row_and_the_stage_stays(tmp_path):
-    flow = shelf(tmp_path, stage="task")
-    flow.record.filed[("plan.md", "step-1")].verdict = "pass"
-    flow.record.filed[("review.md", None)] = Row(flow.docs.write(1, "review.md", "## round 1 · blockers 2\nverdict: blocked\n")[0])
-    reply = accept(flow)
-    assert flow.record.stage == "task" and flow.record.filed[PLAN_FILED].verdict == "accepted"
-    assert reply.lines == ("◆ t1 plan accepted · /task run · plan <change> (revises) · up to 25 min",)
-
-
-def test_accept_plan_after_a_hand_edit_shows_the_mismatch_first_then_rerecords_and_adopts_the_edit(tmp_path):
-    flow = shelf(tmp_path, "pass")
-    executed(flow, 1, "pass")
-    executed(flow, 2, "pass")
-    flow.record.filed[("plan.md", "step-2")].counts.blockers = 7
-    edited = PLAN_TWO.replace("x2 changed", "x2 reworked")
-    flow.docs.path(1, "plan.md").write_text(edited)
-    reply = accept(flow, "plan")
-    assert reply.lines[0] == "◆ t1 plan.md edited since filed · /task accept plan (uses your edit)"
-    record = flow.record
-    assert record.filed[PLAN_FILED].digest == digest(edited) and record.filed[PLAN_FILED].verdict == "accepted"
-    assert flow.docs.verified(record, PLAN_FILED)
-    assert record.filed[("plan.md", "step-1")].verdict == "pass" and ("step-1.md", None) in record.filed
-    assert record.filed[("plan.md", "step-2")].verdict == "unreviewed" and ("step-2.md", None) not in record.filed
-    assert record.reopened == (2,)
-    assert review_text(flow, "plan-review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
-    assert reply.lines[-1] == "◆ t1 step 2 not executed · /task run" and len(reply.lines) == 2
-
-
-def test_accept_plan_that_broke_the_shape_is_refused_with_the_shape_sentence_and_changes_nothing(tmp_path):
-    flow = shelf(tmp_path)
-    flow.docs.path(1, "plan.md").write_text("no steps here")
-    before, review = dict(flow.record.filed), review_text(flow, "plan-review.md")
-    reply = accept(flow, "plan")
-    assert reply.lines[0].startswith("◆ t1 plan.md edited since filed") and PLAN_SHAPE in reply.lines[-1]
-    assert flow.record.filed == before and review_text(flow, "plan-review.md") == review
-
-
-def test_accept_plan_while_the_task_review_blocked_ends_the_task_only_when_rerecord_leaves_every_step_passed(tmp_path):
-    flow = shelf(tmp_path, stage="task")
-    for n in (1, 2):
-        flow.record.filed[("plan.md", f"step-{n}")].verdict = "pass"
-    flow.record.filed[("review.md", None)] = Row(flow.docs.write(1, "review.md", "## round 1 · blockers 2\nverdict: blocked\n")[0])
-    flow.docs.path(1, "plan.md").write_text(PLAN_TWO.replace("x2 changed", "x2 reworked"))
-    reply = accept(flow, "plan")
-    assert flow.record.stage == "task" and flow.record.filed[("plan.md", "step-2")].verdict == "unreviewed"
-    assert reply.lines[-1].startswith("◆ t1 plan accepted · /task run")
-    flow.record.filed[("plan.md", "step-2")].verdict = "pass"
-    set_verdict(flow.record, PLAN_FILED, "blocked")
-    accept(flow, "plan")
-    assert flow.record.stage == "done"
-    assert review_text(flow, "review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
-
-
-def test_accept_decisions_adopts_a_hand_edit_and_names_the_next_command(tmp_path):
-    flow = shelf(tmp_path)
-    flow.docs.path(1, "decisions.md").write_text("my edit")
-    reply = accept(flow, "decisions")
-    row = flow.record.filed[DECISIONS]
-    assert reply.lines[0] == "◆ t1 decisions.md edited since filed · /task accept decisions (uses your edit)"
-    assert (row.digest, row.verdict) == (digest("my edit"), "accepted") and flow.docs.verified(flow.record, DECISIONS)
-    assert reply.lines[-1] == f"◆ t1 new accepted · /task plan · {up_to('plan')}"
-    assert review_text(flow, "decisions-review.md").rstrip().endswith("verdict: accepted")
-
-
-def test_accept_step_with_no_step_doc_row_is_not_executed_and_changes_nothing(tmp_path):
-    flow = shelf(tmp_path)
-    before = dict(flow.record.filed)
-    assert accept(flow, "step-2").lines == ("◆ t1 step 2 not executed · /task run",)
-    assert accept(flow, "step-9").lines == ("◆ t1 step 9 not in the plan · /task show plan",)
-    assert flow.record.filed == before
-
-
-def test_accept_step_redigests_its_doc_and_accepts_its_section_row(tmp_path):
-    flow = shelf(tmp_path, "pass")
-    executed(flow, 1)
-    flow.docs.path(1, "step-1.md").write_text("fixed by hand")
-    reply = accept(flow, "step-1")
-    assert reply.lines[0] == "◆ t1 step-1.md edited since filed · /task accept step-1 (uses your edit)"
-    assert flow.record.filed[("step-1.md", None)].digest == digest("fixed by hand")
-    assert flow.record.filed[("plan.md", "step-1")].verdict == "accepted" and flow.docs.verified(flow.record, ("step-1.md", None))
-    assert review_text(flow, "step-1-review.md").rstrip().endswith("## accepted by the person\nverdict: accepted")
-    assert reply.lines[-1] == "◆ t1 step 1/2 accepted · /task run · up to 25 min"
-
-
-@pytest.mark.parametrize("name", ("reply", "job", "notes", "../plan", "step-１", "plan x", "t1/reply", "t9/notes"))
-def test_accept_a_name_that_is_not_a_task_doc_is_refused_before_anything_changes(tmp_path, name):
-    flow = shelf(tmp_path)
-    foreign_folder(flow, 9, plan_md="x")
-    before = dict(flow.record.filed)
-    assert accept(flow, name).lines == ("◆ t1 not a task doc · /task show <doc>",) and flow.record.filed == before
-
-
-def test_accept_an_unadopted_folders_doc_is_not_adopted_and_a_closed_ones_is_not_the_open_task(tmp_path):
-    flow = shelf(tmp_path)
-    foreign_folder(flow, 9, plan_md="theirs")
-    foreign_folder(flow, 2, plan_md="older")
-    flow.docs.adopted.add(2)
-    before = dict(flow.record.filed)
-    assert accept(flow, "t9/plan").lines == ("◆ t9 not adopted · /task show t9/plan",)
-    assert accept(flow, "t2/plan").lines == ("◆ t2 not the open task · /task show t2/plan",)
-    assert flow.record.filed == before and flow.docs.adopted == {1, 2} and flow.docs.read(9, "plan.md") == "theirs"
-
-
-def test_accept_the_open_tasks_own_prefix_is_stripped(tmp_path):
-    flow = shelf(tmp_path)
-    assert accept(flow, "t1/plan").lines == ("plan.md · blocked, 2 blockers",
-                                           "◆ t1 plan accepted · /task run · plan <change> (revises) · up to 25 min")
-    assert flow.record.filed[PLAN_FILED].verdict == "accepted"
-
-
-def test_accept_a_doc_never_filed_is_one_line(tmp_path):
-    flow = shelf(tmp_path)
-    assert accept(flow, "research").lines == ("◆ t1 research.md not filed · /task show",)
-
-
-def test_accept_review_is_the_bare_accept_of_a_blocked_task_review_and_nothing_blocked_otherwise(tmp_path):
-    flow = shelf(tmp_path, stage="task")
-    flow.record.filed[("review.md", None)] = Row(flow.docs.write(1, "review.md", "## round 1 · blockers 2\nverdict: blocked\n")[0])
-    for n in (1, 2):
-        flow.record.filed[("plan.md", f"step-{n}")].verdict = "pass"
-    assert accept(flow, "review").lines == ("◆ t1 done · /task show review",) and flow.record.stage == "done"
-    flow = shelf(tmp_path / "again")
-    assert accept(flow, "review").lines == ("◆ t1 nothing blocked · /task show",)
-    assert flow.record.filed[PLAN_FILED].verdict == "blocked"
-
-
 FIVE = "\n\n".join(f"## Step {n}: change {n}\nfiles: src/x{n}.py\ndepends_on: none\ndone: x{n} changed" for n in range(1, 6))
 
 
 def bare(flow, args="", levers=BOX):
-    return verbs.task_command(flow, args, turn=2, running=False, levers=levers).lines
+    return verbs.task_command(flow, args, levers=levers)
 
 
 def test_status_a_step_blocked_prints_the_status_line_then_the_steps_blocked_row(tmp_path):
@@ -1130,7 +662,7 @@ def test_status_paused_ends_the_line_with_paused_and_the_second_row_names_the_co
 
 def test_status_with_no_task_is_the_no_task_row_or_one_line_naming_the_folder_on_disk_and_an_old_record_adds_one(tmp_path):
     flow, *_ = make_flow(tmp_path)
-    assert bare(flow) == NO_TASK.lines
+    assert bare(flow) == NO_TASK
     foreign_folder(flow, 5, plan_md="old", decisions_md="d")
     (flow.docs.state_dir / "agents" / "a" / "task.json").write_text("{}")
     assert bare(flow) == ("◆ task none open · t5 on disk, not carried over · /task show t5/plan", "◆ task old task.json · /task clear (removes it)")
@@ -1243,17 +775,6 @@ def test_wake_line_is_none_with_no_tasks_folder_or_a_linked_one(tmp_path):
     assert verbs.wake_line(flow.docs) is None
 
 
-async def test_repl_armed_run_starts_one_turn_and_an_unanswered_turn_prints_not_started(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    task = await repl._dispatch_input("/task run")
-    assert channel.notices == [ARMED.format("run")] and flow.armed == "step"
-    await task
-    assert agent.calls == [(SENTENCE_FOR["run"], "request")]
-    assert channel.notices[1:] == ["◆ t1 run not started · /task run · the model answered instead"]
-    assert flow.armed is None and flow.said == set()
-
-
 async def test_repl_turn_end_prints_the_status_row_after_a_task_call(tmp_path):
     flow = await planned_flow(tmp_path)
 
@@ -1261,8 +782,8 @@ async def test_repl_turn_end_prints_the_status_row_after_a_task_call(tmp_path):
         await flow.run("step", None, by="model")
 
     repl, channel, agent = flow_repl(flow, call)
-    await (await repl._dispatch_input("/task run"))
-    assert channel.notices[1:] == [verbs.status_row(flow, BOX)]
+    await (await repl._dispatch_input("go on"))
+    assert channel.notices == [verbs.status_row(flow, BOX)]
     assert channel.notices[-1].startswith("◆ t1 step 1/2") and flow.called == set()
 
 
@@ -1270,12 +791,12 @@ async def test_repl_turn_end_after_a_halt_prints_the_halted_row_once_and_clears_
     flow = await planned_flow(tmp_path)
 
     async def stopped(task):
-        flow.record.halted, flow.unit = "stopped", ("step 1/2 checking", 5)
+        flow.record.halted, flow.unit = "cap", ("step 1/2 checking", 5)
         flow.called.add("step")
 
     repl, channel, agent = flow_repl(flow, stopped)
-    await (await repl._dispatch_input("/task run"))
-    assert channel.notices[1:] == ["◆ t1 halted · /task run (continues) · after step 1/2 checking · clean"]
+    await (await repl._dispatch_input("go on"))
+    assert channel.notices == ["◆ t1 halted · /task run (continues) · cap 180 min hit · clean"]
     assert flow.record.halted is None and flow.unit is None
 
 
@@ -1283,26 +804,26 @@ async def test_repl_turn_end_at_done_prints_no_halted_row(tmp_path):
     flow = await planned_flow(tmp_path)
 
     async def finished(task):
-        flow.record.halted, flow.record.stage = "stopped", "done"
+        flow.record.halted, flow.record.stage = "cap", "done"
         flow.called.add("step")
 
     repl, channel, agent = flow_repl(flow, finished)
-    await (await repl._dispatch_input("/task run"))
-    assert channel.notices[1:] == [verbs.status_row(flow, BOX)] and "halted" not in channel.notices[1]
+    await (await repl._dispatch_input("go on"))
+    assert channel.notices == [verbs.status_row(flow, BOX)] and "halted" not in channel.notices[0]
 
 
 async def test_repl_error_turn_clears_the_flags_and_the_halt(tmp_path):
     flow = await planned_flow(tmp_path)
 
     async def broken(task):
-        flow.record.flags["plan"], flow.record.halted = True, "stopped"
+        flow.record.flags["plan"], flow.record.halted = True, "cap"
         raise RuntimeError("boom")
 
     repl, channel, agent = flow_repl(flow, broken)
-    task = await repl._dispatch_input("/task run")
+    task = await repl._dispatch_input("go on")
     with pytest.raises(RuntimeError):
         await task
-    assert flow.record.flags == UNSET and flow.record.halted is None and flow.armed is None
+    assert flow.record.flags == UNSET and flow.record.halted is None
 
 
 def executing(flow):
@@ -1311,33 +832,6 @@ def executing(flow):
         flow.called.add("step")
         await asyncio.Event().wait()
     return body
-
-
-async def test_repl_cancel_during_an_execution_prints_the_stopped_row_and_no_turn_cancelled_on_the_box(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow, executing(flow))
-    task = await repl._dispatch_input("/task run")
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    repl._cancelled_by_user = True
-    agent.stop_turn(task)
-    await repl._finish_turn(task)
-    assert channel.notices[1:] == ["◆ t1 step 1/2 stopped, files half-edited · /task run (re-runs) · up to 25 min"]
-    assert channel.sent == [] and repl._stop_row is False and flow.busy is False
-
-
-async def test_repl_cancel_during_an_execution_prints_no_turn_cancelled_on_the_classic_path(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow, executing(flow))
-    task = await repl._dispatch_input("/task run")
-    loop, captured = asyncio.get_running_loop(), {}
-    loop.add_signal_handler = lambda sig, cb, *a: captured.__setitem__("cb", cb)
-    loop.remove_signal_handler = lambda sig: None
-    handler = asyncio.ensure_future(repl._await_turn_with_sigint(task))
-    await asyncio.sleep(0.01)
-    captured["cb"]()
-    await asyncio.wait_for(handler, 2)
-    assert channel.notices[1].startswith("◆ t1 step 1/2 stopped, files half-edited") and channel.sent == []
 
 
 async def test_repl_cancel_outside_an_execution_still_says_turn_cancelled(tmp_path):
@@ -1349,35 +843,13 @@ async def test_repl_cancel_outside_an_execution_still_says_turn_cancelled(tmp_pa
         await asyncio.Event().wait()
 
     repl, channel, agent = flow_repl(flow, checking)
-    task = await repl._dispatch_input("/task run")
+    task = await repl._dispatch_input("go on")
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     repl._cancelled_by_user = True
     agent.stop_turn(task)
     await repl._finish_turn(task)
     assert channel.sent == ["Turn cancelled."]
-
-
-async def test_repl_plan_change_followup_is_the_typed_turn(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    assert await repl._handle_slash("/task plan add a retry step")
-    assert repl._slash_followup == ("add a retry step", "typed")
-    await (await repl._dispatch_input("/task plan add a retry step"))
-    assert agent.calls == [("add a retry step", "typed")]
-
-
-async def test_repl_followup_that_starts_no_turn_leaves_no_flag_set(tmp_path, monkeypatch):
-    from localharness.cli import repl as repl_module
-    from localharness.core.content import ImageError
-
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    channel.take_images = lambda: [object()]
-    monkeypatch.setattr(repl_module, "fit_all", lambda *a, **k: (_ for _ in ()).throw(ImageError("too big")))
-    assert await repl._dispatch_input("/task plan add a retry step") is None
-    assert flow.record.flags == UNSET and flow.armed is None and flow.sentence == ""
-    assert channel.sent == ["Not sent: too big"] and agent.calls == []
 
 
 async def test_repl_without_a_flow_says_no_task(tmp_path):
@@ -1390,7 +862,7 @@ async def test_repl_without_a_flow_says_no_task(tmp_path):
     channel = FlowChannel()
     repl = OrchestratorREPL(orchestrator=AgentCreationFlow(AgentCardRegistry()), agent_loop=FlowAgent(None),
                             channel=channel, bus=AsyncMock())
-    await repl._handle_slash("/task run")
+    await repl._handle_slash("/task show")
     assert channel.notices == ["◆ task no task · /task new <objective>"] and repl._slash_followup is None
 
 
@@ -1415,7 +887,7 @@ def test_channel_adapter_levers_come_from_the_stop_word_and_notice_falls_back_to
 async def running_repl(tmp_path, levers=BOX):
     flow = await planned_flow(tmp_path)
     repl, channel, agent = flow_repl(flow, executing(flow), levers)
-    repl._turn_task = await repl._dispatch_input("/task run")
+    repl._turn_task = await repl._dispatch_input("go on")
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     channel.notices.clear()
@@ -1427,38 +899,11 @@ async def end(repl):
     await asyncio.gather(repl._turn_task, return_exceptions=True)
 
 
-async def test_repl_stop_mid_turn_sets_the_halt_on_the_control_path_and_prints_the_stopping_row(tmp_path):
-    flow, repl, channel, agent = await running_repl(tmp_path)
-    flow.unit = ("step 2/5 executing", 25)
-    await repl._route_during_turn("/task stop", False)
-    assert flow.record.halted == "stopped" and not repl._fifo
-    assert channel.notices == ["◆ t1 stopping · Ctrl+C (now) · after this unit · up to 25 min"]
-    await end(repl)
-
-
-async def test_repl_stop_between_units_says_before_the_next_task_call(tmp_path):
-    flow, repl, channel, agent = await running_repl(tmp_path)
-    flow.busy = False
-    await repl._route_during_turn("  /TASK   stop ", False)
-    assert flow.record.halted == "stopped"
-    assert channel.notices == ["◆ t1 stopping · Ctrl+C (now) · before the next task call"]
-    assert await flow.run("step", None, by="model") == "halted by the person"
-    await end(repl)
-
-
-async def test_repl_stop_with_no_turn_running_sets_nothing_and_prints_the_bare_status(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    assert await repl._handle_slash("/task stop")
-    assert flow.record.halted is None
-    assert tuple(channel.notices) == command(flow, "").lines
-
-
 async def test_repl_every_other_slash_typed_mid_turn_queues_and_clear_removes_nothing(tmp_path):
     flow, repl, channel, agent = await running_repl(tmp_path)
     await repl._route_during_turn("/task clear", False)
-    await repl._route_during_turn("/task stop now", False)
-    assert list(repl._fifo) == ["/task clear", "/task stop now"] and flow.record is not None
+    await repl._route_during_turn("/task show", False)
+    assert list(repl._fifo) == ["/task clear", "/task show"] and flow.record is not None
     assert flow.docs.names(1) and flow.record.halted is None
     assert channel.notices == ["◆ t1 queued · /task stop (after this unit) · after this turn · a command waits"] * 2
     await end(repl)
@@ -1507,15 +952,6 @@ async def test_repl_clear_with_an_open_task_pauses_it_and_prints_the_paused_row(
     assert flow.record.paused is True and flow.note() == ""
 
 
-async def test_repl_the_next_arming_verb_unpauses_a_paused_task(tmp_path):
-    flow = await planned_flow(tmp_path)
-    repl, channel, agent = flow_repl(flow)
-    await repl._handle_slash("/clear")
-    await repl._handle_slash("/task run")
-    assert flow.record.paused is False and flow.note() != ""
-    assert repl._slash_followup == (SENTENCE_FOR["run"], "request")
-
-
 async def test_repl_clear_with_no_task_or_a_done_one_prints_only_the_clear_line(tmp_path):
     flow, *_ = make_flow(tmp_path)
     repl, channel, agent = flow_repl(flow)
@@ -1542,7 +978,7 @@ async def test_repl_nudge_from_channel_prints_heard_and_the_queued_hook_prints_w
     repl._turn_task = asyncio.ensure_future(asyncio.sleep(30))
     assert await repl._nudge_from_channel("try the cache first") and agent.nudges == ["try the cache first"]
     repl._queued_from_channel("also log it")
-    repl._queued_from_channel("/task run")
+    repl._queued_from_channel("/task show")
     await asyncio.sleep(0.01)
     assert channel.notices == [verbs.render("heard", BOX, task="t1"), verbs.render("queued phone", BOX, task="t1"),
                                verbs.render("queued slash", BOX, task="t1")]

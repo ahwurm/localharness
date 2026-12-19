@@ -96,8 +96,8 @@ DECISIONS = ("decisions.md", None)
 PLAN_ROW = ("plan.md", None)
 
 
-def command(flow, args, turn=2, levers=BOX):
-    return verbs.task_command(flow, args, turn=turn, running=False, levers=levers)
+def command(flow, args, levers=BOX):
+    return verbs.task_command(flow, args, levers=levers)
 
 
 def staged(tmp_path, decisions=None, plan=None, messages=TYPED, stage=None, filed=3, blockers=2):

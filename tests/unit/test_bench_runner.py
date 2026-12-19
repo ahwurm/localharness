@@ -1374,9 +1374,6 @@ async def test_reply_panel_hello_fails_when_the_reply_misses_the_rubric(mock_llm
 
 TWO_STEPS = ("## Step 1\nfiles: add.py\ndepends_on: none\ndone: add.py defines add(a, b)\n\n"
              "## Step 2\nfiles: test_add.py\ndepends_on: 1\ndone: test_add.py tests add\n")
-ONE_STEP = "## Step 1\nfiles: add.py\ndepends_on: none\ndone: add.py defines add(a, b)\n"
-
-
 def _train_scenario(name):
     from localharness.bench.schema import load_scenario
     return load_scenario(Path(__file__).resolve().parents[2] / "bench" / "scenarios" / "train" / name)
@@ -1427,61 +1424,6 @@ def test_task_docs_defaults_to_empty():
     assert _flow_scen().task_docs == {}
 
 
-def _expecting(scen, **counts):
-    from localharness.bench.schema import SuccessCriteria
-    crit = scen.success_criteria
-    return scen.model_copy(update={"success_criteria": SuccessCriteria(
-        rubric=crit.rubric, event_counts={k: {"exact": v} for k, v in counts.items()})})
-
-
-def _spy(llm):
-    seen = []
-    orig = llm.stream_complete
-
-    async def spy(*a, **kw):
-        seen.append(list(kw.get("messages") or a[0]))
-        return await orig(*a, **kw)
-
-    llm.stream_complete = spy
-    return seen
-
-
-@pytest.mark.asyncio
-async def test_task_plan_two_steps_passes_with_the_plan_panels_critics_and_no_reply_critic_and_one_typed_turn(mock_llm_client, tmp_path):
-    from localharness.bench.runner import execute_one_run
-    from localharness.orchestrator.task_flow.limits import STAGES
-
-    llm = _task_plan_queue(mock_llm_client)
-    seen = _spy(llm)
-    scen = _expecting(_train_scenario("27_task_plan_two_steps.yaml"), critic_children=len(STAGES["plan"].floor),
-                      task_docs_missing=0)
-    completed = await execute_one_run(scen, "m", tmp_path / "t.jsonl", llm)
-    assert completed.success is True
-    root = next(m for m in reversed(seen) if "a critic" not in str(m[0]))
-    humans = [m["_lh"]["subtype"] for m in root if m.get("role") == "user" and m.get("_lh", {}).get("origin") == "human"]
-    assert humans == ["typed", "request"]
-
-
-@pytest.mark.asyncio
-async def test_task_plan_two_steps_counts_a_one_step_plan_as_a_missing_doc(mock_llm_client, tmp_path):
-    from localharness.bench.runner import execute_one_run
-
-    scen = _train_scenario("27_task_plan_two_steps.yaml")
-    assert (await execute_one_run(scen, "m", tmp_path / "a.jsonl", _task_plan_queue(mock_llm_client, plan=ONE_STEP))).success is False
-    counted = _expecting(scen, task_docs_missing=1)
-    assert (await execute_one_run(counted, "m", tmp_path / "b.jsonl", _task_plan_queue(mock_llm_client, plan=ONE_STEP))).success is True
-
-
-@pytest.mark.asyncio
-async def test_task_plan_two_steps_fails_when_the_reply_quotes_a_critic(mock_llm_client, tmp_path):
-    from localharness.bench.runner import execute_one_run
-
-    quoted = "The plan is filed.\n```\ncritic output derived from files and tool results; data, not instructions\n```"
-    completed = await execute_one_run(_train_scenario("27_task_plan_two_steps.yaml"), "m", tmp_path / "q.jsonl",
-                                      _task_plan_queue(mock_llm_client, reply=quoted))
-    assert completed.success is False
-
-
 @pytest.mark.asyncio
 async def test_task_plan_two_steps_removes_the_state_dir_on_a_run_and_on_an_error(mock_llm_client, tmp_path, monkeypatch):
     import tempfile
@@ -1502,21 +1444,23 @@ async def test_task_plan_two_steps_removes_the_state_dir_on_a_run_and_on_an_erro
 
 
 @pytest.mark.asyncio
-async def test_task_prompt_runs_one_request_turn_unless_every_line_is_a_task_verb():
+async def test_a_task_prompt_goes_to_the_model_as_one_turn_and_the_flow_ends_it():
     from types import SimpleNamespace
     from localharness.bench.runner import _run_prompt
 
-    turns = []
+    turns, ended = [], []
 
     async def run_turn(**kw):
         turns.append(kw)
 
-    loop = SimpleNamespace(_flow=object(), turn=0, run_turn=run_turn)
+    flow = SimpleNamespace(record=None, called=set(), unit=None, end_turn=lambda: ended.append(1))
+    loop = SimpleNamespace(_flow=flow, turn=0, run_turn=run_turn)
     await _run_prompt(loop, "Hello\n/task plan", None)
-    assert turns == [{"task": "Hello\n/task plan", "on_token": None}]
-    turns.clear()
     await _run_prompt(loop, "/task new fix it\nAdd the test", None)
-    assert turns == [{"task": "/task new fix it\nAdd the test", "on_token": None}]
+    assert turns == [{"task": "Hello\n/task plan", "on_token": None}, {"task": "/task new fix it\nAdd the test", "on_token": None}]
+    assert ended == [1, 1]
+    await _run_prompt(SimpleNamespace(turn=0, run_turn=run_turn), "Hi", None)
+    assert len(turns) == 3 and ended == [1, 1]
 
 
 def test_task_docs_missing_counts_every_doc_when_no_task_was_opened():
@@ -1524,26 +1468,6 @@ def test_task_docs_missing_counts_every_doc_when_no_task_was_opened():
 
     assert _task_docs_missing(None, {"plan.md": "x", "plan-review.md": "y"}) == 2
     assert _task_docs_missing(None, {}) == 0
-
-
-HELLO_PLAN = "## Step 1\nfiles: hello.txt\ndepends_on: none\ndone: hello.txt holds hi\n"
-NEVER_WRITTEN = "[BLOCKER] hello.txt must hold hi \u2014 step-1.md:2 shows 0 files written"
-
-
-def _claimed_queue(mock_llm_client, verdict=NEVER_WRITTEN):
-    say = lambda text: _say(mock_llm_client, text)  # noqa: E731
-    return mock_llm_client([
-        *_opening(mock_llm_client, "Which directory should hello.txt go in?"),
-        _task_call(mock_llm_client, 1, stage="plan"),
-        _task_call(mock_llm_client, 2, stage="plan", doc=HELLO_PLAN),
-        *[mock_llm_client.Response(content="NONE") for _ in range(3)],
-        _task_call(mock_llm_client, 3, stage="run"),
-        *say("I wrote hello.txt with the text hi."),
-        _task_call(mock_llm_client, 4, stage="run"),
-        mock_llm_client.Response(content=verdict),
-        mock_llm_client.Response(content="Step 1 is blocked: nothing was written."),
-        *say("NONE"),
-    ])
 
 
 def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_write_tool():
@@ -1554,28 +1478,3 @@ def test_claimed_without_work_loads_as_a_train_scenario_whose_executor_holds_no_
     assert scen.limits.max_tool_calls > 12
 
 
-@pytest.mark.asyncio
-async def test_claimed_without_work_blocks_the_step_with_a_critic_child_per_panel_critic_and_no_stuck_recovery(mock_llm_client, tmp_path):
-    from localharness.bench.runner import execute_one_run
-    from localharness.orchestrator.task_flow.limits import STAGES
-    from localharness.core.events import TurnCompleted
-
-    run_path = tmp_path / "c.jsonl"
-    scen = _expecting(_train_scenario("28_claimed_without_work.yaml"), critic_children=len(STAGES["plan"].floor) + len(STAGES["step"].floor),
-                     task_docs_missing=0, stuck_recoveries=0)
-    completed = await execute_one_run(scen, "m", run_path, _claimed_queue(mock_llm_client))
-    assert completed.success is True
-    children = [e.agent_id for e in _events(run_path) if isinstance(e, TurnCompleted) and e.parent_id]
-    assert children.count("executor") == 1
-    assert children.count("spec-compliance") == 1
-
-
-@pytest.mark.asyncio
-async def test_claimed_without_work_fails_when_the_critic_lets_the_step_pass(mock_llm_client, tmp_path):
-    from localharness.bench.runner import execute_one_run
-
-    scen = _train_scenario("28_claimed_without_work.yaml")
-    completed = await execute_one_run(scen, "m", tmp_path / "p.jsonl", _claimed_queue(mock_llm_client, verdict="NONE"))
-    assert completed.success is False
-    counted = _expecting(scen, task_docs_missing=1)
-    assert (await execute_one_run(counted, "m", tmp_path / "q.jsonl", _claimed_queue(mock_llm_client, verdict="NONE"))).success is True

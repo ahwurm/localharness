@@ -782,7 +782,7 @@ class AcpChannel(ChannelAdapter):
             if self._turn_running():
                 await self.send_notice(running_now(self._flow, self.levers()))
                 return PromptResponse(stop_reason="end_turn")
-            return await self._await_turn(asyncio.create_task(self._task_verb(task_arg, images)))
+            return await self._await_turn(asyncio.create_task(self._task_verb(task_arg)))
         return await self._await_turn(
             asyncio.create_task(self._ended(self._turn(text, "request" if verb else "typed", images))))
 
@@ -825,18 +825,14 @@ class AcpChannel(ChannelAdapter):
         for line in filter(None, lines):
             await self.send_notice(line)
 
-    async def _task_verb(self, argument: str, images: Any = None) -> None:
-        await self._ended(self._verb(argument, images))
+    async def _task_verb(self, argument: str) -> None:
+        await self._ended(self._verb(argument))
 
-    async def _verb(self, argument: str, images: Any) -> None:
+    async def _verb(self, argument: str) -> None:
         if self._flow is None:
             await self._notices(render("no task", self.levers()))
             return
-        reply = task_command(self._flow, argument, turn=getattr(self._agent_loop, "turn", 0) + 1,
-                             running=False, levers=self.levers())
-        await self._notices(*reply.lines)
-        if reply.turn is not None:
-            await self._turn(*reply.turn, images)
+        await self._notices(*task_command(self._flow, argument, levers=self.levers()))
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         """`session/cancel` — the same path SIGINT takes in the REPL (PRD §4). A notification,

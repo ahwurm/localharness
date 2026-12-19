@@ -427,15 +427,6 @@ async def test_a_saved_page_lands_in_the_run_folder_and_goes_with_it(world, monk
     assert_nothing_stays(world, out)
 
 
-async def test_a_task_opened_and_cleared_leaves_nothing(world, monkeypatch):
-    await warm_up(world, monkeypatch)
-    world.lines = ["/task new count the files", "/task clear"]
-    out = await session(world, monkeypatch, private=True)
-    assert out["project"] == set()
-    assert landed_in_state(out, "agents/orchestrator/tasks/t1")
-    assert_nothing_stays(world, out)
-
-
 async def test_a_private_session_recalls_none_of_the_projects_facts(world, monkeypatch):
     await warm_up(world, monkeypatch)
     await _seed_store(world.cfg)

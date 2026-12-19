@@ -1,19 +1,16 @@
-"""The task flow's renderer and the person's verbs: a LINES row printed through notice(), and /task new, research, plan, run, show, accept, stop, clear and the status."""
+"""The task flow's renderer and the person's `/task`: a LINES row printed through notice(), the open task's status, show and clear."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from typing import Any
 
 from localharness.channels.base import notice, one_line, sanitize_for_display
 from localharness.core.caps import Caps
-from localharness.orchestrator.task_flow.filer import NO_REVIEW, Refused, cut, digest, last_section, parse_plan, render_section, rerecord
+from localharness.orchestrator.task_flow.filer import NO_REVIEW, Refused, cut, last_section
 from localharness.orchestrator.task_flow.limits import STAGES, printed_bound
-from localharness.orchestrator.task_flow.panel import turns_block, typed_turns
 from localharness.orchestrator.task_flow.record import (
-    DOC_NAME, DOCS, LINES, PLAN_KEY, Need, Record, Row, Unit, PASSED, executed, fill, next_step, sections, counts_of,
-    file_doc, following, need, next_unit, pointed, precondition, reopen, review_of, scratch_clause, set_stage, unit_minutes)
-from localharness.orchestrator.task_flow.runner import INTERVIEW_SENTENCE
+    DOC_NAME, LINES, PLAN_KEY, Need, Record, Unit, fill, next_step, sections, counts_of,
+    following, need, pointed, review_of, scratch_clause, unit_minutes)
 
 Levers = tuple[str, str]
 
@@ -79,57 +76,14 @@ def progress(flow: Any, subject: str, state: str, commands: tuple[str, ...], tai
 DECISIONS = ("decisions.md", None)
 STALE = " edited since filed"
 USAGE = "usage: /task new [objective] · research · plan [change] · run · show [doc] · accept [doc] · stop · clear"
-BOUNDARIES = {"new": "new", "research": "research", "plan": "plan", "run": "step"}
-SENTENCES = {
-    "research": ('Call task(stage="research", question=...) once per question the plan needs answered from the '
-                 'repository, then task(stage="research") to review the answers.'),
-    "new unfiled": INTERVIEW_SENTENCE,
-    "new blocked": 'Call task(stage="new") to read the findings, then call it again with doc= your revised decisions.',
-    "new unreviewed": 'Call task(stage="new").',
-    "new reopened": ('Call task(stage="new") to read the decisions, then call it again with doc= the decisions '
-                     "revised as the person's messages since they were filed ask."),
-    "plan unfiled": ('Call task(stage="plan") to read the decisions and the plan\'s shape, '
-                     'then call it again with doc= your plan.'),
-    "plan unreviewed": 'Call task(stage="plan").',
-    "plan blocked": 'Call task(stage="plan") to read the findings, then call it again with doc= your revised plan.',
-    "plan reopened": ('Call task(stage="plan") to read the plan, then call it again with doc= the plan revised '
-                      "as the person's messages since it was filed ask."),
-    "run": 'Call task(stage="run") and call it again after each result until it says done, blocked or halted.',
-}
-
+GONE_VERBS = ("new", "research", "plan", "run", "accept", "stop")
+GONE = "/task {verb} is gone: tell the agent what you want · /task prints the note · /task clear closes it"
 
 _STEP = re.compile(r"step-([1-9][0-9]*)")
 _FOLDER_ARG = re.compile(r"t([1-9][0-9]{0,8})")
 SESSION_DOCS = {"reply": ("reply-review.md", NO_REVIEW), "job": ("jtbd.md", "no job yet")}
 FOREIGN = "not adopted · not made by this session"
 CLOSED = "closed · not resumable"
-
-
-@dataclass(frozen=True)
-class Reply:
-    """Finished lines to print and the follow-up turn as (text, subtype), or none."""
-
-    lines: tuple[str, ...] = ()
-    turn: tuple[str, str] | None = None
-
-
-def sentence(boundary: str, record: Record) -> str:
-    """The stage sentence a verb-started turn carries, chosen from the record."""
-    if boundary in ("research", "step"):
-        return SENTENCES["research" if boundary == "research" else "run"]
-    row = record.filed.get((DOCS[boundary], None))
-    state = "unfiled" if row is None else row.verdict if row.verdict in ("blocked", "unreviewed") else "reopened"
-    return SENTENCES[f"{boundary} {state}"]
-
-
-def skip_interview(flow: Any) -> int:
-    """Files decisions.md from the objective and the person's turns since the task opened; no panel runs. Returns the turns used."""
-    record = flow.record
-    turns = [(n, t) for n, t in typed_turns(flow.messages()) if n >= record.turn and t != record.objective]
-    text = "\n".join(filter(None, (f"{record.objective} (turn {record.turn})", turns_block(turns))))
-    file_doc(record, "new", DECISIONS, flow.docs.write(record.id, "decisions.md", text)[0])
-    record.filed_turn["new"] = flow.turn()
-    return len(turns) + 1
 
 
 def _also(flow: Any, record: Record) -> str:
@@ -306,74 +260,6 @@ def status_row(flow: Any, levers: Levers) -> str:
     return render(key, levers, **fields)
 
 
-def _note(flow: Any, doc: str) -> None:
-    """Files the person's accept into the review of `doc`, before any row changes."""
-    record = flow.record
-    if review := review_of(record, doc):
-        record.filed[(review, None)] = Row(flow.docs.append_section(record.id, review, render_section(None, (), "accepted", 0)))
-
-
-def _accepted(flow: Any, levers: Levers, stem: str, header: tuple[str, ...]) -> Reply:
-    """The row of what the person just accepted; an accepted plan with every step passed ends a task under review."""
-    record, step = flow.record, _STEP.fullmatch(stem)
-    if stem == "plan" and record.stage == "task" and next_step(record) is None:
-        set_stage(record, "plan accepted")
-    if step:
-        line = render("step accepted", levers, task=_label(record), step=(int(step[1]), len(sections(record))), bound=_ahead(flow, "step")[1])
-    elif stem == "plan":
-        line = status_row(flow, levers)
-    else:
-        boundary = "new" if stem == "decisions" else stem
-        command, minutes = _ahead(flow, boundary)
-        line = render("pass", levers, task=_label(record), stage=boundary, verdict="accepted", next=command, bound=minutes)
-    return Reply((*header, line))
-
-
-def _accept_bare(flow: Any, levers: Levers) -> Reply:
-    record = flow.record
-    stem = pointed(record).removesuffix(".md")
-    row = record.filed.get(_key_of(stem))
-    if not row or row.verdict != "blocked":
-        return Reply((render("nothing blocked", levers, task=_label(record)),))
-    _note(flow, f"{stem}.md")
-    row.verdict = "accepted"
-    return _accepted(flow, levers, stem, ())
-
-
-def _accept(flow: Any, arg: str, levers: Levers) -> Reply:
-    record, docs = flow.record, flow.docs
-    target = _parse(flow, arg) if arg else ("", None)
-    if target is None or target[0] in SESSION_DOCS:
-        return Reply((render("not a task doc", levers, task=_label(record)),))
-    stem, n = target
-    if n is not None:
-        return Reply((render("not the open task" if n in docs.adopted else "not adopted", levers, task=f"t{n}", doc=stem),))
-    if record is None:
-        return Reply((render("no task", levers),))
-    if stem == "review":
-        plan = record.filed.get(PLAN_KEY)
-        return _accept_bare(flow, levers) if record.stage == "task" and plan and plan.verdict == "blocked" else Reply(
-            (render("nothing blocked", levers, task=_label(record)),))
-    if not stem:
-        return _accept_bare(flow, levers)
-    if line := _absent(flow, stem, levers):
-        return Reply((line,))
-    head, name, key, step = _header(flow, stem), f"{stem}.md", _key_of(stem), _STEP.fullmatch(stem)
-    text = docs.read(record.id, name) or ""
-    parsed = parse_plan(text) if stem == "plan" else []
-    if isinstance(parsed, str):
-        return Reply((head, notice(_label(record), parsed, [])))
-    _note(flow, name)
-    if step:
-        record.filed[(name, None)] = Row(digest(text))
-        record.filed[key].verdict = "accepted"
-    else:
-        if stem == "plan":
-            record.reopened = tuple(rerecord(record, parsed))
-        record.filed[key] = Row(digest(text), "accepted", record.filed[key].counts)
-    return _accepted(flow, levers, stem, (head,))
-
-
 def _unadopted(flow: Any, levers: Levers) -> list[str]:
     """The highest folder this session did not make, and an old record, as one line each."""
     docs = flow.docs
@@ -423,18 +309,7 @@ def pause(flow: Any, levers: Levers) -> str:
     return render("paused", levers, task=_label(record), next=_next(flow), also=_also(flow, record))
 
 
-def _stop(flow: Any, levers: Levers) -> tuple[str, ...]:
-    """Halts the open task before anything else runs: the next `task` call is refused, the running unit finishes."""
-    record = flow.record
-    if record is None or record.stage == "done":
-        return _bare(flow, levers)
-    record.halted = "stopped"
-    key, fields = ("stopping", {"bound": flow.unit[1]}) if flow.busy else ("stopping idle", {})
-    return (render(key, levers, task=_label(record), **fields),)
-
-
 _EXECUTING = re.compile(r"step ([1-9][0-9]*)/([1-9][0-9]*) executing")
-_VERB = {boundary: verb for verb, boundary in BOUNDARIES.items()}
 
 
 def cancel_row(flow: Any, levers: Levers) -> str:
@@ -444,8 +319,8 @@ def cancel_row(flow: Any, levers: Levers) -> str:
 
 
 def turn_end(flow: Any, levers: Levers, *, cancelled: bool) -> tuple[str, ...]:
-    """Reads what the turn left, clears it, and returns its one end line: stopped, halted, not started or the status."""
-    record, armed, called, unit = flow.record, flow.armed, set(flow.called), flow.unit
+    """Reads what the turn left, clears it, and returns its one end line: stopped, halted or the status."""
+    record, called, unit = flow.record, set(flow.called), flow.unit
     stopped = cancel_row(flow, levers) if cancelled else ""
     halted = record.halted if record else None
     flow.end_turn()
@@ -457,8 +332,6 @@ def turn_end(flow: Any, levers: Levers, *, cancelled: bool) -> tuple[str, ...]:
     if halted and record.stage != "done":
         fields = {"next": _next(flow), "unit": unit[0] if unit else "this turn", "n": printed_bound(flow.limits.flow_cap_minutes)}
         return (render("halted" if halted == "stopped" else "halted cap", levers, task=task, **fields),)
-    if armed and not cancelled and not called & ({"step", "task"} if armed == "step" else {armed}):
-        return (render("not started", levers, task=task, stage=_VERB[armed], verb=_VERB[armed]),)
     return (status_row(flow, levers),) if called else ()
 
 
@@ -510,94 +383,20 @@ def wake_line(docs: Any) -> str | None:
     return notice("task", f"t{n} on disk, not carried over", [*show, "new <objective>"])
 
 
-def _newest(record: Record) -> str | None:
-    names = ["decisions", "research", "plan", *(f"step-{n}" for n in sorted(executed(record))), "review"]
-    return next((n for n in reversed(names) if (f"{n}.md", None) in record.filed), None)
 
-
-def _open(flow: Any, objective: str, turn: int, levers: Levers) -> Reply:
-    old, lines = flow.record, []
-    n = scratch_clause(flow.drop_scratch(old.id)) if old else ""
-    if old and old.stage != "done":
-        removed = f"; {n} removed" if n else ""
-        doc = _newest(old)
-        lines.append(render("closed", levers, task=_label(old), doc=doc, removed=removed) if doc
-                     else notice(_label(old), "closed", [], fill(LINES["closed"].tail, {"removed": removed}), limit=None if n else Caps.LINE))
-    elif n:
-        lines.append(notice(_label(old), "done", [], f"{n} removed", limit=None))
-    record = flow.open(objective, turn)
-    return Reply((*lines, render("interview open", levers, task=_label(record))), (objective, "typed"))
-
-
-def _typed_since_filing(flow: Any, boundary: str) -> bool:
-    filed = flow.record.filed_turn.get(boundary, 0)
-    return any(n > filed for n, _ in typed_turns(flow.messages()))
-
-
-def _reopen(flow: Any, boundary: str, arg: str, levers: Levers) -> list[str] | None:
-    """Reopens the boundary's doc by its verdict, a blocked one first; None when a passed plan has nothing to revise."""
-    record = flow.record
-    row = record.filed.get((DOCS[boundary], None))
-    if row is None:
-        return [render("interview open", levers, task=_label(record))] if boundary == "new" else []
-    if row.verdict == "blocked":
-        reopen(record, boundary, counts_of(record, boundary).blockers)
-        return []
-    if row.verdict in PASSED and boundary == "plan" and not arg and not _typed_since_filing(flow, boundary):
-        return None
-    record.flags[boundary] = True
-    return [render("reopened", levers, task=_label(record), stage=boundary)]
-
-
-def _steer(flow: Any, verb: str, boundary: str, arg: str, levers: Levers) -> Reply:
-    record, lines = flow.record, []
-    label = _label(record)
-    if boundary in ("research", "plan") and record.stage == "new" and DECISIONS not in record.filed:
-        lines.append(render("decisions filed", levers, task=label, n=skip_interview(flow)))
-    if boundary == "step":
-        unit = next_unit(record, "step", None, flow.limits)
-        if isinstance(unit, Need):
-            n = next_step(record)
-            blocked = unit.reason == "person decides" and n
-            return Reply((render("step blocked", levers, task=label, step=(n, len(sections(record))),
-                                 n=counts_of(record, "step", n).blockers) if blocked else _refusal(flow, record, unit),))
-    elif (reopened := _reopen(flow, boundary, arg, levers)) is None:
-        return Reply((render("nothing to revise", levers, task=label),))
-    else:
-        lines += reopened
-    said, change = sentence(boundary, record), bool(arg) and boundary == "plan"
-    flow.sentence = said if change else ""
-    record.paused, flow.armed = False, boundary
-    flow.said.add("cap")
-    lines.append(render("armed", levers, task=label, verb=verb, n=cap_minutes(flow)))
-    return Reply(tuple(lines), (arg, "typed") if change else (said, "request"))
-
-
-def task_command(flow: Any, args: str, *, turn: int, running: bool, levers: Levers, phone: bool = False) -> Reply:
-    """The person's /task verb as finished lines and the follow-up turn; synchronous, so no call lands between a check and a set."""
-    parts = args.split(maxsplit=1) or [""]
-    verb, arg = parts[0].lower(), "".join(parts[1:]).strip()
-    boundary, record = BOUNDARIES.get(verb), flow.record
-    if boundary is None and verb not in ("show", "accept", "", "clear", "stop"):
-        return Reply((USAGE,))
+def task_command(flow: Any, args: str, *, levers: Levers, phone: bool = False) -> tuple[str, ...]:
+    """The person's /task as finished lines; synchronous, and no turn follows."""
+    verb, *rest = args.split(maxsplit=1) or [""]
+    verb, arg = verb.lower(), "".join(rest).strip()
+    if verb in GONE_VERBS:
+        return (GONE.format(verb=verb),)
     try:
         if verb == "show":
-            return Reply(_show(flow, arg, levers, phone))
-        if verb == "accept":
-            return _accept(flow, arg, levers)
+            return _show(flow, arg, levers, phone)
         if verb == "":
-            return Reply(_bare(flow, levers))
+            return _bare(flow, levers)
         if verb == "clear":
-            return Reply(_clear(flow))
-        if verb == "stop":
-            return Reply(_stop(flow, levers) if running else _bare(flow, levers))
-        if verb == "new" and arg:
-            return _open(flow, arg, turn, levers)
-        if record and record.stage == "done":
-            return Reply((render("done refused", levers, task=_label(record)),))
-        refused = precondition(boundary, record, "person", None)
-        if refused:
-            return Reply((_refusal(flow, record, refused),))
-        return _steer(flow, verb, boundary, arg, levers)
+            return _clear(flow)
     except Refused as e:
-        return Reply((notice(_label(record), str(e), []),))
+        return (notice(_label(flow.record), str(e), []),)
+    return (USAGE,)

@@ -742,17 +742,13 @@ async def _planned(tmp_path):
     return flow
 
 
-async def test_a_task_new_from_the_phone_goes_through_the_inbound_queue_and_runs_a_typed_turn(tmp_path):
-    from tests.unit.task_support import make_flow
-
-    flow, *_ = make_flow(tmp_path)
+async def test_a_removed_verb_from_the_phone_prints_the_one_line_and_runs_nothing(tmp_path):
+    flow = await _planned(tmp_path)
     repl, channel, agent, client = await _phone_repl(flow)
-    channel.submit("/task new add a cache")
-    turn = await repl._dispatch_input(await channel.read_input())
-    await turn
-    assert flow.record.id == 1 and flow.record.objective == "add a cache"
-    assert agent.calls == [("add a cache", "typed")]
-    assert _notices(client)[0].startswith("◆ t1 interview open")
+    channel.submit("/task plan add a cache")
+    assert await repl._dispatch_input(await channel.read_input()) is None
+    assert _notices(client) == ["/task plan is gone: tell the agent what you want · /task prints the note · /task clear closes it"]
+    assert agent.calls == []
 
 
 async def test_a_task_show_from_the_phone_is_one_notice_in_the_phone_order(tmp_path):
@@ -762,7 +758,7 @@ async def test_a_task_show_from_the_phone_is_one_notice_in_the_phone_order(tmp_p
     repl, channel, agent, client = await _phone_repl(flow)
     channel.submit("/task show plan")
     assert await repl._dispatch_input(await channel.read_input()) is None
-    phone = verbs.task_command(flow, "show plan", turn=1, running=False, levers=channel.levers(), phone=True).lines
+    phone = verbs.task_command(flow, "show plan", levers=channel.levers(), phone=True)
     assert _notices(client) == list(phone) and len(phone) == 1
 
 
@@ -772,7 +768,7 @@ async def test_a_phones_nudge_says_heard_and_a_message_queued_mid_turn_says_what
     repl._turn_task, channel._turn_running = asyncio.ensure_future(asyncio.sleep(30)), True
     assert await channel.nudge("try the cache first") and agent.nudges == ["try the cache first"]
     channel.submit("also log it")
-    channel.submit("/task run")
+    channel.submit("/task show")
     await asyncio.sleep(0.05)
     assert _notices(client) == [
         "◆ t1 heard · stop (now) · after this unit",
@@ -849,29 +845,3 @@ async def test_an_unproven_or_unreviewed_line_is_pushed_after_the_reply_frame(tm
     assert _notices(client) == ["◆ reply pass · 2 notes · /task show reply"]
 
 
-async def test_a_phones_task_stop_during_an_execution_prints_the_stopped_row_and_keeps_the_session(tmp_path):
-    from localharness.orchestrator.task_flow import verbs
-
-    flow = await _planned(tmp_path)
-    started = asyncio.Event()
-
-    async def body(task):
-        flow.busy, flow.unit, flow.record.halted = True, ("step 1/2 executing", 25), "stopped"
-        started.set()
-        await asyncio.Event().wait()
-
-    repl, channel, agent, client = await _phone_repl(flow, body)
-    agent.stop_turn = lambda task: task.cancel()
-    session = asyncio.ensure_future(repl._run_classic())
-    channel.submit("/task run")
-    await asyncio.wait_for(started.wait(), 5)
-    channel._turn_running = True
-    assert await channel.cancel_turn() is True
-    await asyncio.sleep(0.1)
-    assert not session.done()
-    shown = _notices(client)
-    assert verbs.render("step stopped", channel.levers(), task="t1", step=(1, 2), bound=25) in shown
-    assert not any("Turn cancelled" in t for t in shown)
-    assert flow.record.halted is None and not flow.busy
-    channel.request_sleep(now=True)
-    await asyncio.wait_for(session, 5)

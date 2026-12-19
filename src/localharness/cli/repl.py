@@ -2126,16 +2126,13 @@ class OrchestratorREPL:
             await self._notice(render("no task", levers))
             return
         try:
-            reply = task_command(
-                self._flow, args, turn=getattr(self._agent, "turn", 0) + 1, running=self._turn_running(),
-                levers=levers, phone=getattr(self._channel, "channel_id", "") == "mobile")
+            lines = task_command(self._flow, args, levers=levers, phone=getattr(self._channel, "channel_id", "") == "mobile")
         except Exception as exc:  # noqa: BLE001 - a verb that breaks must not end the session
             from localharness.channels.base import notice, one_line
             log.warning("/task %s failed", args, exc_info=True)
             await self._notice(notice("task", "failed", (), one_line(str(exc))[:40]))
             return
-        await self._notice(*reply.lines)
-        self._slash_followup = reply.turn
+        await self._notice(*lines)
 
     async def _slash_instructions(self, args: str, args_lower: str) -> None:
         """`/instructions off | on | show` — the one shared handler's text, verbatim (D-59, D-60)."""
