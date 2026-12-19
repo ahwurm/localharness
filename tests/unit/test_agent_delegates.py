@@ -140,7 +140,7 @@ async def test_a_root_with_a_list_runs_a_b_under_either_spelling_and_is_refused_
     for spelling in ("a-b", "a_b"):
         assert (await _tool(loop).run(agent_id=spelling, task="t")).success
     assert seen == ["a-b", "a-b"]
-    for name in ("c-d", "c_d", "explore", "cruncher", "mcp-ctx", "nobody", "A-B"):
+    for name in ("c-d", "c_d", "explore", "cruncher", "mcp-ctx", "nobody", "A-B", " a-b", "a-b\n", "\ta_b"):
         result = await _tool(loop).run(agent_id=name, task="t")
         assert not result.success and result.error_type == "validation_error"
         assert result.error == _refused(name)
@@ -149,6 +149,16 @@ async def test_a_root_with_a_list_runs_a_b_under_either_spelling_and_is_refused_
     assert empty.error_type == "validation_error" and empty.error == AGENT_ARGS and seen == ["a-b", "a-b"]
     assert "Available agents: a-b. " in _tool(loop).info().description
     assert list(_tool(loop)._available_agents) == ["a-b"]
+
+
+async def test_a_list_holds_a_name_exactly_as_written_so_a_spaced_name_reaches_no_agent(tmp_path, monkeypatch):
+    loop, printed, seen = await _start(tmp_path, monkeypatch, {"delegates": [" a-b"]}, "a-b")
+    assert loop._config.delegates == [" a-b"]
+    refused = await _tool(loop).run(agent_id="a-b", task="t")
+    assert refused.error_type == "validation_error" and refused.error.endswith("not 'a-b'. Retry with one of those, or finish without delegating.")
+    spaced = await _tool(loop).run(agent_id=" a-b", task="t")
+    assert not spaced.success and "you may delegate only" not in spaced.error and seen == []
+    assert "delegates: no agent named ' a-b' (did you mean a-b?)" in _summary(printed)
 
 
 @pytest.mark.parametrize("root,listed", [({"delegates": ["a-b", "solo"]}, True), ({"delegates": ["a-b"]}, False)])
@@ -610,6 +620,10 @@ def test_the_start_warning_names_no_agent_when_none_is_close_and_cuts_a_long_nam
     assert upper.startswith("delegates: no agent named 'A-B'")
     (long,) = _delegates_warnings(["q" * 200], registry)
     assert repr("q" * 64) in long and "q" * 65 not in long
+    for raw in ("x\x1b[2J", "a\nb", "a\rb\x00", "[red]x", " a-b"):
+        (line,) = _delegates_warnings([raw], registry)
+        assert line.startswith(f"delegates: no agent named {raw!r}")
+        assert line.isprintable() and "\x1b" not in line
 
 
 @pytest.mark.parametrize("root", [{}, {"delegates": []}])
@@ -620,3 +634,23 @@ async def test_no_warning_for_no_list_or_an_empty_list(tmp_path, monkeypatch, ro
     assert _delegates_warnings(None, registry) == [] and _delegates_warnings([], registry) == []
     _, printed, _ = await _start(tmp_path, monkeypatch, root, "a-b")
     assert "delegates: no agent named" not in _summary(printed)
+
+
+@pytest.mark.parametrize("raw", ["x\x1b[2J", "a\nb"])
+async def test_a_control_character_in_a_listed_name_reaches_the_start_line_only_escaped_as_one_record(
+    tmp_path, monkeypatch, raw
+):
+    _, printed, _ = await _start(tmp_path, monkeypatch, {"delegates": ["a-b", raw]}, "a-b")
+    summary = _summary(printed)
+    assert f"delegates: no agent named {raw!r}" in summary
+    assert summary.count("delegates: no agent named") == 1 and "\x1b" not in summary
+    assert len([line for line in printed if "startup)" in line]) == 1
+
+
+async def test_a_second_start_in_one_process_adds_agent_to_deny_once_and_changes_no_other_agent(tmp_path, monkeypatch):
+    first, _, _ = await _start(tmp_path, monkeypatch, {"delegates": []}, "a-b")
+    second, _, _ = await _start(tmp_path, monkeypatch, {"delegates": []}, "a-b")
+    assert first._config.tools.deny.count("agent") == 1 and second._config.tools.deny.count("agent") == 1
+    loader = ConfigLoader(config_dir=tmp_path)
+    assert loader.load_agent("a-b").tools.deny == [] and loader.load_agent("a-b").delegates is None
+    assert "agent" not in loader.load_agent("solo").tools.deny
