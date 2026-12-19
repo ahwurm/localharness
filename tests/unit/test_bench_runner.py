@@ -1656,12 +1656,12 @@ async def _flow_script(monkeypatch, tmp_path, scen_name, mock_llm_client, queue)
     return completed, requests
 
 
-def _open_and_check_queue(llm, work, check=PASSED, reply="Added add(a, b) and its test; the check came back clean."):
+def _open_and_check_queue(llm, work, check=PASSED):
     return [
         _call(llm, "task", stage="open", doc=OPEN_DOC), llm.Response(content=PASSED),
         *work,
         _call(llm, "task", stage="check", doc="add.py holds add(a, b) and the test passed"), llm.Response(content=check),
-        llm.Response(content=reply), llm.Response(content="NONE"),
+        llm.Response(content="Added add(a, b) and its test; the check came back clean."), llm.Response(content="NONE"),
     ]
 
 
@@ -1742,6 +1742,10 @@ def test_task_open_and_check_pattern_needs_an_open_and_a_last_check_that_passed(
         assert not re.search(pattern, doc(opened))
         assert not re.search(pattern, doc(opened, passed, render_section(3, rows, "blocked", 1, "check")))
         assert not re.search(pattern, doc(passed))
+        reopened = render_section(3, rows, "pass", 0, "open")
+        assert not re.search(pattern, doc(opened, passed, reopened))
+        assert not re.search(pattern, doc(passed, opened))
+        assert not re.search(pattern, doc(passed, reopened, render_section(4, rows, "pass", 0, "check")))
 
 
 @pytest.mark.asyncio
