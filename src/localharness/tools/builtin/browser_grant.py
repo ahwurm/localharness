@@ -25,7 +25,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
           b"\xca\xfe\xba\xbe")
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
-MAX_REFUSED = 8
+MAX_REFUSED, WITHHOLD_MAX = 8, 200
 
 
 class BrowserRefused(Exception):
@@ -41,6 +41,7 @@ class Grant:
     signed_out: str
     browser: str
     created: str
+    withhold: str = ""
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -95,6 +96,16 @@ def site(value: str) -> str:
     return "/".join([host(head), *segments]) if segments else host(head) + "/"
 
 
+def withhold_ok(value: str) -> str:
+    """What a sign-in withholds, as the grant keeps it: one printable line, or empty for nothing."""
+    line = " ".join(value.split())
+    if len(line) > WITHHOLD_MAX:
+        raise ValueError(f"--withhold takes at most {WITHHOLD_MAX} characters; this one has {len(line)}.")
+    if not line.isprintable():
+        raise ValueError("--withhold takes plain text; this one holds a character that cannot be printed.")
+    return line
+
+
 def split_site(value: str) -> tuple[str, tuple[str, ...]]:
     head, _, path = value.partition("/")
     return head, tuple(s for s in path.split("/") if s)
@@ -119,15 +130,15 @@ def read_grant(folder: Path) -> Grant | None:
     try:
         d = json.loads((folder / "grant.json").read_text())
         grant = Grant(name_ok(d["name"]), agent_ok(d["agent"]), tuple(map(site, d["sites"])), tuple(map(host, d["contacts"])),
-                      str(d["signed_out"]), str(d["browser"]), str(d["created"]))
+                      str(d["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(d.get("withhold", "")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return grant if grant.name == folder.name and grant.sites else None
 
 
-def write_grant(folder: Path, grant: Grant) -> None:
-    """Written once; a grant that exists is never edited."""
-    if (folder / "grant.json").exists():
+def write_grant(folder: Path, grant: Grant, replace: bool = False) -> None:
+    """Written once by a sign-in; replaced only to change what it withholds."""
+    if not replace and (folder / "grant.json").exists():
         raise FileExistsError(folder / "grant.json")
     atomic_write_text(folder / "grant.json", json.dumps(asdict(grant), indent=1))
 
@@ -148,11 +159,12 @@ def read_last(folder: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def record(folder: Path, outcome: str, refused: tuple[str, ...] | None = None) -> None:
-    """Keeps the attempt, the decided outcome when it is ok or lapsed, and the last read's refused hosts; nothing once the sign-in is gone."""
+def record(folder: Path, outcome: str, refused: tuple[str, ...] | None = None,
+           judged: tuple[int, int] | str | None = None) -> None:
+    """Keeps the attempt, the decided outcome when it is ok or lapsed, and the last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked."""
     if not folder.is_dir():
         return
-    last, stamp = read_last(folder), {"outcome": outcome, "at": now()}
+    last, stamp = read_last(folder), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged})}
     last["attempt"] = stamp
     if outcome in ("ok", "lapsed"):
         last["decided"] = stamp

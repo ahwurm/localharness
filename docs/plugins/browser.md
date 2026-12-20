@@ -49,7 +49,7 @@ What `login` does, in order:
 4. It reads each site once through the new sign-in. If every one ends on its own pages it writes the grant and prints `Signed in. calendar-reader can now read calendar.google.com/calendar. What it reads goes to the agent that asked, which can use the web.` If not, it prints `Sign-in not made; nothing was granted.`, exits with 2 and leaves nothing behind; run the same command again.
 5. If the page asked for hosts that are not on the list, it names up to 8 of them. Those names come from the page, not from you. If the page was incomplete, `forget` the sign-in and sign in again with the ones you recognise as `--contact`.
 
-Running the same command on a sign-in that exists renews it on its own profile: this is what you do when it has lapsed. To change its sites, contacts or agent, `forget` it and sign in again, which always starts from an empty profile.
+On a sign-in that exists, an option you leave out is the one it has, so `localharness browser login google` alone renews it on its own profile: this is what you do when it has lapsed. To change its sites, contacts or agent, `forget` it and sign in again, which always starts from an empty profile.
 
 The agent is a file in your machine-level config directory, `~/.localharness/agents/calendar-reader.yaml` by default. Two lines are enough:
 
@@ -64,13 +64,29 @@ Its `tools` section is ignored: the agent holds `account_read` and nothing else,
 
 A read that does not return a page returns one fixed line: the sign-in has lapsed (with the `login` command to run), it is in use by a login window or another read, the page answered an HTTP error, the read left the listed pages, or the page could not be loaded. When a sign-in lapses in a background session, the owner gets one message naming the command, once per lapse however many reads follow.
 
+### Withholding before the agent reads
+
+A sign-in can carry one line, in your words, that says what its agent should not see:
+
+```bash
+localharness browser login mail --site mail.example.com/inbox --agent mail-reader --withhold "sign-in codes, password reset links, anything from a bank"
+localharness browser withhold mail                    # shows the line
+localharness browser withhold mail "sign-in codes"    # changes it after one question at a terminal; "" turns it off
+```
+
+Before `account_read` returns a page, the model the agent runs on is shown the page as numbered items, with your line, and answers with the numbers of the items that hold any of it. An item is a row of a list or a table where the page marks rows, and a line otherwise. The harness puts `[one item withheld]` in place of each item named and returns the rest; nothing the model writes reaches anyone. When its answer cannot be used, or does not come in time, the agent gets `account_read could not check this page before you saw it, so none of it is shown.` and nothing of the page.
+
+This is a model's judgment, so it misses. It lets some items through and withholds some harmless ones, a page's own text can talk it into either, and lines are judged worse than rows. What keeps a code from leaving is that the agent holds no tool that sends anything; this step lowers how often the agent sees one. It costs one model call a read, a fraction of a second on a local GPU, and the model server sees the whole page, as it does when the agent reads one.
+
+The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
+
 `localharness doctor` shows one row per sign-in: the agent, the pages, how many contact hosts, and the last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
 
 Which browser: `browser.executable_path` when set; otherwise the first that passes of `/opt/google/chrome/chrome`, `/usr/lib/chromium/chromium`, `/usr/lib64/chromium-browser/chromium-browser`, Chrome in `/Applications` on macOS, and last Playwright's own full Chromium when it is in Playwright's cache. The plugin's own download is the headless shell, which cannot show a window, so on a machine with none of these `login` stops and names the command that downloads the full one (`python -m playwright install chromium`, with the harness's own Python). `PATH` is not searched, because the file is started on every read with nobody there. A browser is refused when it is not a compiled binary (a wrapper script reads files any process of yours can change), when it or a folder above it belongs to another account or can be written by one, when it is a snap, and when it lies in a project or the config directory. The path is recorded in the grant, and the same checks run at every read. The headless shell never opens a sign-in.
 
 Two things the machine has to provide. The one sign-in needs a screen: on Linux, `login` stops with `Signing in needs a screen on this machine; there is none.` when neither `DISPLAY` nor `WAYLAND_DISPLAY` is set, and a window cannot be forwarded over Tailscale SSH. Reads afterwards need none. And on Ubuntu 23.10 and later the full browser needs its own AppArmor profile to start sandboxed, as the headless shell does (`profile <name> <path to the browser> flags=(unconfined) { userns, }`); the browsers at the two system paths above come with one, Playwright's Chromium does not, and `login` says so. When Linux libraries are missing it names Playwright's `install-deps` command. `browser.sandbox: false` runs both the window and the reads unsandboxed.
 
-What has and has not been checked. On a real Chromium the tests read a public page through the host list, recognise a signed-out redirect, and read back in the headless browser the cookies a plain window stored. Nobody has yet signed in to Google through this and read Calendar: whether Google accepts the sign-in in this window, which contact hosts its pages need, and how long a session lasts are yours to find, starting from the hosts `login` names. A site's terms may or may not allow software to read your own pages; that choice is yours.
+What has and has not been checked. On a real Chromium the tests read a public page through the host list, recognise a signed-out redirect, and read back in the headless browser the cookies a plain window stored. The withholding step has been measured on invented text only, never on real mail. Nobody has yet signed in to Google through this and read Calendar: whether Google accepts the sign-in in this window, which contact hosts its pages need, and how long a session lasts are yours to find, starting from the hosts `login` names. A site's terms may or may not allow software to read your own pages; that choice is yours.
 
 [SECURITY.md](../../SECURITY.md#what-a-web-fetch-may-reach) states what signed-in reading guarantees and what it does not.
 

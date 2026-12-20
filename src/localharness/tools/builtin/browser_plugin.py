@@ -178,8 +178,14 @@ def _sign_in_rows(ctx: PluginContext) -> list[Check]:
             hints.append(str(e))
         if any(p.exists() and p.stat().st_mode & 0o077 for p in (folder, folder / "profile", folder / "grant.json", folder / "last.json")):
             hints.append(f"open to other accounts; run chmod -R go-rwx {folder}")
+        judged = decided.get("judged") if decided.get("outcome") == "ok" else None
+        if isinstance(judged, str) and judged.isprintable():
+            hints.append(f"the last read could not check its page ({judged[:60]}), so none of it was shown; the next read "
+                         "tries again, and if it repeats, check the model server")
+        counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
         state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
-        extra = f" (+{len(g.contacts)} hosts)" if g.contacts else ""
+        state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
+        extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "")
         rows.append(Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                           detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints)))
     return rows
@@ -237,7 +243,7 @@ class BrowserPlugin(Plugin):
 
         def sole_tools(agent: str) -> tuple:
             grant = bg.for_agent(base, agent)
-            return (AccountReadTool(base, grant.name, publish, ctx.config.sandbox),) if grant else ()
+            return (AccountReadTool(base, grant.name, publish, ctx.config.sandbox, ctx.idle_llm),) if grant else ()
 
         ctx.tools.sole_tools = sole_tools
 

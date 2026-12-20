@@ -23,6 +23,7 @@ from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
     assert_flags, browser_argv, canary, read_page, route_handler)
+from localharness.tools.builtin.browser_withhold import Unchecked, page_rows, withhold
 from localharness.tools.builtin.web_tool import FETCH_DEFAULT_CHARS, FETCH_MAX_CHARS, UNTRUSTED_BANNER
 
 _API: Any = None  # the tests' stand-in for playwright.async_api
@@ -35,6 +36,9 @@ LEFT = "account_read left the listed pages and returned nothing."
 NOT_LOADED = "account_read could not load the page. Do not retry in this turn."
 HTTP_ERROR = "The page answered HTTP {status}."
 GONE = "Sign-in {name} no longer exists. Do not retry."
+UNCHECKED = "account_read could not check this page before you saw it, so none of it is shown. Do not retry in this turn."
+WITHHOLDS = (" A line saying an item was withheld stands for text you may not see: do not try to get it, and say in your "
+             "reply how many were withheld, or that a page could not be checked.")
 NO_LIBS = " On Debian or Ubuntu: sudo {python} -m playwright install-deps chromium"
 NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor profile for it (Ubuntu 23.10 and later "
               "restrict unprivileged user namespaces), or accept the residual with browser.sandbox: false in the "
@@ -50,6 +54,7 @@ class Outcome:
     place: str = ""
     refused: tuple[str, ...] = ()
     status: int = 0
+    rows: tuple[str, ...] = ()
 
 
 def _under(sites: tuple[str, ...], host: str, segments: tuple[str, ...]) -> bool:
@@ -153,15 +158,16 @@ async def _visit(api, context, proxy, grant: bg.Grant, url: str, sandbox: bool, 
     def inside() -> bool:
         return not nav.left and in_prefix(grant.sites, page.url)
 
-    status, got = 0, None
+    status, got, rows = 0, None, ()
     with contextlib.suppress(api.Error, RenderError):
         response = await page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
         status = response.status if response else 200
         if inside() and status < 400:
             got = await read_page(api, page, status, deadline)
+            rows = await page_rows(page) if grant.withhold else ()
     if inside() and got is not None:
         notes = (f"\n{_CAPPED}" if got.capped else "") + (f"\n{_STILL_LOADING}" if got.growing else "")
-        return Outcome("ok", got.text + notes, refused=tuple(refused))
+        return Outcome("ok", got.text + notes, refused=tuple(refused), rows=rows)
     where = "" if inside() else place(nav.left or page.url)
     return Outcome("lapsed" if where and where == grant.signed_out else "failed", place=where, refused=tuple(refused),
                    status=status if inside() and status >= 400 else 0)
@@ -211,15 +217,14 @@ def audit_bus(config_dir: Path):
     return EventBus(persist_path=resolve_runtime_path(path, config_dir) if path else None)
 
 
-def _window(text: str, url: str, start: int, max_chars: int) -> ToolResult:
+def _window(text: str, url: str, start: int, end: int, shown: str | None = None) -> ToolResult:
     """One window of the page under the untrusted banner; the tail names the next `start_index`."""
-    start, full = max(0, int(start)), len(text)
+    full = len(text)
     if start >= full:
         return ToolResult(output="", success=False, error_type="validation_error",
                           error=f"start_index {start} is past the end of the page ({full} chars total)")
-    end = min(full, start + max(500, min(int(max_chars), FETCH_MAX_CHARS)))
     tail = f"[chars {start}-{end} of {full}" + (f" | account_read start_index={end} for the next window]" if end < full else "]")
-    return ToolResult(output=f"{UNTRUSTED_BANNER}{text[start:end]}\n\n{tail}", success=True, truncated=end < full,
+    return ToolResult(output=f"{UNTRUSTED_BANNER}{text[start:end] if shown is None else shown}\n\n{tail}", success=True, truncated=end < full,
                       original_length=full, metadata={"url": url, "start_index": start,
                                                       "next_start_index": end if end < full else None})
 
@@ -227,9 +232,10 @@ def _window(text: str, url: str, start: int, max_chars: int) -> ToolResult:
 class AccountReadTool(Tool):
     timeout_s = NAV_TIMEOUT_S + 30
 
-    def __init__(self, config_dir: Path, sign_in: str, publish: Callable[[Any], Awaitable[None]], sandbox: bool = True) -> None:
+    def __init__(self, config_dir: Path, sign_in: str, publish: Callable[[Any], Awaitable[None]], sandbox: bool = True,
+                 llm: Any = None) -> None:
         self.sign_in, self._config_dir, self._folder = sign_in, config_dir, bg.folder(config_dir, sign_in)
-        self._publish, self._sandbox = publish, sandbox
+        self._publish, self._sandbox, self._llm = publish, sandbox, llm
 
     def info(self) -> ToolSchema:
         grant = bg.read_grant(self._folder)
@@ -239,7 +245,7 @@ class AccountReadTool(Tool):
             result_origin="untrusted",
             description=("Read one page of a signed-in account and return its text (slow, up to 45 s). Give a plain https "
                          "address (no ? or #) at or under a listed page; it cannot click, type or leave those pages. "
-                         f"Call again with start_index for the next window.{pages}"),
+                         f"Call again with start_index for the next window.{pages}{WITHHOLDS if grant and grant.withhold else ''}"),
             parameters={"type": "object", "properties": {
                 "url": {"type": "string", "description": "The plain https address to read."},
                 "max_chars": {"type": "integer", "description": f"Characters to return (default {FETCH_DEFAULT_CHARS}, "
@@ -248,17 +254,20 @@ class AccountReadTool(Tool):
                                 "default": 0, "minimum": 0}}, "required": ["url"]},
             destructive=False, estimated_tokens=FETCH_DEFAULT_CHARS // 4)
 
-    async def _record(self, grant: bg.Grant, host: str, outcome: str, refused: tuple[str, ...] | None = None) -> None:
+    async def _record(self, grant: bg.Grant, host: str, outcome: str, refused: tuple[str, ...] | None = None,
+                      judged: tuple[int, int] | str | None = None) -> None:
         from localharness.core.events import SignInRead
 
         decided = (bg.read_last(self._folder).get("decided") or {}).get("outcome")
         if outcome != "refused-url":
-            bg.record(self._folder, outcome, refused)
-        log.info("account_read %s: %s", grant.name, outcome)
+            bg.record(self._folder, outcome, refused, judged)
+        log.info("account_read %s: %s%s", grant.name, outcome, f", page not checked ({judged})" if isinstance(judged, str) else "")
         await self._publish(SignInRead(sign_in=grant.name, agent=grant.agent, host=host, outcome=outcome,  # type: ignore[arg-type]
                                        first_lapse=outcome == "lapsed" and decided != "lapsed"))
 
     async def _execute(self, url: str, max_chars: int = FETCH_DEFAULT_CHARS, start_index: int = 0) -> ToolResult:
+        until = _now() + self.timeout_s
+        start, size = max(0, int(start_index)), max(500, min(int(max_chars), FETCH_MAX_CHARS))
         if (grant := bg.read_grant(self._folder)) is None:
             return self.err(GONE.format(name=self.sign_in))
         if not isinstance(url, str) or not plain_url(grant.sites, url):
@@ -288,9 +297,17 @@ class AccountReadTool(Tool):
             except bg.BrowserRefused as e:
                 await self._record(grant, host, "failed")
                 return self.err(str(e))
-            await self._record(grant, host, out.kind, out.refused)
+            text, shown, judged = out.text or "(the page has no text)", None, None
+            end = min(len(text), start + size)
+            if out.kind == "ok" and grant.withhold and out.text and start < len(text):
+                try:
+                    w = await withhold(self._llm, grant.withhold, text, out.rows, start, size, until)
+                    start, end, shown, judged = w.start, w.end, w.text, (w.withheld, w.of)
+                except Unchecked as e:
+                    judged = str(e)
+            await self._record(grant, host, out.kind, out.refused, judged)
         if out.kind == "ok":
-            return _window(out.text or "(the page has no text)", url, start_index, max_chars)
+            return self.err(UNCHECKED) if isinstance(judged, str) else _window(text, url, start, end, shown)
         line = {"lapsed": LAPSED, "in-use": IN_USE}.get(out.kind) or (
             HTTP_ERROR if out.status else LEFT if out.place else NOT_LOADED)
         return self.err(line.format(name=grant.name, status=out.status))

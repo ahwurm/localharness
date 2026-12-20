@@ -7,6 +7,7 @@ import html
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,9 @@ ConfigDir = Annotated[Optional[str], typer.Option(
     "--config-dir", envvar="LOCALHARNESS_DIR", show_default=False,
     help="Config directory. Default: $LOCALHARNESS_DIR, else $LOCALHARNESS_HOME, else ~/.localharness.")]
 BUSY = "Sign-in {name} is in use by a login window or a read; try again when it ends."
+UNREADABLE = "Sign-in {name} has a grant that cannot be read. Remove it first: localharness browser forget {name}"
+WITHHOLDS = ('Before {agent} sees a page, the model it runs on reads it and the harness withholds the lines or rows that hold: '
+             '"{line}". A model\'s judgment misses sometimes.')
 PREFERENCES = {"credentials_enable_service": False, "profile": {"password_manager_enabled": False},
                "autofill": {"profile_enabled": False, "credit_card_enabled": False}}
 
@@ -64,7 +68,12 @@ def _audit(config_dir: Path, name: str, before: Any, after: Any) -> None:
 
 
 def _summary(grant: bg.Grant | None) -> dict | None:
-    return {"agent": grant.agent, "sites": list(grant.sites), "contacts": list(grant.contacts)} if grant else None
+    return {"agent": grant.agent, "sites": list(grant.sites), "contacts": list(grant.contacts),
+            "withhold": grant.withhold} if grant else None
+
+
+def _quoted(line: str) -> str:
+    return f'"{line}"' if line else "nothing"
 
 
 def _differs(old: bg.Grant, agent: str, sites: tuple[str, ...], contacts: tuple[str, ...]) -> str | None:
@@ -117,6 +126,8 @@ def _grant_page(grant: bg.Grant) -> str:
             f"<p class=lead>The agent {e(grant.agent)} will be able to read these pages as you, at any time, without asking.</p>\n"
             f"<p class=label>pages it may read</p><ul>{items(grant.sites)}</ul>\n"
             f"<p class=label>hosts those pages may contact</p><ul>{items(grant.contacts)}</ul>\n"
+            + (f"<p class=label>withheld before the agent sees a page</p>"
+               f"<p>{e(WITHHOLDS.format(agent=grant.agent, line=grant.withhold))}</p>\n" if grant.withhold else "") +
             f'<a href="https://{e(grant.sites[0])}">Sign in at {e(bg.split_site(grant.sites[0])[0])}</a>\n'
             f"<p>Sign in as you normally would, then close this window. Closing it without signing in cancels.</p>\n"
             f"<small>Browser: {e(grant.browser)}</small></main>\n")
@@ -132,19 +143,28 @@ def _read(grant: bg.Grant, site: str, profile: Path, sandbox: bool) -> Outcome:
     return asyncio.run(read_through(grant, f"https://{site}", profile, sandbox))
 
 
-def _sign_in(base: Path, folder: Path, agent: str, sites: tuple[str, ...], contacts: tuple[str, ...], layer: Path | None) -> None:
-    """One login, run while the sign-in's lock is held; what is on disk is read here and not before."""
+def _sign_in(base: Path, folder: Path, agent: str | None, sites: tuple[str, ...], contacts: tuple[str, ...] | None,
+             withhold: str | None, layer: Path | None) -> None:
+    """One login, run while the sign-in's lock is held; what is on disk is read here and not before. An option left out is the grant's."""
     name, profile = folder.name, folder / "profile"
+    old = bg.read_grant(folder)
+    if old is None and (folder / "grant.json").exists():
+        _fail(UNREADABLE.format(name=name))
+    if old is None and not (agent and sites):
+        _fail(f"There is no sign-in named {name}; to make one, give --site and --agent.")
+    agent, sites = agent or old.agent, sites or old.sites
+    contacts = (old.contacts if old else ()) if contacts is None else contacts
+    withhold = (old.withhold if old else "") if withhold is None else withhold
     if (other := bg.for_agent(base, agent)) and other.name != name:
         _fail(f"Agent {agent} already reads through sign-in {other.name}; one agent has one sign-in.")
-    old = bg.read_grant(folder)
     if old and (why := _differs(old, agent, sites, contacts)):
         _fail(f"{why} To change it: localharness browser forget {name}, then sign in again.")
-    if old is None and (folder / "grant.json").exists():
-        _fail(f"Sign-in {name} has a grant that cannot be read. Remove it first: localharness browser forget {name}")
+    if old and withhold != old.withhold:
+        _fail(f"sign-in {name} withholds {_quoted(old.withhold)}; you asked for {_quoted(withhold)}. "
+              f"To change it: localharness browser withhold {name} {shlex.quote(withhold)}")
     settings = _settings(base)
     browser = str(bg.trusted_browser(old.browser if old else settings.executable_path or None, base))
-    grant = dataclasses.replace(old, browser=browser) if old else bg.Grant(name, agent, sites, contacts, "", browser, bg.now())
+    grant = dataclasses.replace(old, browser=browser) if old else bg.Grant(name, agent, sites, contacts, "", browser, bg.now(), withhold)
     sites, host = grant.sites, bg.split_site(grant.sites[0])[0]
     if old is None:
         with tempfile.TemporaryDirectory() as empty:
@@ -184,6 +204,8 @@ def _sign_in(base: Path, folder: Path, agent: str, sites: tuple[str, ...], conta
     _audit(base, name, _summary(old), _summary(grant))
     typer.echo(f"Signed in. {agent} can now read {', '.join(sites)}. "
                "What it reads goes to the agent that asked, which can use the web.")
+    if grant.withhold:
+        typer.echo(WITHHOLDS.format(agent=agent, line=grant.withhold))
     machine, project = base / "agents" / f"{agent}.yaml", layer and layer / "agents" / f"{agent}.yaml"
     if project and project.exists():
         typer.echo(f"{project} is ignored for this agent; it is loaded from {base}.")
@@ -198,22 +220,27 @@ def _sign_in(base: Path, folder: Path, agent: str, sites: tuple[str, ...], conta
 @app.command()
 def login(
     name: Annotated[str, typer.Argument(help="A name for this sign-in.")],
-    site: Annotated[list[str], typer.Option("--site", help="A page the agent may read, as host/path (repeatable).")],
-    agent: Annotated[str, typer.Option("--agent", help="The one agent that may read through it.")],
+    site: Annotated[Optional[list[str]], typer.Option(
+        "--site", help="A page the agent may read, as host/path (repeatable).")] = None,
+    agent: Annotated[Optional[str], typer.Option("--agent", help="The one agent that may read through it.")] = None,
     contact: Annotated[Optional[list[str]], typer.Option(
         "--contact", help="A host those pages may connect to (repeatable).")] = None,
+    withhold: Annotated[Optional[str], typer.Option(
+        "--withhold", help="What the agent must not see, in your words (one line, at most 200 characters). "
+        'Change it later: localharness browser withhold <name> "<line>".')] = None,
     config_dir: ConfigDir = None,
 ) -> None:
-    """Open a window to sign in, then check the agent can read through it."""
+    """Open a window to sign in, then check the agent can read through it. On a sign-in that exists, an option left out is the one it has: the name alone renews it."""
     from localharness.cli.workspace import resolve_workspace_layer
     from localharness.tools.builtin.browser_plugin import _INSTALL_HINT
 
     if importlib.util.find_spec("playwright") is None:
         _fail(f"Signing in needs the playwright package: {_INSTALL_HINT}")
     base = resolve_config_dir(config_dir)
-    name, agent = _valid(bg.name_ok, name), _valid(bg.agent_ok, agent)
-    sites = tuple(dict.fromkeys(_valid(bg.site, s) for s in site))
-    contacts = tuple(dict.fromkeys(_valid(bg.host, c) for c in contact or ()))
+    name, agent = _valid(bg.name_ok, name), agent and _valid(bg.agent_ok, agent)
+    sites = tuple(dict.fromkeys(_valid(bg.site, s) for s in site or ()))
+    contacts = tuple(dict.fromkeys(_valid(bg.host, c) for c in contact)) if contact else None
+    withhold = withhold if withhold is None else _valid(bg.withhold_ok, withhold)
     if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         _fail("Signing in needs a screen on this machine; there is none.")
     folder = bg.folder(base, name)
@@ -224,7 +251,7 @@ def login(
         _fail(BUSY.format(name=name))
     with held:
         try:
-            _sign_in(base, folder, agent, sites, contacts, resolve_workspace_layer(config_dir, interactive=False))
+            _sign_in(base, folder, agent, sites, contacts, withhold, resolve_workspace_layer(config_dir, interactive=False))
         except BaseException as e:
             if not (folder / "grant.json").exists():
                 shutil.rmtree(folder, ignore_errors=True)
@@ -249,3 +276,43 @@ def forget(name: Annotated[str, typer.Argument(help="The sign-in to remove.")], 
         shutil.rmtree(folder)
     _audit(base, name, before, None)
     typer.echo(f"Removed sign-in {name}. The site still counts this browser as signed in until you sign it out there.")
+
+
+@app.command()
+def withhold(
+    name: Annotated[str, typer.Argument(help="The sign-in.")],
+    line: Annotated[Optional[str], typer.Argument(
+        help="What the agent must not see, in your words; an empty line for nothing. Leave it out to see the line.")] = None,
+    config_dir: ConfigDir = None,
+) -> None:
+    """Show what a sign-in withholds from its agent, or change it after one question at a terminal."""
+    from localharness.cli.workspace import local_operator
+
+    base = resolve_config_dir(config_dir)
+    folder = bg.folder(base, _valid(bg.name_ok, name))
+    shown = bg.read_grant(folder)
+    if shown is None:
+        _fail(UNREADABLE.format(name=name) if (folder / "grant.json").exists() else f"There is no sign-in named {name}.")
+    if line is None or (line := _valid(bg.withhold_ok, line)) == shown.withhold:
+        typer.echo(f"Sign-in {name} withholds {_quoted(shown.withhold)}." if line is None else f"Sign-in {name} already withholds that.")
+        return
+    if not local_operator(False):
+        _fail(f"Changing what sign-in {name} withholds needs you at a terminal, with no pipe on its input or output.")
+    if not typer.confirm(f"Sign-in {name} withholds {_quoted(shown.withhold)}. Change that to {_quoted(line)}?"):
+        _fail("Nothing changed.")
+    changed = f"Sign-in {name} changed while you were reading; nothing was changed. Run the command again."
+    try:
+        held = bg.lock(folder)
+    except FileNotFoundError:
+        _fail(changed)
+    except LockHeld:
+        _fail(BUSY.format(name=name))
+    with held:
+        if bg.read_grant(folder) != shown:
+            _fail(changed)
+        grant = dataclasses.replace(shown, withhold=line)
+        bg.write_grant(folder, grant, replace=True)
+    _audit(base, name, _summary(shown), _summary(grant))
+    typer.echo(f"Sign-in {name} now withholds {_quoted(line)}.")
+    if line:
+        typer.echo(WITHHOLDS.format(agent=grant.agent, line=line))

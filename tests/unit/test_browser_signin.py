@@ -24,7 +24,9 @@ from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin import browser_plugin, browser_proxy, browser_signin, browser_tool, netguard
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome, in_prefix, place, plain_url
 from localharness.tools.builtin.browser_tool import Rendered, RenderError
+from localharness.tools.builtin.web_tool import UNTRUSTED_BANNER
 from tests.unit.test_browser_proxy import PUBLIC, dialled, echo  # noqa: F401  (fixtures)
+from tests.unit.test_browser_withhold import CODE, Judge, listing, mail
 from tests.unit.test_web_fetch_guard import public_web
 
 ELF = b"\x7fELF" + bytes(60)
@@ -807,6 +809,101 @@ async def test_a_planted_cookie_value_reaches_no_result_log_event_audit_line_or_
     assert "SignInRead" in (tmp_path / "audit.jsonl").read_text()
 
 
+# --- account_read for a sign-in that withholds -----------------------------------------------
+
+def withholding(reader, judge, line="sign-in codes"):
+    """The reader's sign-in with a line to withhold, and what stands in for the model."""
+    bg.write_grant(reader.folder, dataclasses.replace(bg.read_grant(reader.folder), withhold=line), replace=True)
+    reader.tool._llm = judge
+    return reader
+
+
+async def test_a_row_a_model_names_never_reaches_the_reader_or_anything_the_tool_writes(reader, caplog):
+    text, rows = listing(planted=3)
+    assert "say in your reply how many were withheld" not in reader.tool.info().description
+    withholding(reader, Judge(CODE))
+    assert "say in your reply how many were withheld" in reader.tool.info().description
+    reader.answers[0] = Outcome("ok", text, rows=rows)
+    with caplog.at_level("INFO"):
+        got = await reader.tool.run(url=URL, max_chars=20000)
+    assert got.success and got.output.startswith(UNTRUSTED_BANNER + "Inbox") and "\n[one item withheld]\n\nSender 4\n" in got.output
+    assert all(line not in got.output for line in mail(3, f"your code is {CODE}")[1:])
+    assert got.output.endswith(f"[chars 0-{len(text)} of {len(text)}]")
+    assert CODE not in (reader.folder / "last.json").read_text() + caplog.text + repr(reader.sent) + repr(got.metadata)
+    assert bg.read_last(reader.folder)["decided"]["judged"] == [1, 15] and [e.outcome for e in reader.sent] == ["ok"]
+    reader.answers[0] = Outcome("ok", f"Dear you,\nyour code is {CODE}\nBest")
+    assert "Dear you,\n[one item withheld]\nBest\n\n[chars 0-" in (await reader.tool.run(url=URL)).output
+
+
+@pytest.mark.parametrize("judge, cause", [
+    (Judge(say=lambda a, b: f"{a}-{b}: [{a + 1},"), "an answer that could not be used"),
+    (Judge(error=RuntimeError(f"the server echoed {CODE}")), "RuntimeError"),
+    (None, "no model"),
+])
+async def test_a_page_that_cannot_be_checked_is_not_shown_and_only_its_cause_is_kept(reader, caplog, judge, cause):
+    text, rows = listing(planted=3)
+    withholding(reader, judge)
+    reader.answers[0] = Outcome("ok", text, rows=rows)
+    with caplog.at_level("INFO"):
+        got = await reader.tool.run(url=URL)
+    assert (got.success, got.output) == (False, "")
+    assert got.error == "account_read could not check this page before you saw it, so none of it is shown. Do not retry in this turn."
+    assert all(page not in str(got) + caplog.text for page in (CODE, "Sender", "Subject"))
+    assert f"account_read google: ok, page not checked ({cause})" in caplog.text
+    assert bg.read_last(reader.folder)["decided"]["judged"] == cause and [e.outcome for e in reader.sent] == ["ok"]
+    bg.lock(reader.folder).close()
+
+
+async def test_a_judge_that_never_answers_ends_with_the_tools_time_and_the_read_is_still_recorded(reader, monkeypatch):
+    monkeypatch.setattr(AccountReadTool, "timeout_s", 2.1)
+    withholding(reader, Judge(wait=30))
+    began = asyncio.get_running_loop().time()
+    got = await reader.tool.run(url=URL)
+    assert got.error == browser_signin.UNCHECKED and asyncio.get_running_loop().time() - began < 4
+    assert bg.read_last(reader.folder)["decided"]["judged"] == "no answer in time" and [e.outcome for e in reader.sent] == ["ok"]
+    bg.lock(reader.folder).close()
+
+
+async def test_a_window_ends_on_an_item_and_a_start_inside_one_moves_back_to_its_first_character(reader):
+    text, rows = listing(planted=7)
+    planted = "\n".join(mail(7, f"your code is {CODE}"))
+    withholding(reader, Judge(CODE))
+    reader.answers[0] = Outcome("ok", text, rows=rows)
+    first = await reader.tool.run(url=URL, max_chars=500)
+    end = first.metadata["next_start_index"]
+    assert first.metadata["start_index"] == 0 and end <= 500 and text[end - 2:end + 2] == "AM\n\n"
+    assert "[one item withheld]" in first.output and CODE not in first.output
+    second = await reader.tool.run(url=URL, max_chars=500, start_index=end)
+    assert second.metadata["start_index"] == end + 2 and second.output.startswith(UNTRUSTED_BANNER + "Sender")
+    again = await reader.tool.run(url=URL, max_chars=500, start_index=text.index(CODE))
+    assert again.metadata["start_index"] == text.index(planted) and CODE not in again.output
+    assert again.output.startswith(UNTRUSTED_BANNER + "[one item withheld]\n\nSender")
+    reader.tool._llm = Judge()
+    whole = await reader.tool.run(url=URL, max_chars=500, start_index=text.index(CODE))
+    assert whole.output.startswith(UNTRUSTED_BANNER + planted)
+
+
+async def test_a_sign_in_that_withholds_nothing_asks_no_model_and_returns_what_it_did(reader):
+    judge = Judge()
+    reader.tool._llm = judge
+    reader.answers[0] = Outcome("ok", "x" * 6000)
+    got = await reader.tool.run(url=URL)
+    assert got.output == f"{UNTRUSTED_BANNER}{'x' * 5000}\n\n[chars 0-5000 of 6000 | account_read start_index=5000 for the next window]"
+    assert judge.prompts == [] and "judged" not in bg.read_last(reader.folder)["decided"]
+
+
+async def test_the_pages_rows_are_read_only_for_a_sign_in_that_withholds(world, monkeypatch):
+    asked = []
+
+    async def rows(page):
+        asked.append(page)
+        return ("a row",)
+
+    monkeypatch.setattr(browser_signin, "page_rows", rows)
+    assert (await read()).rows == () and asked == []
+    assert (await read(dataclasses.replace(make_grant(), withhold="codes"))).rows == ("a row",) and len(asked) == 1
+
+
 # --- login and forget -----------------------------------------------------------------------
 
 runner = CliRunner()
@@ -1102,6 +1199,178 @@ def test_forget_refuses_while_the_sign_in_is_in_use(signing, cfg):
     assert got.exit_code == 1 and "in use" in got.output and bg.read_grant(folder)
 
 
+# --- the line a sign-in withholds: at login, left out, and the withhold command ----------------
+
+SAID = ('Before calendar-reader sees a page, the model it runs on reads it and the harness withholds the lines or rows that hold: '
+        '"{line}". A model\'s judgment misses sometimes.')
+
+
+def renewable(cfg, **fields):
+    """A sign-in as the `login` helper's own arguments would have made it, with a profile to renew on."""
+    folder = saved(cfg, dataclasses.replace(make_grant(contacts=("ssl.gstatic.com", "www.gstatic.com")), **fields))
+    (folder / "profile" / "Default").mkdir(parents=True)
+    (folder / "profile" / "Default" / "Preferences").write_text("{}")
+    return folder
+
+
+def test_a_login_with_a_line_grants_it_and_says_it_on_the_grant_page_and_after(signing, cfg):
+    got = login(cfg, "--withhold", "codes &\n <b>reset</b> links")
+    assert got.exit_code == 0, got.output
+    assert bg.read_grant(signing.folder).withhold == "codes & <b>reset</b> links"
+    assert SAID.format(line="codes & <b>reset</b> links") in got.output.splitlines()
+    page = signing.starts[0].page
+    assert "<p class=label>withheld before the agent sees a page</p>" in page and "<b>" not in page
+    assert "the lines or rows that hold: &quot;codes &amp; &lt;b&gt;reset&lt;/b&gt; links&quot;. A model&#x27;s judgment misses sometimes." in page
+    assert '"withhold":"codes & <b>reset</b> links"' in signing.audit.read_text()
+
+
+def test_a_login_without_a_line_says_nothing_of_withholding(signing, cfg):
+    got = login(cfg)
+    assert got.exit_code == 0 and "withh" not in got.output + signing.starts[0].page and bg.read_grant(signing.folder).withhold == ""
+
+
+@pytest.mark.parametrize("line, why", [("x" * 201, "--withhold takes at most 200 characters; this one has 201."),
+                                       ("a\u200bb", "--withhold takes plain text; this one holds a character that cannot be printed.")])
+def test_a_line_that_is_too_long_or_cannot_be_printed_is_refused_before_anything_is_touched(signing, cfg, line, why):
+    got = login(cfg, "--withhold", line)
+    assert (got.exit_code, got.output.strip()) == (1, why) and signing.starts == signing.reads == [] and not signing.folder.exists()
+
+
+def test_a_grant_written_before_the_line_withholds_nothing(cfg):
+    folder = saved(cfg)
+    kept = json.loads((folder / "grant.json").read_text())
+    assert kept.pop("withhold") == ""
+    (folder / "grant.json").write_text(json.dumps(kept))
+    assert bg.read_grant(folder) == make_grant() and bg.read_grant(folder).withhold == ""
+    (folder / "grant.json").write_text(json.dumps({**kept, "withhold": 7}))
+    assert bg.read_grant(folder) is None
+
+
+def test_the_name_alone_renews_a_sign_in_with_everything_its_grant_holds(signing, cfg):
+    folder = renewable(cfg, withhold="codes")
+    before = bg.read_grant(folder)
+    got = runner.invoke(browser_cmd.app, ["login", "google", "--config-dir", str(cfg)])
+    assert got.exit_code == 0, got.output
+    assert [r[0] for r in signing.reads] == ["https://calendar.google.com/calendar"] and len(signing.starts) == 1
+    assert bg.read_grant(folder) == before and SAID.format(line="codes") in got.output
+    assert "Signed in. calendar-reader can now read calendar.google.com/calendar." in got.output
+    assert login(cfg, "--withhold", "codes").exit_code == 0
+
+
+def test_a_name_with_no_sign_in_and_no_site_or_agent_is_refused_and_leaves_nothing(signing, cfg):
+    for args in (["login", "gogle"], ["login", "gogle", "--site", "example.com/a"], ["login", "gogle", "--agent", "a-reader"]):
+        got = runner.invoke(browser_cmd.app, [*args, "--config-dir", str(cfg)])
+        assert (got.exit_code, got.output.strip()) == (1, "There is no sign-in named gogle; to make one, give --site and --agent.")
+    assert signing.starts == signing.reads == [] and not bg.folder(cfg, "gogle").exists()
+
+
+def test_a_grant_that_cannot_be_read_is_said_whatever_is_left_out(signing, cfg):
+    folder = saved(cfg)
+    (folder / "grant.json").write_text("{")
+    for args in (["login", "google"], ["withhold", "google"], ["withhold", "google", "codes"]):
+        got = runner.invoke(browser_cmd.app, [*args, "--config-dir", str(cfg)])
+        assert (got.exit_code, got.output.strip()) == (
+            1, "Sign-in google has a grant that cannot be read. Remove it first: localharness browser forget google")
+
+
+@pytest.mark.parametrize("asked, said", [("a b", "\"a b\". To change it: localharness browser withhold google 'a b'"),
+                                         ("", "nothing. To change it: localharness browser withhold google ''")])
+def test_a_different_line_at_login_is_refused_with_the_command_that_changes_it(signing, cfg, asked, said):
+    folder = renewable(cfg, withhold="codes")
+    got = login(cfg, "--withhold", asked)
+    assert (got.exit_code, got.output.strip()) == (1, f'sign-in google withholds "codes"; you asked for {said}')
+    assert signing.starts == [] and bg.read_grant(folder).withhold == "codes"
+    assert "To change it: localharness browser forget google, then sign in again." in login(cfg, "--withhold", asked, sites=("x.example.com/a",)).output
+
+
+@pytest.fixture
+def person(monkeypatch):
+    """Somebody is at a terminal, and answers the one question with what `says` holds."""
+    there = SimpleNamespace(says=True, asked=[], meanwhile=lambda: None)
+
+    def confirm(text, **kw):
+        there.asked.append(text)
+        there.meanwhile()
+        return there.says
+
+    monkeypatch.setattr("localharness.cli.workspace.local_operator", lambda no_input: True)
+    monkeypatch.setattr(browser_cmd.typer, "confirm", confirm)
+    return there
+
+
+def withhold(cfg, *line):
+    return runner.invoke(browser_cmd.app, ["withhold", "google", *line, "--config-dir", str(cfg)])
+
+
+def test_withhold_shows_the_line_with_nobody_there(cfg):
+    folder = saved(cfg)
+    assert (withhold(cfg).exit_code, withhold(cfg).output) == (0, "Sign-in google withholds nothing.\n")
+    bg.write_grant(folder, dataclasses.replace(make_grant(), withhold="codes"), replace=True)
+    assert withhold(cfg).output == 'Sign-in google withholds "codes".\n'
+    assert (withhold(cfg, "codes").exit_code, withhold(cfg, " codes\n").output) == (0, "Sign-in google already withholds that.\n")
+    gone = runner.invoke(browser_cmd.app, ["withhold", "gogle", "codes", "--config-dir", str(cfg)])
+    assert (gone.exit_code, gone.output) == (1, "There is no sign-in named gogle.\n") and not bg.folder(cfg, "gogle").exists()
+
+
+def test_a_yes_at_a_terminal_changes_the_line_and_nothing_else_with_no_browser(signing, person, cfg, monkeypatch):
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.setattr(browser_cmd.importlib.util, "find_spec", lambda name: None)
+    folder = saved(cfg)
+    person.meanwhile = lambda: bg.lock(folder).close()
+    got = withhold(cfg, "sign-in codes")
+    assert got.exit_code == 0, got.output
+    assert got.output.splitlines() == ['Sign-in google now withholds "sign-in codes".', SAID.format(line="sign-in codes")]
+    assert person.asked == ['Sign-in google withholds nothing. Change that to "sign-in codes"?']
+    assert bg.read_grant(folder) == dataclasses.replace(make_grant(), withhold="sign-in codes")
+    assert signing.starts == signing.reads == [] and not (folder / "last.json").exists()
+    audit = signing.audit.read_text()
+    assert '"withhold":""' in audit and '"withhold":"sign-in codes"' in audit and "browser.sign-ins.google" in audit
+    assert withhold(cfg, "codes, links").exit_code == 0 and withhold(cfg, "").output == "Sign-in google now withholds nothing.\n"
+    assert person.asked[1:] == ['Sign-in google withholds "sign-in codes". Change that to "codes, links"?',
+                                'Sign-in google withholds "codes, links". Change that to nothing?']
+    bg.lock(folder).close()
+
+
+def test_a_no_a_grant_that_changed_meanwhile_and_a_sign_in_in_use_change_nothing(signing, person, cfg):
+    folder = saved(cfg)
+    person.says = False
+    assert (withhold(cfg, "codes").exit_code, withhold(cfg, "codes").output) == (1, "Nothing changed.\n")
+    person.says = True
+    edited = dataclasses.replace(make_grant(), contacts=("other.example.com",))
+    person.meanwhile = lambda: bg.write_grant(folder, edited, replace=True)
+    got = withhold(cfg, "codes")
+    assert (got.exit_code, got.output) == (1, "Sign-in google changed while you were reading; nothing was changed. Run the command again.\n")
+    assert bg.read_grant(folder) == edited
+    person.meanwhile = lambda: None
+    with bg.lock(folder):
+        busy = withhold(cfg, "codes")
+    assert (busy.exit_code, busy.output) == (1, "Sign-in google is in use by a login window or a read; try again when it ends.\n")
+    assert bg.read_grant(folder) == edited and signing.audit.exists() is False
+
+
+def test_a_change_with_nobody_at_a_terminal_or_from_a_command_a_model_runs_is_refused(cfg, monkeypatch):
+    folder = saved(cfg)
+    said = "Changing what sign-in google withholds needs you at a terminal, with no pipe on its input or output.\n"
+    assert (withhold(cfg, "codes").exit_code, withhold(cfg, "codes").output) == (1, said)
+    monkeypatch.setattr("localharness.cli.workspace._stdin_is_a_terminal", lambda: True)
+    monkeypatch.setattr("localharness.cli.workspace._stdout_is_a_terminal", lambda: True)
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", "1")
+    assert withhold(cfg, "codes").output == said and bg.read_grant(folder).withhold == ""
+
+
+def test_the_step_is_called_a_boundary_only_where_security_md_says_it_is_not():
+    from localharness.tools.builtin import browser_withhold
+
+    repo = Path(__file__).parents[2]
+    docs = (repo / "docs" / "plugins" / "browser.md").read_text()
+    section = docs[docs.index("### Withholding before the agent reads"):docs.index("`localharness doctor` shows one row per sign-in:")]
+    helps = "".join(runner.invoke(browser_cmd.app, [verb, "--help"]).output for verb in ("login", "withhold"))
+    said = (browser_cmd.WITHHOLDS, browser_signin.WITHHOLDS, browser_signin.UNCHECKED, browser_withhold.WITHHELD, section, helps)
+    assert "--withhold" in helps and all(word not in text.lower() for text in said for word in ("filter", "sanitiz", "boundary"))
+    security = (repo / "SECURITY.md").read_text()
+    assert "It is not the boundary" in security and "which misses" in security and "no model screens pages." not in security
+
+
 # --- the plugin: commands, the one tool, doctor rows -----------------------------------------
 
 def test_the_manifest_mounts_the_browser_commands():
@@ -1113,12 +1382,13 @@ async def test_start_gives_a_sign_ins_agent_its_tool_from_the_sessions_config_di
     audit, session, heard = EventBus(persist_path=tmp_path / "audit.jsonl"), EventBus(), []
     monkeypatch.setattr(browser_signin, "audit_bus", lambda config_dir: audit)
     ctx = SimpleNamespace(config=SimpleNamespace(sandbox=False), bus=session, paths=SimpleNamespace(global_config_dir=cfg),
-                          tools=SimpleNamespace(sole_tools=lambda name: ()))
+                          tools=SimpleNamespace(sole_tools=lambda name: ()), idle_llm=Judge())
     await browser_plugin.BrowserPlugin().start(ctx)
     assert ctx.tools.sole_tools("calendar-reader") == ()
     folder = saved(cfg)
     (tool,) = ctx.tools.sole_tools("calendar-reader")
     assert tool.info().name == "account_read" and tool.sign_in == "google" and tool._sandbox is False
+    assert tool._llm is ctx.idle_llm
     assert ctx.tools.sole_tools("other") == ()
 
     async def hear(event):
@@ -1195,3 +1465,36 @@ def test_a_missing_agent_file_an_ignored_project_file_a_refused_browser_and_open
         f"write {cfg / 'agents' / 'calendar-reader.yaml'}",
         f"{project / 'agents' / 'calendar-reader.yaml'} is ignored for this agent", f"it is loaded from {cfg}",
         "/b/chrome is a snap package", "open to other accounts", f"run chmod -R go-rwx {rows.folder}"]
+
+
+def withholds(rows, judged=None, outcome="ok"):
+    bg.write_grant(rows.folder, dataclasses.replace(bg.read_grant(rows.folder), withhold="what I wrote"), replace=True)
+    bg.record(rows.folder, outcome, None, judged)
+    (row,) = rows.run()
+    return row
+
+
+def test_a_sign_in_that_withholds_says_so_with_the_last_reads_count_and_never_the_line(rows):
+    row = withholds(rows, (3, 52))
+    assert row.status == "pass" and "what I wrote" not in row.detail + row.hint
+    assert row.detail == "calendar-reader reads calendar.google.com/calendar (+2 hosts), withholding; ok just now, last read withheld 3 of 52 items"
+    assert withholds(rows).detail.endswith("withholding; ok just now")
+    assert withholds(rows, (3, 52)) and withholds(rows, outcome="lapsed").detail.endswith("withholding; lapsed just now")
+
+
+def test_a_page_that_could_not_be_checked_warns_with_its_cause_and_what_comes_next(rows):
+    row = withholds(rows, "no answer in time")
+    assert row.status == "warn" and row.detail.endswith("withholding; ok just now")
+    assert row.hint == ("the last read could not check its page (no answer in time), so none of it was shown; the next read "
+                        "tries again, and if it repeats, check the model server")
+    assert len(withholds(rows, "x" * 400).hint) < 250
+
+
+@pytest.mark.parametrize("judged", [True, [True, 2], [-1, 5], [5, 3], [1, 2, 3], [1.5, 2], "red \x1b[31m", {"a": 1}])
+def test_a_stamp_edited_into_something_else_shows_neither_a_count_nor_a_cause(rows, judged):
+    withholds(rows, (1, 2))
+    last = json.loads((rows.folder / "last.json").read_text())
+    last["decided"]["judged"] = judged
+    (rows.folder / "last.json").write_text(json.dumps(last))
+    (row,) = rows.run()
+    assert (row.status, row.hint) == ("pass", "") and row.detail.endswith("withholding; ok just now")
