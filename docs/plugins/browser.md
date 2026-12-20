@@ -146,7 +146,7 @@ It has been tested on an invented page in a real browser. How a given site's row
 
 The harness builds that page's address from a constant it holds for the site and a page number it counts itself; the agent gives neither. Google does not document an address for a later page, so the constant is the web app's own and may change. The table has one host, Gmail's inbox (`https://mail.google.com/mail/u/<n>/`, with or without its closing slash). A site that is not in it answers that there is no further page, and so does one that ignores the address: a page whose rows are mostly the rows of an earlier page is refused, and a page with no row that can be opened says the agent cannot tell the end from a page that did not load.
 
-Each page is one load of an address, and no click is made. The agent can ask five times each time it is asked. A call that made no load (the browser would not start, the sign-in was in use or gone, or its grant changed) is given back. A later window of a page, and an `expand_email` row of it, load that page again.
+Each page is one load of an address, and no click is made. The agent can ask five times each time it is asked. A call that made no load (the browser would not start, another read or a login window held the sign-in, it was gone, or its grant changed) is given back. A later window of a page, and an `expand_email` row of it, load that page again.
 
 Not there: reaching far back by date (it needs a search the harness types, or an address Google does not publish), views other than the inbox, and remembering where a reader stopped (it needs a place in a list that does not shift, kept on disk).
 
