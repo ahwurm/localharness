@@ -279,6 +279,13 @@ def test_a_build_that_lists_no_gpu_is_removed(g, home, monkeypatch, script, why)
     assert leftovers(g) == []
 
 
+def test_the_first_line_a_device_listing_prints_before_its_header_is_the_reason(g, home, monkeypatch):
+    build, blobs = one('#!/bin/sh\necho "CUDA error: no kernel image is available" >&2\necho "Available devices:"\n')
+    stage(monkeypatch, build, blobs)
+    result = install(g)
+    assert result.exit_code == 1 and "could not use the GPU: CUDA error: no kernel image is available. Nothing was kept." in result.stderr
+
+
 def test_the_cuda_build_without_its_libraries_fails_the_gpu_check_and_with_them_passes(g, home, monkeypatch):
     build, blobs = build_of(("llama.tar.gz", archive({"llama-server": NEEDS_CUDART})))
     stage(monkeypatch, build, blobs)
@@ -369,6 +376,21 @@ def test_a_second_run_fetches_nothing_and_checks_the_gpu_again(g, home, monkeypa
     assert (folder / "llama-server").exists()
 
 
+def test_a_second_run_points_current_and_the_binary_at_the_installed_build(g, home, monkeypatch):
+    _config(g)
+    build, blobs = one()
+    stage(monkeypatch, build, blobs)
+    assert install(g).stdout.splitlines()[-1].startswith("server.binary not set: this machine has no record yet")
+    (g / "runtimes" / "llamacpp" / "current").unlink()
+    trust.record_machine(g, trust.machine_snapshot(g))
+    monkeypatch.setattr(llamacpp_runtime, "download", NoNet())
+    again = install(g)
+    folder = g / "runtimes" / "llamacpp" / f"{llamacpp_pin.TAG}-{VARIANT}"
+    assert again.exit_code == 0 and again.stdout.splitlines()[-1] == "server.binary set in overrides.yaml; localharness start asks about it once"
+    assert _overrides(g) == {"server": {"binary": str(folder / "llama-server")}}
+    assert os.path.realpath(g / "runtimes" / "llamacpp" / "current") == str(folder)
+
+
 def test_a_symlinked_config_folder_is_still_the_managed_one(tmp_path, g):
     real = tmp_path / "real"
     (real / "runtimes" / "llamacpp" / "b1").mkdir(parents=True)
@@ -409,6 +431,8 @@ def test_the_download_follows_https_redirects_only_and_stops_at_the_pinned_size(
         llamacpp_runtime.download(base + "y", tmp_path / "y", 3)
     with pytest.raises(llamacpp_runtime.InstallError, match=r"z is not at github.com/ggml-org/llama.cpp any more \(404\); nothing was kept\. Update localharness"):
         llamacpp_runtime.download(base + "z", tmp_path / "z", 3)
+    with pytest.raises(llamacpp_runtime.InstallError, match=r"download of x failed: .*; nothing was kept"):
+        llamacpp_runtime.download(url, tmp_path / "no-such-folder" / "x", 3)
     with pytest.raises(llamacpp_runtime.InstallError, match="big is larger than this version of localharness expects"):
         llamacpp_runtime.download(base + "big", tmp_path / "big", 3)
 

@@ -1,6 +1,7 @@
 """`localharness runtime install llamacpp`: fetch, check and install a llama.cpp build that uses this machine's GPU."""
 from __future__ import annotations
 
+import os
 import platform
 import sys
 from pathlib import Path
@@ -97,7 +98,10 @@ def install(
         gpu, why = llamacpp_runtime.gpu_device(folder / "llama-server", llamacpp_runtime.device_env(), build.variant)
         if not gpu:
             _fail(ALREADY_NO_GPU.format(tag=llamacpp_pin.TAG, path=shown_path(folder), why=visible_text(why)))
-        return _say(ALREADY.format(tag=llamacpp_pin.TAG, variant=build.variant, path=shown_path(folder)))
+        if os.path.realpath(llamacpp_runtime.home_of(config_path) / "current") != os.path.realpath(folder):
+            llamacpp_runtime.point_current(llamacpp_runtime.home_of(config_path), folder)
+        _say(ALREADY.format(tag=llamacpp_pin.TAG, variant=build.variant, path=shown_path(folder)))
+        return _point_binary(config_path, llamacpp_runtime.managed(config_path) or str(folder / "llama-server"))
     try:
         folder, gpu = llamacpp_runtime.install(build, config_path, _say)
     except InstallError as exc:

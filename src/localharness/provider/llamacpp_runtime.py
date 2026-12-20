@@ -142,7 +142,7 @@ def list_devices(binary: str | os.PathLike[str], env: Mapping[str, str]) -> tupl
         return [], lines[0] if lines else f"exit {done.returncode}"
     listed = next((i for i, line in enumerate(lines) if line.lower().startswith("available devices")), None)
     found = [m.groups() for line in lines[listed + 1:] if (m := re.match(r"^(\S+):\s+(.+)$", line))] if listed is not None else []
-    return found, ""
+    return found, "" if found else next((line for line in lines if not line.lower().startswith("available devices")), "")
 
 
 def gpu_device(binary: str | os.PathLike[str], env: Mapping[str, str], variant: str) -> tuple[str, str]:
@@ -220,7 +220,7 @@ def download(url: str, dest: Path, size: int) -> None:
                         f.write(chunk)
                 return
         raise _download_error(dest.name, "redirected too often")
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, OSError) as exc:
         raise _download_error(dest.name, visible_text(exc)) from exc
 
 
@@ -302,6 +302,13 @@ def installed(config_dir: Path, build: Build) -> Path | None:
     return target if (target / "llama-server").is_file() else None
 
 
+def point_current(home: Path, target: Path) -> None:
+    """Make `<home>/current` a link to `target`, by rename, so it never points nowhere."""
+    link = home / f".current-{os.getpid()}"
+    link.symlink_to(target.name)
+    os.replace(link, home / "current")
+
+
 def install(build: Build, config_dir: Path, say: Callable[[str], None]) -> tuple[Path, str]:
     """Fetch, check and put `build` under `<config>/runtimes/llamacpp/`, point `current` at it; its folder and the GPU it lists, else InstallError."""
     archives = len(build.archives)
@@ -332,9 +339,7 @@ def install(build: Build, config_dir: Path, say: Callable[[str], None]) -> tuple
         if not gpu:
             raise InstallError(_no_gpu_line(why, build))
         os.replace(tree, target)
-        link = home / f".current-{os.getpid()}"
-        link.symlink_to(target.name)
-        os.replace(link, home / "current")
+        point_current(home, target)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return target, gpu
