@@ -1420,13 +1420,14 @@ class ConfigLoader:
         ceiling = self._global_agent_section(stem, "tools")
         tools = merged.get("tools")
         if ceiling is not _UNSET and ("tools" not in raw or isinstance(tools, dict)):
-            inherit_up = _scopes(ceiling["inherit"] if "inherit" in ceiling else ["global"]) or []
+            unset_inherit = ["global"]
+            inherit_up = _scopes(ceiling.get("inherit", unset_inherit)) or []
             add_up, deny_up = (_strings(ceiling.get(key, [])) or [] for key in ("add", "deny"))
             if "tools" not in raw:
                 merged["tools"] = {**(tools if isinstance(tools, dict) else {}),
                                    "inherit": inherit_up, "add": add_up, "deny": deny_up}
             else:
-                inherit, add = _scopes(tools.get("inherit", ["global"])), _strings(tools.get("add", []))
+                inherit, add = _scopes(tools.get("inherit", unset_inherit)), _strings(tools.get("add", []))
                 deny = _strings(tools.get("deny", []))
                 held: dict[str, list[str]] = {}
                 if inherit is not None:
