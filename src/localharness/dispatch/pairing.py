@@ -81,6 +81,12 @@ async def _allowed(sender: Sender, note: str, confirm: Callable[..., Awaitable[b
     return await confirm(text=f"Allow @{one_line(sender.username)}?", default=False) is True
 
 
+def _already(sender: Sender, say: Callable[[str], None]) -> int:
+    ident, handle, _ = _shown(sender)
+    say(f"@{handle} (id {ident}) is already allowed. Nothing was written.")
+    return 0
+
+
 def _write(sender: Sender, save: Callable[[str], Saved | None], configured_owner: str, enabled: bool,
            say: Callable[[str], None]) -> int:
     ident, handle, _ = _shown(sender)
@@ -90,8 +96,7 @@ def _write(sender: Sender, save: Callable[[str], Saved | None], configured_owner
         say(escape(str(refused)))
         return 2
     if saved is None:
-        say(f"@{handle} (id {ident}) is already allowed. Nothing was written.")
-        return 0
+        return _already(sender, say)
     say(f"Allowed @{handle} (id {ident}), in {escape(str(saved.path))}.")
     if len(saved.ids) > 1 and not configured_owner:
         say(escape(OWNER_LESS_LINE))
@@ -124,9 +129,7 @@ async def _pair(client, code: str, allowed: list[str], configured_owner: str, en
         say(TIMED_OUT_NO_SERVER if client.guild_count() == 0 else TIMED_OUT_IN_A_SERVER)
         return 1
     if sender.id in allowed:
-        ident, handle, _ = _shown(sender)
-        say(f"@{handle} (id {ident}) is already allowed. Nothing was written.")
-        return 0
+        return _already(sender, say)
     if not await _allowed(sender, CODE_NOTE, confirm, say):
         say("Nothing was written.")
         return 1

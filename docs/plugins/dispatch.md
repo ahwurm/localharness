@@ -34,7 +34,7 @@ It logs in with the stored token and says `Logged in as <the bot>.`, then shows 
 
 When the bot has a team as its owner (it says so), Discord's lookup fails (it says so) or you answer no, it shows a one-time code of 8 characters and waits up to 5 minutes for a direct message to the bot that holds exactly that code, from your own account. Every other message is ignored: it gets no reply and is never shown. The account that sent the code is shown the same way, with "It sent the code.", and you answer `y` or `n`. Letters in the code can be upper or lower case.
 
-The bot must share a server with your account for the code route. Keep your account and the bot in one server. A bot that is in no server gets an invite link printed once:
+The bot should share a server with your account for the code route. Keep your account and the bot in one server. A bot that is in no server gets an invite link printed once:
 
 ```
 https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=101440

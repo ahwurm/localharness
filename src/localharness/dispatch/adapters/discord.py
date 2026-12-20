@@ -117,8 +117,8 @@ def _intents(discord: Any) -> Any:
 
 async def _logged_in(discord: Any, task: asyncio.Task, ready: asyncio.Event, token: str,
                      words: Callable[[BaseException | None, str], str]) -> None:
-    """Return once `ready` is set; a login that fails never fires on_ready, so wait for whichever
-    comes first. A failure is `words(error, why)` with the token scrubbed from `why`."""
+    """Return once `ready` is set, or raise ChannelStartError worded by `words` with the token scrubbed."""
+    # a login that fails never fires on_ready, so wait for whichever comes first
     waiter = asyncio.create_task(ready.wait())
     try:
         await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
@@ -175,8 +175,7 @@ def _pair_words(discord: Any, err: BaseException | None, why: str) -> str:
 
 @asynccontextmanager
 async def pair_client(token: str):
-    """Discord's facts for pairing: who owns the bot, how many servers it is in, and the first direct
-    message the caller accepts. Replies, reacts and logs nothing."""
+    """Discord's facts for pairing: the bot's owner, its server count and the first accepted direct message."""
     discord = _load_discord()
     client = discord.Client(intents=_intents(discord))
     ready, inbox = asyncio.Event(), asyncio.Queue()
