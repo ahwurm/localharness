@@ -27,6 +27,20 @@ uv run localharness start                             # interactive session
 See [`orchestrator/`](../src/localharness/orchestrator/) for how agents, divisions, and the orchestrator
 fit together, and [`tools/`](../src/localharness/tools/) for the tool model used by `tools.add` / `tools.mcp_servers`.
 
+## Limiting an agent: `tools` and `delegates`
+
+An agent holds the tools its `tools` section gives it and may call the agents its `delegates` list names. Both are enforced, not advice: a call to a tool the agent does not hold, or to an agent that is not on the list, is refused. Leave `delegates` out and the agent may call any agent; list some and it may call only those; `[]` leaves it without the `agent` tool.
+
+```yaml
+delegates: [web-researcher, cruncher]   # may call these two agents and no other
+```
+
+```yaml
+delegates: []                           # holds no `agent` tool, so it calls no agent
+```
+
+Only the agent a session starts reads `delegates`. A project's `.localharness/agents/<name>.yaml` replaces your file of that name, its role included, but can only narrow what your file sets for `tools` and `delegates`: a project's file that sets no `tools` keeps your file's `inherit`, `add` and `deny`, one that sets no `delegates` keeps your list, and one that sets any `tools` key (`mcp_servers` alone included) keeps only the scopes your file lists and, unless yours inherits `global`, only the `add` entries yours lists. `localharness start` says what it dropped.
+
 ## `plugin-template/`
 
 The copyable plugin. It adds one of each thing a plugin can add: a declared tool that saves an image
