@@ -262,7 +262,7 @@ The launched server's environment is your shell's minus the runtime's own settin
 
 ### The model library and the first run
 
-- **A library entry hides a file from the question and adopts or launches nothing;** only a person is asked, walks the model folders or writes the library, and without one a first run writes its records unadopted.
+- **A library entry hides a file from the question and adopts or launches nothing;** only a person is asked, walks the model folders or writes the library, and without one a first run writes its records unadopted, except `--accept-offer`'s own.
 - **The download offer's llama.cpp row fetches one named file at a pinned commit and verifies its size and `sha256` on the returned file;** the row's author is trusted and a compromised repository at that commit is not covered.
 - **Not covered:** a file swapped after adoption is not shown again (its path can be a Hugging Face snapshot link the agent can retarget).
 

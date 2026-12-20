@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import sys
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
@@ -149,6 +150,11 @@ RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory
                     "model ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: "
                     "localharness init --endpoint http://host:port/v1 --model <name>")
 RESULT_NO_ROW = "result: does not run here — no reference row for {os} {arch}. " + ELSEWHERE
+NEEDS_VLLM_LINE = "{name} needs vLLM, which init installs with questions: run localharness init on a terminal."
+NO_LLAMACPP_LINE = "llama.cpp is not installed: localharness runtime install llamacpp, then run this again"
+NO_SPACE_LINE = "need {size} free in {dir}, {free} is free"
+REFERENCE_ROW_LINE = "Reference row {key} is {status}: {page}"
+PATH_BINARY_LINE = "server.binary {path} was found on PATH and is not confirmed: localharness start asks about it"
 INSTALL_LINES = {
     "darwin": "brew install llama.cpp or localharness runtime install llamacpp",
     "linux": "localharness runtime install llamacpp (docs/runtimes/llamacpp.md)",
@@ -302,6 +308,7 @@ class InitRecords:
     label: str = ""
     block_in_receipt: bool = False
     confirmed: bool = True
+    consented: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.api_key, str):
@@ -414,8 +421,9 @@ def _record_dicts_of(server: ManagedServerConfig | None,
             [reveal(peer.model_dump(mode="python", exclude_none=True)) for peer in peers])
 
 
-def _adopt_written(global_dir: Path, file: str, server: dict | None, peers: Sequence[dict]) -> None:
-    """Record the launch entries just written and shown as approved; with no machine record the first is made, of the launch kinds only."""
+def _adopt_written(global_dir: Path, file: str, server: dict | None, peers: Sequence[dict], *,
+                   kinds: frozenset[str] = frozenset({trust.LAUNCH_KIND, trust.LAUNCH_MODEL_KIND})) -> None:
+    """Record the launch entries just written and shown as approved; with no machine record the first is made, of `kinds`."""
     written: dict[str, dict] = {}  # entry-name prefix -> the dict written under it
     if server is not None:
         written["server."] = server
@@ -433,8 +441,7 @@ def _adopt_written(global_dir: Path, file: str, server: dict | None, peers: Sequ
     if trust.recorded_machine(global_dir) is not None:
         trust.adopt_entries(global_dir, entries)
     else:
-        trust.record_machine(global_dir, sorted(entries, key=trust._entry_key),
-                             kinds=frozenset({trust.LAUNCH_KIND, trust.LAUNCH_MODEL_KIND}))
+        trust.record_machine(global_dir, sorted(entries, key=trust._entry_key), kinds=kinds)
 
 
 def _result_from_record(recs: InitRecords) -> DetectorResult:
@@ -1142,7 +1149,7 @@ def _install_build(config_path: Path, build: llamacpp_runtime.Build) -> NotNow |
     return None
 
 
-def _fetch(config_path: Path, row: RefArch, *, person: bool) -> InitRecords | NotNow:
+def _fetch(config_path: Path, row: RefArch, *, person: bool, accept: bool = False) -> InitRecords | NotNow:
     try:
         path = managed_server.download_file(row.repo, row.file, revision=row.revision)
     except Exception as exc:  # noqa: BLE001 — whatever the hub client raises is one line
@@ -1152,11 +1159,62 @@ def _fetch(config_path: Path, row: RefArch, *, person: bool) -> InitRecords | No
     if isinstance(checked, str):
         _say(VERIFY_MISMATCH_LINE.format(path=shown_path(path), what=checked))
         _say(RUN_AGAIN_LINE)
+        if accept:
+            raise typer.Exit(1)
         return NotNow()
-    recs = record_path(config_path, checked, first_run=True, adopt=person)
+    recs = record_path(config_path, checked, first_run=True, adopt=person or accept)
+    recs.consented = accept
+    if accept:
+        recs.lines.append(REFERENCE_ROW_LINE.format(key=row.key, status=row.status, page=row.page))
+        if recs.server.binary and not llamacpp_runtime.is_managed(recs.server.binary, global_config_dir(config_path)):
+            recs.lines.append(PATH_BINARY_LINE.format(path=shown_path(recs.server.binary)))
     if recs.server.binary is None and (line := install_line()):
         recs.lines.append(line + THEN_START)
     return recs
+
+
+@dataclass(frozen=True)
+class NoFit:
+    """The offer was answered yes ahead of time and this machine cannot serve a row: the plan's `result:` line."""
+    line: str
+
+
+def found_here(config_path: Path) -> tuple[str, str] | None:
+    """The name and path of the model `init` would find under the model roots, read without writing anything."""
+    found = _found(config_path, _machine_autosense(config_path))
+    return (visible_text(_label(found)), shown_path(found.path)) if found else None
+
+
+def _stop(line: str) -> typer.Exit:
+    err_console.print(line, markup=False, soft_wrap=True)
+    return typer.Exit(1)
+
+
+def _cache_space() -> tuple[Path, int | None]:
+    """The Hugging Face cache folder and the bytes free where it is (or would be made); None when that cannot be read."""
+    from huggingface_hub import constants
+
+    folder = Path(constants.HF_HUB_CACHE)
+    try:
+        return folder, shutil.disk_usage(next(p for p in (folder, *folder.parents) if p.exists())).free
+    except (OSError, StopIteration):
+        return folder, None
+
+
+def _accepted(config_path: Path, choice: Choice, *, person: bool) -> InitRecords | NoFit:
+    """The offer answered yes ahead of time: the row `init --plan` shows, fetched once this machine can serve it."""
+    result, code = plan_result(choice)
+    if code:
+        return NoFit(result)
+    row = choice.sensed
+    if not RUNTIMES[row.runtime].gguf:
+        raise _stop(NEEDS_VLLM_LINE.format(name=visible_text(row.name)))
+    if _llama_server(global_config_dir(config_path)) is None:
+        raise _stop(NO_LLAMACPP_LINE)
+    folder, free = _cache_space()
+    if free is not None and free < row.bytes:
+        raise _stop(NO_SPACE_LINE.format(size=_gb(row.bytes), dir=shown_path(folder), free=_gb(free)))
+    return _fetch(config_path, row, person=person, accept=True)
 
 
 @dataclass(frozen=True)
@@ -1321,12 +1379,15 @@ def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> t
     return [*lines, RESULT_RUNS_NONE if not n else RESULT_RUNS_MISSING.format(n=n, s="" if n == 1 else "s")], 0
 
 
-def offer(config_path: Path, *, person: bool) -> InitRecords | OfferVllm | NotNow | None:
-    """One question over this platform's reference rows, the sensed one first; None when nobody could be asked or no row fits."""
-    if not person:
+def offer(config_path: Path, *, person: bool, accept: bool = False) -> InitRecords | OfferVllm | NotNow | NoFit | None:
+    """One question over this platform's reference rows, the sensed one first; None when nobody could be asked or no row fits.
+    `accept` answers the download yes without the question."""
+    if not (person or accept):
         return None
     global_dir = global_config_dir(config_path)
     choice = reference_row(config_path)
+    if accept:
+        return _accepted(config_path, choice, person=person)
     rows, memory = choice.rows, choice.memory
     sensed = row = choice.sensed
     if row is None:

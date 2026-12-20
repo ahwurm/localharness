@@ -86,7 +86,7 @@ def lab(tmp_path, monkeypatch, fake_home):
     monkeypatch.setattr(units, "current_user", lambda: "tester")
     monkeypatch.setattr(units, "linger_on", lambda user=None: False)
 
-    def run(machine: Machine, *args: str, env: dict | None = None):
+    def run(machine: Machine, *args: str, env: dict | None = None, plan: bool = True):
         detect.return_value = machine.detected
         monkeypatch.setattr(autosense, "gpu_reading", lambda: machine.reading)
         monkeypatch.setattr(autosense, "_run_nvidia_smi", lambda: machine.smi)
@@ -104,7 +104,7 @@ def lab(tmp_path, monkeypatch, fake_home):
             (cfg / "config.yaml").write_text("# kept\n")
         if machine.gguf:
             _model(home / "models" / "found.gguf")
-        return runner.invoke(app, ["init", "--plan", "--config-dir", str(cfg), *args], env=env)
+        return runner.invoke(app, ["init", *(["--plan"] if plan else []), "--config-dir", str(cfg), *args], env=env)
 
     run.detect, run.cfg, run.home = detect, cfg, home
     return run
@@ -266,7 +266,8 @@ def test_a_model_declined_earlier_is_found(lab) -> None:
 
 
 def test_plan_refuses_the_flags_that_write(lab) -> None:
-    for flag in (["--endpoint", "http://h:1/v1"], ["--model", "m"], ["--force"], ["--workspace"], ["-e", "http://h:1/v1"]):
+    for flag in (["--endpoint", "http://h:1/v1"], ["--model", "m"], ["--force"], ["--workspace"], ["-e", "http://h:1/v1"],
+                 ["--accept-offer"]):
         result = lab(Machine(), *flag)
         assert (result.exit_code, result.stderr.strip(), result.stdout) == (
             2, "--plan changes nothing, so it takes only --config-dir", ""), flag

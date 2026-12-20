@@ -247,6 +247,11 @@ def local_operator(no_input: bool) -> bool:
             and _stdin_is_a_terminal() and _stdout_is_a_terminal())
 
 
+def consent_given(flag: bool) -> bool:
+    """A flag that stands in for a person's answer counts only outside a command the harness's own model started."""
+    return flag and not agent_command()
+
+
 # The ONE question `start` asks in a project it has never seen (owner bar, 2026-09-11: a live
 # end-to-end run met two prompts in a row — "No workspace here — create ./.localharness for this
 # project?" and then "Trust this workspace?" — and the bar is one).

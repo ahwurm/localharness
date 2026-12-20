@@ -32,7 +32,8 @@ from localharness.cli.library import (
     show_records,
 )
 from localharness.cli.errors import _HANDLED, report_filesystem_error
-from localharness.cli.workspace import local_operator, shown_path, visible_text
+from localharness.cli.workspace import consent_given, local_operator, shown_path, visible_text
+from localharness.config import trust
 from localharness.config.defaults import CURRENT_DEFAULTS_REVISION, CURRENT_INIT_NULLS_REVISION
 from localharness.config.loader import ConfigLoader, ConfigValidationError
 from localharness.config.migrate import BACKUP_STAMP_FORMAT
@@ -50,7 +51,7 @@ from localharness.config.models import (
     PermissionConfig,
     ProviderConfig,
 )
-from localharness.provider import autosense, model_library, procfs, speed_stats, units
+from localharness.provider import autosense, llamacpp_runtime, model_library, procfs, speed_stats, units
 from localharness.provider import server as managed_server
 from localharness.provider.server import RUNTIME_LABELS
 from localharness.provider.client import CapabilityResult, LLMClient, LLMConfig
@@ -525,6 +526,11 @@ def init_app(
         "--plan",
         help="Print what this machine can run and what is missing, and change nothing: no file is "
              "written, no server is started, nothing is downloaded.")] = False,
+    accept_offer: Annotated[bool, typer.Option(
+        "--accept-offer",
+        help="Answer yes to the download offer: fetch the model that init --plan shows, checked against its "
+             "pinned size and sha256. Asks nothing about it. Needs llama.cpp installed first. Stops where a "
+             "config already exists, unless --force.")] = False,
 ) -> None:
     """Auto-detect local LLM and write initial configuration.
 
@@ -532,7 +538,10 @@ def init_app(
     line is derived from detector.DEFAULT_PORTS (see the __doc__ assignment below).
     """
     if plan:
-        _plan(ctx, endpoint=endpoint, model=model, config_dir=config_dir, force=force, workspace=workspace)
+        _plan(ctx, endpoint=endpoint, model=model, config_dir=config_dir, force=force, workspace=workspace,
+              accept_offer=accept_offer)
+    if accept_offer:
+        _accept_offer_refusals(ctx, endpoint=endpoint, model=model, workspace=workspace)
     # Fork BEFORE the line below: `resolve_config_dir` answers with the machine-GLOBAL dir, and a
     # workspace branch placed after it (or reusing `config_path`) scaffolds a perfectly shaped tree
     # into ~/.localharness while passing every "the files exist" assertion.
@@ -540,9 +549,20 @@ def init_app(
         _scaffold_workspace(endpoint=endpoint, model=model, config_dir=config_dir)
         return
     core_setup(config_dir, endpoint=endpoint, model=model, force=force,
-               interactive=local_operator(no_input))
+               interactive=local_operator(no_input), accept_offer=consent_given(accept_offer))
 
 
+ACCEPT_REFUSED_LINE = "--accept-offer fetches the reference model, so it takes no --workspace, --endpoint or --model"
+ACCEPT_VARIABLE_LINE = ("{name} is set, and it decides what init sets up; --accept-offer fetches the reference model: "
+                        "unset it, or run without --accept-offer")
+ACCEPT_KEPT_LINE = ("a config already exists at {path}, so init keeps it and fetches nothing; "
+                    "to start over: localharness init --force --no-input --accept-offer")
+ACCEPT_KEPT_FOUND_LINE = ("a config already exists at {path} and a model is here ({name}, {where}); init keeps the one "
+                          "and fetches nothing: localharness model --autostart on --yes, then localharness doctor")
+ACCEPT_SERVER_LINE = "a server already answers at {url}; init uses it"
+ACCEPT_MODEL_HERE_LINE = ("a model is already on this machine ({name}, {where}); --accept-offer fetches nothing here: run "
+                          "localharness init on a terminal. If {where} is the file an earlier --accept-offer fetched "
+                          "before it stopped, delete it and run this again")
 PLAN_REFUSED_LINE = "--plan changes nothing, so it takes only --config-dir"
 PLAN_ENDPOINT_LINE = "endpoint: {value} — set by LOCALHARNESS_ENDPOINT; init uses it and fetches nothing"
 PLAN_MODEL_LINE = "model: {value} — set by LOCALHARNESS_MODEL; init uses this model name"
@@ -550,11 +570,23 @@ PLAN_NOT_COMPUTED_LINE = ("result: not computed — {names} decides what init se
                           "reference row to plan")
 
 
+def _accept_offer_refusals(ctx: typer.Context, *, endpoint: str | None, model: str | None, workspace: bool) -> None:
+    """`--accept-offer` fetches the reference model: a flag naming another server or a folder is refused, a variable that does is named."""
+    if workspace or any(ctx.get_parameter_source(n) is ParameterSource.COMMANDLINE for n in ("endpoint", "model")):
+        err_console.print(ACCEPT_REFUSED_LINE, markup=False, soft_wrap=True)
+        raise typer.Exit(2)
+    named = [name for name, value in (("LOCALHARNESS_ENDPOINT", endpoint), ("LOCALHARNESS_MODEL", model)) if value]
+    for name in named:
+        err_console.print(ACCEPT_VARIABLE_LINE.format(name=name), markup=False, soft_wrap=True)
+    if named:
+        raise typer.Exit(1)
+
+
 def _plan(ctx: typer.Context, *, endpoint: str | None, model: str | None, config_dir: str | None,
-          force: bool, workspace: bool) -> None:
+          force: bool, workspace: bool, accept_offer: bool) -> None:
     """`init --plan`: print what this machine can run, change nothing, and exit 0 when it runs here."""
     source = ctx.get_parameter_source
-    if force or workspace or any(source(n) is ParameterSource.COMMANDLINE for n in ("endpoint", "model")):
+    if force or workspace or accept_offer or any(source(n) is ParameterSource.COMMANDLINE for n in ("endpoint", "model")):
         err_console.print(PLAN_REFUSED_LINE, markup=False)
         raise typer.Exit(2)
     set_by_variable = [(n, v, line) for n, v, line in (("LOCALHARNESS_ENDPOINT", endpoint, PLAN_ENDPOINT_LINE),
@@ -574,7 +606,8 @@ def _plan(ctx: typer.Context, *, endpoint: str | None, model: str | None, config
 
 
 def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | None, force: bool,
-               interactive: bool, starting: bool = False, preset: str | None = None) -> SetupResult:
+               interactive: bool, starting: bool = False, preset: str | None = None,
+               accept_offer: bool = False) -> SetupResult:
     """Set up the core: find or name the model server, then write the config. Asks nothing about
     plugins (owner ruling 2026-10-03: a plugin is set up when it is turned on); every outcome that
     leaves a config on disk ends with the bundled plugins and the command beside each.
@@ -594,6 +627,10 @@ def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | Non
     config_file = config_path / "config.yaml"
 
     if config_file.exists() and not force:
+        if accept_offer:
+            _existing_config(config_path, config_file, interactive, changing=True)
+            err_console.print(_kept_line(config_path, config_file), markup=False, soft_wrap=True)
+            raise typer.Exit(1)
         changing = endpoint is not None or model is not None
         imported = None if changing else _imported_by_an_existing_install(config_path)
         if isinstance(imported, InitRecords):  # the change is the import — overrides.yaml, no question
@@ -624,7 +661,7 @@ def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | Non
                           _probe_capabilities(result, selected_model))
             outcome = SetupResult(config_file, True)
     else:
-        picked = _pick_server(config_path, endpoint, model, interactive, force=force, preset=preset)
+        picked = _pick_server(config_path, endpoint, model, interactive, force=force, preset=preset, accept=accept_offer)
         if isinstance(picked, SetupResult):  # skipped for now: saved unchecked, or nothing saved
             outcome = picked
         elif isinstance(picked, Attached):  # attached only: provider written, one line, no record
@@ -637,7 +674,8 @@ def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | Non
             if not picked.block_in_receipt:
                 show_records(picked)
             config_file, written = _write_records(config_path, picked, force=force,
-                                                  adopt=interactive and picked.confirmed)
+                                                  adopt=(interactive or picked.consented) and picked.confirmed,
+                                                  consented=picked.consented)
             _receipt(config_file, starting, block=library.record_block(picked) if picked.block_in_receipt else (),
                      peer=written[0]["name"] if written else None)
             outcome = SetupResult(config_file, picked.serving or picked.launchable)
@@ -654,6 +692,18 @@ def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | Non
         for line in _plugin_lines(config_path):
             console.print(escape(line), soft_wrap=True)
     return outcome
+
+
+def _kept_line(config_path: Path, config_file: Path) -> str:
+    """Why `--accept-offer` stops at a kept config: a model found here is served by what is there, else `--force` starts over."""
+    if found := library.found_here(config_path):
+        return ACCEPT_KEPT_FOUND_LINE.format(path=shown_path(config_file), name=found[0], where=found[1])
+    return ACCEPT_KEPT_LINE.format(path=shown_path(config_file))
+
+
+def _model_here(name: str, where: str) -> typer.Exit:
+    err_console.print(ACCEPT_MODEL_HERE_LINE.format(name=visible_text(name), where=where), markup=False, soft_wrap=True)
+    return typer.Exit(1)
 
 
 def _existing_config(config_path: Path, config_file: Path, interactive: bool, *,
@@ -706,7 +756,7 @@ def _imported_by_an_existing_install(config_path: Path) -> InitRecords | Attache
 
 def _pick_server(
     config_path: Path, endpoint: str | None, model: str | None, interactive: bool, *,
-    changing: bool = False, force: bool = False, preset: str | None = None,
+    changing: bool = False, force: bool = False, preset: str | None = None, accept: bool = False,
 ) -> tuple[DetectorResult, str] | SetupResult | InitRecords | Attached:
     """The model server and the model: the explicit --endpoint, else detection — and, finding
     nothing on a terminal, the download offer, then "skip for now" (whose SetupResult comes
@@ -776,15 +826,25 @@ def _pick_server(
             raise typer.Exit(1)
         from_unit, skipped = _unit_import(config_path)
         if from_unit is not None:
+            if accept:
+                raise _model_here(from_unit.served, shown_path(from_unit.server.model or ""))
             return from_unit
         synced = library.sync(config_path, scope="all", person=interactive, preset=preset, first_run=True)
         if synced.records is not None:
+            if accept:
+                raise _model_here(synced.records.served, shown_path(synced.records.server.model or ""))
             if synced.records.server.binary is None and skipped is not None:
                 synced.records.lines[-1] = _unit_skip_line(*skipped)
             return synced.records
         if synced.shown:
+            if accept:
+                raise _model_here(*(library.found_here(config_path) or ("a model", "the model roots")))
             return SetupResult(None, False)
-        offered = library.offer(config_path, person=interactive)
+        offered = library.offer(config_path, person=interactive, accept=accept)
+        if isinstance(offered, library.NoFit):
+            _say_not_detected()
+            err_console.print(offered.line, markup=False, soft_wrap=True)
+            raise typer.Exit(1)
         if isinstance(offered, library.NotNow):
             return SetupResult(None, False)
         if isinstance(offered, library.OfferVllm):
@@ -803,10 +863,11 @@ def _pick_server(
         raise typer.Exit(1)
 
     console.print(f"  [green]✓[/green] {result.provider_type} found at {result.base_url}")
-    if not changing:  # the listener decides before the model list is judged (a 401 has none)
-        imported = _import_listener(config_path, result)
-        if imported is not None:
-            return imported
+    imported = None if changing else _import_listener(config_path, result)  # the listener decides before the model list is judged (a 401 has none)
+    if accept and (imported is not None or result.models):
+        console.print(ACCEPT_SERVER_LINE.format(url=visible_text(result.base_url)), markup=False, soft_wrap=True)
+    if imported is not None:
+        return imported
     if len(result.models) == 0:
         err_console.print("[bold red]Error:[/bold red] No models available at detected endpoint.")
         raise typer.Exit(1)
@@ -1333,7 +1394,7 @@ def _record_dicts(harness: HarnessConfig) -> tuple[dict | None, list[dict]]:
 
 
 def _write_records(config_path: Path, recs: InitRecords, *, force: bool = False,
-                   adopt: bool = False) -> tuple[Path, list[dict]]:
+                   adopt: bool = False, consented: bool = False) -> tuple[Path, list[dict]]:
     """A fresh config.yaml from a record, its peers appended to overrides.yaml: the provider points at the
     address the record will serve on and names the served model; no capability probe and no context budget
     (a server that is not up cannot be asked — the first `start` probes it and fits the window). Memory and
@@ -1374,7 +1435,12 @@ def _write_records(config_path: Path, recs: InitRecords, *, force: bool = False,
         peers = []
     if adopt:  # exactly the dicts that were written, not a fresh look at the disk
         global_dir = global_config_dir(config_path)
-        _adopt_written(global_dir, "config.yaml", server_dict, [])
+        if consented:  # a first record covering every kind, and no binary but the one localharness installed
+            kept = {k: v for k, v in server_dict.items()
+                    if k != "binary" or llamacpp_runtime.is_managed(v, global_dir)}
+            _adopt_written(global_dir, "config.yaml", kept, [], kinds=trust.MACHINE_KINDS)
+        else:
+            _adopt_written(global_dir, "config.yaml", server_dict, [])
         if peers:
             _adopt_written(global_dir, "overrides.yaml", None, peers)
         library.prune_recorded(config_path)

@@ -12,6 +12,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`localharness init --plan` prints what this machine can run and changes nothing** — the OS, the GPU, its memory, the reference row and what is missing, as `key: value` lines ending in a `result:` line, with exit 0 when a model runs here and 1 when it does not; no file is written, no server is started and nothing is downloaded.
 - **`localharness doctor --json` prints the same checks as JSON with the same exit code**, and `--wait SECONDS` waits for a model server that has just been started.
 - **`localharness runtime install llamacpp` fetches a pinned llama.cpp build that uses your GPU into the config folder, checks it, and installs nothing where no such build exists**; `localharness init` at a terminal offers it in the same question as the model, and `runtime install` points an earlier install's `server.binary` at the new build.
+- **`localharness init --no-input --accept-offer` fetches the model of your reference row, checked against its pinned size and sha256.**
 
 ## [0.37.0] — 2026-12-20
 

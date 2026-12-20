@@ -233,3 +233,11 @@ def test_adoption_is_built_from_the_dicts_given_not_from_the_disk(tmp_path):
     assert not any(name.startswith("extra_endpoints.other.") for name in by_name)  # not written by this act
     assert "server.bind_all" not in by_name  # the disk says true where false was written: left to ask
     assert "/planted" not in yaml.safe_dump(entries)
+
+
+def test_a_first_record_takes_the_kinds_it_is_given(tmp_path):
+    written = {"runtime": "llamacpp", "model": "/real.gguf", "binary": "/real/llama-server"}
+
+    init_cmd._adopt_written(tmp_path, "config.yaml", written, [], kinds=trust.MACHINE_KINDS)
+
+    assert set(trust.recorded_machine(tmp_path)["kinds"]) == trust.MACHINE_KINDS
