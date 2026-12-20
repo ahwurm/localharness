@@ -831,6 +831,17 @@ class AffordanceCued(BaseEvent):
     origin: str
 
 
+class SignInRead(BaseEvent):
+    """One read through a sign-in: which sign-in, which agent, the grant's site host, how it ended."""
+
+    event_type: str = "SignInRead"
+    sign_in: str
+    agent: str
+    host: str
+    outcome: Literal["ok", "lapsed", "refused-url", "in-use", "failed"]
+    first_lapse: bool = False
+
+
 AnyEvent = Union[
     SystemReady,
     AgentCreated,
@@ -871,6 +882,7 @@ AnyEvent = Union[
     TurnEndMicroPassCompleted,
     ModelSwitched,
     AffordanceCued,
+    SignInRead,
 ]
 
 EVENT_TYPE_MAP: dict[str, type[BaseEvent]] = {
@@ -913,6 +925,7 @@ EVENT_TYPE_MAP: dict[str, type[BaseEvent]] = {
     "TurnEndMicroPassCompleted": TurnEndMicroPassCompleted,
     "ModelSwitched": ModelSwitched,
     "AffordanceCued": AffordanceCued,
+    "SignInRead": SignInRead,
 }
 
 

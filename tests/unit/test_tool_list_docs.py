@@ -115,7 +115,7 @@ SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 
 def top_entry(text: str) -> str:
     lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("## ["))
+    start = next(i for i, line in enumerate(lines) if line.startswith(TOP_HEADING))
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## [")), len(lines))
     return "\n".join(lines[start:end])
 

@@ -1169,7 +1169,7 @@ def test_the_manifest_is_every_field_of_the_declaration_and_frozen():
     m = BrowserPlugin.manifest
     assert m == PluginManifest(
         name="browser", version="0.1.0", kind="tools", enabled_by_default=False, requires_extra="browser",
-        setup_action="Download Playwright's headless Chromium now? About 100 MB from Playwright's CDN; "
+        cli=m.cli, setup_action="Download Playwright's headless Chromium now? About 100 MB from Playwright's CDN; "
                      "it runs as a program on this machine (sandboxed by default).",
         setup_help=m.setup_help, agent_prompt=BROWSER_AGENT_PROMPT,
         next_steps="browser_fetch reads pages that need JavaScript, and browser_open, click, type and scroll "
@@ -1178,8 +1178,9 @@ def test_the_manifest_is_every_field_of_the_declaration_and_frozen():
                    "browser` does the download.")
     assert m.setup_help.startswith("Browser needs Playwright's") and "install --only-shell chromium" in m.setup_help
     assert BrowserPlugin.ConfigModel is BrowserConfig and m.setup == ()
+    assert [(c.name, c.target) for c in m.cli] == [("browser", "localharness.cli.browser_cmd:app")]
     assert plugin_summary(BrowserPlugin) == (
-        "reads JavaScript-rendered pages through a sandboxed headless Chromium and clicks through them anonymously")
+        "reads JavaScript-rendered pages through a sandboxed headless Chromium, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make")
     with pytest.raises(ValidationError):
         m.name = "other"
 

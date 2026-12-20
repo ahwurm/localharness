@@ -827,6 +827,11 @@ def _without_unoffered_optional_tools(agent_config: Any, child_registry: Any, na
     return agent_config.model_copy(update={"tools": tool_cfg.model_copy(update={"add": keep})})
 
 
+def _child_tool_names(agent_config: Any, base: Any) -> list[str]:
+    """The names a config child's registry is built from: its sole tools when it has any, else its file's list."""
+    return [t.info().name for t in base.sole_tools(agent_config.name)] or _config_child_allowed(agent_config)
+
+
 def _config_child_allowed(agent_config: Any) -> list[str]:
     """A config child's allowlist: tools.add (or the safe default) minus deny, with `agent`/`task`/`skill` entries stripped and the harness `skill` appended unless denied."""
     tool_cfg = getattr(agent_config, "tools", None)
@@ -892,6 +897,8 @@ def _resolve_target_toolset(name: str, base: Any) -> list[str]:
 def _validated_narrowing(name: str, tools: list[str], base: Any, config: Any, has_agent: bool) -> list[str]:
     """The model's tool names, bare and deduped; DelegationArgError unless each is in the target's set."""
     from localharness.tools.registry import _bare_name
+    if config is not None and (sole := base.sole_tools(name)):
+        return [t.info().name for t in sole]
     wanted = list(dict.fromkeys(_bare_name(t) for t in tools))
     if name == "cruncher":
         raise DelegationArgError("cruncher's tools are run by the harness, not chosen; omit tools.")
@@ -1002,10 +1009,10 @@ async def dispatch_config_subagent(
     from localharness.tools.builtin import release_agent_store_tools
     from localharness.tools.registry import ToolRegistry
 
-    allowed = _config_child_allowed(agent_config)
+    allowed, sole = _child_tool_names(agent_config, base_registry), base_registry.sole_tools(agent_config.name)
     child_registry = ToolRegistry.from_allowed(
         allowed, base_registry=base_registry,
-        agent_id=agent_config.name if isinstance(agent_config, ServerAgentConfig) and not narrowed else None)
+        agent_id=agent_config.name if sole or (isinstance(agent_config, ServerAgentConfig) and not narrowed) else None)
     agent_config = _without_unoffered_optional_tools(agent_config, child_registry, narrowed)
     agent_config = _with_held_tools_listed(agent_config, allowed, child_registry)
     child_bus = _ParentIdBus(bus, parent_session_id) if parent_session_id is not None else bus
@@ -2193,7 +2200,7 @@ def make_explore_agent_runner(
         holder = isinstance(config, ServerAgentConfig)
         if not holder:
             try:
-                entries = _config_child_allowed(config)
+                entries = _child_tool_names(config, base_registry)
             except Exception:  # an unreadable toolset keeps failing where it did: the grant check or the dispatch
                 entries = []
             for entry in entries:
@@ -2203,7 +2210,7 @@ def make_explore_agent_runner(
             from localharness.tools.registry import ToolRegistry
             wanted = _validated_narrowing(config.name, tools, base_registry, config, False)
             reg = ToolRegistry.from_allowed([t for t in wanted if t != "agent"], base_registry=base_registry,
-                                            agent_id=config.name if holder else None)
+                                            agent_id=config.name if holder or base_registry.sole_tools(config.name) else None)
             held = [t for t in wanted if t != "agent" and reg.has(t)]
         if grant_handles:
             from localharness.tools.capabilities import (
@@ -2211,7 +2218,7 @@ def make_explore_agent_runner(
             )
             if floor_enabled():
                 try:
-                    names = _config_child_allowed(config)
+                    names = _child_tool_names(config, base_registry)
                 except Exception as exc:
                     raise GrantTargetError(
                         f"refusing to grant content handle(s) to subagent '{config.name}': "
@@ -2258,6 +2265,8 @@ def make_explore_agent_runner(
                 f"you may delegate only to {', '.join(delegatees)}, not {agent_id[:64]!r}. "
                 "Retry with one of those, or finish without delegating.")
         if builtin_toolset(name, base_registry) is None:
+            if depth and base_registry.sole_tools(name):
+                raise ValueError(_not_wired_text(agent_id, name, [], available_agents, delegatees=delegatees))
             cfg = None
             searched: list[str] = []
             load_failure: str | None = None

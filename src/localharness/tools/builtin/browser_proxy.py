@@ -31,6 +31,7 @@ class Proxy:
     refused: deque[str] = field(default_factory=lambda: deque(maxlen=64))
     refusals: int = 0
     upstream: str | None = field(default=None, repr=False)
+    allow: frozenset[str] | None = None
     _server: asyncio.Server | None = field(default=None, repr=False)
     _writers: set[asyncio.StreamWriter] = field(default_factory=set, repr=False)
     _tasks: set[asyncio.Task] = field(default_factory=set, repr=False)
@@ -45,8 +46,8 @@ class Proxy:
         await self._server.wait_closed()
 
 
-async def serve(upstream: str | None) -> Proxy:
-    proxy = Proxy(0, secrets.token_urlsafe(16), secrets.token_urlsafe(16), upstream=upstream)
+async def serve(upstream: str | None, allow: frozenset[str] | None = None) -> Proxy:
+    proxy = Proxy(0, secrets.token_urlsafe(16), secrets.token_urlsafe(16), upstream=upstream, allow=allow)
     proxy._server = await asyncio.start_server(partial(_handle, proxy), "127.0.0.1", 0)
     proxy.port = proxy._server.sockets[0].getsockname()[1]
     return proxy
@@ -143,6 +144,9 @@ async def _one(proxy: Proxy, reader: asyncio.StreamReader, writer: asyncio.Strea
     if match is None or not 0 < int(match[2]) < 65536:
         return await _reply(writer, "400 Bad Request")
     authority, port = parts[1], int(match[2])
+    if proxy.allow is not None and (port != 443 or match[1].lower().removesuffix(".") not in proxy.allow):
+        proxy.refused.append(f"{authority} not listed")
+        return await _reply(writer, "403 Forbidden", keep=True)
     try:
         hop = await netguard.check(f"https://{authority}/", allow_private=False)
     except netguard.Refused as e:

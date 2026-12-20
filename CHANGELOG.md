@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Added
+- **`localharness browser login <name> --site <host/path> --agent <agent>` lets one agent read pages of an account as you** — you sign in once in a plain browser window on your own machine, and the agent you name can then read pages at or under the listed prefixes at any time, without asking, with nobody there. It reads through one tool, `account_read`, in a headless run of the same browser on a profile the harness keeps: a plain `https` address in, the page's text out, and no click, typing, upload or download. The browser connects only to the listed hosts (`--contact <host>` adds one a page needs for its own scripts). The agent holds that tool and nothing else, only the root can delegate to it, its file is read from your machine-level config only, and what it returns reaches the root marked untrusted. Only the command makes such a grant, and `localharness browser forget <name>` removes it. A lapsed sign-in is renewed by running the same `login` again, and in a background session the owner gets one message per lapse. `doctor` shows one row per sign-in. It needs the browser plugin on, a screen for the one sign-in, and a full Chrome or Chromium: see [docs/plugins/browser.md](docs/plugins/browser.md#signed-in-reading), and `SECURITY.md` for what it guarantees and what it does not.
+
 ## [0.36.0] — 2026-12-19
 
 **An agent that lists only some tools is now refused a call to any other, in every mode: `Tool '…' exists but is not permitted for agent '…'`. List the tool in `tools.add` of the agent's file to keep the call.** An agent's `tools` list used to shape only what the model was shown; it now decides what runs, so a narrowed agent that reached `skill`, `task`, `memory_get`, `memory_search` or any other tool it did not list loses that call on upgrade. An agent file can also list the agents its `agent` tool may call, with `delegates`, and a project's file for one of your agents can only narrow your file's `tools` and `delegates`.

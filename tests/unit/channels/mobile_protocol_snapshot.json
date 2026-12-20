@@ -1,6 +1,6 @@
 {
   "_note": "Regenerate ONLY together with a PROTOCOL_VERSION bump, or for a prose-only correction to a description — which moves a digest without moving the wire, and is said so in the commit. One more exception: additive OPTIONAL fields the phone page does not read re-record without a bump (cb96515 reasoning_cut; 499c6df Action gained model, prompt_tokens, completion_tokens, latency_ms; PermissionRequest gained trusts_pages; Observation gained staged; PermissionRequest, inside PermissionStaged, gained asks, touched and card). See test_mobile_protocol.py and the PROTOCOL_VERSION log in channels/mobile/protocol.py.",
-  "protocol_version": 14,
+  "protocol_version": 15,
   "types": {
     "Action": "e048a7657afae88e",
     "Activity": "85576967aed2ef65",
@@ -21,7 +21,7 @@
     "ExpectationAttached": "c8bda93795dffae6",
     "GapDetected": "c84722ab0154d63d",
     "Heartbeat": "4e43c5fa407474a2",
-    "Hello": "2820274bd0b26099",
+    "Hello": "2d4ba54192a82445",
     "InputRouted": "c506d2b31b0dc06c",
     "InstructionsChanged": "46492190ef133334",
     "Lagged": "7a6c3216423b1834",
@@ -41,6 +41,7 @@
     "ReasoningDelta": "0fd07a09fbe03bb2",
     "ScenarioCompleted": "bf3d5704625bc117",
     "SentinelAlert": "24ca483deaf4bc02",
+    "SignInRead": "6219df2864fc9dd3",
     "StatusTick": "7395fa56cc87d43e",
     "StreamClosed": "7906619b43307b46",
     "StuckRecovered": "aa84435a4be02681",

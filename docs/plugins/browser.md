@@ -30,9 +30,53 @@ On Linux, when `doctor` says `Host system is missing dependencies to run browser
 
 A project cannot set the two machine-level ones: they choose the program the harness starts and whether it is sandboxed. A project can turn the plugin on for itself, only against the Chromium and the sandbox setting your machine already has, and nothing downloads on a project's say-so. Timeouts and limits are constants, not settings.
 
+## Signed-in reading
+
+You sign in once, in a plain browser window on your own machine, and one agent you name can then read pages of that account as you, at any time and without asking, with nobody there. It reads through one tool, `account_read`, in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can.
+
+```bash
+localharness browser login google --site calendar.google.com/calendar --agent calendar-reader
+localharness browser forget google
+```
+
+`--site` is a host and a path prefix, and may be repeated. `--contact <host>` names a host those pages may connect to for their own scripts and data, and may be repeated; the agent can never open one. Hosts are exact: there are no wildcards. The commands exist while the plugin is on, and take `--config-dir` like the others.
+
+What `login` does, in order:
+
+1. It checks the names and picks the browser (below). A sign-in name and an agent name are lower-case letters, digits and hyphens, at most 32 characters. A name the harness uses itself (`orchestrator`, a built-in role such as `web-researcher`, a name starting `mcp-`) cannot be the agent, and one agent has one sign-in.
+2. It loads the first site once in an empty browser to see where the site sends a visitor who is not signed in. That place is how a lapsed sign-in is recognised later. If the site sends such a visitor nowhere, it says so: a lapse will then not be noticed.
+3. It opens the window on an empty profile with the browser's password manager and autofill turned off, so the sign-in leaves a session and not a saved password. The first page lists the sign-in's name, the agent, each page it may read, each contact host and the browser's path, with the line "The agent calendar-reader will be able to read these pages as you, at any time, without asking." Follow its link, sign in as you normally would, and close the window. Closing it without signing in cancels.
+4. It reads each site once through the new sign-in. If every one ends on its own pages it writes the grant and prints `Signed in. calendar-reader can now read calendar.google.com/calendar. What it reads goes to the agent that asked, which can use the web.` If not, it prints `Sign-in not made; nothing was granted.`, exits with 2 and leaves nothing behind; run the same command again.
+5. If the page asked for hosts that are not on the list, it names up to 8 of them. Those names come from the page, not from you. If the page was incomplete, `forget` the sign-in and sign in again with the ones you recognise as `--contact`.
+
+Running the same command on a sign-in that exists renews it on its own profile: this is what you do when it has lapsed. To change its sites, contacts or agent, `forget` it and sign in again, which always starts from an empty profile.
+
+The agent is a file in your machine-level config directory, `~/.localharness/agents/calendar-reader.yaml` by default. Two lines are enough:
+
+```yaml
+name: calendar-reader
+role: You read pages of my calendar and report what they say, briefly and exactly. Start from https://calendar.google.com/calendar/u/0/r/day.
+```
+
+Its `tools` section is ignored: the agent holds `account_read` and nothing else, and only the root agent can delegate to it. A file of that name in a project is ignored for this agent, and `login` and `doctor` say so when one exists. What the agent returns comes back to the root as outside content, marked untrusted like a fetched page.
+
+`account_read(url)` loads one plain `https://` address at or under a listed prefix and returns its text the way `browser_fetch` does, with `max_chars` and `start_index` for a long page. A plain address has no user name, port, query, fragment or `%` escape. The tool cannot click, type, upload or download. A redirect the site sends is followed, and the text comes back only when it ends under a listed prefix. The browser connects to listed hosts only, and a host that is not listed is not even looked up. A page's own script cannot move the page elsewhere, and a window it opens is closed.
+
+A read that does not return a page returns one fixed line: the sign-in has lapsed (with the `login` command to run), it is in use by a login window or another read, the page answered an HTTP error, the read left the listed pages, or the page could not be loaded. When a sign-in lapses in a background session, the owner gets one message naming the command, once per lapse however many reads follow.
+
+`localharness doctor` shows one row per sign-in: the agent, the pages, how many contact hosts, and the last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
+
+Which browser: `browser.executable_path` when set; otherwise the first that passes of `/opt/google/chrome/chrome`, `/usr/lib/chromium/chromium`, `/usr/lib64/chromium-browser/chromium-browser`, Chrome in `/Applications` on macOS, and last Playwright's own full Chromium when it is in Playwright's cache. The plugin's own download is the headless shell, which cannot show a window, so on a machine with none of these `login` stops and names the command that downloads the full one (`python -m playwright install chromium`, with the harness's own Python). `PATH` is not searched, because the file is started on every read with nobody there. A browser is refused when it is not a compiled binary (a wrapper script reads files any process of yours can change), when it or a folder above it belongs to another account or can be written by one, when it is a snap, and when it lies in a project or the config directory. The path is recorded in the grant, and the same checks run at every read. The headless shell never opens a sign-in.
+
+Two things the machine has to provide. The one sign-in needs a screen: on Linux, `login` stops with `Signing in needs a screen on this machine; there is none.` when neither `DISPLAY` nor `WAYLAND_DISPLAY` is set, and a window cannot be forwarded over Tailscale SSH. Reads afterwards need none. And on Ubuntu 23.10 and later the full browser needs its own AppArmor profile to start sandboxed, as the headless shell does (`profile <name> <path to the browser> flags=(unconfined) { userns, }`); the browsers at the two system paths above come with one, Playwright's Chromium does not, and `login` says so. When Linux libraries are missing it names Playwright's `install-deps` command. `browser.sandbox: false` runs both the window and the reads unsandboxed.
+
+What has and has not been checked. On a real Chromium the tests read a public page through the host list, recognise a signed-out redirect, and read back in the headless browser the cookies a plain window stored. Nobody has yet signed in to Google through this and read Calendar: whether Google accepts the sign-in in this window, which contact hosts its pages need, and how long a session lasts are yours to find, starting from the hosts `login` names. A site's terms may or may not allow software to read your own pages; that choice is yours.
+
+[SECURITY.md](../../SECURITY.md#what-a-web-fetch-may-reach) states what signed-in reading guarantees and what it does not.
+
 ## What it does not do
 
-- No signed-in browsing: no cookies or storage survive a browser session, and within one session cookies persist. Each `browser_fetch` still gets a fresh context that is closed after it.
+- No signed-in browsing through `browser_fetch` or the session tools: no cookies or storage survive a browser session, and within one session cookies persist. Each `browser_fetch` still gets a fresh context that is closed after it. Reading your own account's pages is `account_read` (above), whose agent holds none of these tools.
 - Clicking and typing are in. Signing in (password fields are refused), posting forms (a POST navigation is refused and the page stays as it was), downloads and uploads are out.
 - No screenshots.
 - No plain-http pages: `browser_fetch` opens https only, and `web_fetch` reads http pages.

@@ -92,6 +92,7 @@ KIND_CONSEQUENCE: dict[str, str] = {
     "a git hook": "it runs on git commands",
     "git's own files": "they decide what git runs and where it pushes",
     "a credentials file": "keys that sign in as you",
+    "a browser sign-in": "a session that signs in as you",
     "a startup entry": "it runs at login",
     SYSTEM_FILE_KIND: "outside this project",
     PROTECTED_KIND_FALLBACK: "the harness keeps it out of the agent's hands",

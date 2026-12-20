@@ -50,6 +50,7 @@ from localharness.core.events import (
     PermissionResolved,
     PermissionStaged,
     ProviderLost,
+    SignInRead,
     TaskComplete,
     TurnFailed,
 )
@@ -60,6 +61,8 @@ log = structlog.get_logger(__name__)
 
 OWNER_MESSAGES = 4
 """Messages one turn may send the owner with no message to answer, a file counting as one."""
+SIGN_IN_LAPSED_LINE = ("Your {sign_in} sign-in has lapsed, so {agent} could not read {host}. "
+                       "Sign in again on the machine: localharness browser login {sign_in}")
 CARD_ARTIFACT_FOLDER = "approval-card"
 """The folder under core's artifact root where a full card too long for one message waits while it is sent."""
 OWNER_CUT_LINE = "cut at {n} characters; ask for the rest."
@@ -408,6 +411,7 @@ class DispatchChannel(ChannelAdapter):
                 self.bus.subscribe(ProviderLost, self.on_provider_lost),  # the base text (no Esc here)
                 self.bus.subscribe(InstructionsChanged, self.on_instructions_changed),
                 self.bus.subscribe(NarrowingNotice, self.on_narrowing_notice),
+                self.bus.subscribe(SignInRead, self.on_sign_in_read),
                 # The only way this channel hears about the staging queue: the loop holds no channel
                 # handle, so a parked call and its answer both travel as their own events.
                 self.bus.subscribe(PermissionStaged, self.on_permission_staged),
@@ -943,6 +947,10 @@ class DispatchChannel(ChannelAdapter):
         if detail:
             text += f"\n{detail[:600]}"
         await self._send(text)
+
+    async def on_sign_in_read(self, event: SignInRead) -> None:
+        if event.first_lapse and self.background and self._owner_reachable(self._owner_now()):
+            await self.send_to_owner(SIGN_IN_LAPSED_LINE.format(sign_in=event.sign_in, agent=event.agent, host=event.host))
 
     async def on_heartbeat(self, event: Heartbeat) -> None:
         # No spinner in chat. Typing indicators can come in a later iteration.

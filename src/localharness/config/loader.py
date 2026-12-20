@@ -1092,6 +1092,7 @@ class ConfigLoader:
         self._machine_withheld = {k: frozenset(v) for k, v in (machine_withheld or {}).items()}
         # Workspace agent files whose MCP servers start's trust decision withheld (start's one stderr line).
         self.project_mcp_skipped: dict[str, list[str]] = {}
+        self.machine_only: Callable[[str], bool] = lambda name: False
         self._agent_cache: dict[str, AgentConfig] = {}
         self._plugin_agents: dict[str, tuple[Path, str]] = {}
         # Which rung set each loaded agent's temperature (see temperature_rung), by agent name.
@@ -1790,6 +1791,12 @@ class ConfigLoader:
         return ctx if isinstance(ctx, dict) else {}
 
     def load_agent(self, name: str, *, bypass_cache: bool = False) -> AgentConfig:
+        if self.machine_only(name):
+            machine = ConfigLoader(config_dir=self._config_dir, local_config_dir=None, machine_withheld=self._machine_withheld)
+            result = machine.load_agent(name)
+            self._temperature_rungs[name] = machine.temperature_rung(name)
+            self._agent_plugin_sections[name] = machine.agent_plugin_sections(name)
+            return result
         if not bypass_cache and name in self._agent_cache:
             return self._agent_cache[name]
 

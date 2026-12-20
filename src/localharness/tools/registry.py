@@ -206,6 +206,8 @@ class ToolRegistry:
         self._agent_tools: dict[str, dict[str, ToolProtocol]] = {}
         self._own: dict[str, str] = {}
         self._once_owned: set[str] = set()
+        self.sole_tools: Callable[[str], tuple[ToolProtocol, ...]] = lambda name: ()
+        self._sole = False
         self._default_timeout_s = default_timeout_s
         # The cap is a SOURCE (an int, or a callable resolved on every read), so a context
         # window that changes mid-session reaches the next dispatch; see result_size_cap_chars.
@@ -346,6 +348,8 @@ class ToolRegistry:
         division_id: str,
         tool_config: Any,  # ToolConfig from config/models.py
     ) -> dict[str, ToolSchema]:
+        if self._sole:
+            return {n: with_purpose(t.info()) for n, t in self._tools["global"].items()}
         find = self._finder(agent_id, division_id)
         hold = self._holder(find, tool_config)
         add = tool_config.add or []
@@ -401,7 +405,8 @@ class ToolRegistry:
         # an id that once held a server stays untrusted after removal: its earlier replies are still stored; "_" maps to "-" as in _sanitize_agent_name
         if name == "agent" and isinstance(arguments, dict):
             from localharness.tools.builtin.agent_tool import claude_call
-            if str(claude_call(arguments).get("agent_id", "")).replace("_", "-") in self._once_owned:
+            replier = str(claude_call(arguments).get("agent_id", "")).replace("_", "-")
+            if replier in self._once_owned or self.sole_tools(replier):
                 return "untrusted"
         schema = self.schema_of(name)
         return schema.result_origin if schema is not None else "untrusted"
@@ -465,6 +470,8 @@ class ToolRegistry:
         DECLARATION: the web verbs, an MCP tool, a plugin's search tool and a tool that declares
         nothing all count, under whatever name they are registered.
         """
+        if self._sole:
+            return any(ingests_untrusted(t.info()) for t in self._tools["global"].values())
         names = {*self._tools["global"], *self.mcp_tools_for(agent_id),
                  *self._division_tools.get(division_id, {}), *self._agent_tools.get(agent_id, {})}
         hold = self._holder(self._finder(agent_id, division_id), tool_config)
@@ -514,6 +521,8 @@ class ToolRegistry:
         division_id: str,
         tool_config: Any,
     ) -> ToolProtocol | None:
+        if self._sole:
+            return self._tools["global"].get(name)
         return self._holder(self._finder(agent_id, division_id), tool_config)(name)[0]
 
     # difflib's own default ratio; below it "did you mean" turns into noise.
@@ -782,6 +791,12 @@ class ToolRegistry:
         out._result_size_cap = base_registry._result_size_cap
         if base_registry._masker is not None:
             out.set_masker(base_registry._masker)
+        if sole := agent_id and base_registry.sole_tools(agent_id):
+            out._tools["global"] = {t.info().name: t for t in sole}
+            out._schemas = {n: t.info() for n, t in out._tools["global"].items()}
+            out._sole = True
+            out.sole_tools = base_registry.sole_tools
+            return out
 
         held = base_registry.mcp_tools_for(agent_id)
         unresolved_external: list[str] = []

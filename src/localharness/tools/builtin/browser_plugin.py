@@ -1,4 +1,4 @@
-"""The browser plugin: browser_fetch and the browser_open, click, type and scroll session tools, the Chromium download and four doctor rows.
+"""The browser plugin: browser_fetch, the browser_open, click, type and scroll session tools, the signed-in `browser` commands, the Chromium download and its doctor rows.
 
 Off by default. plugins/builtin.py imports this module for every `--help`, `doctor` and `plugins list`,
 so it imports only pydantic and the plugin API; playwright, the tool and the runtime are imported
@@ -10,12 +10,14 @@ import importlib.util
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from localharness.plugins.api import GLOBAL_ONLY, Availability, Check, Plugin, PluginContext, PluginManifest
+from localharness.plugins.api import (
+    GLOBAL_ONLY, Availability, Check, CliDescriptor, Plugin, PluginContext, PluginManifest)
 
 if TYPE_CHECKING:
     from localharness.tools.base import ToolProtocol
@@ -143,11 +145,53 @@ async def _launch_rows(cfg: BrowserConfig) -> list[Check]:
             Check(name="browser-sandbox", status="skip", detail="needs a working launch")]
 
 
+def _age(at: str) -> str:
+    try:
+        secs = (datetime.now(timezone.utc) - datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds()
+    except (TypeError, ValueError):
+        return "at an unknown time"
+    return next((f"{int(secs // size)} {unit} ago" for unit, size in (("d", 86400), ("h", 3600), ("min", 60)) if secs >= size), "just now")
+
+
+def _sign_in_rows(ctx: PluginContext) -> list[Check]:
+    """One row per sign-in, from its grant and last result on disk; no browser is started and nothing is asked of the network."""
+    from localharness.tools.builtin import browser_grant as bg
+
+    base, rows = ctx.paths.global_config_dir, []
+    for g in bg.grants(base):
+        folder = bg.folder(base, g.name)
+        last = bg.read_last(folder)
+        decided, attempt, refused = last.get("decided") or {}, last.get("attempt") or {}, last.get("refused") or []
+        machine, project = base / "agents" / f"{g.agent}.yaml", ctx.paths.workspace and ctx.paths.workspace / "agents" / f"{g.agent}.yaml"
+        hints = [f"localharness browser login {g.name}"] if decided.get("outcome") == "lapsed" else []
+        if attempt.get("outcome") in ("failed", "in-use"):
+            hints.append(f"the last read {'failed' if attempt['outcome'] == 'failed' else 'found the sign-in in use'}")
+        if refused:
+            hints.append(f"the last page asked for {len(refused)} hosts not on the list (names from the page): {', '.join(refused)}")
+        if not machine.exists():
+            hints.append(f"write {machine}")
+        if project and project.exists():
+            hints.append(f"{project} is ignored for this agent; it is loaded from {base}")
+        try:
+            bg.trusted_browser(g.browser, base)
+        except bg.BrowserRefused as e:
+            hints.append(str(e))
+        if any(p.exists() and p.stat().st_mode & 0o077 for p in (folder, folder / "profile", folder / "grant.json", folder / "last.json")):
+            hints.append(f"open to other accounts; run chmod -R go-rwx {folder}")
+        state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
+        extra = f" (+{len(g.contacts)} hosts)" if g.contacts else ""
+        rows.append(Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
+                          detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints)))
+    return rows
+
+
 class BrowserPlugin(Plugin):
-    """reads JavaScript-rendered pages through a sandboxed headless Chromium and clicks through them anonymously"""
+    """reads JavaScript-rendered pages through a sandboxed headless Chromium, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make"""
 
     manifest = PluginManifest(
         name="browser", version="0.1.0", kind="tools", enabled_by_default=False, requires_extra="browser",
+        cli=(CliDescriptor(name="browser", help="Sign in once, so one named agent can read your account's pages.",
+                           target="localharness.cli.browser_cmd:app"),),
         setup_action="Download Playwright's headless Chromium now? About 100 MB from Playwright's CDN; "
                      "it runs as a program on this machine (sandboxed by default).",
         setup_help=setup_help(), agent_prompt=BROWSER_AGENT_PROMPT,
@@ -179,6 +223,24 @@ class BrowserPlugin(Plugin):
         session = (cls(self._runtime) for cls in (BrowserOpenTool, BrowserClickTool, BrowserTypeTool, BrowserScrollTool))
         return [BrowserFetchTool(self._runtime, save_root=getattr(fetch, "save_root", None)), *session]
 
+    async def start(self, ctx: PluginContext) -> None:
+        """Gives a sign-in's agent its one tool, read from the sign-ins on disk at each ask so a login or a forget takes effect at once."""
+        from localharness.tools.builtin import browser_grant as bg
+        from localharness.tools.builtin.browser_signin import AccountReadTool, audit_bus
+
+        base, audit = ctx.paths.global_config_dir, []
+
+        async def publish(event) -> None:
+            audit[:] = audit or [audit_bus(base)]
+            await audit[0].publish(event)
+            await ctx.bus.publish(event)
+
+        def sole_tools(agent: str) -> tuple:
+            grant = bg.for_agent(base, agent)
+            return (AccountReadTool(base, grant.name, publish, ctx.config.sandbox),) if grant else ()
+
+        ctx.tools.sole_tools = sole_tools
+
     async def stop(self, ctx: PluginContext) -> None:
         if self._runtime is not None:
             await self._runtime.close()
@@ -186,11 +248,13 @@ class BrowserPlugin(Plugin):
     async def doctor(self, ctx: PluginContext) -> list[Check]:
         rows = [_package_row()]
         if (label := _binary(ctx.config)) is not None:
-            return [*rows, Check(name="browser-binary", status="pass", detail=label), *await _launch_rows(ctx.config)]
+            return [*rows, Check(name="browser-binary", status="pass", detail=label), *await _launch_rows(ctx.config),
+                    *_sign_in_rows(ctx)]
         return [*rows,
                 Check(name="browser-binary", status="fail", detail=_missing(ctx.config), hint=_DOWNLOAD_HINT),
                 Check(name="browser-launch", status="skip", detail="needs the binary"),
-                Check(name="browser-sandbox", status="skip", detail="needs the binary")]
+                Check(name="browser-sandbox", status="skip", detail="needs the binary"),
+                *_sign_in_rows(ctx)]
 
     def setup_action(self, ctx: PluginContext) -> list[Check]:
         """Playwright's own installer, inheriting this terminal so its progress shows."""

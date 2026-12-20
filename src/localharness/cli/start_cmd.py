@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import socket
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
@@ -3004,6 +3005,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         except Exception as exc:  # noqa: BLE001 — the substrate itself failing is still not fatal
             plugin_error = f"plugins: {exc}"
             warnings.append(plugin_error)
+        registry_ref = weakref.ref(tool_registry)
+        loader.machine_only = lambda n: (r := registry_ref()) is not None and bool(r.sole_tools(n))
         # a plugin skill whose /name is taken still loads through skill(); the fit report named it at enable
         taken = {row.name for row in (*SLASH_COMMANDS, *plugin_rows)}
         skill_rows = (skill_row(s) for s in skill_set.skills if s.plugin is None or f"/{s.name}" not in taken)

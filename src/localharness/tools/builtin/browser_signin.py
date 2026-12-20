@@ -1,0 +1,296 @@
+"""Reading through a browser sign-in: `read_through` on the harness's own profile, and the `account_read` tool over it."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import importlib
+import logging
+import os
+import re
+import sys
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from localharness.core.filelock import LockHeld
+from localharness.tools.base import Tool, ToolResult, ToolSchema
+from localharness.tools.builtin import browser_grant as bg
+from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
+from localharness.tools.builtin.browser_tool import (
+    _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
+    assert_flags, browser_argv, canary, read_page, route_handler)
+from localharness.tools.builtin.web_tool import FETCH_DEFAULT_CHARS, FETCH_MAX_CHARS, UNTRUSTED_BANNER
+
+_API: Any = None  # the tests' stand-in for playwright.async_api
+log = logging.getLogger(__name__)
+_URL = re.compile(r"https://([a-z0-9.-]+)(/.*)")
+NOT_PLAIN = "account_read reads only: {sites} (a plain address, no ? or #)."
+IN_USE = "Sign-in {name} is in use by a login window or another read. Do not retry in this turn."
+LAPSED = "Sign-in {name} has lapsed. Sign in again on the machine: localharness browser login {name}"
+LEFT = "account_read left the listed pages and returned nothing."
+NOT_LOADED = "account_read could not load the page. Do not retry in this turn."
+HTTP_ERROR = "The page answered HTTP {status}."
+GONE = "Sign-in {name} no longer exists. Do not retry."
+NO_LIBS = " On Debian or Ubuntu: sudo {python} -m playwright install-deps chromium"
+NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor profile for it (Ubuntu 23.10 and later "
+              "restrict unprivileged user namespaces), or accept the residual with browser.sandbox: false in the "
+              "machine-level config.")
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How a read ended. `place` is set when it ended outside the listed pages, `status` when a listed page answered an HTTP error."""
+
+    kind: Literal["ok", "lapsed", "failed", "in-use"]
+    text: str = ""
+    place: str = ""
+    refused: tuple[str, ...] = ()
+    status: int = 0
+
+
+def _under(sites: tuple[str, ...], host: str, segments: tuple[str, ...]) -> bool:
+    return any(h == host and segments[:len(p)] == p for h, p in map(bg.split_site, sites))
+
+
+def plain_url(sites: tuple[str, ...], url: str) -> bool:
+    """A plain https address at or under a site's prefix: no userinfo, port, query, fragment, escape or odd segment."""
+    if not (m := _URL.fullmatch(url)):
+        return False
+    try:
+        return _under(sites, m[1], bg.plain_path(m[2]))
+    except ValueError:
+        return False
+
+
+def in_prefix(sites: tuple[str, ...], url: str) -> bool:
+    """Whether an address the browser reports is https, on a site's host and default port, under its prefix."""
+    try:
+        u = urlsplit(url)
+        port = u.port
+    except ValueError:
+        return False
+    return (u.scheme == "https" and port in (None, 443) and u.username is None
+            and _under(sites, u.hostname or "", tuple(s for s in u.path.split("/") if s)))
+
+
+def place(url: str) -> str:
+    """Host and first path segment of an https address, which is how a signed-out redirect is recognised; empty for any other."""
+    u = urlsplit(url)
+    if u.scheme != "https" or not u.hostname:
+        return ""
+    first = next((s for s in u.path.split("/") if s), "")
+    return f"{u.hostname}/{first}" if first else u.hostname
+
+
+def scrubbed_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith(("CHROME_", "LD_", "DYLD_")) and k != "CHROMIUM_FLAGS"}
+
+
+@dataclass
+class _Nav:
+    """The model's own navigation: its newest request, and where a redirect first left the listed pages."""
+
+    last: Any = None
+    left: str = ""
+
+
+def _own_navigation(page, nav: _Nav) -> Callable[[Any], bool]:
+    """Allows one main-frame document request: the first on `page`. A script's navigation or a popup's is refused."""
+    def allowed(request) -> bool:
+        if nav.last is not None or request.frame.page is not page:
+            return False
+        nav.last = request
+        return True
+
+    return allowed
+
+
+def _follow(sites: tuple[str, ...], nav: _Nav) -> Callable[[Any], None]:
+    """Follows the navigation's redirects, which a route never sees, so one that leaves the listed pages is known by address."""
+    def seen(request) -> None:
+        if nav.last is None or request.redirected_from is not nav.last or nav.left:
+            return
+        if in_prefix(sites, request.url):
+            nav.last = request
+        else:
+            nav.left = request.url
+
+    return seen
+
+
+def _note_refused(hosts: frozenset[str], out: list[str], request) -> None:
+    """Keeps the host of a sub-request the page made to a plain host that is not listed."""
+    if request.resource_type in _SKIPPED_TYPES or (request.resource_type == "document" and request.frame.parent_frame is None):
+        return
+    with contextlib.suppress(ValueError):
+        h = bg.host(urlsplit(request.url).hostname or "")
+        if h not in hosts and h not in out and len(out) < bg.MAX_REFUSED:
+            out.append(h)
+
+
+async def _visit(api, context, proxy, grant: bg.Grant, url: str, sandbox: bool, deadline: float) -> Outcome:
+    assert_flags(await browser_argv(proxy), proxy, sandbox)
+    page, *others = context.pages or [await context.new_page()]
+    for other in others:
+        await other.close()
+    await canary(api, page, proxy)
+    nav, refused = _Nav(), list[str]()
+    page.on("request", _follow(grant.sites, nav))
+    page.on("requestfailed", partial(_note_refused, grant.hosts, refused))
+
+    async def close(other) -> None:
+        with contextlib.suppress(api.Error):
+            await other.close()
+
+    context.on("page", close)
+    await context.add_init_script(_INIT)
+    await context.route("**/*", route_handler(RouteFlags(), _own_navigation(page, nav)))
+
+    def inside() -> bool:
+        return not nav.left and in_prefix(grant.sites, page.url)
+
+    status, got = 0, None
+    with contextlib.suppress(api.Error, RenderError):
+        response = await page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
+        status = response.status if response else 200
+        if inside() and status < 400:
+            got = await read_page(api, page, status, deadline)
+    if inside() and got is not None:
+        notes = (f"\n{_CAPPED}" if got.capped else "") + (f"\n{_STILL_LOADING}" if got.growing else "")
+        return Outcome("ok", got.text + notes, refused=tuple(refused))
+    where = "" if inside() else place(nav.left or page.url)
+    return Outcome("lapsed" if where and where == grant.signed_out else "failed", place=where, refused=tuple(refused),
+                   status=status if inside() and status >= 400 else 0)
+
+
+async def read_through(grant: bg.Grant, url: str, profile: Path, sandbox: bool = True,
+                       deadline: float = float("inf")) -> Outcome:
+    """Load `url` in the grant's browser on `profile`, behind the grant's host list, and say how that ended; BrowserRefused when the browser cannot be used. Neither locks nor records."""
+    api = _API or importlib.import_module("playwright.async_api")
+    proxy, pw, context = await serve(None, grant.hosts), None, None
+    try:
+        pw = await api.async_playwright().start()
+        try:
+            context = await pw.chromium.launch_persistent_context(
+                str(profile), executable_path=grant.browser, headless=True, chromium_sandbox=sandbox,
+                accept_downloads=False, service_workers="block", handle_sigint=False, env=scrubbed_env(),
+                proxy={"server": f"http://127.0.0.1:{proxy.port}", "bypass": "<-loopback>",
+                       "username": proxy.username, "password": proxy.password},
+                args=[*_ARGS, "--disable-domain-reliability", "--no-pings"])
+        except api.Error as e:
+            if "ProcessSingleton" in str(e):
+                return Outcome("in-use")
+            why = next((f": {reason}" for needle, reason in _LAUNCH_ERRORS if needle in str(e)), "")
+            fix = NO_LIBS.format(python=sys.executable) if MISSING_LIBS in why else ""
+            raise bg.BrowserRefused(NO_SANDBOX.format(browser=grant.browser) if "sandbox" in str(e).lower() else
+                                    f"{grant.browser} could not start{why}.{fix}") from None
+        return await _visit(api, context, proxy, grant, url, sandbox, deadline)
+    except RenderError as e:
+        raise bg.BrowserRefused(f"{grant.browser} was stopped before it read anything: {e.detail}.") from None
+    except api.Error:
+        return Outcome("failed")
+    finally:
+        for handle, stop in ((context, "close"), (pw, "stop")):
+            if handle is not None:
+                with contextlib.suppress(Exception):
+                    await getattr(handle, stop)()
+        await proxy.close()
+
+
+def audit_bus(config_dir: Path):
+    """A bus that appends to `org.audit_log_path`, which the session's own bus does not."""
+    from localharness.config.loader import ConfigLoader
+    from localharness.config.paths import resolve_runtime_path
+    from localharness.core.bus import EventBus
+
+    path = ConfigLoader(config_dir=config_dir).load_harness().org.audit_log_path
+    return EventBus(persist_path=resolve_runtime_path(path, config_dir) if path else None)
+
+
+def _window(text: str, url: str, start: int, max_chars: int) -> ToolResult:
+    """One window of the page under the untrusted banner; the tail names the next `start_index`."""
+    start, full = max(0, int(start)), len(text)
+    if start >= full:
+        return ToolResult(output="", success=False, error_type="validation_error",
+                          error=f"start_index {start} is past the end of the page ({full} chars total)")
+    end = min(full, start + max(500, min(int(max_chars), FETCH_MAX_CHARS)))
+    tail = f"[chars {start}-{end} of {full}" + (f" | account_read start_index={end} for the next window]" if end < full else "]")
+    return ToolResult(output=f"{UNTRUSTED_BANNER}{text[start:end]}\n\n{tail}", success=True, truncated=end < full,
+                      original_length=full, metadata={"url": url, "start_index": start,
+                                                      "next_start_index": end if end < full else None})
+
+
+class AccountReadTool(Tool):
+    timeout_s = NAV_TIMEOUT_S + 30
+
+    def __init__(self, config_dir: Path, sign_in: str, publish: Callable[[Any], Awaitable[None]], sandbox: bool = True) -> None:
+        self.sign_in, self._config_dir, self._folder = sign_in, config_dir, bg.folder(config_dir, sign_in)
+        self._publish, self._sandbox = publish, sandbox
+
+    def info(self) -> ToolSchema:
+        grant = bg.read_grant(self._folder)
+        pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
+        return ToolSchema(
+            name="account_read", group="web", gate_family="allow", ingest="untrusted", host="safe",
+            result_origin="untrusted",
+            description=("Read one page of a signed-in account and return its text (slow, up to 45 s). Give a plain https "
+                         "address (no ? or #) at or under a listed page; it cannot click, type or leave those pages. "
+                         f"Call again with start_index for the next window.{pages}"),
+            parameters={"type": "object", "properties": {
+                "url": {"type": "string", "description": "The plain https address to read."},
+                "max_chars": {"type": "integer", "description": f"Characters to return (default {FETCH_DEFAULT_CHARS}, "
+                              f"at most {FETCH_MAX_CHARS}).", "default": FETCH_DEFAULT_CHARS, "minimum": 500},
+                "start_index": {"type": "integer", "description": "Character offset to start reading from (default 0).",
+                                "default": 0, "minimum": 0}}, "required": ["url"]},
+            destructive=False, estimated_tokens=FETCH_DEFAULT_CHARS // 4)
+
+    async def _record(self, grant: bg.Grant, host: str, outcome: str, refused: tuple[str, ...] | None = None) -> None:
+        from localharness.core.events import SignInRead
+
+        decided = (bg.read_last(self._folder).get("decided") or {}).get("outcome")
+        if outcome != "refused-url":
+            bg.record(self._folder, outcome, refused)
+        log.info("account_read %s: %s", grant.name, outcome)
+        await self._publish(SignInRead(sign_in=grant.name, agent=grant.agent, host=host, outcome=outcome,  # type: ignore[arg-type]
+                                       first_lapse=outcome == "lapsed" and decided != "lapsed"))
+
+    async def _execute(self, url: str, max_chars: int = FETCH_DEFAULT_CHARS, start_index: int = 0) -> ToolResult:
+        if (grant := bg.read_grant(self._folder)) is None:
+            return self.err(GONE.format(name=self.sign_in))
+        if not isinstance(url, str) or not plain_url(grant.sites, url):
+            await self._record(grant, bg.split_site(grant.sites[0])[0], "refused-url")
+            return self.err(NOT_PLAIN.format(sites=", ".join(grant.sites)), error_type="validation_error")
+        host = urlsplit(url).hostname or ""
+        try:
+            browser = bg.trusted_browser(grant.browser, self._config_dir)
+            held = bg.lock(self._folder)
+        except bg.BrowserRefused as e:
+            await self._record(grant, host, "failed")
+            return self.err(str(e))
+        except LockHeld:
+            await self._record(grant, host, "in-use")
+            return self.err(IN_USE.format(name=grant.name))
+        except FileNotFoundError:
+            return self.err(GONE.format(name=self.sign_in))
+        with held:
+            if bg.read_grant(self._folder) != grant:
+                return self.err(GONE.format(name=self.sign_in))
+            try:
+                async with asyncio.timeout(self.timeout_s - 2):
+                    out = await read_through(dataclasses.replace(grant, browser=str(browser)), url, self._folder / "profile",
+                                             self._sandbox, _now() + self.timeout_s - 12)
+            except TimeoutError:
+                out = Outcome("failed")
+            except bg.BrowserRefused as e:
+                await self._record(grant, host, "failed")
+                return self.err(str(e))
+            await self._record(grant, host, out.kind, out.refused)
+        if out.kind == "ok":
+            return _window(out.text or "(the page has no text)", url, start_index, max_chars)
+        line = {"lapsed": LAPSED, "in-use": IN_USE}.get(out.kind) or (
+            HTTP_ERROR if out.status else LEFT if out.place else NOT_LOADED)
+        return self.err(line.format(name=grant.name, status=out.status))

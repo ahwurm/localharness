@@ -1019,6 +1019,7 @@ PROTECTED_CONFIG_DIR_ENTRIES: tuple[str, ...] = (
     "grants.yaml",
     "declined_workspace_offers.yaml",
     "plugins",
+    "browser",
     "external-plugins",
     "project_records.yaml",
     "project_records.yaml.lock",
@@ -1101,6 +1102,7 @@ PROTECTED_KINDS: dict[str, str] = {
         "~/.npmrc", "~/.pypirc", "~/.config/gcloud", "~/.azure", "~/AppData/Roaming/GitHub CLI",
         "~/AppData/Local/Microsoft/Credentials", ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
     ), "a credentials file"),
+    "browser": "a browser sign-in",
     ".git": "git's own files",
     ".git/hooks": "a git hook",
 }

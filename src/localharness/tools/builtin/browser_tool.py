@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,22 @@ def _kept(before: str, after: str) -> bool:
     return len(lines & {line.strip() for line in after.splitlines()}) >= 0.9 * len(lines)
 
 
+async def read_page(api, page, status: int, deadline: float = float("inf")) -> Rendered:
+    """The loaded page's text, read again after a scroll when that grew it and kept what was there."""
+    await page.wait_for_timeout(500)
+    capped, text = await _read(page)
+    first, growing, until = page.url, False, min(_now() + SCROLL_S, deadline)
+    with contextlib.suppress(api.Error, RenderError, asyncio.TimeoutError):
+        if not capped and until > _now():
+            grew, more_left = await asyncio.wait_for(_scroll(page, until), until - _now() + 2)
+            if grew and _same_document(first, page.url):
+                scrolled = await asyncio.wait_for(_read(page), READ_AFTER_SCROLL_S)
+                if _kept(text, scrolled[1]):
+                    (capped, text), growing = scrolled, more_left
+    text = re.sub(r"\n\s*\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", text[:FETCH_MAX_BODY_BYTES])).strip()
+    return Rendered(first, status, text, capped, growing)
+
+
 async def _cost_route(route) -> None:
     await (route.abort() if route.request.resource_type in _SKIPPED_TYPES else route.continue_())
 
@@ -201,6 +218,67 @@ async def _cost_route(route) -> None:
 @dataclass
 class RouteFlags:
     post_refused: bool = False
+
+
+def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | None = None):
+    """The route for a browser context: a non-GET document request is aborted, as is a main-frame one `document_allowed` refuses."""
+    async def handler(route) -> None:
+        request = route.request
+        if request.resource_type == "document" and request.method != "GET":
+            flags.post_refused = True
+            await route.abort("aborted")  # the default code commits Chromium's error page over the document
+        elif (document_allowed and request.resource_type == "document" and request.frame.parent_frame is None
+              and not document_allowed(request)):
+            await route.abort("aborted")
+        else:
+            await _cost_route(route)
+
+    return handler
+
+
+async def browser_argv(proxy: Proxy) -> list[str]:
+    """The command line of the browser process that was started with `proxy`."""
+    if not (lines := await asyncio.to_thread(_command_lines)):
+        raise RenderError("unavailable", NO_PROCESS_LIST)
+    want = f"127.0.0.1:{proxy.port}"
+    return next((a for a in lines
+                 if not any(x.startswith("--type=") for x in a)
+                 and any(x.startswith("--proxy-server=") and x.endswith(want) for x in a)), [])
+
+
+def assert_flags(argv: list[str], proxy: Proxy, sandbox: bool) -> None:
+    """The browser runs through `proxy` alone, with every `_ARGS` flag, and carries nothing that opens another way in or out."""
+    servers = [x for x in argv if x.startswith("--proxy-server=")]
+    if not (len(servers) == 1 and servers[0].endswith(f"127.0.0.1:{proxy.port}")
+            and any(x.startswith("--proxy-bypass-list=") and "<-loopback>" in x for x in argv)
+            and all(flag in argv for flag in _ARGS)
+            and not any(x.startswith(("--load-extension", "--remote-debugging-port")) for x in argv)):
+        raise RenderError("unavailable", REACH_FAILED)
+    if sandbox and "--no-sandbox" in argv:
+        raise RenderError("unavailable", SANDBOX_OFF)
+
+
+async def canary(api, page, proxy: Proxy) -> str:
+    """Loopback must reach the proxy and be refused there, never the listener; returns the page's user agent."""
+    accepted = 0
+
+    def accept(_reader, writer):
+        nonlocal accepted
+        accepted += 1
+        writer.close()
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        ua = await page.evaluate("navigator.userAgent")
+        with contextlib.suppress(api.Error):
+            await page.goto(f"https://127.0.0.1:{port}/", timeout=NAV_TIMEOUT_S * 1000)
+    finally:
+        server.close()
+        await server.wait_closed()
+    if not {f"127.0.0.1:{port} not public", f"127.0.0.1:{port} not listed"} & set(proxy.refused) or accepted:
+        raise RenderError("unavailable", REACH_FAILED)
+    return ua
 
 
 class BrowserRuntime:
@@ -260,41 +338,14 @@ class BrowserRuntime:
         await self._canary()
 
     async def _assert_flags(self) -> None:
-        want = f"127.0.0.1:{self._proxy.port}"
-        if not (lines := await asyncio.to_thread(_command_lines)):
-            raise RenderError("unavailable", NO_PROCESS_LIST)
-        argv = next((a for a in lines
-                     if not any(x.startswith("--type=") for x in a)
-                     and any(x.startswith("--proxy-server=") and x.endswith(want) for x in a)), [])
-        if not (any(x.startswith("--proxy-bypass-list=") and "<-loopback>" in x for x in argv)
-                and all(flag in argv for flag in _ARGS)):
-            raise RenderError("unavailable", REACH_FAILED)
-        if self._config.sandbox and "--no-sandbox" in argv:
-            raise RenderError("unavailable", SANDBOX_OFF)
+        assert_flags(await browser_argv(self._proxy), self._proxy, self._config.sandbox)
 
     async def _canary(self) -> None:
-        """Loopback must reach the proxy and be refused there, never the listener."""
-        accepted = 0
-
-        def accept(_reader, writer):
-            nonlocal accepted
-            accepted += 1
-            writer.close()
-
-        server = await asyncio.start_server(accept, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
         context = await self._browser.new_context()
         try:
-            page = await context.new_page()
-            ua = await page.evaluate("navigator.userAgent")
-            with contextlib.suppress(self._api.Error):
-                await page.goto(f"https://127.0.0.1:{port}/", timeout=NAV_TIMEOUT_S * 1000)
+            ua = await canary(self._api, await context.new_page(), self._proxy)
         finally:
             await context.close()
-            server.close()
-            await server.wait_closed()
-        if f"127.0.0.1:{port} not public" not in self._proxy.refused or accepted:
-            raise RenderError("unavailable", REACH_FAILED)
         self._ua = f"{ua} LocalHarness/{__version__} (+https://localharness.dev)"
 
     async def render(self, url: str, deadline: float = float("inf")) -> Rendered:
@@ -336,19 +387,11 @@ class BrowserRuntime:
         """A context whose route aborts a non-GET document request (read-only convention, not a data-out control)."""
         flags = RouteFlags()
 
-        async def handler(route) -> None:
-            request = route.request
-            if request.resource_type == "document" and request.method != "GET":
-                flags.post_refused = True
-                await route.abort("aborted")  # the default code commits Chromium's error page over the document
-            else:
-                await _cost_route(route)
-
         context = await browser.new_context(
             accept_downloads=False, service_workers="block", java_script_enabled=True, bypass_csp=False,
             ignore_https_errors=False, user_agent=self._ua)
         try:
-            await context.route("**/*", handler)
+            await context.route("**/*", route_handler(flags))
             await context.add_init_script(_INIT)
         except BaseException:
             with contextlib.suppress(Exception):
@@ -366,18 +409,7 @@ class BrowserRuntime:
             navigating = False
             if response and "application/pdf" in response.headers.get("content-type", ""):
                 raise RenderError("file")
-            await page.wait_for_timeout(500)
-            capped, text = await _read(page)
-            first, growing, until = page.url, False, min(_now() + SCROLL_S, deadline)
-            with contextlib.suppress(api.Error, RenderError, asyncio.TimeoutError):
-                if not capped and until > _now():
-                    grew, more_left = await asyncio.wait_for(_scroll(page, until), until - _now() + 2)
-                    if grew and _same_document(first, page.url):
-                        scrolled = await asyncio.wait_for(_read(page), READ_AFTER_SCROLL_S)
-                        if _kept(text, scrolled[1]):
-                            (capped, text), growing = scrolled, more_left
-            text = re.sub(r"\n\s*\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", text[:FETCH_MAX_BODY_BYTES])).strip()
-            return Rendered(first, response.status if response else 200, text, capped, growing)
+            return await read_page(api, page, response.status if response else 200, deadline)
         except (api.TimeoutError, api.Error) as e:
             raise render_error(api, e, proxy, refusals, navigating) from None
         finally:
