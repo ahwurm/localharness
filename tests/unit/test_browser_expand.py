@@ -1223,3 +1223,8 @@ def test_the_docs_say_an_opened_mail_is_marked_read_and_security_says_what_the_c
     assert "The provider may then mark the mail read." in docs
     assert "clicks the one link of a row" in security
     assert all(w in docs for w in ("may be marked read", "which rows it opens is seen by the site"))
+    assert all(w in docs for w in (", opens rows and pages", "Let mail-reader open rows and read further pages of a list on these pages? [y/N]",
+                                   "A reader that you allow can open one row of a page it has read, and read further pages of a list, and get the text behind it.",
+                                   "### Reading further pages of a list", MOVED_LATER.format(page=2), MOVED, "next_page=true"))
+    assert "and with that `account_read` also loads a list's later pages by an address the harness builds, at most five times too" in security
+    assert len(security.encode()) < 60_000

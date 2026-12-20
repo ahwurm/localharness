@@ -42,6 +42,13 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`runtime install llamacpp` and `init --no-input --accept-offer` were run for real only on Linux with an NVIDIA GPU** — the llama.cpp builds for macOS, AMD and arm64, and Windows, were not run, and the model download of `--accept-offer` was not run on a real machine.
 - **`model --autostart on --yes` was not armed on a real machine**, and the six commands of `docs/unattended-setup.md` were not run on a clean machine or in a container.
 - **pairing, two scheduled messages from two entries and the dispatch page's live checklist were not tried on a real Discord server.**
+## [Unreleased]
+
+### Added
+- **`account_read` takes `next_page` for a reader you let open rows** — the harness builds the address of the list's next page from a per-site constant (Gmail's inbox only) and loads it, with no click, returning that page's rows numbered; at most five times each time the agent is asked; a site not in the table, or one that ignores the address, says there is no further page. A row of any page it was shown can still be opened.
+
+### Changed
+- **A reader you already let open rows (`localharness browser expand`) can now also read later pages of a list** — `--off` takes both away.
 
 ## [0.37.0] — 2026-12-20
 
