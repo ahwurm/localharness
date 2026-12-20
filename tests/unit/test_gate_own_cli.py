@@ -94,6 +94,14 @@ DENIED = (
     "uv run python -Im localharness.__main__ start",
     "sudo localharness plugins enable x",
     "sudo -u root localharness start",
+    "localharness model --autostart on --yes",
+    "localharness model --autostart off --yes",
+    "localharness init --no-input --accept-offer",
+    "localharness runtime install llamacpp",
+    "sudo localharness model --autostart on --yes",
+    "env -u LOCALHARNESS_COMMIT localharness model --autostart on --yes",
+    "uv tool run localharness model --autostart on --yes",
+    "python -m localharness model --autostart on --yes",
     "sudo env -u LOCALHARNESS_COMMIT localharness start",
     "sudo FOO=1 python -Im localharness start",
     "doas localharness plugins enable x",
@@ -236,6 +244,9 @@ OFF_THE_LIST = (
     ["components", "set", "dispatch.discord.allow", "1"],
     ["start"],
     ["runtime", "install", "llamacpp"],
+    ["model", "--autostart", "on", "--yes"],
+    ["model", "--autostart", "off", "--yes"],
+    ["init", "--no-input", "--accept-offer"],
     ["start", "--channel", "discord", "--autostart", "on"],
     ["start", "--channel", "discord", "--autostart", "off"],
     ["skills", "--config-dir", "/tmp/x"],
@@ -349,6 +360,17 @@ def test_an_agent_started_cli_cannot_add_an_account_to_the_discord_allow_list(ma
     done = machine.run("plugins", "enable", "dispatch", "--set", "discord.allow=1")
     assert done.returncode == 1
     assert OWN_CLI_DENY_REASON in done.stderr
+    assert machine.snapshot() == before
+
+
+@pytest.mark.parametrize("form", (("model", "--autostart", "on", "--yes"), ("model", "--autostart", "off", "--yes"),
+                                  ("init", "--no-input", "--accept-offer"), ("runtime", "install", "llamacpp")))
+@pytest.mark.parametrize("marker", ("1", "private"))
+def test_an_agent_started_cli_cannot_answer_for_the_person(machine, form, marker):
+    machine.env["LOCALHARNESS_COMMIT"] = marker
+    before = machine.snapshot()
+    done = machine.run(*form)
+    assert done.returncode == 1 and OWN_CLI_DENY_REASON in done.stderr
     assert machine.snapshot() == before
 
 

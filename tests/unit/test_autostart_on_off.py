@@ -92,8 +92,23 @@ class World:
         return ConfigLoader(config_dir=self.g, local_config_dir=None).load_harness()
 
 
+def stub_server(tmp: Path) -> Path:
+    binary = tmp / "stub" / "llama-server"
+    binary.parent.mkdir(exist_ok=True)
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    return binary
+
+
+def stub_model(tmp: Path) -> Path:
+    model = tmp / "stub" / "a.gguf"
+    model.parent.mkdir(exist_ok=True)
+    model.write_bytes(b"GGUF")
+    return model
+
+
 def write_config(g: Path, *, server_record: dict | None = None, peers=(), provider_key: str | None = None) -> None:
-    record = server_record or {"runtime": "llamacpp", "binary": "/x/llama-server", "model": "/m/a.gguf",
+    record = server_record or {"runtime": "llamacpp", "binary": str(stub_server(g.parent)), "model": str(stub_model(g.parent)),
                                "served_name": SERVED, "port": 8080}
     provider = {"provider_type": "llamacpp", "base_url": "http://127.0.0.1:8080/v1", "default_model": SERVED,
                 "available_models": [SERVED]}
@@ -706,3 +721,111 @@ def test_interrupted_between_the_write_and_the_adoption_leaves_an_unadopted_entr
     withheld = decide_machine_trust(world.g, ask=False).withheld  # what `serve` would see: exit 78
     assert (trust.LAUNCH_KIND, trust.AUTOSTART_ENTRY_NAME) in withheld.get(trust.AUTOSTART_FILE, frozenset())
     assert lock_is_free(world.g)  # the interrupt released the launch lock
+
+
+# ===================================================================== what the unit would serve (check_serves)
+
+BUILD_DIR = "runtimes/llamacpp/b1-cuda-12.8-x64"
+
+
+def managed_server(world: World) -> str:
+    folder = world.g / BUILD_DIR
+    folder.mkdir(parents=True)
+    binary = folder / "llama-server"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    write_config(world.g, server_record={"runtime": "llamacpp", "binary": str(binary), "model": str(stub_model(world.tmp)),
+                                         "served_name": SERVED, "port": 8080})
+    return str(binary)
+
+
+def serve_record(world: World, **fields) -> None:
+    write_config(world.g, server_record={"runtime": "llamacpp", "binary": str(stub_server(world.tmp)),
+                                         "model": str(stub_model(world.tmp)), "served_name": SERVED, "port": 8080, **fields})
+
+
+def not_armed(world: World) -> bool:
+    return not world.unit_path.exists() and world.manager.calls == []
+
+
+@pytest.mark.parametrize("binary, path_has_it, found", (
+    ("{stub}", False, True), ("/nope/llama-server", False, False), ("llama-server", True, True),
+    ("llama-server", False, False), ("a/llama-server", True, False)))
+def test_check_serves_resolves_the_binary_as_serve_does(world, monkeypatch, binary, path_has_it, found):
+    from localharness.cli import serve_cmd
+    from localharness.provider import llamacpp_runtime
+    stub = stub_server(world.tmp)
+    serve_record(world, binary=binary.format(stub=stub))
+    record = autostart.model_ops.serving_records(world.harness())[0]
+    on_path = f"{stub.parent}:{SHELL_PATH}" if path_has_it else SHELL_PATH
+
+    line = llamacpp_runtime.check_serves(record, {"PATH": on_path}, serve_cmd._resolve_binary, world.g)
+
+    assert (line is None) is found
+    assert found or "is not an executable file" in line
+
+
+def test_a_bare_binary_is_found_on_the_captured_path_and_nowhere_else(world, monkeypatch):
+    serve_record(world, binary="llama-server")
+    monkeypatch.setenv("PATH", f"{world.tmp / 'stub'}:{SHELL_PATH}")
+    assert world.run().exit_code == 0
+    world.unit_path.unlink()
+    world.manager.calls.clear()
+    monkeypatch.setenv("PATH", SHELL_PATH)
+
+    result = world.run()
+
+    assert result.exit_code == 1 and "is not an executable file" in result.stderr
+    assert not_armed(world)
+
+
+def test_a_binary_that_is_not_there_is_not_armed(world):
+    serve_record(world, binary="/nope/llama-server")
+
+    result = world.run()
+
+    assert result.exit_code == 1 and "/nope/llama-server is not an executable file" in result.stderr
+    assert not_armed(world)
+
+
+@pytest.mark.parametrize("model", ("/nope/a.gguf", "~/nope/a.gguf"))
+def test_a_model_file_that_is_not_there_is_not_armed(world, model):
+    serve_record(world, model=model)
+
+    result = world.run()
+
+    assert result.exit_code == 1 and "the model file " in result.stderr and "does not exist" in result.stderr
+    assert not_armed(world)
+
+
+def test_a_managed_build_that_lists_no_gpu_is_not_armed(world, monkeypatch):
+    from localharness.provider import llamacpp_runtime
+    managed_server(world)
+    monkeypatch.setattr(llamacpp_runtime, "list_devices", lambda binary, env: ([("CPU", "x")], ""))
+
+    result = world.run()
+
+    assert result.exit_code == 1 and "lists no GPU — localharness runtime install llamacpp again" in result.stderr
+    assert not_armed(world)
+
+
+def test_a_library_path_that_hides_the_gpu_is_named_and_unset_it_arms(world, monkeypatch):
+    from localharness.provider import llamacpp_runtime
+    managed_server(world)
+    monkeypatch.setattr(llamacpp_runtime, "list_devices", lambda binary, env: (
+        ([] if "LD_LIBRARY_PATH" in env else [("CUDA0", "NVIDIA")]), ""))
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/old/cuda")
+
+    result = world.run()
+
+    assert result.exit_code == 1 and "LD_LIBRARY_PATH=/old/cuda hides the libraries of " in result.stderr
+    assert not_armed(world)
+    monkeypatch.delenv("LD_LIBRARY_PATH")
+    assert world.run().exit_code == 0
+
+
+def test_an_unmanaged_binary_is_not_asked_for_a_gpu(world, monkeypatch):
+    from localharness.provider import llamacpp_runtime
+    monkeypatch.setattr(llamacpp_runtime, "list_devices", lambda binary, env: pytest.fail("probed"))
+
+    assert world.run().exit_code == 0

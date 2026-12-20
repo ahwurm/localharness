@@ -148,11 +148,39 @@ def list_devices(binary: str | os.PathLike[str], env: Mapping[str, str]) -> tupl
 def gpu_device(binary: str | os.PathLike[str], env: Mapping[str, str], variant: str) -> tuple[str, str]:
     """`(the first GPU listed, "")` or `("", why)`: a software device (llvmpipe, a CPU) is not a GPU."""
     devices, why = list_devices(binary, env)
-    pattern = re.compile(GPU_NAMES[variant])
+    pattern = re.compile(GPU_NAMES.get(variant, "|".join(GPU_NAMES.values())))
     for ident, description in devices:
         if pattern.search(ident) or pattern.search(description):
             return f"{ident} {FREE_FIGURE.sub(')', description)}", ""
     return "", why or (f"{devices[0][0]}: {devices[0][1]}" if devices else "it lists no device")
+
+
+NOT_EXECUTABLE_LINE = "autostart on: {path} is not an executable file — localharness runtime install llamacpp, or set server.binary"
+NO_MODEL_LINE = ("autostart on: the model file {path} does not exist — localharness model --download <repo> --file <file>, "
+                 "or to start over: localharness init --force --no-input --accept-offer")
+NO_GPU_LINE = "autostart on: {path} lists no GPU — localharness runtime install llamacpp again, or update the driver"
+HIDDEN_LINE = ("autostart on: LD_LIBRARY_PATH={value} hides the libraries of {path}; "
+               "unset it and run this again, or arm with --yes")
+
+
+def check_serves(record, env: Mapping[str, str], resolve: Callable[[str, str], tuple[str | None, str]], global_dir: Path) -> str | None:
+    """The line saying why a llama.cpp record would not be served in `env`, else None: the binary runs, the model file is there, and a managed build lists a GPU."""
+    spec = record.spec
+    binary, _ = resolve(str(spec.binary or ""), env.get("PATH", ""))
+    if binary is None:
+        return NOT_EXECUTABLE_LINE.format(path=visible_text(spec.binary or ""))
+    model = os.path.expanduser(spec.model or "")
+    if not os.path.isfile(model):
+        return NO_MODEL_LINE.format(path=visible_text(model))
+    if not is_managed(binary, global_dir):
+        return None
+    real = os.path.realpath(binary)
+    variant = Path(real).parent.name.partition("-")[2]
+    if gpu_device(real, env, variant)[0]:
+        return None
+    if "LD_LIBRARY_PATH" in env and gpu_device(real, {k: v for k, v in env.items() if k != "LD_LIBRARY_PATH"}, variant)[0]:
+        return HIDDEN_LINE.format(value=visible_text(env["LD_LIBRARY_PATH"]), path=visible_text(real))
+    return NO_GPU_LINE.format(path=visible_text(real))
 
 
 def _no_gpu_line(why: str, build: Build) -> str:

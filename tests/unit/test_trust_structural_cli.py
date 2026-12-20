@@ -26,6 +26,8 @@ import inspect
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from localharness.cli import model_ops
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "localharness"
@@ -230,6 +232,34 @@ def test_the_one_allowlisted_ask_exists_and_is_the_only_ask_literal_under_cli():
 def test_autostart_on_is_reached_only_through_the_local_operator_gate():
     source = (SRC / MODEL_CMD).read_text()
     assert gate_before_ask(source) == []
+
+
+def test_autostart_on_is_reached_only_after_consent_given_too():
+    assert gate_before_ask((SRC / MODEL_CMD).read_text(), gate_call="consent_given") == []
+
+
+def test_the_yes_branch_of_autostart_on_asks_and_records_nothing():
+    tree = ast.parse((SRC / MODEL_CMD).read_text())
+    function = next(n for n in ast.walk(tree) if isinstance(n, _FUNCTIONS) and n.name == ASKING_FUNCTION)
+    branch = next(n for n in function.body if isinstance(n, ast.If) and _name(n.test) == "yes")
+
+    def called(stmts):
+        return [name for stmt in stmts for node in ast.walk(stmt)
+                if isinstance(node, ast.Call) and (name := _name(node.func))]
+
+    assert called(branch.body) == ["trust_as_recorded"]
+    outside = called(stmt for stmt in function.body if stmt is not branch)
+    assert "decide_machine_trust" not in outside
+    assert not [n for n in outside if "record" in n and n != "record_withheld"]
+
+
+@pytest.mark.parametrize("command, option", (("model", "yes"), ("init", "accept_offer")))
+def test_the_flags_that_answer_for_a_person_have_no_variable_behind_them(command, option):
+    import typer.main
+
+    from localharness.cli.app import app
+    params = typer.main.get_command(app).commands[command].params
+    assert next(p for p in params if p.name == option).envvar is None
 
 
 def test_resolve_serving_requires_a_machine_trust_with_no_default():

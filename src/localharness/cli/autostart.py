@@ -38,12 +38,23 @@ AUTOSTART_SCOPE_LINE = ("autostart serves llama.cpp and a vLLM binary; {name} is
                         "localharness model <a llama.cpp preset> first")
 AUTOSTART_MODE_LINE = "--autostart takes on, off or status"
 AUTOSTART_ALONE_LINE = "--autostart takes no model name, --download or --file"
+TERMINAL = "arm it on a terminal: localharness model --autostart on"
+YES_AGENT_LINE = "--yes is a person's answer given ahead of time; a command the agent runs cannot give it: run it yourself"
+YES_FOLDER_LINE = "--yes arms the default config folder only: {path}; " + TERMINAL
+YES_HOME_LINE = "--yes arms only for the account's own home ({home}); HOME is {env}; " + TERMINAL
+YES_NO_PASSWD_LINE = "--yes arms only for the account's own home, and this user has no passwd entry; " + TERMINAL
+YES_UNIT_FOLDER_LINE = ("--yes arms only the account's own user unit folder ({path}); XDG_CONFIG_HOME is {value}; "
+                        + TERMINAL)
+YES_BINARY_LINE = ("--yes arms only the llama.cpp build localharness installed; arm {path} on a terminal, where your "
+                   "shell's LD_LIBRARY_PATH is captured: localharness model --autostart on")
+YES_KIND_LINE = "--yes arms only the llama.cpp build localharness installed; arm {name} on a terminal: localharness model --autostart on"
 
 RECEIPT_BOOT = "autostart on: {path} serves {name} at login and boot (linger on; {captured})"
 RECEIPT_LOGIN = ("autostart on: {path} serves {name} at login "
                  "(at boot too after: loginctl enable-linger {user}; {captured})")
 TAKES_OVER_CLAUSE = " — takes over at the next login or /model"
 CAPTURED_TEXT = "PATH captured from this shell"
+FIXED_TEXT = "PATH fixed: {path}, nothing taken from this shell"
 
 NO_MANAGER_LINE = "autostart needs the user service manager (systemctl in /usr/bin or /bin) — not found"
 REFUSED_LINE = "autostart {mode}: {why}"
@@ -131,11 +142,14 @@ def _verb_error(mode: str, verb: str, result: "units.ManagerResult | None", harn
 
 
 def turn_on(harness: Any, record: Any, config_dir: Path, *, environ: Mapping[str, str], cwd: str,
-            out: Say, err: Say) -> int:
+            out: Say, err: Say, ready: Callable[["units.CapturedShell"], str | None] | None = None,
+            fixed_path: bool = False) -> int:
     """Install and enable the harness's own autostart unit for ``config_dir`` (spec 20 §9.2). ``record`` is
     what the unit will serve (its name is in the receipt); ``environ`` and ``cwd`` are the shell's, from
-    which `PATH` (always) and `HF_HOME` / `LD_LIBRARY_PATH` (when set) are captured. ``out`` and ``err``
-    each take one line. Returns the exit code (see the module doc)."""
+    which `PATH` (always) and `HF_HOME` / `LD_LIBRARY_PATH` (when set) are captured. ``ready`` sees what was
+    captured and returns the line saying why the record would not be served, which stops with exit 1 before
+    anything is written; ``fixed_path`` says ``environ`` is not a shell's. ``out`` and ``err`` each take one
+    line. Returns the exit code (see the module doc)."""
     if units.systemctl_path() is None:
         err(NO_MANAGER_LINE)
         return 1
@@ -145,6 +159,9 @@ def turn_on(harness: Any, record: Any, config_dir: Path, *, environ: Mapping[str
     except ValueError as exc:
         err(REFUSED_LINE.format(mode="on", why=visible_text(exc)))
         return 2
+    if ready is not None and (unready := ready(captured)):
+        err(unready)
+        return 1
 
     try:
         with lifecycle.launch_lock_sync(config_dir, timeout_seconds=LOCK_WAIT_SECONDS):
@@ -194,7 +211,8 @@ def turn_on(harness: Any, record: Any, config_dir: Path, *, environ: Mapping[str
         err(REFUSED_LINE.format(mode="on", why=visible_text(exc)))
         return 1
 
-    shown = dict(path=display_path(path), name=visible_text(record.name), captured=captured_text(captured))
+    shown = dict(path=display_path(path), name=visible_text(record.name),
+                 captured=FIXED_TEXT.format(path=captured.env["PATH"]) if fixed_path else captured_text(captured))
     if units.linger_on():
         receipt = RECEIPT_BOOT.format(**shown)
     else:

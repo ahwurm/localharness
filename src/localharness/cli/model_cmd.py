@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import pwd
 from pathlib import Path
 from typing import NoReturn, Optional
 
@@ -21,12 +22,14 @@ from rich.console import Console
 from rich.markup import escape
 
 from localharness import resolved_version
-from localharness.cli import autostart, library, model_ops, start_serving
-from localharness.cli.workspace import MachineTrust, decide_machine_trust, local_operator, shown_path, visible_text
+from localharness.cli import autostart, library, model_ops, serve_cmd, start_serving
+from localharness.cli.workspace import (
+    MACHINE_UNASKED, MACHINE_WITHHELD_LINE, MachineTrust, consent_given, decide_machine_trust, local_operator, shown_path,
+    visible_text)
 from localharness.config import session_presence, trust
 from localharness.config.loader import ConfigLoader
 from localharness.config.paths import global_config_dir, resolve_config_dir
-from localharness.provider import lifecycle, procfs, server, speed_stats, strata, tuning
+from localharness.provider import lifecycle, llamacpp_runtime, procfs, server, speed_stats, strata, tuning, units
 from localharness.provider.runtimes import RUNTIMES, has_engine_config
 from localharness.provider.units import read_target
 
@@ -41,6 +44,7 @@ SCRIPT_SKIP_LINE = "# {name}: {why}"
 SETUP_TERMINAL_LINE = "--setup asks which models to set up — run it from a terminal: localharness model --setup"
 SETUP_NO_CONFIG_LINE = "no config yet — localharness start sets one up"
 SETUP_ALONE_LINE = "--setup takes nothing else"
+YES_ALONE_LINE = "--yes goes with --autostart on or off"
 
 
 def _refuse_autostart(line: str) -> None:
@@ -59,24 +63,41 @@ def _setup(config_dir: Optional[str], *, person: bool) -> None:
     library.sync(cfg_path, scope="all", person=person, choose=True)
 
 
-def _autostart(mode: str, config_dir: Optional[str], *, with_other_arguments: bool) -> None:
-    """`localharness model --autostart <mode>` (spec 20 §9.1, D-01). `on`, `off` and `status` exist in this
-    release of the command; any other value is refused with the line that names all three. Changing what runs
-    at every login needs a person at a terminal: the check comes BEFORE anything is decided, asked, loaded or
-    written, and `_autostart_on` below is the one place under `cli/` that puts the machine-trust question
-    (D-03); `off` removes and never asks. `status` only reads, so it runs anywhere — a script, a pipe, an
-    agent's command — ahead of the terminal check (D-01, D-11)."""
+def _autostart(mode: str, config_dir: Optional[str], *, with_other_arguments: bool, yes: bool = False) -> None:
+    """`localharness model --autostart <mode>`: the terminal check, or a `--yes` the person typed, comes before anything is decided, asked, loaded or written; `status` only reads."""
     if with_other_arguments:
         _refuse_autostart(autostart.AUTOSTART_ALONE_LINE)
     if mode not in ("on", "off", "status"):
         _refuse_autostart(autostart.AUTOSTART_MODE_LINE)
     if mode == "status":
         _autostart_status(resolve_config_dir(config_dir))
-    if not local_operator(False):
+    if yes and not consent_given(yes):
+        _refuse_autostart(autostart.YES_AGENT_LINE)
+    if not (consent_given(yes) or local_operator(False)):
         _refuse_autostart(autostart.AUTOSTART_TERMINAL_LINE.format(mode=mode))
+    cfg_path = resolve_config_dir(config_dir)
     if mode == "off":
-        _autostart_off(resolve_config_dir(config_dir))
-    _autostart_on(resolve_config_dir(config_dir))
+        _autostart_off(cfg_path)
+    if yes:
+        _own_account_only(cfg_path)
+    _autostart_on(cfg_path, yes)
+
+
+def _own_account_only(cfg_path: Path) -> None:
+    """Under `--yes`, the home, the config folder and the unit folder must be the account's own, not ones a `HOME` or `XDG_CONFIG_HOME` the caller set redirects."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        _refuse_autostart(autostart.YES_NO_PASSWD_LINE)
+    real = os.path.realpath
+    if real(os.path.expanduser("~")) != real(home):
+        _refuse_autostart(autostart.YES_HOME_LINE.format(home=visible_text(home), env=visible_text(os.environ.get("HOME", ""))))
+    if real(cfg_path) != real(os.path.join(home, ".localharness")):
+        _refuse_autostart(autostart.YES_FOLDER_LINE.format(path=shown_path(cfg_path)))
+    unit_dir = os.path.join(home, ".config", "systemd", "user")
+    if real(units.harness_unit_path()) != real(os.path.join(unit_dir, units.HARNESS_UNIT)):
+        _refuse_autostart(autostart.YES_UNIT_FOLDER_LINE.format(
+            path=visible_text(unit_dir), value=visible_text(os.environ.get("XDG_CONFIG_HOME", ""))))
 
 
 def _autostart_status(cfg_path: Path) -> None:
@@ -105,11 +126,12 @@ def _autostart_off(cfg_path: Path) -> None:
     raise typer.Exit(autostart.turn_off(cfg_path, out=out, err=err, harness=harness))
 
 
-def _autostart_on(cfg_path: Path) -> None:
-    """`--autostart on` after the gate: decide machine trust (the one question a switch may ask), resolve
-    what the unit would serve from the global config only (no workspace layer, no preset: the unit has
-    neither), refuse a target the unit cannot serve, and hand the rest to `autostart.turn_on`."""
-    machine_trust = decide_machine_trust(cfg_path, ask=True)
+def _autostart_on(cfg_path: Path, yes: bool) -> None:
+    """`--autostart on` after the gate: a person is asked the machine-trust question, `--yes` reads the record as it stands and confirms nothing; then what the unit would serve is resolved from the global config alone and handed to `autostart.turn_on`."""
+    if yes:
+        machine_trust = model_ops.trust_as_recorded(cfg_path)
+    else:
+        machine_trust = decide_machine_trust(cfg_path, ask=True)
     if machine_trust.line:
         err_console.print(machine_trust.line, markup=False, soft_wrap=True)
     loader = ConfigLoader(config_dir=cfg_path, local_config_dir=None, machine_withheld=machine_trust.withheld)
@@ -135,6 +157,16 @@ def _autostart_on(cfg_path: Path) -> None:
     if not lifecycle.unit_servable(record.spec):
         _refuse_autostart(autostart.AUTOSTART_SCOPE_LINE.format(
             name=record.name, kind=lifecycle.unit_kind(record.spec)))
+    global_dir = global_config_dir(cfg_path)
+    llamacpp = record.spec.runtime == "llamacpp"
+    if yes:
+        _managed_llamacpp_only(record, llamacpp, global_dir)
+        if machine_trust.withheld:
+            names = ", ".join(f"{visible_text(n)} ({visible_text(f)})"
+                              for f, items in sorted(machine_trust.withheld.items()) for _kind, n in sorted(items))
+            err_console.print(MACHINE_WITHHELD_LINE.format(
+                n=sum(map(len, machine_trust.withheld.values())), global_dir=global_dir, names=names,
+                why=MACHINE_UNASKED), markup=False, soft_wrap=True)
 
     def out(line: str) -> None:
         console.print(line, markup=False, soft_wrap=True)
@@ -142,8 +174,22 @@ def _autostart_on(cfg_path: Path) -> None:
     def err(line: str) -> None:
         err_console.print(line, markup=False, soft_wrap=True)
 
+    def ready(captured: "units.CapturedShell") -> str | None:
+        env = serve_cmd._exec_environment(captured.env, units.harness_home(), {}, record.spec, None, None)
+        return llamacpp_runtime.check_serves(record, env, serve_cmd._resolve_binary, global_dir)
+
     raise typer.Exit(autostart.turn_on(
-        harness, record, cfg_path, environ=os.environ, cwd=os.getcwd(), out=out, err=err))
+        harness, record, cfg_path, environ={"PATH": llamacpp_runtime.UNIT_PATH} if yes else os.environ,
+        cwd=os.getcwd(), out=out, err=err, ready=ready if llamacpp else None, fixed_path=yes))
+
+
+def _managed_llamacpp_only(record, llamacpp: bool, global_dir: Path) -> None:
+    """Under `--yes`, only a llama.cpp record on the build localharness installed is armed: no other binary has been probed in the unit's fixed environment."""
+    if not llamacpp:
+        _refuse_autostart(autostart.YES_KIND_LINE.format(name=visible_text(record.name)))
+    binary = str(record.spec.binary or "")
+    if not (os.path.isabs(binary) and llamacpp_runtime.is_managed(binary, global_dir)):
+        _refuse_autostart(autostart.YES_BINARY_LINE.format(path=shown_path(binary)))
 
 
 def _download(repo_id: str, filename: Optional[str], config_dir: Optional[str]) -> None:
@@ -604,6 +650,11 @@ def model(
         "--autostart",
         help="on | off | status — the autostart unit localharness-llm.service serves the last choice at login.",
     ),
+    yes: bool = typer.Option(
+        False, "--yes",
+        help="With --autostart on or off: answer as a script. Needs no terminal and asks nothing. On arms only what "
+        "your machine record already holds, and only the llama.cpp build localharness installed, in the default "
+        "config folder; anything else stops it (exit 2). Off removes the unit."),
     script: bool = typer.Option(
         False, "--script", help="Print the launch `start` runs as sh, for NAME or the preset the ladder resolves now."),
     every: bool = typer.Option(
@@ -612,6 +663,8 @@ def model(
         False, "--setup", help="Choose which of the models found on this machine to set up as presets."),
 ) -> None:
     """List available models, or switch the persisted default with `localharness model <name>`."""
+    if yes and autostart not in ("on", "off"):
+        _refuse_autostart(YES_ALONE_LINE)
     if setup:
         if name is not None or script or every or download is not None or file is not None or autostart is not None:
             _refuse_autostart(SETUP_ALONE_LINE)
@@ -624,7 +677,7 @@ def model(
     if autostart is not None:
         _autostart(
             autostart, config_dir,
-            with_other_arguments=name is not None or download is not None or file is not None)
+            with_other_arguments=name is not None or download is not None or file is not None, yes=yes)
         return
     if download is not None:
         _download(download, file, config_dir)
