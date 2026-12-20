@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import yaml
 
 from localharness.agent.loop import _ACT_GUARD_NUDGE
-from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_records, record_key, write_approvals, write_records
+from localharness.cli.schedule import CHANGED_LINE, UNAPPROVED_LINE, Keeper, Record, approval_digest, late_line, read_records, record_key, write_approvals, write_records
 from localharness.config.loader import ConfigLoader
 from tests.conftest import FakeLLMResponse
 from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
@@ -229,4 +229,66 @@ async def test_a_failed_scheduled_run_reaches_the_owner_and_is_not_retried(tmp_p
     assert "the model server dropped the connection" in owner[2]
     assert started == [TASK, "hello"] and w.user == [TASK, "hello"]
     assert _only(tmp_path).last_due == THIS_YEAR
+    w.keeper._lock.close()
+
+
+MORNING = {"cron": "0 0 1 1 *", "timezone": "UTC", "task": "Give the morning brief."}
+EVENING = {"cron": "0 6 1 1 *", "timezone": "UTC", "task": "Wrap up the day's mail."}
+
+
+def _approve_entries(cfg, approved, seeded, name="orchestrator"):
+    from localharness.config.models import ScheduleConfig
+
+    write_approvals(cfg, name, [approval_digest(ScheduleConfig(**e)) for e in approved])
+    write_records(cfg, name, [Record(record_key(e["cron"], "UTC"), NOW - timedelta(days=400), None, None) for e in seeded])
+
+
+async def test_two_entries_missed_run_in_order_and_a_restart_runs_none(tmp_path, monkeypatch):
+    w = _arrange(tmp_path, monkeypatch)
+    _agent(tmp_path, "orchestrator", [MORNING, EVENING])
+    _approve_entries(tmp_path, [MORNING, EVENING], [MORNING, EVENING])
+
+    async def first(repl):
+        w.keeper = repl._keeper
+        await _wait_for(lambda: _owner(w).count(REPLY) == 2, "both scheduled replies to reach the owner")
+        await w.fake.deliver(w.fake.message(42, 7, "/quit"))
+
+    w.script = first
+    await _start(tmp_path)
+    assert w.user == [MORNING["task"], EVENING["task"]]
+    assert [d.isoformat() for d in w.dues] == ["2026-01-01T00:00:00+00:00", "2026-01-01T06:00:00+00:00"]
+    table = read_records(tmp_path, "orchestrator")
+    assert sorted(r.last_due.hour for r in table.values()) == [0, 6]
+
+    w.keeper._lock.close()
+    w.repl._channel._lock.close()
+
+    async def second(repl):
+        w.keeper = repl._keeper
+        await w.fake.deliver(w.fake.message(42, 7, "hello"))
+        await _wait_for(lambda: ("send", "c7", REPLY) in w.fake.log, "the reply to hello")
+        await w.fake.deliver(w.fake.message(42, 7, "/quit"))
+
+    w.script = second
+    await _start(tmp_path)
+    assert w.user == [MORNING["task"], EVENING["task"], "hello"]
+    w.keeper._lock.close()
+
+
+async def test_a_changed_second_entry_waits_and_the_first_still_runs(tmp_path, monkeypatch):
+    w = _arrange(tmp_path, monkeypatch)
+    moved = {**EVENING, "cron": "0 12 1 1 *"}
+    _agent(tmp_path, "orchestrator", [MORNING, moved])
+    _approve_entries(tmp_path, [MORNING, EVENING], [MORNING, EVENING])
+
+    async def script(repl):
+        w.keeper = repl._keeper
+        await _wait_for(lambda: REPLY in _owner(w) and UNAPPROVED_LINE.format(cron="0 12 1 1 *", zone="UTC") in _owner(w),
+                        "the first run and the changed line to reach the owner")
+        await w.fake.deliver(w.fake.message(42, 7, "/quit"))
+
+    w.script = script
+    await _start(tmp_path)
+    assert w.user == [MORNING["task"]] and EVENING["task"] not in w.user
+    assert _owner(w).count(UNAPPROVED_LINE.format(cron="0 12 1 1 *", zone="UTC")) == 1
     w.keeper._lock.close()

@@ -192,6 +192,28 @@ async def test_keeper_tick_wins_over_idle_read(fake):
         assert keeper.ticks == 5
 
 
+async def test_two_entries_due_together_run_one_turn_after_the_other(fake):
+    first, second = "Give the morning brief.", "Wrap up the day's mail."
+    texts = iter([first, second])
+
+    async def fire(due):
+        return next(texts)
+
+    keeper = Keeper([DUE, DUE], fire=fire)
+    async with session(fake, keeper, held=[first]) as s:
+        s.start()
+        await wait(s.begun[first].wait())
+        await settle()
+        assert s.started == [("schedule", DUE)] and not s.begun[second].is_set()
+        s.release[first].set()
+        await wait(s.done[second].wait())
+        assert s.events == [(first, "typed", DUE), (second, "typed", DUE)]
+        assert s.started == [("schedule", DUE), ("schedule", DUE)]
+        assert posts(fake, "c10042") == [f"answered {first}", f"answered {second}"]
+        await s.say("bye")
+        await wait(s.task)
+
+
 async def test_a_tick_pending_when_a_message_wins_is_kept_and_fires_after_it(fake):
     keeper = Keeper()
     async with session(fake, keeper, held=["hello"]) as s:
