@@ -30,7 +30,7 @@ from localharness.config import session_presence, trust
 from localharness.config.loader import ConfigLoader
 from localharness.config.paths import global_config_dir, resolve_config_dir
 from localharness.provider import lifecycle, llamacpp_runtime, procfs, server, speed_stats, strata, tuning, units
-from localharness.provider.runtimes import RUNTIMES, has_engine_config
+from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
 from localharness.provider.units import read_target
 
 console = Console()
@@ -158,7 +158,7 @@ def _autostart_on(cfg_path: Path, yes: bool) -> None:
         _refuse_autostart(autostart.AUTOSTART_SCOPE_LINE.format(
             name=record.name, kind=lifecycle.unit_kind(record.spec)))
     global_dir = global_config_dir(cfg_path)
-    llamacpp = record.spec.runtime == "llamacpp"
+    llamacpp = bool(getattr(row_of(record.spec.runtime), "path_binary", None))
     if yes:
         _managed_llamacpp_only(record, llamacpp, global_dir)
         if machine_trust.withheld:
