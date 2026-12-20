@@ -42,7 +42,7 @@ localharness update                  # the latest release from PyPI
 - `/model` pointed at a remote endpoint sends the chat there;
 - a private chat on the phone (the `Private chat` button in `localharness mobile`) stays on the machine, asleep, until you end it or `localharness mobile` stops.
 
-What it does not hide is listed in [SECURITY.md](SECURITY.md#private-sessions).
+What it does not hide is listed in [docs/private-sessions.md](docs/private-sessions.md).
 
 ## What agents can do
 

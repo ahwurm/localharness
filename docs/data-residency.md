@@ -31,4 +31,4 @@ Engines and libraries have settings of their own. vLLM reports usage statistics 
 is set, and Hugging Face downloads carry telemetry headers unless `HF_HUB_DISABLE_TELEMETRY=1` is set.
 
 The full list is under [What localharness start contacts](../SECURITY.md#what-localharness-start-contacts), and
-private sessions are under [Private sessions](../SECURITY.md#private-sessions).
+private sessions are under [Private sessions](private-sessions.md).

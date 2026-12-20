@@ -285,7 +285,7 @@ the GPU is the scarce resource here.
 
 ## Private chats
 
-A private chat keeps nothing of itself on this machine once it ends: no conversation, memory, logs, pictures or saved pages. Files you have the agent write into your project stay. [SECURITY.md](../SECURITY.md#private-sessions) lists what a private session does not hide.
+A private chat keeps nothing of itself on this machine once it ends: no conversation, memory, logs, pictures or saved pages. Files you have the agent write into your project stay. [Private sessions](private-sessions.md) lists what a private session does not hide.
 
 - **Start one** with `Private chat` on the empty greeting or at the top of the drawer. The greeting then says `Private: no saved memory; nothing is kept when you end it; files written into your project stay.` The header shows a `Private · End` marker, and `stays: <names>` lists files the last answer made that stay, such as ones a shell command wrote into your project or anything outside it. A normal chat with turns goes to history when you tap it; an empty one is replaced.
 - **End one** with `End private chat` in the drawer (it replaces the Private chat button while one is open) or the `Private · End` marker. The tap starts a 3 second undo in the header, the same shape as Stop's; tap `undo` and nothing ends. Mid-turn it stops the turn first and reads `stopping, then ending this private chat in 3s…`, and one undo cancels both. `+` and `New normal chat` on a private chat with turns take the same undo, and an empty private chat ends at once. If the removal does not finish, one line names what is left and that the next start removes it.

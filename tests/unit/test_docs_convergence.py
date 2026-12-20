@@ -204,7 +204,7 @@ def test_machine_only_list_bites():
 
 # ---------------------------------------------------------------- check: what a private session keeps
 
-PRIVATE_HEADING = "## Private sessions"
+PRIVATE_HEADING = "# Private sessions"
 
 
 def _plain(text: str) -> str:
@@ -221,10 +221,10 @@ def _show(row: tuple[str, tuple[str, ...]]) -> str:
 
 
 def check_private_kept(security_text: str, kept: Iterable[tuple[str, tuple[str, ...]]]) -> list[str]:
-    """SECURITY.md's `## Private sessions` bullets are exactly the invariant test's `KEPT`, label and globs, both ways."""
+    """The `# Private sessions` bullets of docs/private-sessions.md are exactly the invariant test's `KEPT`, label and globs, both ways."""
     body = section(security_text, PRIVATE_HEADING)
     if body is None:
-        return [f"SECURITY.md has no '{PRIVATE_HEADING}' section"]
+        return [f"docs/private-sessions.md has no '{PRIVATE_HEADING}' section"]
     doc = {_kept_row(b[2:]) for _h, b in bullets(body)}
     code = {(_plain(label), tuple(globs)) for label, globs in kept}
     return ([f"kept in code, not listed in SECURITY.md: {_show(x)}" for x in sorted(code - doc)]
@@ -233,7 +233,7 @@ def check_private_kept(security_text: str, kept: Iterable[tuple[str, tuple[str, 
 
 def test_private_kept_live():
     from tests.integration.test_private_session_e2e import KEPT
-    assert check_private_kept(_read("SECURITY.md"), KEPT) == []
+    assert check_private_kept(_read("docs/private-sessions.md"), KEPT) == []
 
 
 def test_private_kept_bites():
@@ -254,10 +254,9 @@ def test_private_kept_bites():
 
 
 def test_the_docs_name_the_projects_run_folder():
-    """SECURITY.md's Scratch and Private sessions sections and the README name the project's `.localharness/run/`."""
-    security = _read("SECURITY.md")
-    for heading in ("## Scratch", PRIVATE_HEADING):
-        assert ".localharness/run/" in (section(security, heading) or ""), heading
+    """SECURITY.md's Scratch section, the private sessions page and the README name the project's `.localharness/run/`."""
+    for text, heading in ((_read("SECURITY.md"), "## Scratch"), (_read("docs/private-sessions.md"), PRIVATE_HEADING)):
+        assert ".localharness/run/" in (section(text, heading) or ""), heading
     assert ".localharness/run/" in _read("README.md")
 
 

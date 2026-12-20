@@ -1592,7 +1592,7 @@ def test_affordance_cue_row_without_memory_settings_says_memory_is_not_on(monkey
 
 
 def test_the_security_sentences_about_the_cue_carry_no_section_sign():
-    text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+    text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split() + (ROOT / "docs/private-sessions.md").read_text(encoding="utf-8").split())
     cue = [s for s in re.split(r"(?<=[.;])\s+", text) if re.search(r"\bcue\b", s)]
     assert cue and not [s for s in cue if "§" in s]
 
