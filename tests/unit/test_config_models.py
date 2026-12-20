@@ -106,6 +106,18 @@ def test_tool_config_inherit_string_normalizes():
     assert cfg.inherit == ["division"]
 
 
+def test_tool_config_descriptions_name_real_tools_and_say_deny_is_exact():
+    import re
+    from localharness.config.models import ToolConfig
+    from localharness.tools.builtin import builtin_tools
+
+    fields = ToolConfig.model_fields
+    real = {tool.info().name for tool in builtin_tools(lambda: 0)}
+    listed = re.search(r"\(([^)]*)\)", fields["inherit"].description).group(1).split(", ")
+    assert "bash_exec" in listed and set(listed) <= real
+    assert "exact tool names" in fields["deny"].description
+
+
 # test_agent_config_memory_defaults_filled removed in phase 38 (dead config, zero readers —
 # v013 Risk #1): the fields now stay None, and MemoryStore derives its real paths from base_dir.
 
