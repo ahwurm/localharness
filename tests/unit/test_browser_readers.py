@@ -50,7 +50,7 @@ def test_a_grant_holds_its_readers_and_one_in_todays_shape_reads_as_its_one(cfg)
     assert bg.read_grants(folder) == (make_grant(), mail(withhold="codes")) == tuple(bg.grants(cfg))
     assert bg.read_grant(folder, MAIL) == bg.for_agent(cfg, MAIL) == mail(withhold="codes") and bg.read_grant(folder, "other") is None
     assert json.loads((folder / "grant.json").read_text())["readers"][1] == {
-        "agent": MAIL, "sites": ["mail.google.com/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes"}
+        "agent": MAIL, "sites": ["mail.google.com/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes", "expand": False}
     with pytest.raises(FileExistsError):
         bg.write_grants(folder, (make_grant(),))
     first = make_grant()
@@ -95,7 +95,7 @@ def pair(monkeypatch, cfg):  # noqa: F811
     async def publish(event):
         sent.append(event)
 
-    async def read(grant, url, profile, sandbox=True, deadline=float("inf")):
+    async def read(grant, url, profile, sandbox=True, deadline=float("inf"), step=None):
         seen.append((grant.agent, sorted(grant.hosts), url))
         return answers.get(grant.agent, Outcome("ok", f"{grant.agent}'s page"))
 

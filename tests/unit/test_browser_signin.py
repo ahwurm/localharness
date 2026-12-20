@@ -23,6 +23,7 @@ from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin import browser_plugin, browser_proxy, browser_signin, browser_tool, netguard
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome, in_prefix, place, plain_url
+from localharness.tools.builtin.browser_rows import Row
 from localharness.tools.builtin.browser_tool import Rendered, RenderError
 from localharness.tools.builtin.web_tool import UNTRUSTED_BANNER
 from tests.unit.test_browser_proxy import PUBLIC, dialled, echo  # noqa: F401  (fixtures)
@@ -508,10 +509,17 @@ def world(monkeypatch):
     async def no_canary(api, page, proxy):
         return "UA"
 
+    w.events = []
+
     async def read_page(api, page, status, deadline=float("inf")):
+        w.events.append("read")
         return Rendered(page.url, status, w.text, w.capped, w.growing)
 
+    async def rest_pointer(page):
+        w.events.append("rest")
+
     monkeypatch.setattr(browser_signin, "_API", w)
+    monkeypatch.setattr(browser_signin, "rest_pointer", rest_pointer)
     monkeypatch.setattr(browser_signin, "browser_argv", no_argv)
     monkeypatch.setattr(browser_signin, "assert_flags", lambda argv, proxy, sandbox: None)
     monkeypatch.setattr(browser_signin, "canary", no_canary)
@@ -644,7 +652,7 @@ def reader(monkeypatch, cfg):
     async def publish(event):
         sent.append(event)
 
-    async def fake(grant, url, profile, sandbox=True, deadline=float("inf")):
+    async def fake(grant, url, profile, sandbox=True, deadline=float("inf"), step=None):
         with pytest.raises(LockHeld):
             bg.lock(folder)
         calls.append((grant.browser, url, profile, sandbox))
@@ -737,7 +745,7 @@ async def test_a_browser_that_may_not_be_used_is_a_failed_read_that_says_why(rea
 
 
 async def test_a_read_that_runs_out_of_time_is_a_failed_read_that_is_still_recorded(reader, monkeypatch):
-    async def slow(grant, url, profile, sandbox=True, deadline=float("inf")):
+    async def slow(grant, url, profile, sandbox=True, deadline=float("inf"), step=None):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(browser_signin, "read_through", slow)
@@ -826,7 +834,7 @@ async def test_a_row_a_model_names_never_reaches_the_reader_or_anything_the_tool
     assert "say in your reply how many were withheld" not in reader.tool.info().description
     withholding(reader, Judge(CODE))
     assert "say in your reply how many were withheld" in reader.tool.info().description
-    reader.answers[0] = Outcome("ok", text, rows=rows)
+    reader.answers[0] = Outcome("ok", text, rows=tuple(Row(r, False) for r in rows))
     with caplog.at_level("INFO"):
         got = await reader.tool.run(url=URL, max_chars=20000)
     assert got.success and got.output.startswith(UNTRUSTED_BANNER + "Inbox") and "\n[one item withheld]\n\nSender 4\n" in got.output
@@ -846,7 +854,7 @@ async def test_a_row_a_model_names_never_reaches_the_reader_or_anything_the_tool
 async def test_a_page_that_cannot_be_checked_is_not_shown_and_only_its_cause_is_kept(reader, caplog, judge, cause):
     text, rows = listing(planted=3)
     withholding(reader, judge)
-    reader.answers[0] = Outcome("ok", text, rows=rows)
+    reader.answers[0] = Outcome("ok", text, rows=tuple(Row(r, False) for r in rows))
     with caplog.at_level("INFO"):
         got = await reader.tool.run(url=URL)
     assert (got.success, got.output) == (False, "")
@@ -871,7 +879,7 @@ async def test_a_window_ends_on_an_item_and_a_start_inside_one_moves_back_to_its
     text, rows = listing(planted=7)
     planted = "\n".join(mail(7, f"your code is {CODE}"))
     withholding(reader, Judge(CODE))
-    reader.answers[0] = Outcome("ok", text, rows=rows)
+    reader.answers[0] = Outcome("ok", text, rows=tuple(Row(r, False) for r in rows))
     first = await reader.tool.run(url=URL, max_chars=500)
     end = first.metadata["next_start_index"]
     assert first.metadata["start_index"] == 0 and end <= 500 and text[end - 2:end + 2] == "AM\n\n"
@@ -895,16 +903,36 @@ async def test_a_sign_in_that_withholds_nothing_asks_no_model_and_returns_what_i
     assert judge.prompts == [] and "judged" not in bg.read_last(reader.folder, "calendar-reader")["decided"]
 
 
-async def test_the_pages_rows_are_read_only_for_a_sign_in_that_withholds(world, monkeypatch):
+async def test_the_pointer_rests_after_a_page_is_read_and_before_its_rows_only_for_a_sign_in_that_withholds_or_opens(world, monkeypatch):
     asked = []
 
     async def rows(page):
         asked.append(page)
-        return ("a row",)
+        world.events.append("rows")
+        return (Row("a row", True),)
 
     monkeypatch.setattr(browser_signin, "page_rows", rows)
-    assert (await read()).rows == () and asked == []
-    assert (await read(dataclasses.replace(make_grant(), withhold="codes"))).rows == ("a row",) and len(asked) == 1
+    assert (await read()).rows == () and asked == [] and world.events == ["read"]
+    world.events.clear()
+    assert (await read(dataclasses.replace(make_grant(), withhold="codes"))).rows == (Row("a row", True),) and len(asked) == 1
+    assert world.events == ["read", "rest", "rows"]
+    world.events.clear()
+    assert (await read(dataclasses.replace(make_grant(), expand=True))).rows == (Row("a row", True),) and len(asked) == 2
+    assert world.events == ["read", "rest", "rows"]
+
+
+async def test_the_pointer_rests_by_the_left_edge_at_half_the_viewports_height_and_at_720_when_the_page_gives_no_size():
+    from localharness.tools.builtin.browser_tool import rest_pointer
+
+    moves = []
+
+    class Mouse:
+        async def move(self, x, y):
+            moves.append((x, y))
+
+    for viewport in ({"width": 800, "height": 500}, None):
+        await rest_pointer(SimpleNamespace(mouse=Mouse(), viewport_size=viewport))
+    assert moves == [(-1, 250), (-1, 360)]
 
 
 # --- login and forget -----------------------------------------------------------------------

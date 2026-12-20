@@ -1,4 +1,4 @@
-"""Withholding before a sign-in's agent reads: a page's rows and items, a window of whole items, the one model call and the only answer it may give."""
+"""Withholding before a sign-in's agent reads: the one model call on a window of whole items and the only answer it may give."""
 from __future__ import annotations
 
 import asyncio
@@ -8,8 +8,7 @@ import time
 import pytest
 
 from localharness.tools.builtin import browser_withhold as bw
-from localharness.tools.builtin.browser_withhold import (
-    ITEMS_MAX, NO_MODEL, NO_TIME, ROW_MAX, ROWS_MAX, UNUSABLE, WITHHELD, Unchecked, items, page_rows, window, withhold)
+from localharness.tools.builtin.browser_withhold import NO_MODEL, NO_TIME, UNUSABLE, WITHHELD, Shown, Unchecked, withhold
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
 LINE, CODE = "sign-in codes", "481-516"
@@ -49,50 +48,6 @@ def soon() -> float:
     return bw._now() + 5
 
 
-def test_a_row_the_page_marks_is_one_item_and_every_line_is_in_exactly_one():
-    text, rows = listing()
-    spans = items(text, rows, len(text))
-    assert [text[a:b] for a, b in spans[:3]] == ["Inbox", "Compose", "\n".join(mail(0))] and len(spans) == 15
-    assert [line for a, b in spans for line in text[a:b].split("\n") if line.strip()] == NOT_BLANK.findall(text)
-    assert all(b <= c for (_, b), (c, _) in zip(spans, spans[1:]))
-
-
-def test_two_rows_of_the_same_text_are_both_rows_and_the_rows_between_keep_theirs():
-    text, rows = listing(6)
-    text = text.replace("\n".join(mail(4)), "\n".join(mail(1)))
-    spans = items(text, (*rows[:4], rows[1], rows[5]), len(text))
-    assert [text[a:b] for a, b in spans if "\n" in text[a:b]] == ["\n".join(mail(n)) for n in (0, 1, 2, 3, 1, 5)]
-
-
-def test_a_row_that_is_not_placed_costs_only_its_grouping():
-    text, rows = listing(4)
-    lines = [(m.start(), m.end()) for m in NOT_BLANK.finditer(text)]
-    assert items(text, ("nowhere\non the page", " \n "), len(text)) == lines
-    wide = "\n".join(["a" * 900, "b" * 900, "c" * 900])
-    assert items(wide, (wide,), len(wide)) == [(m.start(), m.end()) for m in NOT_BLANK.finditer(wide)] and len(wide) > ROW_MAX
-    early = "Sender 2\n" + text
-    assert "\n".join(mail(2)) in [early[a:b] for a, b in items(early, rows, len(early))]
-    copied = "\n".join(mail(2)) + "\n\n" + text
-    grouped = [copied[a:b] for a, b in items(copied, rows, len(copied))]
-    assert grouped[0] == "\n".join(mail(2)) and grouped.count("\n".join(mail(2))) == 1 and "Subject 2" in grouped
-
-
-def test_a_window_is_whole_items_from_the_first_that_ends_after_its_start():
-    text, rows = listing()
-    spans = items(text, rows, len(text))
-    row = spans[5]
-    assert window(text, rows, text.index("\n", row[0]) + 3, 300)[0] == row
-    assert window(text, rows, row[1], 300)[0] == spans[6]
-    assert window(text, rows, row[0], 5) == [row]
-    taken = window(text, rows, 0, 120)
-    assert taken == spans[:len(taken)] and taken[-1][1] <= 120 < spans[len(taken)][1]
-    seen, start = [], 0
-    while taken := window(text, rows, start, 120):
-        seen, start = seen + taken, taken[-1][1]
-    assert seen == spans and start == len(text)
-    assert len(window("\n".join("ab" for _ in range(600)), (), 0, FETCH_MAX_CHARS)) == ITEMS_MAX
-
-
 async def test_the_items_a_model_names_are_replaced_and_the_rest_is_returned_as_it_was():
     text, rows = listing(planted=3)
     got = await withhold(Judge(CODE), LINE, text, rows, 0, FETCH_MAX_CHARS, soon())
@@ -103,6 +58,27 @@ async def test_the_items_a_model_names_are_replaced_and_the_rest_is_returned_as_
     assert got.text == f"Dear you,\n{WITHHELD}\nBest,\nThe team" and (got.withheld, got.of) == (1, 4)
     plain = await withhold(Judge(say=lambda a, b: f" {a} - {b} : [ ] "), LINE, text, rows, 0, FETCH_MAX_CHARS, soon())
     assert plain.text == text and plain.withheld == 0
+
+
+async def test_a_window_says_where_each_row_begins_in_its_text_and_none_for_a_row_that_was_withheld():
+    text, rows = listing(planted=3)
+    got = await withhold(Judge(CODE), LINE, text, rows, 0, FETCH_MAX_CHARS, soon())
+    assert [r.index for r in got.rows] == list(range(12)) and [r.index for r in got.rows if r.at is None] == [3]
+    assert all(got.text[r.at:].startswith(f"Sender {n % 7}\nSubject {n}\n") for n, r in enumerate(got.rows) if r.at is not None)
+    assert got.text[got.rows[2].at:].startswith("Sender 2") and got.rows[3] == Shown(3, None) and WITHHELD in got.text
+
+
+async def test_with_no_line_nothing_is_judged_no_model_is_needed_and_the_window_is_whole_items():
+    text, rows = listing(planted=3)
+    got = await withhold(None, "", text, rows, 0, 500, soon())
+    assert got.withheld == 0 and got.text == text[got.start:got.end] and got.end <= 500 and all(r.at is not None for r in got.rows)
+    assert got.text[got.rows[0].at:].startswith("Sender 0") and got.rows[0].index == 0
+    too_long = f"before\n{'y' * (FETCH_MAX_CHARS + 1)}\nafter"
+    assert (await withhold(None, "", too_long, (), 0, FETCH_MAX_CHARS, soon())).withheld == 0
+
+
+async def test_a_window_with_no_items_has_no_rows():
+    assert (await withhold(None, "", "x" * 20, ("a",), 20, 500, soon())).rows == ()
 
 
 async def test_the_prompt_holds_the_line_twice_and_the_windows_items_one_line_each_from_a_drawn_number(monkeypatch):
@@ -162,42 +138,10 @@ async def test_a_failure_is_named_by_a_fixed_phrase_or_a_class_and_never_by_its_
     def broken(*args):
         raise ValueError(f"line {CODE}")
 
-    monkeypatch.setattr(bw, "window", broken)
+    monkeypatch.setattr(bw, "spans", broken)
     with pytest.raises(Unchecked) as raised:
         await withhold(Judge(), LINE, text, rows, 0, 5000, soon())
     assert str(raised.value) == "ValueError"
-
-
-class Page:
-    def __init__(self, answer) -> None:
-        self.answer, self.asked = answer, []
-
-    async def evaluate(self, expression, arg):
-        self.asked.append(arg)
-        if isinstance(self.answer, BaseException):
-            raise self.answer
-        if self.answer is ...:
-            await asyncio.Event().wait()
-        return self.answer
-
-
-async def test_the_pages_rows_are_capped_strings_and_anything_else_is_no_rows(monkeypatch):
-    page = Page(["a row", 7, "x" * (ROW_MAX + 1), None, "another"])
-    assert await page_rows(page) == ("a row", "another") and page.asked == [[ROW_MAX, ROWS_MAX]]
-    assert len(await page_rows(Page(["r"] * (ROWS_MAX + 5)))) == ROWS_MAX
-    for answer in ("one string", {"rows": []}, None, RuntimeError("the page's script threw")):
-        assert await page_rows(Page(answer)) == ()
-    real = asyncio.wait_for
-    monkeypatch.setattr(bw.asyncio, "wait_for", lambda waited, timeout: real(waited, 0.01))
-    assert await page_rows(Page(...)) == ()
-
-
-def test_the_items_of_the_longest_page_are_found_in_seconds():
-    rows = ("a\nb",) * ROWS_MAX
-    for text, most in (("\n".join("x" * 39 for _ in range(100_000)), 5), (f"short\n{'z' * 4_000_000}\nshort", 1)):
-        began = time.monotonic()
-        items(text, rows, len(text))
-        assert time.monotonic() - began < most
 
 
 async def test_the_item_search_does_not_hold_the_loop(monkeypatch):
@@ -210,7 +154,7 @@ async def test_the_item_search_does_not_hold_the_loop(monkeypatch):
             await asyncio.sleep(0.01)
             ticks.append(1)
 
-    monkeypatch.setattr(bw, "window", slow)
+    monkeypatch.setattr(bw, "spans", slow)
     ticks, ticker = [], asyncio.create_task(tick())
     assert (await withhold(None, LINE, "text", (), 0, 500, soon())).of == 0
     ticker.cancel()

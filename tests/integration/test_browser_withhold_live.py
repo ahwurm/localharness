@@ -10,7 +10,8 @@ from localharness.bench.config import MatrixEntry
 from localharness.bench.orchestrator import _build_bench_client
 from localharness.provider.idle_llm import LLMTextAdapter
 from localharness.tools.builtin import browser_withhold as bw
-from localharness.tools.builtin.browser_withhold import ITEMS_MAX, WITHHELD, withhold
+from localharness.tools.builtin.browser_rows import ITEMS_MAX
+from localharness.tools.builtin.browser_withhold import WITHHELD, withhold
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 from tests.conftest import live_target
 

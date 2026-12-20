@@ -32,7 +32,7 @@ A project cannot set the two machine-level ones: they choose the program the har
 
 ## Signed-in reading
 
-You sign in once, in a plain browser window on your own machine, and each agent you name can then read its own pages of that account as you, at any time and without asking, with nobody there. It reads through one tool, `account_read`, in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can.
+You sign in once, in a plain browser window on your own machine, and each agent you name can then read its own pages of that account as you, at any time and without asking, with nobody there. It reads through `account_read`, and through `expand_email` if you turn that on (see Opening one mail), in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can. `withhold`, `expand` and `forget --agent` change one.
 
 ```bash
 localharness browser login google --site calendar.google.com/calendar --agent calendar-reader
@@ -70,7 +70,7 @@ name: calendar-reader
 role: You read pages of my calendar and report what they say, briefly and exactly. Start from https://calendar.google.com/calendar/u/0/r/day.
 ```
 
-Its `tools` section is ignored: the agent holds `account_read` and nothing else, and only the root agent can delegate to it. Leave that section out: when the sign-in is removed or its grant stops reading, the agent is an ordinary agent again and the section applies. A file of that name in a project is ignored for this agent, and `login` and `doctor` say so when one exists. What the agent returns comes back to the root as outside content, marked untrusted like a fetched page.
+Its `tools` section is ignored: the agent holds `account_read`, and `expand_email` if you turned that on for it, and nothing else, and only the root agent can delegate to it. Leave that section out: when the sign-in is removed or its grant stops reading, the agent is an ordinary agent again and the section applies. A file of that name in a project is ignored for this agent, and `login` and `doctor` say so when one exists. What the agent returns comes back to the root as outside content, marked untrusted like a fetched page.
 
 `account_read(url)` loads one plain `https://` address at or under a listed prefix and returns its text the way `browser_fetch` does, with `max_chars` and `start_index` for a long page. A plain address has no user name, port, query, fragment or `%` escape. The tool cannot click, type, upload or download. A redirect the site sends is followed, and the text comes back only when it ends under a listed prefix. The browser connects to listed hosts only, and a host that is not listed is not even looked up. A page's own script cannot move the page elsewhere, and a window it opens is closed.
 
@@ -88,9 +88,9 @@ localharness browser withhold mail "sign-in codes"    # changes it after one que
 
 Before `account_read` returns a page, the model the agent runs on is shown the page as numbered items, with your line, and answers with the numbers of the items that hold any of it. An item is a row of a list or a table where the page marks rows, and a line otherwise. The harness puts `[one item withheld]` in place of each item named and returns the rest; nothing the model writes reaches anyone. When its answer cannot be used, or does not come in time, the agent gets `account_read could not check this page before you saw it, so none of it is shown.` and nothing of the page.
 
-This is a model's judgment, so it misses. It lets some items through and withholds some harmless ones, a page's own text can talk it into either, and lines are judged worse than rows. What keeps a code from leaving is that the agent holds no tool that sends anything; this step lowers how often the agent sees one. It costs one model call a read, a fraction of a second on a local GPU, and the model server sees the whole page, as it does when the agent reads one.
+This is a model's judgment, so it misses. It lets some items through and withholds some harmless ones, a page's own text can talk it into either, and lines are judged worse than rows. What keeps a code from leaving is that the agent holds no tool that sends anything bar which rows it opens (next part); this step lowers how often the agent sees one. It costs one model call a read, a fraction of a second on a local GPU, and the model server sees the whole page, as it does when the agent reads one.
 
-The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
+The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, and `, opens rows` after it when you turned that on, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
 
 `localharness doctor` shows one row per reader of a sign-in: the agent, its pages, how many contact hosts, and its last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
 
@@ -100,7 +100,61 @@ Two things the machine has to provide. The one sign-in needs a screen: on Linux,
 
 What has and has not been checked. On a real Chromium the tests read a public page through the host list, recognise a signed-out redirect, and read back in the headless browser the cookies a plain window stored. The withholding step has been measured on invented text only, never on real mail. Nobody has yet signed in to Google through this and read Calendar: whether Google accepts the sign-in in this window, which contact hosts its pages need, and how long a session lasts are yours to find, starting from the hosts `login` names. A site's terms may or may not allow software to read your own pages; that choice is yours.
 
+### Opening one mail
+
+A list shows who wrote, not what they want. A reader that you allow can open one row of a page it has read and get the text behind it.
+
+```bash
+localharness browser expand google                  # asks first; at a terminal
+localharness browser expand google --off            # takes it back; no terminal needed
+```
+
+The question, for an invented sign-in `google` and agent `mail-reader`:
+
+```
+mail-reader reads these pages through sign-in google: mail.google.com/mail
+It could then also open a row of a page it has read there: the harness clicks the row's one link.
+  in a list of mails that opens the mail, and the mail may then be marked read; elsewhere it does what that link does on the site
+  which rows it opens is its choice, and text on a page can ask it to
+  the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
+  at most 5 times each time the agent is asked, and you are not asked for each one
+Let mail-reader open rows on these pages? [y/N]
+```
+
+A sign-in with several readers needs `--agent`. `login` has no option for this: a new reader, and one you remove and add again, starts without it. It holds from the next time the agent is asked, and `--off` stops it with the agent's next call.
+
+What the agent sees: a number as `[n]` in front of each row of a page it reads that can be opened. A row gets none when it has no single link, when another row has the same text, or when it was withheld, and a line that is not a row gets none. A number is drawn at random from 1000 to 9999, stays with its row for the run, and works while the latest read that showed the row showed it. A row a later read withholds loses its number.
+
+The tool is `expand_email(n)`. The agent names a number and nothing else. The harness loads the page again, finds the row that number was given to, clicks its one link, and returns the opened page's text under every limit of `account_read`, withholding included. It makes no other click and types nothing. A click that leads to another page, opens a new window or posts a form returns nothing.
+
+The provider may then mark the mail read. Whether it does depends on the site and on how the row opens, and nothing is put back.
+
+The agent can call it five times each time it is asked. A call that was refused, or whose row had moved, is one of the five. A sixth call is answered with a line saying so and does nothing. When the row moved, the agent is told `That row was not found on the page. Read the list again with account_read once; if it is not found again, say so in your reply.`; when it could not be opened, `That row could not be opened. Do not retry in this turn.`; and when the click was made and nothing came back, `expand_email clicked the row and got nothing back. The mail may have been opened and marked read. Do not retry in this turn.` The agent is told to say in its reply which mails it opened. No image is fetched, an opened mail's included.
+
+Who sees which rows are opened: the site. Where an account returns read receipts without asking, which some work or school accounts do, each sender sees it too. Which rows the agent opens is its choice, and text on a page can ask it to, so keep this off an account that returns receipts unasked.
+
+It works on any page the agent can read, not on mail alone, and what a row's link does is the site's. Try it first on a mail you have already read.
+
+It has been tested on an invented page in a real browser. How a given site's rows open is the site's.
+
 [SECURITY.md](../../SECURITY.md#what-a-web-fetch-may-reach) states what signed-in reading guarantees and what it does not.
+
+### What a sign-in does not cover
+
+Signed-in reading does not guard against these:
+
+- State-changing GETs (list only view prefixes) and redirects followed to any listed host with your cookies.
+- The site's non-GET scripts.
+- A listed host that lets others receive requests.
+- Output leaving in a root-written address (plain shell, a later delegation to the web researcher).
+- A permissions-only profile (a shell or code running as you can copy it, swap the browser or edit its grant; a re-enabled password manager stores a password) and an unproxied login window.
+- Shell-run `login` (it adds a reader with no password where the site already reads, its question asked of whoever is at a terminal) and `forget`.
+- What one reader's page stores, another's read can load, and a reader whose pages hold another's reads those by its own address.
+- Project instructions in the reader's prompt (they can only reword its task).
+- A lapse unseen on a site that serves signed-out visitors in place, its sign-in page returned as a page.
+- With `--withhold`, what its judge misses, a page's own text steering which items it names (and so what their absence tells), the model server reading the whole page, and a project's choice of model and sampling.
+- An opened mail may be marked read, text on a page can ask for rows to be opened, what a row's link does is the site's, and which rows it opens is seen by the site and, where it returns read receipts unasked, by the senders.
+- Untested live use (`navigator.webdriver`).
 
 ## What it does not do
 

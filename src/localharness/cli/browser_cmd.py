@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, Optional
 
@@ -34,6 +34,10 @@ UNREADABLE = ("Sign-in {name} has a grant that cannot be read. To drop one reade
 CHANGED = "Sign-in {name} changed while you were reading; nothing was {what}. Run the command again."
 WITHHOLDS = ('Before {agent} sees a page, the model it runs on reads it and the harness withholds the lines or rows that hold: '
              '"{line}". A model\'s judgment misses sometimes.')
+EXPANDS = f"""  in a list of mails that opens the mail, and the mail may then be marked read; elsewhere it does what that link does on the site
+  which rows it opens is its choice, and text on a page can ask it to
+  the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
+  at most {bg.EXPAND_CALLS} times each time the agent is asked, and you are not asked for each one"""
 PREFERENCES = {"credentials_enable_service": False, "profile": {"password_manager_enabled": False},
                "autofill": {"profile_enabled": False, "credit_card_enabled": False}}
 
@@ -73,7 +77,7 @@ def _audit(config_dir: Path, name: str, agent: str | None, before: Any, after: A
 
 def _summary(grant: bg.Grant | None) -> dict | None:
     return {"agent": grant.agent, "sites": list(grant.sites), "contacts": list(grant.contacts),
-            "withhold": grant.withhold} if grant else None
+            "withhold": grant.withhold, "expand": grant.expand} if grant else None
 
 
 def _quoted(line: str) -> str:
@@ -89,6 +93,11 @@ def _relogin(grant: bg.Grant) -> str:
     options = [("--agent", grant.agent), *(("--site", s) for s in grant.sites), *(("--contact", c) for c in grant.contacts),
                *([("--withhold", grant.withhold)] if grant.withhold else [])]
     return " ".join([f"localharness browser login {grant.name}", *(f"{flag} {shlex.quote(value)}" for flag, value in options)])
+
+
+def _then(grant: bg.Grant) -> str:
+    """The line under a printed `login` command that gives the reader its permission again, when it had it."""
+    return f"\nThen, to let it open rows again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
 
 
 def _differs(old: bg.Grant, sites: tuple[str, ...], contacts: tuple[str, ...]) -> str | None:
@@ -108,7 +117,7 @@ def _same(mine: bg.Grant, named: bool, sites: tuple[str, ...], contacts: tuple[s
                f"{' '.join(f'--site {shlex.quote(s)}' for s in sites)}." if alone and not named and set(sites) != set(mine.sites) else "")
         asked = dataclasses.replace(mine, sites=sites, contacts=contacts, withhold=withhold)
         _fail(f"{why}{add} To change it: " + (f"localharness browser forget {name}, then sign in again." if alone else
-                                              f"localharness browser forget {name} --agent {mine.agent}, then: {_relogin(asked)}"))
+                                              f"localharness browser forget {name} --agent {mine.agent}, then: {_relogin(asked)}") + _then(mine))
     if withhold != mine.withhold:
         _fail(f"sign-in {name} withholds {_quoted(mine.withhold)}; you asked for {_quoted(withhold)}. To change it: "
               f"localharness browser withhold {name} {'' if alone else f'--agent {mine.agent} '}{shlex.quote(withhold)}")
@@ -181,6 +190,8 @@ def _grant_page(shown: Sequence[bg.Grant], already: Sequence[bg.Grant] = ()) -> 
                 f"<p class=label>hosts those pages may contact</p><ul>{items(g.contacts)}</ul>\n"
                 + (f"<p class=label>withheld before the agent sees a page</p>"
                    f"<p>{e(WITHHOLDS.format(agent=g.agent, line=g.withhold))}</p>\n" if g.withhold else "") +
+                (f"<p class=label>opens rows of its pages</p><ul>{items(tuple(map(str.strip, EXPANDS.splitlines())))}</ul>\n"
+                   if g.expand else "") +
                 f'<a href="https://{e(g.sites[0])}">{"Open" if already else "Sign in at"} {e(bg.split_site(g.sites[0])[0])}</a>\n')
 
     close = (f"Sign-in {first.name} is also read by: {_readers(already)}. Closing this window ends the visit. "
@@ -383,7 +394,7 @@ def login(
                                     withhold=other.withhold if withhold is None else withhold)
         only = "" if len(bg.read_grants(bg.folder(base, other.name))) == 1 else f" --agent {agent}"
         _fail(f"Agent {agent} already reads through sign-in {other.name}; one agent has one sign-in. To move it here: "
-              f"localharness browser forget {other.name}{only}, then: {_relogin(moved)}")
+              f"localharness browser forget {other.name}{only}, then: {_relogin(moved)}{_then(moved)}")
     layer = resolve_workspace_layer(config_dir, interactive=False)
     if readers and agent and all(g.agent != agent for g in readers):
         new = bg.Grant(name, agent, sites, contacts or (), "", readers[0].browser, readers[0].created, withhold or "")
@@ -433,7 +444,7 @@ def forget(
         _audit(base, name, g and g.agent, _summary(g), None)
     typer.echo(f"Removed sign-in {name}. The site still counts this browser as signed in until you sign it out there.")
     for g in readers:
-        typer.echo(f"To make this sign-in again: {_relogin(g)}")
+        typer.echo(f"To make this sign-in again: {_relogin(g)}{_then(g)}")
 
 
 def _forget_reader(base: Path, folder: Path, agent: str, gone: bg.Grant | None) -> None:
@@ -455,9 +466,55 @@ def _forget_reader(base: Path, folder: Path, agent: str, gone: bg.Grant | None) 
     _audit(base, name, agent, _summary(gone), None)
     typer.echo(f"{agent} no longer reads through sign-in {name}.")
     if gone:
-        typer.echo(f"To put it back: {_relogin(gone)}")
+        typer.echo(f"To put it back: {_relogin(gone)}{_then(gone)}")
     if not bg.read_grants(folder):
         typer.echo(UNREADABLE.format(name=name))
+
+
+def _change(name: str, agent: str | None, config_dir: str | None, change: Callable[[bg.Grant], bg.Grant] | None, *,
+            same: Callable[[bg.Grant], str], terminal: str, question: Callable[[bg.Grant], list[str]],
+            prompt: Callable[[bg.Grant, bg.Grant], str], said: Callable[[bg.Grant, bool], list[str]],
+            show: Callable[[bg.Grant], str] | None = None) -> None:
+    """Changes one field of one reader's grant after the question, or shows it when `change` is None; the sign-in is read again under its lock."""
+    from localharness.cli.workspace import local_operator
+
+    base = resolve_config_dir(config_dir)
+    folder = bg.folder(base, _valid(bg.name_ok, name))
+    shown = bg.read_grants(folder)
+    if not shown:
+        _fail(UNREADABLE.format(name=name) if (folder / "grant.json").exists() else f"There is no sign-in named {name}.")
+    mine = next((g for g in shown if g.agent == agent), shown[0] if len(shown) == 1 and not agent else None)
+    if agent and mine is None:
+        _fail(f"{agent} is not a reader of sign-in {name}: {', '.join(g.agent for g in shown)}.")
+    if change is None:
+        for g in [mine] if mine else shown:
+            typer.echo(show(g))
+        return
+    if mine is None:
+        _fail(f"Sign-in {name} has {len(shown)} readers: {', '.join(g.agent for g in shown)}. Say which with --agent.")
+    if (grant := change(mine)) == mine:
+        typer.echo(same(mine))
+        return
+    if terminal and not local_operator(False):
+        _fail(terminal)
+    if p := prompt(mine, grant):
+        for line in question(grant):
+            typer.echo(line)
+        if not typer.confirm(p):
+            _fail("Nothing changed.")
+    try:
+        held = bg.lock(folder)
+    except FileNotFoundError:
+        _fail(CHANGED.format(name=name, what="changed"))
+    except LockHeld:
+        _fail(BUSY.format(name=name))
+    with held:
+        if bg.read_grants(folder) != shown:
+            _fail(CHANGED.format(name=name, what="changed"))
+        bg.write_grants(folder, [grant if g is mine else g for g in shown], replace=True)
+    _audit(base, name, grant.agent, _summary(mine), _summary(grant))
+    for line in said(grant, len(shown) == 1):
+        typer.echo(line)
 
 
 @app.command()
@@ -469,41 +526,33 @@ def withhold(
     config_dir: ConfigDir = None,
 ) -> None:
     """Show what a sign-in withholds from its readers, or change one reader's line after one question at a terminal."""
-    from localharness.cli.workspace import local_operator
+    _change(
+        name, agent, config_dir, None if line is None else lambda g: dataclasses.replace(g, withhold=_valid(bg.withhold_ok, line)),
+        same=lambda g: f"Sign-in {name} already withholds that from {g.agent}.",
+        terminal=f"Changing what sign-in {name} withholds needs you at a terminal, with no pipe on its input or output.",
+        question=lambda g: [],
+        prompt=lambda old, g: f"Sign-in {name} withholds {_quoted(old.withhold)} from {old.agent}. Change that to {_quoted(g.withhold)}?",
+        said=lambda g, alone: [f"Sign-in {name} now withholds {_quoted(g.withhold)} from {g.agent}.",
+                               *([WITHHOLDS.format(agent=g.agent, line=g.withhold)] if g.withhold else [])],
+        show=lambda g: f"Sign-in {name} withholds {_quoted(g.withhold)} from {g.agent}.")
 
-    base = resolve_config_dir(config_dir)
-    folder = bg.folder(base, _valid(bg.name_ok, name))
-    shown = bg.read_grants(folder)
-    if not shown:
-        _fail(UNREADABLE.format(name=name) if (folder / "grant.json").exists() else f"There is no sign-in named {name}.")
-    mine = next((g for g in shown if g.agent == agent), shown[0] if len(shown) == 1 and not agent else None)
-    if agent and mine is None:
-        _fail(f"{agent} is not a reader of sign-in {name}: {', '.join(g.agent for g in shown)}.")
-    if line is None:
-        for g in [mine] if mine else shown:
-            typer.echo(f"Sign-in {name} withholds {_quoted(g.withhold)} from {g.agent}.")
-        return
-    if mine is None:
-        _fail(f"Sign-in {name} has {len(shown)} readers: {', '.join(g.agent for g in shown)}. Say which with --agent.")
-    if (line := _valid(bg.withhold_ok, line)) == mine.withhold:
-        typer.echo(f"Sign-in {name} already withholds that from {mine.agent}.")
-        return
-    if not local_operator(False):
-        _fail(f"Changing what sign-in {name} withholds needs you at a terminal, with no pipe on its input or output.")
-    if not typer.confirm(f"Sign-in {name} withholds {_quoted(mine.withhold)} from {mine.agent}. Change that to {_quoted(line)}?"):
-        _fail("Nothing changed.")
-    try:
-        held = bg.lock(folder)
-    except FileNotFoundError:
-        _fail(CHANGED.format(name=name, what="changed"))
-    except LockHeld:
-        _fail(BUSY.format(name=name))
-    with held:
-        if bg.read_grants(folder) != shown:
-            _fail(CHANGED.format(name=name, what="changed"))
-        grant = dataclasses.replace(mine, withhold=line)
-        bg.write_grants(folder, [grant if g is mine else g for g in shown], replace=True)
-    _audit(base, name, grant.agent, _summary(mine), _summary(grant))
-    typer.echo(f"Sign-in {name} now withholds {_quoted(line)} from {grant.agent}.")
-    if line:
-        typer.echo(WITHHOLDS.format(agent=grant.agent, line=line))
+
+@app.command()
+def expand(
+    name: Annotated[str, typer.Argument(help="The sign-in.")],
+    agent: Annotated[Optional[str], typer.Option("--agent", help="Which reader, when the sign-in has several.")] = None,
+    off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
+    config_dir: ConfigDir = None,
+) -> None:
+    """Let a sign-in's agent open one row at a time of a page it has read, with expand_email: in a list of mails that opens the mail, which may then be marked read. --off takes it back."""
+    _change(
+        name, agent, config_dir, lambda g: dataclasses.replace(g, expand=not off),
+        same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} open rows.",
+        terminal="" if off else f"Letting an agent open rows through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
+        question=lambda g: [f"{g.agent} reads these pages through sign-in {name}: {', '.join(g.sites)}",
+                            "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
+                            *EXPANDS.splitlines()],
+        prompt=lambda old, g: "" if off else f"Let {g.agent} open rows on these pages?",
+        said=lambda g, alone: [f"Sign-in {name} no longer lets {g.agent} open rows." if off else
+                               f"Sign-in {name} now lets {g.agent} open rows, from the next time it is asked. To take it back: "
+                               f"localharness browser expand {name}{'' if alone else f' --agent {g.agent}'} --off"])

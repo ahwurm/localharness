@@ -209,7 +209,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" if g.expand else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 
@@ -255,6 +255,7 @@ class BrowserPlugin(Plugin):
     async def start(self, ctx: PluginContext) -> None:
         """Gives a sign-in's agent its one tool, read from the sign-ins on disk at each ask so a login or a forget takes effect at once."""
         from localharness.tools.builtin import browser_grant as bg
+        from localharness.tools.builtin.browser_expand import ExpandEmailTool, Numbers
         from localharness.tools.builtin.browser_signin import AccountReadTool, audit_bus
 
         base, audit = ctx.paths.global_config_dir, []
@@ -265,8 +266,13 @@ class BrowserPlugin(Plugin):
             await ctx.bus.publish(event)
 
         def sole_tools(agent: str) -> tuple:
-            grant = bg.for_agent(base, agent)
-            return (AccountReadTool(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm),) if grant else ()
+            if not (grant := bg.for_agent(base, agent)):
+                return ()
+            if not grant.expand:
+                return (AccountReadTool(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm),)
+            table = Numbers()
+            return tuple(cls(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm, table)
+                         for cls in (AccountReadTool, ExpandEmailTool))
 
         ctx.tools.sole_tools = sole_tools
 

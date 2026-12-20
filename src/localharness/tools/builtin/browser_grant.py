@@ -26,7 +26,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
           b"\xca\xfe\xba\xbe")
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
-MAX_REFUSED, WITHHOLD_MAX, READERS_MAX = 8, 200, 8
+MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS = 8, 200, 8, 5
 
 
 class BrowserRefused(Exception):
@@ -45,6 +45,7 @@ class Grant:
     browser: str
     created: str
     withhold: str = ""
+    expand: bool = False
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -133,7 +134,8 @@ def read_grants(folder: Path) -> tuple[Grant, ...]:
     try:
         d = json.loads((folder / "grant.json").read_text())
         grants = tuple(Grant(name_ok(d["name"]), agent_ok(r["agent"]), tuple(map(site, r["sites"])), tuple(map(host, r["contacts"])),
-                             str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")))
+                             str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")),
+                             r.get("expand") is True)
                        for r in (d["readers"] if "readers" in d else [d]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return ()
@@ -149,7 +151,7 @@ def write_grants(folder: Path, grants: Sequence[Grant], replace: bool = False) -
     """Written once by a sign-in; replaced only to add or remove a reader or to change what one withholds."""
     if not replace and (folder / "grant.json").exists():
         raise FileExistsError(folder / "grant.json")
-    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold}
+    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold, "expand": g.expand}
                for g in grants]
     atomic_write_text(folder / "grant.json", json.dumps(
         {"name": grants[0].name, "browser": grants[0].browser, "created": grants[0].created, "readers": readers}, indent=1))

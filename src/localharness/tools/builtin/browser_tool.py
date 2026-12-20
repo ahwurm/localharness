@@ -165,6 +165,11 @@ async def center_pointer(page) -> dict:
     return view
 
 
+async def rest_pointer(page) -> None:
+    """Take the pointer off the page by its left edge: an element under it can show other text than the page was read with."""
+    await page.mouse.move(-1, (page.viewport_size or {"height": 720})["height"] // 2)
+
+
 async def _scroll(page, until: float) -> tuple[bool, bool]:
     """Wheel to the bottom until the text stops growing or `until`; whether it grew, and whether it was still growing at `until`."""
     view = await center_pointer(page)
