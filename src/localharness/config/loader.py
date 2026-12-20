@@ -719,7 +719,8 @@ def _scopes(value: Any) -> Optional[list[str]]:
 
 
 def _names_shown(entries: list[str]) -> str:
-    text = ", ".join(e if re.fullmatch(r"[A-Za-z0-9_.:-]+", e) else repr(e) for e in entries)
+    cut = [e[:NOTICE_EXCERPT_LIMIT + 1] for e in entries[:NOTICE_EXCERPT_LIMIT + 1]]
+    text = ", ".join(e if re.fullmatch(r"[A-Za-z0-9_.:-]+", e) else repr(e) for e in cut)
     return text if len(text) <= NOTICE_EXCERPT_LIMIT else text[:NOTICE_EXCERPT_LIMIT - 1] + "…"
 
 
@@ -1412,7 +1413,8 @@ class ConfigLoader:
         stem = path.stem
 
         def said(subject: str, dropped: list[str]) -> None:
-            note(subject, dropped, f"ignoring {subject} {_names_shown(dropped)} in {str(path)!r}: "
+            shown = _names_shown(dropped)
+            note(subject, shown, f"ignoring {subject} {shown} in {str(path)!r}: "
                  f"a project may only narrow the {subject.split('.')[0]} your machine config sets for agent {stem!r}")
 
         ceiling = self._global_agent_section(stem, "tools")

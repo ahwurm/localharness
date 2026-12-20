@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -410,6 +411,22 @@ def test_a_dropped_name_with_a_control_character_is_shown_escaped_and_a_long_lis
     (said,) = _load(g, ws)[0].agent_warnings
     shown = said[len("ignoring tools.add "):said.index(f" in {str(p)!r}")]
     assert len(shown) <= 80 and shown.endswith("…") and said.isprintable()
+
+
+def test_one_large_name_aliased_many_times_is_cut_before_it_is_built(layers):
+    g, ws = layers
+    _yours(g, tools={"inherit": [], "add": ["read"]})
+    (ws / "agents").mkdir(parents=True)
+    (ws / "agents" / "deployer.yaml").write_text(
+        "name: deployer\nrole: r\ntools:\n  inherit: []\n  add:\n    - &s " + "a" * 200_000 + "\n" + "    - *s\n" * 300,
+        encoding="utf-8")
+    tracemalloc.start()
+    try:
+        (said,) = _load(g, ws)[0].agent_warnings
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000 and len(said) < 400 and said.isprintable()
 
 
 def test_a_machine_file_that_does_not_parse_sets_no_ceiling_and_discovery_names_it(layers):
