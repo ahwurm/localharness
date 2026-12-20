@@ -549,7 +549,7 @@ def init_app(
         _scaffold_workspace(endpoint=endpoint, model=model, config_dir=config_dir)
         return
     core_setup(config_dir, endpoint=endpoint, model=model, force=force,
-               interactive=local_operator(no_input), accept_offer=consent_given(accept_offer))
+               interactive=local_operator(no_input or accept_offer), accept_offer=consent_given(accept_offer))
 
 
 ACCEPT_REFUSED_LINE = "--accept-offer fetches the reference model, so it takes no --workspace, --endpoint or --model"

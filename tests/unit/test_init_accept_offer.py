@@ -181,6 +181,17 @@ def test_a_gguf_under_the_model_roots_is_not_fetched_over(hub) -> None:
     assert any("found: found — ~/models/found.gguf" in x for x in lines(hub.lab(hub.machine)))
 
 
+def test_at_a_terminal_the_flag_alone_asks_nothing_about_a_model_found(hub, monkeypatch) -> None:
+    monkeypatch.setattr(workspace, "_stdin_is_a_terminal", lambda: True)
+    monkeypatch.setattr(workspace, "_stdout_is_a_terminal", lambda: True)
+    monkeypatch.setattr(library.interview, "ask", lambda *a, **k: pytest.fail("a question"))
+    _model(hub.home / "models" / "found.gguf")
+    result = hub.lab(hub.machine, "--accept-offer", plan=False)
+    assert (result.exit_code, hub.calls) == (1, [])
+    assert "a model is already on this machine (found, ~/models/found.gguf)" in result.stderr
+    assert not (hub.cfg / "config.yaml").exists() and not model_library.library_path(hub.cfg).exists()
+
+
 def test_a_gguf_declined_earlier_is_not_fetched_over(hub) -> None:
     path = _model(hub.home / "models" / "found.gguf")
     lib = model_library.library_path(hub.cfg)
