@@ -6,7 +6,7 @@ import os
 import pytest
 
 from localharness.core.bus import EventBus
-from localharness.dispatch.adapters.discord import DiscordAdapter
+from localharness.dispatch.adapters.discord import DiscordAdapter, _read_images
 from localharness.dispatch.channel import DispatchChannel
 from tests.dispatch_support import isolate_discord_env
 from tests.unit.test_image_content import png_bytes
@@ -106,3 +106,33 @@ async def test_bot_logs_in_again_after_closing(monkeypatch, tmp_path):
         assert sent.id
     finally:
         await second.close()
+
+
+async def test_bot_reacts_to_its_own_message(monkeypatch, tmp_path):
+    isolate_discord_env(monkeypatch, tmp_path)
+    token, owner = _target()
+    adapter = DiscordAdapter(token)
+    await adapter.connect(_ignore, _ignore)
+    try:
+        conversation = await adapter.owner_conversation(owner)
+        sent = await adapter.send(conversation, LINE)
+        await adapter.react(sent, "✅")
+        shown = await conversation.fetch_message(sent.id)
+        assert "✅" in [str(r.emoji) for r in shown.reactions]
+    finally:
+        await adapter.close()
+
+
+async def test_bot_downloads_the_image_it_sent(monkeypatch, tmp_path):
+    isolate_discord_env(monkeypatch, tmp_path)
+    token, owner = _target()
+    picture = tmp_path / "check.png"
+    picture.write_bytes(png_bytes(8, 8))
+    adapter = DiscordAdapter(token)
+    await adapter.connect(_ignore, _ignore)
+    try:
+        sent = await adapter.send_file(await adapter.owner_conversation(owner), picture, "image/png")
+        parts, notes = await _read_images(sent)
+        assert len(parts) == 1 and notes == []
+    finally:
+        await adapter.close()

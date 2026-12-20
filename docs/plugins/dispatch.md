@@ -123,13 +123,18 @@ The token comes only from `dispatch.discord.token`. The deprecated environment v
 ## Not there yet
 
 - **A turn already running when its account is removed finishes**, and its replies, questions, held-call cards and files go to that account's conversation. A question it is waiting on is denied when it runs out (that account's reaction no longer answers it), and a parked call's notice already in a removed owner's messages stays parked until an account still on the list answers it: `/pending` lists them, `/approve N` or `/deny N` answers one. To end a running turn now, restart the background session with `localharness start --channel discord --autostart on`, which ends it and starts the session again with the settings as they are, or end a session you started at a terminal.
-- **Not yet run against a live Discord server.** The plugin is tested offline against a stand-in for the Discord library: logging in, the reactions and a real file upload are unverified.
+- **Run against a live Discord server:** login with a real token, a scheduled turn's reply, and a typed message answered. Pairing (`plugins pair dispatch`) has not been run live. Everything else here is tested only against the stand-in for the Discord library, and is listed under "What a live run showed" when it has been run.
 - The background session has not been run across a reboot: its unit is tested against a stand-in for the service manager.
 - Scheduled runs are tested against the stand-in only: a run at its due time, a suspend across a due time and a restart after a missed time have not been run against a live server.
 - Attached pictures are tested against the stand-in only: a real Discord upload reaching the model has not been run. Other files (PDFs, text) are still not passed to the model; the turn sees their name nowhere, only the message text.
 - The token is stored as it is in your global `overrides.yaml` (owner-only, mode 600, when LocalHarness writes it); every command shows it as `**********`.
 - There is one settings section, `dispatch.discord.*`. A second chat platform added today would share Discord's token, allow list and channels.
 - `localharness start --help` still lists `discord` while the plugin is off.
+
+## What a live run showed
+
+| Item | What was seen | Date | Version |
+|---|---|---|---|
 
 ## More
 
