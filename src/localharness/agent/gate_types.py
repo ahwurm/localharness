@@ -1020,6 +1020,7 @@ PROTECTED_CONFIG_DIR_ENTRIES: tuple[str, ...] = (
     "declined_workspace_offers.yaml",
     "plugins",
     "browser",
+    "runtimes",
     "external-plugins",
     "project_records.yaml",
     "project_records.yaml.lock",
@@ -1055,7 +1056,8 @@ lists for the model and the model loads and follows, so a write there would be t
 ``affordance/`` holds the skill cue's threshold measured on this machine, so a planted record would choose which skill
 the model is pointed at. ``dispatch/`` holds each chat channel's session lock, which decides the one session that answers it.
 ``schedule/`` holds each agent's schedule record, its approval and its lock, so a planted approval would run a task
-nobody approved and a planted record would skip a due time.
+nobody approved and a planted record would skip a due time. ``runtimes/`` holds the llama.cpp build the harness installed, which
+``server.binary`` launches, so a replaced ``llama-server`` would run at the next launch without a question.
 
 Everything else under a config directory is allowed: ``agents/`` and ``divisions/`` (agent
 definitions — creating one through the harness is the harness working), ``tools/`` (scripts the
@@ -1103,6 +1105,7 @@ PROTECTED_KINDS: dict[str, str] = {
         "~/AppData/Local/Microsoft/Credentials", ".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
     ), "a credentials file"),
     "browser": "a browser sign-in",
+    "runtimes": "a runtime the harness installed",
     ".git": "git's own files",
     ".git/hooks": "a git hook",
 }

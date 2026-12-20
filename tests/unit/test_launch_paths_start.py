@@ -109,7 +109,7 @@ async def test_the_refusal_is_printed_verbatim_not_as_markup(tmp_path, monkeypat
     seen = _boot(tmp_path, monkeypatch, server_block=DECLARED_ONLY, path_binary="/opt/[bold]x/llama-server")
     assert await _drive(tmp_path) == 1
     (args, kwargs), = [pair for pair in seen.err if str(pair[0][0]).startswith("no llama-server")]
-    assert args == (f"{REFUSAL} (PATH has /opt/[bold]x/llama-server)",)
+    assert args == (f"{REFUSAL} (found at /opt/[bold]x/llama-server)",)
     assert kwargs.get("markup") is False and kwargs.get("soft_wrap") is True
 
 
@@ -117,7 +117,7 @@ async def test_a_path_binary_is_named_in_the_refusal_text_only(tmp_path, monkeyp
     seen = _boot(tmp_path, monkeypatch, server_block=DECLARED_ONLY, path_binary="/opt/llama/llama-server")
     assert await _drive(tmp_path) == 1
     assert [line for line in _err_text(seen.err) if line.startswith("no llama-server")] == [
-        "no llama-server — set server.binary (PATH has /opt/llama/llama-server)"]
+        "no llama-server — set server.binary (found at /opt/llama/llama-server)"]
     assert library.INSTALL_LINES["linux"] not in _err_text(seen.err)
     assert seen.started == []
 
@@ -211,7 +211,7 @@ async def test_the_helper_appends_the_path_only_for_llama_cpp(tmp_path, monkeypa
     monkeypatch.setattr(server, "server_pid", lambda _d: None)
     spec = ManagedServerConfig(runtime="llamacpp", model="/x/m.gguf", port=8080)
     assert await _start_managed_server(spec, tmp_path, URL, {}, path_binary="/p/llama-server") == (
-        f"{REFUSAL} (PATH has /p/llama-server)")
+        f"{REFUSAL} (found at /p/llama-server)")
 
 
 # ------------------------------------------------------------------------------- the launch lines

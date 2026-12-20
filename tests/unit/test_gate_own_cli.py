@@ -235,6 +235,7 @@ OFF_THE_LIST = (
     ["plugins", "enable", "dispatch", "--set", "discord.allow=1"],
     ["components", "set", "dispatch.discord.allow", "1"],
     ["start"],
+    ["runtime", "install", "llamacpp"],
     ["start", "--channel", "discord", "--autostart", "on"],
     ["start", "--channel", "discord", "--autostart", "off"],
     ["skills", "--config-dir", "/tmp/x"],

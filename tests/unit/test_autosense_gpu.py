@@ -10,6 +10,8 @@ import pytest
 from localharness.provider import autosense
 from localharness.provider.autosense import GpuReading
 
+pytestmark = pytest.mark.real_gpu_reading
+
 HEADER = ("| NVIDIA-SMI 570.10.01              Driver Version: 570.10.01      CUDA Version: 13.2     |\n"
           "|   0  NVIDIA GeForce RTX 5090   |\n")
 GB10_HEADER = HEADER.replace("570.10.01", "580.95.05").replace("13.2", "13.0")

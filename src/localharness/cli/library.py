@@ -41,7 +41,7 @@ from localharness.config.paths import global_config_dir
 from localharness.config.redact import reveal
 from localharness.core.private_files import NotRegularFile, open_regular
 from localharness.core.which import which_outside_cwd
-from localharness.provider import autosense, model_library, speed_stats
+from localharness.provider import autosense, llamacpp_pin, llamacpp_runtime, model_library, speed_stats
 from localharness.provider import server as managed_server
 from localharness.provider.detector import DEFAULT_PORTS, DetectorResult, detect_provider
 from localharness.provider.refarch import REF_ARCHS, RefArch, default_row, needs_met
@@ -127,6 +127,7 @@ CONFIG_FORCE = ("; localharness init --force --no-input --accept-offer discards 
                 "choices and starts over")
 ROW_PLAN_LINE = "row: {key} — {name} ({status}: {page})"
 MISSING_LLAMACPP = "llama.cpp — localharness runtime install llamacpp"
+MISSING_MANAGED = "the build localharness installs, the only one --yes arms — localharness runtime install llamacpp"
 MISSING_VLLM = "vLLM — localharness init"
 MISSING_MODEL = "the model — localharness init --no-input --accept-offer"
 MISSING_VLLM_MODEL = "the model — localharness init, on a terminal"
@@ -149,9 +150,8 @@ RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory
                     "localharness init --endpoint http://host:port/v1 --model <name>")
 RESULT_NO_ROW = "result: does not run here — no reference row for {os} {arch}. " + ELSEWHERE
 INSTALL_LINES = {
-    "darwin": "brew install llama.cpp",
-    "linux": "a llama.cpp release build for your GPU from github.com/ggml-org/llama.cpp/releases, "
-             "llama-server on PATH — docs/runtimes/llamacpp.md",
+    "darwin": "brew install llama.cpp or localharness runtime install llamacpp",
+    "linux": "localharness runtime install llamacpp (docs/runtimes/llamacpp.md)",
 }
 
 
@@ -842,7 +842,7 @@ def _records(config_path: Path, order: Sequence[model_library.Shown], names: dic
         served = names[first.real]
         server = ManagedServerConfig(runtime="llamacpp", model=str(first.model.path),
                                      mmproj=str(first.model.mmproj) if first.model.mmproj else None,
-                                     served_name=served, port=PRIMARY_PORT, binary=which_outside_cwd("llama-server"))
+                                     served_name=served, port=PRIMARY_PORT, binary=_llama_server(global_config_dir(config_path)))
     peers = _peers(order[1:], names, start=PRIMARY_PORT + 1, taken_names={names[first.real]},
                    taken_ports={PRIMARY_PORT}, vllm=vllm)
     lines = preset_lines(server, served, peers, binary_from=vllm[1] if first.checkpoint else "on PATH",
@@ -1026,7 +1026,7 @@ def record_path(config_path: Path, model: DiscoveredModel, *, first_run: bool, a
                 say: Callable[[str], None] | None = None) -> InitRecords | list[dict] | None:
     """Record one verified file as it is, its record line said first: `server:` on a first run, else a peer in overrides.yaml."""
     say = say or _say
-    binary = which_outside_cwd("llama-server")
+    binary = _llama_server(global_config_dir(config_path))
     if first_run:
         server = ManagedServerConfig(runtime="llamacpp", model=str(model.path), served_name=model.name,
                                      port=PRIMARY_PORT, binary=binary)
@@ -1049,9 +1049,13 @@ def _ram(auto: AutosenseConfig) -> float | None:
     return total * (1 - auto.unified_reserve_ratio)
 
 
+def _llama_server(global_dir: Path) -> str | None:
+    return llamacpp_runtime.managed(global_dir) or which_outside_cwd("llama-server")
+
+
 def _on_path(runtime: str, *, global_dir: Path) -> bool:
     binary = RUNTIMES[runtime].path_binary
-    found = which_outside_cwd(binary) if binary else managed_server.vllm_binary(global_dir)
+    found = _llama_server(global_dir) if binary else managed_server.vllm_binary(global_dir)
     return found is not None
 
 
@@ -1086,11 +1090,22 @@ def _consent(row: RefArch, global_dir: Path) -> str:
     return f" and install {row.pip_package} into {shown_path(managed_server.server_dir(global_dir) / 'venv')}"
 
 
-def _download_question(row: RefArch, memory: float | None, global_dir: Path, *, rows: bool, person: bool) -> interview.Answer:
+def _build_for(row: RefArch, choice: Choice, global_dir: Path) -> llamacpp_runtime.Build | None:
+    """The build the offer installs with the model: a llama.cpp row, no llama-server found, and a build that fits."""
+    if not RUNTIMES[row.runtime].path_binary or _llama_server(global_dir):
+        return None
+    build = llamacpp_runtime.choose_build(choice.plat, choice.machine, choice.reading)
+    return None if isinstance(build, llamacpp_runtime.NoBuild) else build
+
+
+def _download_question(row: RefArch, memory: float | None, global_dir: Path, *, rows: bool, person: bool,
+                       build: llamacpp_runtime.Build | None = None) -> interview.Answer:
     size = _gb(row.bytes)
     what = visible_text(row.file or row.repo)
     question = (OFFER_QUESTION.format(what=what, size=size, free=_gb(memory))
                 if memory is not None and row.bytes <= memory else OFFER_QUESTION_UNKNOWN.format(what=what, size=size))
+    if build is not None:
+        question = question.removesuffix("?") + f" and install llama.cpp {llamacpp_pin.TAG} ({llamacpp_runtime.gb(build.size)})?"
     hint = SMALL_ROW_HINT if RUNTIMES[row.runtime].gguf else f"download {visible_text(row.repo)}" + _consent(row, global_dir)
     options = [Option("download", DOWNLOAD_IT, hint),
                *([Option("rows", SHOW_ROWS, SHOW_ROWS_HINT)] if rows else []),
@@ -1112,9 +1127,19 @@ def _not_now(row: RefArch) -> NotNow:
     return NotNow()
 
 
-def _tell_install(row: RefArch) -> None:
-    if (binary := RUNTIMES[row.runtime].path_binary) and which_outside_cwd(binary) is None and (line := install_line()):
+def _tell_install(row: RefArch, global_dir: Path, build: llamacpp_runtime.Build | None) -> None:
+    if build is None and RUNTIMES[row.runtime].path_binary and _llama_server(global_dir) is None and (line := install_line()):
         _say(line)
+
+
+def _install_build(config_path: Path, build: llamacpp_runtime.Build) -> NotNow | None:
+    try:
+        llamacpp_runtime.install(build, config_path, _say)
+    except llamacpp_runtime.InstallError as exc:
+        err_console.print(str(exc), markup=False, soft_wrap=True)
+        _say(RUN_AGAIN_LINE)
+        return NotNow()
+    return None
 
 
 def _fetch(config_path: Path, row: RefArch, *, person: bool) -> InitRecords | NotNow:
@@ -1227,17 +1252,28 @@ def _found(config_path: Path, auto: AutosenseConfig) -> model_library.Shown | No
     return _ranked(config_path, auto, shown)[0] if shown else None
 
 
-def _runtime(row: RefArch, global_dir: Path) -> tuple[str, str | None]:
-    """The `runtime:` line for the row and the `missing:` line it leaves, if any."""
+def _build_line(build: llamacpp_runtime.Build | llamacpp_runtime.NoBuild) -> str:
+    if isinstance(build, llamacpp_runtime.NoBuild):
+        return f"build: none — {visible_text(build.reason)}"
+    name = build.archives[0][0].removesuffix(".tar.gz")
+    return f"build: {name}{' with its CUDA libraries' if len(build.archives) > 1 else ''} · {llamacpp_runtime.gb(build.size)}"
+
+
+def _runtime(row: RefArch, global_dir: Path, choice: Choice) -> tuple[list[str], str | None, str | None]:
+    """The `runtime:` and `build:` lines for the row, the `missing:` line it leaves, and why no build fits when no llama-server is found either."""
     if binary := RUNTIMES[row.runtime].path_binary:
+        if managed := llamacpp_runtime.managed(global_dir):
+            return [f"runtime: {binary} at {shown_path(managed)} (installed by localharness)"], None, None
         path = which_outside_cwd(binary)
-        if path is None:
-            return f"runtime: {binary} not found", MISSING_LLAMACPP
-        return f"runtime: {binary} at {shown_path(path)} (on PATH)", None
+        build = llamacpp_runtime.choose_build(choice.plat, choice.machine, choice.reading)
+        lines = [f"runtime: {binary} at {shown_path(path)} (on PATH)" if path else f"runtime: {binary} not found", _build_line(build)]
+        if isinstance(build, llamacpp_runtime.NoBuild):
+            return lines, None, None if path else build.reason
+        return lines, MISSING_MANAGED if path else MISSING_LLAMACPP, None
     found = managed_server.vllm_binary(global_dir)
     if found is None:
-        return f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} — installed by localharness init", MISSING_VLLM
-    return f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} at {shown_path(found[0])}", None
+        return [f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} — installed by localharness init"], MISSING_VLLM, None
+    return [f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} at {shown_path(found[0])}"], None, None
 
 
 def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> tuple[list[str], int]:
@@ -1271,8 +1307,10 @@ def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> t
     lines.append(ROW_PLAN_LINE.format(key=row.key, name=visible_text(row.name), status=row.status, page=row.page))
     if not found:
         lines.append(f"model: {visible_text(_where(row))} · {_gb(row.bytes)}")
-    runtime, absent = _runtime(row, global_config_dir(config_path))
-    lines += [runtime, autostart_line]
+    runtime, absent, no_build = _runtime(row, global_config_dir(config_path), choice)
+    lines += [*runtime, autostart_line]
+    if no_build:
+        return [*lines, f"result: does not run here — {visible_text(no_build)}"], 1
     missing += [absent] if absent else []
     if found and not config:
         missing.append(MISSING_FOUND)
@@ -1293,8 +1331,9 @@ def offer(config_path: Path, *, person: bool) -> InitRecords | OfferVllm | NotNo
     sensed = row = choice.sensed
     if row is None:
         return None
-    _tell_install(row)
-    answer = _download_question(row, memory, global_dir, rows=True, person=person)
+    build = _build_for(row, choice, global_dir)
+    _tell_install(row, global_dir, build)
+    answer = _download_question(row, memory, global_dir, rows=True, person=person, build=build)
     if not answer.reached:
         return None
     if answer.keys == ("rows",) and not answer.cancelled:
@@ -1304,11 +1343,14 @@ def offer(config_path: Path, *, person: bool) -> InitRecords | OfferVllm | NotNo
         if picked.cancelled:
             return _not_now(row)
         row = next(r for r in rows if r.key == picked.keys[0])
+        build = _build_for(row, choice, global_dir)
         if row is not sensed:
-            _tell_install(row)
-        answer = _download_question(row, memory, global_dir, rows=False, person=person)
+            _tell_install(row, global_dir, build)
+        answer = _download_question(row, memory, global_dir, rows=False, person=person, build=build)
         if not answer.reached:
             return None
     if answer.cancelled or answer.keys != ("download",):
         return _not_now(row)
+    if build is not None and (failed := _install_build(config_path, build)):
+        return failed
     return _fetch(config_path, row, person=person) if RUNTIMES[row.runtime].gguf else OfferVllm(row)

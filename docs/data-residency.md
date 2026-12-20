@@ -24,7 +24,7 @@ exception is the built-in web search, which uses DuckDuckGo and may be replaced 
 in a later release.
 
 Downloads are the other contact. A model you agree to fetch and memory's small embedding model come from
-Hugging Face, and the tokenizer's vocabulary comes once from its own host. Plugins you turn on, such as phone
+Hugging Face, and the tokenizer's vocabulary comes once from its own host. A llama.cpp build you ask for, with `localharness runtime install llamacpp` or by saying yes to the offer at a terminal, comes from github.com/ggml-org/llama.cpp. Plugins you turn on, such as phone
 push, Discord or an MCP server, contact their own services.
 
 Engines and libraries have settings of their own. vLLM reports usage statistics unless `VLLM_NO_USAGE_STATS=1`

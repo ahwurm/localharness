@@ -80,6 +80,7 @@ def test_every_protected_entry_has_a_kind_and_every_kind_a_consequence():
     ("write", {"path": ".env", "content": "a"}, "a credentials file"),
     ("write", {"path": ".localharness/skills/x/SKILL.md", "content": "a"}, "a skill"),
     ("write", {"path": ".localharness/plugins/x.py", "content": "a"}, "a plugin"),
+    ("write", {"path": ".localharness/runtimes/llamacpp/current/llama-server", "content": "a"}, "a runtime the harness installed"),
     ("write", {"path": ".agents/skills/x/SKILL.md", "content": "a"}, "a skill"),
     ("write", {"path": "~/.bashrc", "content": "a"}, "a shell startup file"),
     ("write", {"path": "~/.ssh/config", "content": "a"}, "a credentials file"),

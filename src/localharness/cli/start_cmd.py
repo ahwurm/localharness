@@ -46,6 +46,7 @@ from localharness.core.private_files import PrivateFileHandler, touch_private
 from localharness.core.which import which_outside_cwd
 from localharness.plugins.channels import (OWN_COMMAND, accepted_channels, channel_names,
                                            plugin_channel_names)
+from localharness.provider import llamacpp_runtime
 from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
 
 if TYPE_CHECKING:
@@ -556,7 +557,7 @@ def _read_session_key(harness: Any) -> str | None:
 
 # ------------------------------------------------------------------ what start senses before the decision
 
-PATH_BINARY_LINE = ("llama-server found on PATH at {path} — written to overrides.yaml as server.binary; "
+PATH_BINARY_LINE = ("llama-server found at {path} — written to overrides.yaml as server.binary; "
                     "nothing launches it until it is confirmed")
 CONFIG_INI_WRITTEN_LINE = ("config.ini ({dir}) differs from server.config_ini — written to overrides.yaml as "
                            "server.config_ini; nothing launches it until it is confirmed")
@@ -974,7 +975,7 @@ async def _start_managed_server(srv: Any, global_dir: Path, base_url: str, launc
     loading, or ask the launch decision BEFORE announcing anything and launch through the lifecycle
     strategy. Returns the decision's refusal line when the launch is refused (nothing stopped,
     nothing announced, nothing started) and None otherwise; raises what `activate` and `wait_ready`
-    raise. ``path_binary`` is a `llama-server` found on PATH: it only reaches the refusal text.
+    raise. ``path_binary`` is the `llama-server` found, installed or on PATH: it only reaches the refusal text.
 
     The posture phrase comes from the effective argv (`effective_posture`), never from the flags,
     and only on a launch this start makes — a start that only waits for a loading server attaches.
@@ -1024,7 +1025,7 @@ async def _start_managed_server(srv: Any, global_dir: Path, base_url: str, launc
     keyed = bool(launch_key)
     decision = managed_server.launch_decision(srv, keyed, peer=peer)
     if decision.refusal is not None:
-        found = f" (PATH has {path_binary})" if path_binary and RUNTIMES[srv.runtime].path_binary else ""
+        found = f" (found at {path_binary})" if path_binary and RUNTIMES[srv.runtime].path_binary else ""
         return decision.refusal + found
     exposed, posture = managed_server.effective_posture(srv, keyed=keyed, decision=decision)
     if notes is not None and notes.suffix and exposed:
@@ -1964,7 +1965,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         workspace, ask=can_ask, trust_flag=trust_flag, channel_mode=channel_mode)
     # Sensed once per start, before the machine-trust decision; this release uses it only in the
     # declared-only refusal text (D-09).
-    path_llama_server = None if list_models else which_outside_cwd("llama-server")
+    path_llama_server = None if list_models else (
+        llamacpp_runtime.managed(server_cfg_path) or which_outside_cwd("llama-server"))
     # Then what the start can tell before it decides (D-08, D-16, D-20): is it about to launch, is a
     # PATH binary to be shown, does a 0.17 `--host` need converting. Its writes are made here, before
     # the one question, so the question shows them as ordinary uncovered entries.
@@ -2397,7 +2399,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         keyed = bool(launch_key)
         launch_decision = managed_server.launch_decision(_serving_spec, keyed, peer=peer_name)
         if launch_decision.refusal is not None:
-            found = (f" (PATH has {path_llama_server})"
+            found = (f" (found at {path_llama_server})"
                      if path_llama_server and RUNTIMES[_serving_spec.runtime].path_binary else "")
             err_console.print(launch_decision.refusal + found, markup=False, soft_wrap=True)
             _say_install_line(launch_decision.refusal, path_llama_server)

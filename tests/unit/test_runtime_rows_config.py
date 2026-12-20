@@ -176,11 +176,11 @@ def test_library_names_mtp_only_for_a_gguf_model_and_shows_checkpoints_as_visibl
     assert library._model_text(ollama) == library.shown_path("tag")
 
 
-def test_library_binary_lookup_uses_the_rows_path_binary(monkeypatch):
+def test_library_binary_lookup_uses_the_rows_path_binary(monkeypatch, tmp_path):
     from localharness.cli import library
     seen = []
     monkeypatch.setattr(library, "which_outside_cwd", lambda b: seen.append(b) or "/x")
     monkeypatch.setattr(library.managed_server, "vllm_binary", lambda d: seen.append("vllm") or None)
-    assert library._on_path("llamacpp", global_dir=None) is True
+    assert library._on_path("llamacpp", global_dir=tmp_path) is True
     assert library._on_path("vllm", global_dir=None) is False
     assert seen == ["llama-server", "vllm"]

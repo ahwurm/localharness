@@ -13,6 +13,8 @@ entry needs your served model id filled in before it will run.
 
 ## Install
 
+On Linux (x86-64 or arm64) and Apple silicon: `localharness runtime install llamacpp`. It fetches the build that uses your GPU and checks it; where none exists for your machine it says so and installs nothing. To build it yourself, or for a GPU that has no build, continue below.
+
 Build `llama-server` from source (there's no single blessed package across distros):
 
 ```bash
@@ -203,7 +205,9 @@ uses:
 - **`-ngl` too high for the box** — an OOM at load shows up in the harness's serve log
   (`~/.localharness/vllm/serve.log` — yes, that directory is named `vllm` even for a
   llama.cpp-managed server; it's a shared, inherited path, not a bug).
-- **`runtime: llamacpp` needs `binary` to launch** — there's no PATH fallback like Ollama/LM Studio get;
-  a config without it still loads, and the launch is refused with `no llama-server — set server.binary`.
+- **`runtime: llamacpp` needs `binary` to launch** — the launch itself does not look on PATH. `init` and `start` find
+  `llama-server` (the one `localharness runtime install` put under the config folder, else the one on PATH) and write its
+  absolute path as `server.binary`, which `start` asks about once; a config with no binary still loads, and the launch is
+  refused with `no llama-server — set server.binary`.
 - **Port defaults to 8081** (vLLM's convention) if you omit `port:` — always set it to `8080`
   explicitly for llama.cpp, as shown above.

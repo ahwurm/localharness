@@ -65,7 +65,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from rich.console import Console
 
-from localharness.core.run_folder import is_private
+from localharness.core.run_folder import agent_command, is_private
 from localharness.core.sanitize import visible_text
 
 log = logging.getLogger(__name__)
@@ -243,7 +243,7 @@ def _stdout_is_a_terminal() -> bool:
 
 def local_operator(no_input: bool) -> bool:
     """A person is here: a tty on stdin and stdout, no LOCALHARNESS_COMMIT, not --no-input."""
-    return (not no_input and "LOCALHARNESS_COMMIT" not in os.environ
+    return (not no_input and not agent_command()
             and _stdin_is_a_terminal() and _stdout_is_a_terminal())
 
 

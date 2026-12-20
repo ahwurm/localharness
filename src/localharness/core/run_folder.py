@@ -187,6 +187,11 @@ def scratch_of(run: RunFolder | None, workspace_root: str | None) -> Path | None
     return run.scratch if inside else None
 
 
+def agent_command() -> bool:
+    """The harness's own model started this process: the commit marker is in the environment."""
+    return COMMIT_MARKER in os.environ
+
+
 def command_env(run: RunFolder | None, workspace_root: str | None = None) -> dict[str, str]:
     """What every command the agent runs carries: the commit marker, and the run's folders when it has scratch."""
     env = {COMMIT_MARKER: "private" if run and run.private else "1"}

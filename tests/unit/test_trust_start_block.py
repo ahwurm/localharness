@@ -302,7 +302,7 @@ def test_the_question_lists_the_path_binary_and_a_yes_records_it(g, monkeypatch)
 def test_a_start_that_cannot_ask_writes_nothing_and_withholds_nothing(g, monkeypatch):
     """WR-01: a headless start has no question to put, so it neither rewrites overrides.yaml for a
     binary it cannot get confirmed nor drops `server:` for one; the declared-only record keeps its
-    refusal text (`... (PATH has <path>)`)."""
+    refusal text (`... (found at <path>)`)."""
     _config(g, server=DECLARED)
     _record(g)
     sensed = _sense_before_trust(g, can_ask=False, path_binary=PATH_BIN)
@@ -467,7 +467,7 @@ def test_a_no_keeps_the_rest_of_the_servers_overlay(g):
 
 async def test_a_headless_start_writes_nothing_and_launches_nothing(tmp_path, monkeypatch):
     """WR-01: no question can be put, so overrides.yaml is untouched and the refusal keeps its
-    `(PATH has ...)` suffix."""
+    `(found at ...)` suffix."""
     seen = _boot(tmp_path, monkeypatch, server_block=DECLARED_ONLY, path_binary=PATH_BIN)
     _record(tmp_path)
 
@@ -475,7 +475,7 @@ async def test_a_headless_start_writes_nothing_and_launches_nothing(tmp_path, mo
 
     assert seen.started == []
     assert _overrides(tmp_path) == {} and _audit(tmp_path) == []
-    assert any(f"(PATH has {PATH_BIN})" in line for line in
+    assert any(f"(found at {PATH_BIN})" in line for line in
                (" ".join(map(str, a)) for a, _ in seen.err))
 
 

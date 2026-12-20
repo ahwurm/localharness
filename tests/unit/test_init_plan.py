@@ -21,6 +21,7 @@ from localharness.provider.detector import DetectorResult
 from localharness.provider.refarch import DGX_SPARK, RTX_4060
 from tests.unit.test_init_discovery_records import _model
 
+pytestmark = pytest.mark.real_gpu_reading
 runner = CliRunner()
 real_reading = autosense.gpu_reading
 MIB = 2**20
@@ -42,6 +43,14 @@ ELSEWHERE = "serve a model elsewhere: localharness init --endpoint http://host:p
 OFF = "autostart: off · linger off — at boot too after: loginctl enable-linger tester"
 UNAVAILABLE = "autostart: unavailable — no systemctl here"
 LLAMA_MISSING = "missing: llama.cpp — localharness runtime install llamacpp"
+MANAGED_MISSING = ("missing: the build localharness installs, the only one --yes arms — "
+                   "localharness runtime install llamacpp")
+BUILD_5090 = "build: llama-b13368-bin-ubuntu-cuda-12.8-x64 with its CUDA libraries · 0.84 GB"
+BUILD_GB10 = "build: llama-b13368-bin-ubuntu-cuda-13.5-arm64 with its CUDA libraries · 0.78 GB"
+BUILD_MAC = "build: llama-b13368-bin-macos-arm64 · 0.02 GB"
+BUILD_AMD = "build: llama-b13368-bin-ubuntu-vulkan-x64 · 0.03 GB"
+OLD_DRIVER = ("The NVIDIA driver here supports CUDA 12.2; the oldest published llama.cpp GPU build needs 12.8 "
+              "(driver 570 or later). Update the NVIDIA driver, then run this again.")
 MODEL_MISSING = "missing: the model — localharness init --no-input --accept-offer"
 ANSWERING = DetectorResult(True, "llamacpp", "http://localhost:8081/v1", ["m1"], "m1", 1.0)
 
@@ -113,15 +122,23 @@ def test_the_owners_machine_runs_here_with_two_steps_missing(lab) -> None:
     result = lab(Machine())
     assert (result.exit_code, lines(result)) == (0, [
         "os: linux x86_64", GPU_5090, MEMORY_5090, SERVER_NONE, ROW_4060, MODEL_4060, "runtime: llama-server not found",
-        OFF, LLAMA_MISSING, MODEL_MISSING, "result: runs here — 2 steps missing"])
+        BUILD_5090, OFF, LLAMA_MISSING, MODEL_MISSING, "result: runs here — 2 steps missing"])
 
 
 MACHINES = {
     "everything there": (Machine(llama=True, gguf=True), 0, [
         "os: linux x86_64", GPU_5090, MEMORY_5090, SERVER_NONE,
         "found: found — ~/models/found.gguf; init sets it up at a terminal, and --accept-offer fetches nothing here",
-        ROW_4060, "runtime: llama-server at /opt/llama-server (on PATH)", OFF,
-        "missing: the model found here — localharness init, on a terminal", "result: runs here — 1 step missing"]),
+        ROW_4060, "runtime: llama-server at /opt/llama-server (on PATH)", BUILD_5090, OFF, MANAGED_MISSING,
+        "missing: the model found here — localharness init, on a terminal", "result: runs here — 2 steps missing"]),
+    "an old driver and no llama-server": (Machine(reading=replace(RTX_5090, cuda=(12, 2))), 1, [
+        "os: linux x86_64", "gpu: NVIDIA GeForce RTX 5090 · driver 570.10.01 · CUDA 12.2 · compute 12.0 · 34.2 GB",
+        MEMORY_5090, SERVER_NONE, ROW_4060, MODEL_4060, "runtime: llama-server not found", "build: none — " + OLD_DRIVER, OFF,
+        "result: does not run here — " + OLD_DRIVER]),
+    "an old driver and a llama-server on path": (Machine(reading=replace(RTX_5090, cuda=(12, 2)), llama=True), 0, [
+        "os: linux x86_64", "gpu: NVIDIA GeForce RTX 5090 · driver 570.10.01 · CUDA 12.2 · compute 12.0 · 34.2 GB",
+        MEMORY_5090, SERVER_NONE, ROW_4060, MODEL_4060, "runtime: llama-server at /opt/llama-server (on PATH)",
+        "build: none — " + OLD_DRIVER, OFF, MODEL_MISSING, "result: runs here — 1 step missing"]),
     "a server that answers": (Machine(detected=ANSWERING), 0, [
         "os: linux x86_64", GPU_5090, MEMORY_5090, "server: answering at http://localhost:8081/v1 (llamacpp, 1 models)", OFF,
         "result: runs here — a server already answers; localharness init uses it"]),
@@ -161,12 +178,13 @@ MACHINES = {
         "localharness init --endpoint http://host:port/v1 --model <name>"]),
     "apple silicon": (Machine(reading=APPLE, platform="darwin", arch="arm64", systemctl=False, ram=(16e9, 12e9)), 0, [
         "os: darwin arm64", "gpu: Apple silicon", "memory: 13.6 GB usable of unified memory after a 15% reserve", SERVER_NONE,
-        ROW_4060, MODEL_4060, "runtime: llama-server not found", UNAVAILABLE, LLAMA_MISSING, MODEL_MISSING,
+        ROW_4060, MODEL_4060, "runtime: llama-server not found", BUILD_MAC, UNAVAILABLE, LLAMA_MISSING, MODEL_MISSING,
         "result: runs here — 2 steps missing"]),
     "a gb10": (Machine(reading=GB10, arch="aarch64"), 0, [
         "os: linux aarch64", "gpu: NVIDIA GB10 · driver 580.95.05 · CUDA 13.0 · compute 12.1",
         "memory: 38.4 GB usable of unified memory after a 15% reserve", SERVER_NONE, ROW_4060, MODEL_4060,
-        "runtime: llama-server not found", OFF, LLAMA_MISSING, MODEL_MISSING, "result: runs here — 2 steps missing"]),
+        "runtime: llama-server not found", BUILD_GB10, OFF, LLAMA_MISSING, MODEL_MISSING,
+        "result: runs here — 2 steps missing"]),
     "a gb10 with vllm": (Machine(reading=GB10, arch="aarch64", vllm=True), 0, [
         "os: linux aarch64", "gpu: NVIDIA GB10 · driver 580.95.05 · CUDA 13.0 · compute 12.1",
         "memory: 38.4 GB usable of unified memory after a 15% reserve", SERVER_NONE,
@@ -176,7 +194,7 @@ MACHINES = {
     "amd with vram": (Machine(reading=AMD_16), 0, [
         "os: linux x86_64", "gpu: AMD GPU · 17.2 GB",
         "memory: 16.1 GB free of 17.2 GB, read from /sys/class/drm · 14.5 GB usable after a 10% margin", SERVER_NONE,
-        ROW_4060, MODEL_4060, "runtime: llama-server not found", OFF, LLAMA_MISSING, MODEL_MISSING,
+        ROW_4060, MODEL_4060, "runtime: llama-server not found", BUILD_AMD, OFF, LLAMA_MISSING, MODEL_MISSING,
         "result: runs here — 2 steps missing"]),
     "amd without enough vram, plenty of ram": (Machine(reading=AMD_2), 1, [
         "os: linux x86_64", "gpu: AMD GPU · 2.1 GB",
@@ -209,7 +227,7 @@ def test_a_kept_config_is_said(lab) -> None:
         SERVER_NONE,
         "config: exists — init keeps it; localharness init --force --no-input --accept-offer discards the saved "
         "server and model choices and starts over",
-        ROW_4060, MODEL_4060, "runtime: llama-server not found", OFF, LLAMA_MISSING,
+        ROW_4060, MODEL_4060, "runtime: llama-server not found", BUILD_5090, OFF, LLAMA_MISSING,
         "missing: the model — init keeps the config and fetches nothing; the config: line says how to start over",
         "result: runs here — 2 steps missing"])
     before = tree(lab.cfg)
@@ -217,13 +235,23 @@ def test_a_kept_config_is_said(lab) -> None:
     assert (found.exit_code, lines(found)[3:]) == (0, [
         SERVER_NONE,
         "found: found — ~/models/found.gguf; the model is here, and init keeps the config and fetches nothing",
-        "config: exists — init keeps it", ROW_4060, "runtime: llama-server at /opt/llama-server (on PATH)", OFF,
-        "result: runs here — nothing missing"])
+        "config: exists — init keeps it", ROW_4060, "runtime: llama-server at /opt/llama-server (on PATH)", BUILD_5090, OFF,
+        MANAGED_MISSING, "result: runs here — 1 step missing"])
     served = lab(Machine(config=True, detected=ANSWERING))
     assert (served.exit_code, lines(served)[3:]) == (0, [
         "server: answering at http://localhost:8081/v1 (llamacpp, 1 models)", "config: exists — init keeps it", OFF,
         "result: runs here — a server already answers; localharness init uses it"])
     assert tree(lab.cfg) == before
+
+
+def test_a_build_localharness_installed_is_said_and_needs_no_build_or_step(lab) -> None:
+    folder = lab.cfg / "runtimes" / "llamacpp" / "b1-cuda-12.8-x64"
+    folder.mkdir(parents=True)
+    (folder / "llama-server").write_text("x")
+    (lab.cfg / "runtimes" / "llamacpp" / "current").symlink_to(folder.name)
+    result = lab(Machine(llama=True))
+    assert f"runtime: llama-server at {folder / 'llama-server'} (installed by localharness)" in lines(result)
+    assert not any(x.startswith(("build: ", "missing: llama", "missing: the build")) for x in lines(result))
 
 
 def test_a_model_declined_earlier_is_found(lab) -> None:

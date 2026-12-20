@@ -19,6 +19,7 @@ from localharness.core.bus import EventBus
 from localharness.core.events import ScenarioCompleted
 from localharness.bench.runner import resolve_run_path
 from localharness.memory.sqlite import MemoryStore
+from localharness.provider.autosense import GpuReading
 
 
 @pytest.fixture
@@ -289,13 +290,15 @@ def _no_real_sockets(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_gpu_query(request, monkeypatch):
     """No test runs the developer's nvidia-smi: autosense finds none, so `_smi` answers None and free memory is
-    unknown. A test that fakes the GPU patches `which_outside_cwd`, `_smi` or `_run_nvidia_smi` after this, and a
+    unknown, and `gpu_reading` finds no GPU unless the test carries `@pytest.mark.real_gpu_reading`. A test that fakes the GPU patches `which_outside_cwd`, `_smi` or `_run_nvidia_smi` after this, and a
     `live_*` or `real_sockets` test keeps the real lookup."""
     if request.node.get_closest_marker("real_sockets") or any(
             mark.name.startswith("live") for mark in request.node.iter_markers()):
         yield
         return
     monkeypatch.setattr("localharness.provider.autosense.which_outside_cwd", lambda name: None)
+    if not request.node.get_closest_marker("real_gpu_reading"):
+        monkeypatch.setattr("localharness.provider.autosense.gpu_reading", lambda: GpuReading())
     yield
 
 

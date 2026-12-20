@@ -18,6 +18,7 @@ from localharness.cli.model_cmd import model
 from localharness.cli.plugin_mount import PluginCommandGroup
 from localharness.cli.plugins_cmd import plugins_app
 from localharness.cli.run_cmd import RUN_HELP, run_app
+from localharness.cli.runtime_cmd import runtime_app
 from localharness.cli.serve_cmd import serve
 from localharness.cli.skills_cmd import skills
 from localharness.cli.start_cmd import start_app
@@ -56,6 +57,7 @@ app.add_typer(bench_app, name="bench")
 app.add_typer(components_app, name="components")
 app.add_typer(config_app, name="config")
 app.add_typer(plugins_app, name="plugins")
+app.add_typer(runtime_app, name="runtime")
 
 
 def _version_callback(value: bool) -> None:
