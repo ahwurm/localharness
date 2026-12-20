@@ -431,6 +431,7 @@ class ToolRegistry:
         return self._tools_named(name) or self._tools_named(_bare_name(name))
 
     def _find_tool_by_name(self, name: str, agent_id: str | None) -> ToolProtocol | None:
+        """The tool any scope bears under `name`, whoever holds it: tells "exists but not permitted" from "unknown"; not the rule for what an agent holds (`_finder` is)."""
         held = self.mcp_tools_for(agent_id)
         for bucket in [
             self._tools["global"],
@@ -489,7 +490,7 @@ class ToolRegistry:
         return find
 
     def _holder(self, find: Callable[[str], tuple[ToolProtocol, str] | None], tool_config: Any) -> Callable[[str], tuple[ToolProtocol | None, bool]]:
-        """`hold(name)` is the tool the agent holds under `name` and whether it holds it under that spelling; the `add` and `deny` entries are resolved once."""
+        """`hold(name)` is the tool the agent holds and whether `name` is its own spelling, so it is shown; the `add` and `deny` entries are resolved once."""
         def naming(entries: Any) -> set[int]:
             return {id(hit[0]) for entry in entries or [] if (hit := find(entry)) is not None}
 
