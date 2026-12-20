@@ -209,7 +209,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" if g.expand else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows and pages" if g.expand else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 

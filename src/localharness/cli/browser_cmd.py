@@ -38,7 +38,9 @@ WITHHOLDS = ('Before {agent} sees a page, the model it runs on reads it and the 
 EXPANDS = f"""  in a list of mails that opens the mail, and the mail may then be marked read; elsewhere it does what that link does on the site
   which rows it opens is its choice, and text on a page can ask it to
   the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
-  at most {bg.EXPAND_CALLS} times each time the agent is asked, and you are not asked for each one"""
+  it can also read the next pages of a list on a site the harness knows, by loading the address of that page; which pages it reads is its choice, and text on a page can ask it to
+  at most {bg.EXPAND_CALLS} times each time the agent is asked to open a row and {bg.PAGE_CALLS} times to read a page, and you are not asked for each one"""
+ALLOWS = "open rows and read further pages"
 PROFILE_LINES = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
 PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
 APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
@@ -104,7 +106,7 @@ def _relogin(grant: bg.Grant) -> str:
 
 def _then(grant: bg.Grant) -> str:
     """The line under a printed `login` command that gives the reader its permission again, when it had it."""
-    return f"\nThen, to let it open rows again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
+    return f"\nThen, to let it {ALLOWS} again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
 
 
 def _differs(old: bg.Grant, sites: tuple[str, ...], contacts: tuple[str, ...]) -> str | None:
@@ -197,7 +199,7 @@ def _grant_page(shown: Sequence[bg.Grant], already: Sequence[bg.Grant] = ()) -> 
                 f"<p class=label>hosts those pages may contact</p><ul>{items(g.contacts)}</ul>\n"
                 + (f"<p class=label>withheld before the agent sees a page</p>"
                    f"<p>{e(WITHHOLDS.format(agent=g.agent, line=g.withhold))}</p>\n" if g.withhold else "") +
-                (f"<p class=label>opens rows of its pages</p><ul>{items(tuple(map(str.strip, EXPANDS.splitlines())))}</ul>\n"
+                (f"<p class=label>opens rows and reads further list pages</p><ul>{items(tuple(map(str.strip, EXPANDS.splitlines())))}</ul>\n"
                    if g.expand else "") +
                 f'<a href="https://{e(g.sites[0])}">{"Open" if already else "Sign in at"} {e(bg.split_site(g.sites[0])[0])}</a>\n')
 
@@ -624,15 +626,15 @@ def expand(
     off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
-    """Let a sign-in's agent open one row at a time of a page it has read, with expand_email: in a list of mails that opens the mail, which may then be marked read. --off takes it back."""
+    """Let a sign-in's agent open one row at a time of a page it has read, with expand_email: in a list of mails that opens the mail, which may then be marked read; with a list's next pages it can also read, by an address the harness builds. --off takes it back."""
     _change(
         name, agent, config_dir, lambda g: dataclasses.replace(g, expand=not off),
-        same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} open rows.",
-        terminal="" if off else f"Letting an agent open rows through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
+        same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} {ALLOWS}.",
+        terminal="" if off else f"Letting an agent {ALLOWS} through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
         question=lambda g: [f"{g.agent} reads these pages through sign-in {name}: {', '.join(g.sites)}",
                             "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
                             *EXPANDS.splitlines()],
-        prompt=lambda old, g: "" if off else f"Let {g.agent} open rows on these pages?",
-        said=lambda g, alone: [f"Sign-in {name} no longer lets {g.agent} open rows." if off else
-                               f"Sign-in {name} now lets {g.agent} open rows, from the next time it is asked. To take it back: "
+        prompt=lambda old, g: "" if off else f"Let {g.agent} {ALLOWS} of a list on these pages?",
+        said=lambda g, alone: [f"Sign-in {name} no longer lets {g.agent} open rows or read further pages." if off else
+                               f"Sign-in {name} now lets {g.agent} {ALLOWS} of a list, from the next time it is asked. To take it back: "
                                f"localharness browser expand {name}{'' if alone else f' --agent {g.agent}'} --off"])
