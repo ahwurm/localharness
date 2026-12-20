@@ -37,12 +37,26 @@ schedule:
   task: Say what day it is and list the files in the folder.
 ```
 
+`schedule` is also a list, with up to 6 entries:
+
+```yaml
+schedule:
+  - cron: "0 7 * * *"
+    timezone: Europe/Berlin
+    task: Give the morning brief.
+  - cron: "0 17 * * *"
+    timezone: Europe/Berlin
+    task: Wrap up the day's mail.
+```
+
+A list holds up to 6 entries. Each is approved by itself: on shows every entry, marks the ones already approved, and asks once for the rest. Change the time of one and only that one waits for approval; the others keep running. A time missed while the session was down runs once for each entry, the oldest first. A later entry at the same cron and zone as an earlier one is skipped, and the owner is told. To change a time, edit the file and run on again.
+
 ```bash
 localharness start --channel discord --autostart on       # shows the schedule and asks before it runs with nobody watching
 localharness start --channel discord --autostart status   # shows the schedule, whether it is approved, its next and last run
 ```
 
-`on` prints the cron, the zone, the whole task and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`.
+`on` prints the cron, the zone, the whole task and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task of an entry has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`.
 
 ## What it adds
 

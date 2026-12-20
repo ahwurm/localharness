@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Added
+- **An agent can have several schedules** — `schedule` is one mapping as before or a list of up to 6, each with its own cron, zone and task. Each entry is approved by itself: `--autostart on` shows every entry and asks once, changing one entry waits for approval of that entry alone and the others keep running, and `--autostart status` shows each with its next and last run. A missed time runs once for each entry, the oldest first, one after the other. A schedule you approved before keeps running with no new question.
+
 ## [0.37.0] — 2026-12-20
 
 ### Added

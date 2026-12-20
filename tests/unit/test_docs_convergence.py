@@ -1658,6 +1658,34 @@ def test_the_0_37_0_changelog_entry_bites():
     assert check_0_37_0_entry(_swap(good, RELEASE_0_37_0_HEADER, "## [0.37.0] — 2026-12-11")) == missing
 
 
+SEVERAL_SCHEDULES_NEEDLES = {
+    "docs/plugins/dispatch.md": (
+        "`schedule` is also a list, with up to 6 entries:",
+        "A list holds up to 6 entries. Each is approved by itself: on shows every entry, marks the ones already approved, and asks once for the rest.",
+        "Change the time of one and only that one waits for approval; the others keep running.",
+        "A time missed while the session was down runs once for each entry, the oldest first.",
+        "A later entry at the same cron and zone as an earlier one is skipped, and the owner is told.",
+        "To change a time, edit the file and run on again.",
+        "It asks again only when the cron, the zone or the task of an entry has changed.",
+    ),
+    "CHANGELOG.md": (
+        "## [Unreleased] ### Added - **An agent can have several schedules** — `schedule` is one mapping as before or a list of up to 6",
+        "A missed time runs once for each entry, the oldest first, one after the other. A schedule you approved before keeps running with no new question.",
+    ),
+}
+
+
+@pytest.mark.parametrize("rel", SEVERAL_SCHEDULES_NEEDLES)
+def test_the_docs_say_an_agent_can_have_several_schedules(rel):
+    for needle in SEVERAL_SCHEDULES_NEEDLES[rel]:
+        assert needle in _flat(rel), needle
+        assert needle not in _flat_of(_swap(_read(rel), needle, "x")), needle
+
+
+def _flat_of(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _good_changelog() -> str:
     return (
         "# Changelog\n\n## [Unreleased]\n\nThis release adds plugins.\n\n### Added\n"
