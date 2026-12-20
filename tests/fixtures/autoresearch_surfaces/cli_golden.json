@@ -152,6 +152,7 @@
     "components",
     "config",
     "plugins",
+    "runtime",
     "autoresearch",
     "experiment",
     "memory",
@@ -213,6 +214,10 @@
     [
       "run",
       "Do one task and exit."
+    ],
+    [
+      "runtime",
+      "Install a model runtime the harness can launch."
     ],
     [
       "skills",
