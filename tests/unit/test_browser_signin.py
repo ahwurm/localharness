@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
+import importlib.util
 import json
 import os
 import re
@@ -37,12 +38,19 @@ URL = "https://calendar.google.com/calendar/u/0/r/day"
 COOKIE = "COOKIE-VALUE-9f3a"
 
 
+def playwright_there(monkeypatch) -> None:
+    """`login` finds the package it asks for, whether or not this environment has it."""
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: object() if name == "playwright" else find_spec(name, *a))
+
+
 @pytest.fixture(autouse=True)
 def cfg(monkeypatch, tmp_path):
     """The machine config dir of every test here; the environment names another one, which nothing may touch."""
     monkeypatch.setenv("LOCALHARNESS_DIR", str(tmp_path / "from-env"))
     monkeypatch.delenv("LOCALHARNESS_HOME", raising=False)
     monkeypatch.chdir(tmp_path)
+    playwright_there(monkeypatch)
     return tmp_path / "cfg"
 
 

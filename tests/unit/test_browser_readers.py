@@ -16,7 +16,7 @@ from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin import browser_plugin, browser_signin
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome
 from tests.unit.test_browser_signin import (  # noqa: F401  (cfg and world are fixtures)
-    COOKIE, SIGNED_OUT, URL, browser_file, cfg, make_grant, read, runner, saved, world)
+    COOKIE, SIGNED_OUT, URL, browser_file, cfg, make_grant, playwright_there, read, runner, saved, world)
 
 MAIL, INBOX = "mail-reader", "https://mail.google.com/mail"
 LAPSED = Outcome("lapsed", place=SIGNED_OUT)
@@ -357,6 +357,7 @@ def test_an_add_is_refused_with_its_line_and_nothing_touched(desk, cfg, monkeypa
     alone = "Letting another agent read through sign-in google needs you at a terminal, with no pipe on its input or output."
     assert refused(desk, cfg) == (1, alone)
     monkeypatch.undo()
+    playwright_there(monkeypatch)
     monkeypatch.setattr("localharness.cli.workspace._stdin_is_a_terminal", lambda: True)
     monkeypatch.setattr("localharness.cli.workspace._stdout_is_a_terminal", lambda: True)
     monkeypatch.setenv("LOCALHARNESS_COMMIT", "1")
