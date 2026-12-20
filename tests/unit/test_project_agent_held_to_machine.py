@@ -188,8 +188,11 @@ def test_the_hold_does_not_depend_on_permissions_being_a_mapping(layers, monkeyp
 @pytest.mark.parametrize("theirs", [
     {"tools": {"inherit": [], "add": "bash_exec"}}, {"tools": "all"}, {"tools": None}, {"tools": {"inherit": 5}},
     {"tools": {"deny": None}}, {"delegates": "a-b"}, {"delegates": [1]},
+    {"tools": {"inherit": [], "add": ["read", ["x"]]}}, {"tools": {"inherit": [{"a": 1}], "add": []}},
+    {"delegates": ["a-b", ["q"]]}, {"delegates": ["a-b", {"q": 1}]},
 ], ids=["add-a-string", "tools-a-string", "tools-null", "inherit-a-number", "deny-null", "delegates-a-string",
-        "delegates-a-number"])
+        "delegates-a-number", "add-a-list-entry", "inherit-a-mapping-entry", "delegates-a-list-entry",
+        "delegates-a-mapping-entry"])
 def test_a_project_value_of_the_wrong_type_is_refused_by_validation_not_narrowed(layers, theirs):
     g, ws = layers
     _yours(g, tools={"inherit": [], "add": ["read"]}, delegates=["a-b"])

@@ -1437,8 +1437,10 @@ class ConfigLoader:
                     held["deny"] = [*deny, *(e for e in deny_up if e not in deny)]
                 merged["tools"] = {**tools, **held}
                 for key, before in (("inherit", inherit), ("add", add)):
-                    if key in held and key in raw["tools"] and (dropped := [e for e in before if e not in held[key]]):
-                        said(f"tools.{key}", dropped)
+                    if key in held and key in raw["tools"]:
+                        kept = set(held[key])
+                        if dropped := [e for e in before if e not in kept]:
+                            said(f"tools.{key}", dropped)
 
         delegates = self._global_agent_value(stem, None, "delegates")
         if delegates is _UNSET or delegates is None:
@@ -1450,7 +1452,8 @@ class ConfigLoader:
         elif mine is not None:
             known = {n.replace("_", "-") for n in allowed}
             merged["delegates"] = [n for n in mine if n.replace("_", "-") in known]
-            if dropped := [n for n in mine if n not in merged["delegates"]]:
+            kept = set(merged["delegates"])
+            if dropped := [n for n in mine if n not in kept]:
                 said("delegates", dropped)
 
     def load_harness(self) -> HarnessConfig:
