@@ -1592,13 +1592,12 @@ def plugins_pair(name: Name, config_dir: ConfigDir = None) -> None:
     if name != "dispatch":
         shell_report("refused", "Only dispatch can be paired: localharness plugins pair dispatch")
         raise typer.Exit(code=2)
-    from localharness.dispatch import pairing
-
     resolution, loader, _ = _resolve(config_dir, json_output=False)
     entry = _entry(resolution, loader, name, False)
     if name not in resolution.settings:
         shell_report("refused", _invalid_reason(resolution, name))
         raise typer.Exit(code=2)
+    pairing = resolution.classes[name].pairing()
     stored = partial(_stored_node, resolution, loader, entry)
     if not stored("discord.token").get_secret_value():
         shell_report("refused", "No bot token yet. Set it first: localharness plugins enable dispatch")

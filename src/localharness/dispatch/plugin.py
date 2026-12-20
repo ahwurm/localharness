@@ -94,6 +94,11 @@ class DispatchPlugin(Plugin):
 
     Allowlisted messages become turns; replies and permission asks go back to the chat."""
 
+    @staticmethod
+    def pairing():
+        from localharness.dispatch import pairing
+        return pairing
+
     manifest = PluginManifest(
         name="dispatch", version="0.1.0", kind="channel", enabled_by_default=False,
         requires_extra="dispatch", channels=("discord",),

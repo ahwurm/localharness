@@ -348,7 +348,7 @@ async def test_enable_pass_a_failing_check_carries_the_help_and_the_failing_row_
 
 
 async def test_enable_pass_a_skipped_check_is_check_skipped(layers) -> None:
-    result, _ = await _enable(layers, "ask", Talk(["box-skip", "tok"]))
+    result, _ = await _enable(layers, "ask", Talk(["box-skip", ""]))
 
     assert (result.kind, result.loads, result.step.skipped_check, result.step.failed_check) == (
         "check_skipped", True, "not paired", "")
