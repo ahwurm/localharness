@@ -25,3 +25,12 @@ def test_security_notes_say_the_owner_is_machine_level_and_a_question_is_never_s
     assert "The owner is set in machine-level config." in text
     assert "A question that holds a turn is never sent first." in text
     assert "\n- `dispatch.discord.owner`\n" in text and text.count("`dispatch.discord.owner`") >= 2
+
+
+def test_the_dispatch_page_names_pairing_the_permissions_and_the_invite_number():
+    from localharness.dispatch.adapters.discord import INVITE_PERMISSIONS
+
+    page = _text("docs/plugins/dispatch.md")
+    assert "localharness plugins pair dispatch" in page and f"permissions={INVITE_PERMISSIONS}" in page
+    for permission in ("View Channel", "Send Messages", "Add Reactions", "Attach Files", "Read Message History"):
+        assert permission in page

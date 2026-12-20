@@ -6,12 +6,15 @@ The `dispatch` plugin lets you drive a LocalHarness session from Discord: `local
 
 ```bash
 uv tool install 'localharness[dispatch]'    # discord.py
-localharness plugins enable dispatch --set discord.token=… --set discord.allow=<your user id>
+localharness plugins enable dispatch --set discord.token=…
+localharness plugins pair dispatch          # adds your Discord account
 localharness start --channel discord
 localharness plugins disable dispatch
 ```
 
-On a terminal, `plugins enable dispatch` with no `--set`, or `/plugins enable dispatch` in a running session while it is not set up, asks for the bot token (nothing shows as you type, and a stored token is never shown) and your Discord user id(s); Enter on a question writes nothing. It then checks the settings, without logging in to Discord, and ends with the next step: `localharness start --channel discord`. When the check does not pass it also prints a prompt to paste into your coding agent, and that prompt never holds the token. Without the `dispatch` extra it names the install command and asks nothing. In the Discord Developer Portal, turn on your bot's Message Content intent and invite it to your server; your user id comes from Discord's Developer Mode (right-click your name, Copy User ID). `start --channel discord` refuses when the plugin is off, the extra is missing, the token is empty or the allow list is empty, and it never falls back to the terminal.
+Pairing is how your account gets on the allow list; or, if you know your user ID, add `--set discord.allow=<id>` to the `enable` line and skip it.
+
+On a terminal, `plugins enable dispatch` with no `--set`, or `/plugins enable dispatch` in a running session while it is not set up, asks for the bot token (nothing shows as you type, and a stored token is never shown); Enter on the question writes nothing. It then checks the settings, without logging in to Discord, and ends with the next step: `localharness start --channel discord`. When the check does not pass it also prints a prompt to paste into your coding agent, and that prompt never holds the token. Without the `dispatch` extra it names the install command and asks nothing. In the Discord Developer Portal, turn on your bot's Message Content intent and invite it to your server. Then add your account with `localharness plugins pair dispatch`, run yourself at a terminal (see Pairing below). `start --channel discord` refuses when the plugin is off, the extra is missing, the token is empty or the allow list is empty, and it never falls back to the terminal.
 
 To keep the session running without a terminal:
 
@@ -22,6 +25,26 @@ localharness start --channel discord --autostart off
 ```
 
 `localharness start --channel discord --autostart on`, run at a terminal, writes a systemd user unit that starts the session at login, and at boot once `loginctl enable-linger` is on, and starts it again 30 seconds after it ends, `/quit` included; a fault only you can fix stops it, and `status` says which kind and names the command that shows its log. It needs the owner set (one allowed account, or `discord.owner`) and a machine-level agent (`--agent <id>`; without it, the one the unit already runs, else the one `start` opens), and lists everything missing at once. The session works in its own folder, `~/.local/state/localharness/background/discord/`, which the harness makes and trusts while it is empty and `off` keeps; it loads no agent, skill, instruction file or MCP server from that folder. Turn on the model unit too, `localharness model --autostart on`, so a model server is up when the session starts; `status` shows both.
+
+## Pairing
+
+`localharness plugins pair dispatch` adds your Discord account to `dispatch.discord.allow`, with no Developer Mode and no user ID to copy. Run it yourself at a terminal: it asks you to confirm, and it is refused when the harness's own agent runs it. It needs the token already set (`plugins enable dispatch`), works while the plugin is off, and writes only `dispatch.discord.allow`, in the machine's `overrides.yaml`. It never shows the token.
+
+It logs in with the stored token and says `Logged in as <the bot>.`, then shows the account Discord lists as the bot's owner: its handle, its id and its name, with "If that is not you, answer n." and a line saying what allowing an account means (it can drive the agent as you can at this terminal, so treat it like a shell login). Answer `y` and that account is allowed; Enter and `n` are no. It does not ask about an owner who is already on the list.
+
+When the bot has a team as its owner (it says so), Discord's lookup fails (it says so) or you answer no, it shows a one-time code of 8 characters and waits up to 5 minutes for a direct message to the bot that holds exactly that code, from your own account. Every other message is ignored: it gets no reply and is never shown. The account that sent the code is shown the same way, with "It sent the code.", and you answer `y` or `n`. Letters in the code can be upper or lower case.
+
+The bot must share a server with your account for the code route. Keep your account and the bot in one server. A bot that is in no server gets an invite link printed once:
+
+```
+https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=101440
+```
+
+The application id is on the General Information page of the Developer Portal. The link carries the permissions the bot uses in a server: View Channel, Send Messages, Add Reactions, Attach Files and Read Message History. A direct message needs none of them.
+
+Pairing only appends: it keeps every account already listed and never removes one (removal is `components set`, below). With two accounts and no `owner` set, it says that nothing is sent first until you set one. It is refused while a session runs, because two clients on one token would split the gateway: stop it, pair, then start it again. Exit codes: 0 allowed (or already allowed), 1 the window ended, you answered no or pressed Ctrl-C, 2 refused or the login failed.
+
+To skip pairing, find your own user ID: turn on Developer Mode (Settings > Advanced), then right-click your own name > Copy User ID (a channel's ID is not your user ID), and use `--set discord.allow=<id>`.
 
 ## A schedule
 
@@ -56,7 +79,7 @@ localharness start --channel discord --autostart on       # shows the schedule a
 localharness start --channel discord --autostart status   # shows the schedule, whether it is approved, its next and last run
 ```
 
-`on` prints the cron, the zone, the whole task (for an entry already approved among several, its first line) and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task of an entry has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`.
+`on` prints the cron, the zone, the whole task (for an entry already approved among several, its first line) and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task of an entry has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`. Discord does not let a bot message an account that shares no server with it, and an account that does not allow direct messages from server members may not receive them.
 
 ## What it adds
 

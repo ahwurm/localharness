@@ -534,6 +534,11 @@ def _stored(resolution: Resolution, loader: ConfigLoader, entry: PlanEntry, key:
         return ""
 
 
+def _answered(resolution: Resolution, loader: ConfigLoader, entry: PlanEntry, field: SetupField) -> bool:
+    """Does the question already have a stored answer? A secret counts as one when it holds a value."""
+    return bool((_secret_stored if field.secret else _stored)(resolution, loader, entry, field.key))
+
+
 def _cleared(resolution: Resolution, entry: PlanEntry, key: str) -> str:
     """KEY's own default as text — what `none` at its question writes ("none" for proposer.api_key,
     "" for discord.token): a bundled plugin's `sections` key from the core settings, any other from
@@ -808,7 +813,7 @@ async def step_pending(resolution: Resolution, loader: ConfigLoader, entry: Plan
     if entry.name not in resolution.settings:
         return True
     row = await _doctor_row(resolution, entry.name, paths)
-    return _not_clean(row, any(not _stored(resolution, loader, entry, f.key) for f in m.setup))
+    return _not_clean(row, any(not _answered(resolution, loader, entry, f) for f in m.setup))
 
 
 def _switch(name: str, on: bool, pairs: list[str], to_workspace: bool, config_dir: Optional[str],
@@ -1117,7 +1122,7 @@ async def _check(s: PassState, *, report: Any) -> PassState:
         stored = row is not None
         row = row or await probe(s.name, s.fresh, s.paths)
         report("row", row)
-        unanswered = not stored and any(not _stored(s.fresh, s.fresh_loader, s.after, f.key) for f in s.setup)
+        unanswered = not stored and any(not _answered(s.fresh, s.fresh_loader, s.after, f) for f in s.setup)
         not_clean = _not_clean(row, unanswered)
         # The setup action's rows count as the check's do: one that failed (a far end that does not
         # answer, a download that raised) is not set up, even when the offline doctor row passes.
@@ -1568,6 +1573,60 @@ def plugins_enable(
     """
     _switch(name, True, settings or [], workspace, config_dir,
             ask=not settings and not no_input and not workspace and _stdin_is_a_terminal(), install="none")
+
+
+def _invalid_reason(resolution: Resolution, name: str) -> str:
+    return next((w for w in resolution.warnings if w.startswith(f"plugin {name}:")),
+                f"plugin {name}: its settings cannot be read")
+
+
+@plugins_app.command("pair")
+def plugins_pair(name: Name, config_dir: ConfigDir = None) -> None:
+    """Add your Discord account to the allow list: the bot's owner as Discord lists it, or the account that sends the bot a one-time code.
+
+    Run it yourself, at a terminal: it asks you to confirm and is refused when the harness's own agent runs it. It writes only dispatch.discord.allow, on this machine, and never shows the token.
+    """
+    if not local_operator(False):
+        shell_report("refused", "Pairing needs you at a terminal: run localharness plugins pair dispatch yourself.")
+        raise typer.Exit(code=2)
+    if name != "dispatch":
+        shell_report("refused", "Only dispatch can be paired: localharness plugins pair dispatch")
+        raise typer.Exit(code=2)
+    from localharness.dispatch import pairing
+
+    resolution, loader, _ = _resolve(config_dir, json_output=False)
+    entry = _entry(resolution, loader, name, False)
+    if name not in resolution.settings:
+        shell_report("refused", _invalid_reason(resolution, name))
+        raise typer.Exit(code=2)
+    stored = partial(_stored_node, resolution, loader, entry)
+    if not stored("discord.token").get_secret_value():
+        shell_report("refused", "No bot token yet. Set it first: localharness plugins enable dispatch")
+        raise typer.Exit(code=2)
+
+    def save(new_id: str) -> pairing.Saved | None:
+        resolution, loader, _ = _resolve(config_dir, json_output=False)
+        entry = _entry(resolution, loader, name, False)
+        if name not in resolution.settings:
+            raise pairing.Refused(_invalid_reason(resolution, name))
+        ids = list(_stored_node(resolution, loader, entry, "discord.allow") or [])
+        if new_id in ids:
+            return None
+        ids.append(new_id)
+        overlay = load_overlay(loader.user_overlay_path)
+        try:
+            _checked(resolution, loader, entry, [f"discord.allow={','.join(ids)}"], False, overlay)
+        except Refusal as refusal:
+            raise pairing.Refused(str(refusal)) from None
+        atomic_write_overlay(loader.user_overlay_path, overlay)
+        return pairing.Saved(loader.user_overlay_path, ids)
+
+    code = asyncio.run(pairing.run(
+        stored("discord.token").get_secret_value(), list(stored("discord.allow") or []), stored("discord.owner") or "",
+        entry.state == "on", loader.global_config_dir, save, partial(confirm_line, console=console),
+        partial(console.print, soft_wrap=True, highlight=False)))
+    if code:
+        raise typer.Exit(code=code)
 
 
 @plugins_app.command("disable")

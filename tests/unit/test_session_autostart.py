@@ -477,7 +477,7 @@ def case_no_token(world):
 
 def case_no_allow(world):
     set_dispatch(world, allow=[])
-    return {}, sa.NO_ACCOUNT_LINE
+    return {}, sa.NO_ALLOW_LINE
 
 
 def case_owner_less(world):
@@ -531,7 +531,7 @@ def test_every_unmet_condition_is_listed_in_one_run(world):
 
     code, out, err = on(world, "ghost")
 
-    assert (code, out, err) == (2, [], [sa.DISPATCH_OFF_LINE, sa.NO_ACCOUNT_LINE, ghost_line(world, "ghost")])
+    assert (code, out, err) == (2, [], [sa.DISPATCH_OFF_LINE, sa.NO_ALLOW_LINE, ghost_line(world, "ghost")])
     assert nothing_written(world)
 
 
@@ -561,6 +561,13 @@ def test_the_owner_less_line_is_dispatchs_own():
     from localharness.dispatch import plugin
 
     assert sa.OWNER_LESS_LINE == plugin.OWNER_LESS_LINE
+
+
+def test_no_account_line_ends_with_the_not_configured_hint():
+    from localharness.dispatch import plugin
+
+    assert sa.NO_ACCOUNT_LINE.endswith(plugin.NOT_CONFIGURED_HINT)
+    assert sa.NO_ALLOW_LINE.endswith(plugin.PAIR_STEP)
 
 
 def test_a_dispatch_plugin_waiting_for_its_extra_is_not_on(world):

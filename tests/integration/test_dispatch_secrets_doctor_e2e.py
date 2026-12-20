@@ -195,7 +195,7 @@ def test_doctor_not_configured_skip_row(g, caplog, monkeypatch) -> None:
     r = _run(g, caplog, "doctor")
     flat = _flat(r.output)
     assert "Discord not configured" in flat, r.output
-    assert "localharness plugins enable dispatch --set discord.token=… --set discord.allow=<your user id>" \
+    assert "localharness plugins enable dispatch --set discord.token=…, then localharness plugins pair dispatch" \
         in flat, r.output
 
 

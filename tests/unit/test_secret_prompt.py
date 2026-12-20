@@ -246,14 +246,14 @@ def test_dispatch_none_at_a_stored_token_clears_it_and_the_plugin_reads_unconfig
     stored = _enable(g, "dispatch", "--set", f"discord.token={TOKEN}", "--set", "discord.allow=123")
     assert stored.exit_code == 0, stored.output
 
-    typed.answers.extend(["none", ""])  # clear the token; Enter keeps the allow list
+    typed.answers.extend(["none"])  # clear the token
     cleared = _enable(g, "dispatch", typed=typed)
     assert cleared.exit_code == 0, cleared.output
     assert typed.calls[0] == (f"Discord bot token [{KEPT}]: ", "", HIDDEN)
     assert _overrides(g)["dispatch"]["discord"]["token"] == ""
     assert "dispatch: Discord not configured" in cleared.output, cleared.output
 
-    typed.answers.extend(["", ""])  # asked again: nothing is stored now, so the plain question
+    typed.answers.extend([""])  # asked again: nothing is stored now, so the plain question
     again = _enable(g, "dispatch", typed=typed)
     assert again.exit_code == 0, again.output
-    assert typed.calls[2] == ("Discord bot token: ", "", HIDDEN)
+    assert typed.calls[1] == ("Discord bot token: ", "", HIDDEN)

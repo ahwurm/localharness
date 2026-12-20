@@ -218,8 +218,8 @@ async def test_dispatch_start_refusal_texts(fake, monkeypatch):
     for ch, expected in (
         (build(token=""), "Discord bot token missing — run `localharness plugins enable dispatch` to "
                           "set dispatch.discord.token (~/.claude/channels/discord/.env is no longer read)"),
-        (build(allow=()), "Discord allowlist empty — set dispatch.discord.allow to your user id(s); "
-                          "refusing to listen to everyone"),
+        (build(allow=()), "Discord allowlist empty — add your account with localharness plugins pair "
+                          "dispatch (or set dispatch.discord.allow to your user id); refusing to listen to everyone"),
     ):
         with pytest.raises(ChannelStartError) as e:
             await ch.start()

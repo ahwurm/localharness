@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-NOT_CONFIGURED_HINT = ("localharness plugins enable dispatch --set discord.token=… "
-                       "--set discord.allow=<your user id>")
+NOT_CONFIGURED_HINT = "localharness plugins enable dispatch --set discord.token=…"
+PAIR_STEP = "localharness plugins pair dispatch"
 OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner, so nothing is sent first: "
                    "localharness plugins enable dispatch --set discord.owner=<id>")
 UNREADABLE_LINE = ("discord: the dispatch.discord settings in {files} cannot be read or are not valid, so until "
@@ -97,20 +97,21 @@ class DispatchPlugin(Plugin):
     manifest = PluginManifest(
         name="dispatch", version="0.1.0", kind="channel", enabled_by_default=False,
         requires_extra="dispatch", channels=("discord",),
-        setup=(SetupField(key="discord.token", prompt="Discord bot token", secret=True),
-               SetupField(key="discord.allow", prompt="Your Discord user id(s), comma-separated")),
+        setup=(SetupField(key="discord.token", prompt="Discord bot token", secret=True),),
         setup_help=(
             "In the Discord Developer Portal, open your bot and turn on the Message Content intent.\n"
-            "Invite the bot to your server (OAuth2 > URL Generator, scope 'bot').\n"
-            "In Discord, turn on Developer Mode (Settings > Advanced), then right-click your name > "
-            "Copy User ID."),
+            "Invite the bot to your server (OAuth2 > URL Generator, scope 'bot', permissions: View Channel, "
+            "Send Messages, Add Reactions, Attach Files, Read Message History).\n"
+            "Know your user ID already? Skip pairing: --set discord.allow=<id> (Developer Mode: Settings > "
+            "Advanced, then right-click your own name > Copy User ID; a channel's ID is not your user ID)."),
         next_steps="Then start the Discord session: localharness start --channel discord",
         agent_prompt=(
             "Set up the LocalHarness dispatch plugin on this machine. Install LocalHarness with its\n"
             "dispatch extra, keeping the extras I already use. Walk me through the Discord side: in the\n"
             "Discord Developer Portal, create a bot, turn on the Message Content intent and invite it to\n"
-            "my server (OAuth2 > URL Generator, scope bot); then have me turn on Developer Mode and copy\n"
-            "my user id. Then run `localharness plugins enable dispatch` and let me type the token at its\n"
+            f"my server (OAuth2 > URL Generator, scope bot); then tell me to run `{PAIR_STEP}`\n"
+            "myself, at my terminal: do not run it, and do not ask me for my user id. Then run\n"
+            "`localharness plugins enable dispatch` and let me type the token at its\n"
             "hidden prompt myself: never print the token, store it in a file, or paste it into this\n"
             "chat. You are done when `localharness doctor` shows Discord configured and\n"
             "`localharness start --channel discord` answers my message."),
@@ -171,8 +172,10 @@ class DispatchPlugin(Plugin):
             if not s.resolved_owner():
                 rows.append(Check(name="dispatch", status="warn", detail=OWNER_LESS_LINE))
         else:
-            missing = [k for k, ok in (("token", token), ("allow", allow)) if not ok]
-            detail = "Discord not configured" + ("" if len(missing) == 2 else
-                                                 f" — dispatch.discord.{missing[0]} is empty")
-            rows = [Check(name="dispatch", status="skip", detail=detail, hint=NOT_CONFIGURED_HINT)]
+            if token:
+                detail, hint = "Discord has no allowed account yet", PAIR_STEP
+            else:
+                detail = "Discord not configured" + ("" if not allow else " — dispatch.discord.token is empty")
+                hint = NOT_CONFIGURED_HINT + ("" if allow else f", then {PAIR_STEP}")
+            rows = [Check(name="dispatch", status="skip", detail=detail, hint=hint)]
         return rows

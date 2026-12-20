@@ -191,6 +191,14 @@ def test_the_harness_s_own_command_is_denied_in_every_mode(ws, mode, command):
         assert result.reason == OWN_CLI_DENY_REASON
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_gate_refuses_plugins_pair_dispatch(ws, mode):
+    result = shell(make_ctx(ws, mode=mode), "localharness plugins pair dispatch")
+    assert result.verdict is Verdict.DENY
+    if mode != "read-only":
+        assert result.reason == OWN_CLI_DENY_REASON
+
+
 @pytest.mark.parametrize("mode", OPEN_MODES)
 @pytest.mark.parametrize("command", LISTED)
 def test_a_read_only_form_is_not_denied(ws, mode, command):
@@ -251,6 +259,14 @@ def isolated(tmp_path, monkeypatch):
 def test_the_cli_refuses_a_form_off_the_list_when_the_agent_started_it(isolated, monkeypatch, marker, argv):
     monkeypatch.setenv("LOCALHARNESS_COMMIT", marker)
     monkeypatch.setattr(sys, "argv", ["localharness", *argv])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == OWN_CLI_DENY_REASON
+
+
+def test_main_exits_on_the_marker_for_plugins_pair(isolated, monkeypatch):
+    monkeypatch.setenv("LOCALHARNESS_COMMIT", "1")
+    monkeypatch.setattr(sys, "argv", ["localharness", "plugins", "pair", "dispatch"])
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == OWN_CLI_DENY_REASON

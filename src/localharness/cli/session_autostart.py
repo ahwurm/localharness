@@ -55,8 +55,8 @@ RECEIPT_LOGIN = ("autostart on: {path} runs {agent} on discord at login "
                  "(at boot too after: loginctl enable-linger {user}); folder {folder}")
 NO_CONFIG_LINE = "no config yet: run localharness start once at a terminal"
 DISPATCH_OFF_LINE = "dispatch is not on: localharness plugins enable dispatch"
-NO_ACCOUNT_LINE = ("discord has no token or no allowed account: "
-                   "localharness plugins enable dispatch --set discord.token=… --set discord.allow=<your id>")
+NO_ACCOUNT_LINE = "discord has no token: localharness plugins enable dispatch --set discord.token=…"
+NO_ALLOW_LINE = "discord has no allowed account: localharness plugins pair dispatch"
 OWNER_LESS_LINE = ("discord: several accounts are allowed and none is the owner, so nothing is sent first: "
                    "localharness plugins enable dispatch --set discord.owner=<id>")
 NOT_MACHINE_AGENT_LINE = "{agent} is not a machine-level agent: put its file in {config_dir}/agents/"
@@ -243,8 +243,10 @@ def preconditions(cfg: Path, agent: str | None, environ: Mapping[str, str]) -> t
     if entry is None or entry.state != "on":
         lines += resolution.problems(include=lambda e: e.name == "dispatch") or [DISPATCH_OFF_LINE]
     discord = getattr(getattr(resolution.settings.get("dispatch"), "config", None), "discord", None)
-    if discord is not None and not (discord.token.get_secret_value() and discord.allow):
+    if discord is not None and not discord.token.get_secret_value():
         lines.append(NO_ACCOUNT_LINE)
+    elif discord is not None and not discord.allow:
+        lines.append(NO_ALLOW_LINE)
     elif discord is not None and not discord.resolved_owner():
         lines.append(OWNER_LESS_LINE)
     name = agent or (default_root_agent(agents)["name"] if agents else "orchestrator")

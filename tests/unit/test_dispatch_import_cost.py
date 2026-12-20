@@ -17,3 +17,18 @@ CODE = (
 def test_importing_the_plugin_loads_no_channel_and_no_sdk():
     r = subprocess.run([sys.executable, "-c", CODE], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
+
+
+PAIRING = (
+    "import sys, localharness.dispatch.pairing\n"
+    "assert 'discord' not in sys.modules\n"
+    "assert not [m for m in sys.modules if m.startswith('localharness.cli')]\n"
+    "import localharness.cli.plugins_cmd\n"
+    "bad = [m for m in ('discord', 'localharness.dispatch.channel') if m in sys.modules]\n"
+    "assert not bad, bad\n"
+)
+
+
+def test_importing_the_pairing_verb_loads_no_discord_and_no_channel():
+    r = subprocess.run([sys.executable, "-c", PAIRING], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr

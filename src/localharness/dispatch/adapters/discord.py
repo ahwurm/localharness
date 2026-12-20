@@ -11,6 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +24,16 @@ import structlog
 from localharness.channels.errors import ChannelStartError
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
 from localharness.dispatch.channel import InboundMessage, OnMessage, OnReaction
+from localharness.dispatch.pairing import Sender
 
 log = structlog.get_logger(__name__)
 
+
+INVITE_PERMISSIONS = 101440
+"""View Channel, Send Messages, Add Reactions, Attach Files and Read Message History."""
+APP_INFO_TIMEOUT_S = 10.0
+DISCORD_PY_MISSING = ("discord.py not installed — install the dispatch extra: uv sync --extra dispatch "
+                      "(or pip install 'localharness[dispatch]')")
 
 TOKEN_MISSING = (
     "Discord bot token missing — run `localharness plugins enable dispatch` to set "
@@ -89,6 +101,116 @@ async def _read_images(msg: Any) -> tuple[list[dict], list[str]]:
     return parts, notes
 
 
+def _load_discord() -> Any:
+    try:
+        import discord
+    except ImportError as e:
+        raise ChannelStartError(DISCORD_PY_MISSING, permanent=True) from e
+    return discord
+
+
+def _intents(discord: Any) -> Any:
+    intents = discord.Intents.default()
+    intents.message_content = True  # privileged intent — must be enabled on the bot
+    return intents
+
+
+async def _logged_in(discord: Any, task: asyncio.Task, ready: asyncio.Event, token: str,
+                     words: Callable[[BaseException | None, str], str]) -> None:
+    """Return once `ready` is set; a login that fails never fires on_ready, so wait for whichever
+    comes first. A failure is `words(error, why)` with the token scrubbed from `why`."""
+    waiter = asyncio.create_task(ready.wait())
+    try:
+        await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+    if not ready.is_set():
+        err = None if task.cancelled() else task.exception()
+        why = f"{type(err).__name__}: {err}" if err else "the client stopped before it was ready"
+        raise ChannelStartError(
+            words(err, why.replace(token, "**********")),
+            permanent=isinstance(err, (discord.LoginFailure, discord.PrivilegedIntentsRequired))) from None
+
+
+async def _stopped(client: Any, task: asyncio.Task | None) -> None:
+    await client.close()
+    if task is not None:
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+def _sender(user: Any) -> Sender:
+    return Sender(str(user.id), user.name, user.global_name or user.display_name)
+
+
+@dataclass(frozen=True)
+class PairClient:
+    bot_name: str
+    application_id: int | None
+    guild_count: Callable[[], int]
+    owner: Sender | None
+    no_owner: str
+    next_dm: Callable[[Callable[[str], bool], float], Any]
+
+
+async def _owner_of(client: Any) -> tuple[Sender | None, str]:
+    """The account Discord lists as the bot's owner, or why there is none: `"team"` or the error's class."""
+    try:
+        info = await asyncio.wait_for(client.application_info(), APP_INFO_TIMEOUT_S)
+        return (None, "team") if info.team else (_sender(info.owner), "")
+    except Exception as exc:  # noqa: BLE001 — a lookup that fails sends the person to the code route
+        return None, type(exc).__name__
+
+
+def _pair_words(discord: Any, err: BaseException | None, why: str) -> str:
+    if isinstance(err, discord.LoginFailure):
+        return "Login failed: the token was rejected. Set it again: localharness plugins enable dispatch"
+    if isinstance(err, discord.PrivilegedIntentsRequired):
+        return ("Login failed: the Message Content intent is off. Turn it on in the Discord Developer "
+                "Portal, Bot page. (`start` needs it.)")
+    return f"Login failed: {why}"
+
+
+@asynccontextmanager
+async def pair_client(token: str):
+    """Discord's facts for pairing: who owns the bot, how many servers it is in, and the first direct
+    message the caller accepts. Replies, reacts and logs nothing."""
+    discord = _load_discord()
+    client = discord.Client(intents=_intents(discord))
+    ready, inbox = asyncio.Event(), asyncio.Queue()
+
+    @client.event
+    async def on_ready() -> None:
+        ready.set()
+
+    @client.event
+    async def on_message(msg: Any) -> None:
+        if isinstance(msg.channel, discord.DMChannel) and not msg.author.bot and msg.author.id != client.user.id:
+            inbox.put_nowait(msg)
+
+    async def next_dm(accept: Callable[[str], bool], window_s: float) -> Sender | None:
+        start, wall_start = time.monotonic(), time.time()
+        while (left := window_s - (time.monotonic() - start)) > 0 and time.time() - wall_start <= window_s:
+            try:
+                msg = await asyncio.wait_for(inbox.get(), min(left, 5.0))
+            except TimeoutError:
+                continue
+            if accept(msg.content or "") and time.time() - wall_start <= window_s:
+                return _sender(msg.author)
+        return None
+
+    task = asyncio.create_task(client.start(token))
+    try:
+        await _logged_in(discord, task, ready, token, partial(_pair_words, discord))
+        owner, no_owner = await _owner_of(client)
+        yield PairClient(str(client.user), client.application_id, lambda: len(client.guilds),
+                         owner, no_owner, next_dm)
+    finally:
+        await _stopped(client, task)
+
+
 class DiscordAdapter:
     platform = "discord"
     title = "Discord"
@@ -108,24 +230,15 @@ class DiscordAdapter:
     async def connect(self, on_message: OnMessage, on_reaction: OnReaction) -> None:
         """Log in and return once the gateway is ready. Refuses before any network: no discord.py,
         or no token (the token itself is never in a message)."""
-        try:
-            import discord
-        except ImportError as e:
-            raise ChannelStartError(
-                "discord.py not installed — install the dispatch extra: uv sync --extra dispatch "
-                "(or pip install 'localharness[dispatch]')",
-                permanent=True,
-            ) from e
+        discord = _load_discord()
         if not self._token:
             raise ChannelStartError(TOKEN_MISSING, permanent=True)
         self._discord = discord
         deliver = on_message  # the channel's gate; the name is reused by discord's event below
-        intents = discord.Intents.default()
-        intents.message_content = True  # privileged intent — must be enabled on the bot
         # No mass, role or user pings from model text; a reply still notifies the person replied
         # to. Set on the client, it is the default of every send, edit, reply and file below.
         client = self._client = discord.Client(
-            intents=intents,
+            intents=_intents(discord),
             allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=False, replied_user=True))
         ready = asyncio.Event()
 
@@ -159,26 +272,11 @@ class DiscordAdapter:
                               str(getattr(payload, "emoji", "")))
 
         task = self._client_task = asyncio.create_task(client.start(self._token))
-        waiter = asyncio.create_task(ready.wait())
-        try:  # a login that fails never fires on_ready: wait for whichever comes first
-            await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            waiter.cancel()
-        if not ready.is_set():
-            err = None if task.cancelled() else task.exception()
-            why = f"{type(err).__name__}: {err}" if err else "the client stopped before it was ready"
-            raise ChannelStartError(
-                f"Discord login failed — {why.replace(self._token, '**********')}",
-                permanent=isinstance(err, (discord.LoginFailure, discord.PrivilegedIntentsRequired))) from None
+        await _logged_in(discord, task, ready, self._token, lambda err, why: f"Discord login failed — {why}")
 
     async def close(self) -> None:
         if self._client is not None:
-            await self._client.close()
-        if self._client_task is not None:
-            try:
-                await self._client_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await _stopped(self._client, self._client_task)
 
     async def owner_conversation(self, owner_id: str) -> Any:
         """The owner's direct messages, opened on first use for each owner id and kept for the session."""

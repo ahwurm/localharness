@@ -79,7 +79,7 @@ LOCK_FAILED_LINE = "{channel}: cannot lock {path}: {why}. A session never answer
 _UNDELIVERED = object()
 
 
-def _session_lock(config_dir: Path, channel: str) -> BinaryIO:
+def session_lock(config_dir: Path, channel: str) -> BinaryIO:
     path = config_dir / "dispatch" / f"{channel}.lock"
     try:
         return try_lock(path)
@@ -393,12 +393,13 @@ class DispatchChannel(ChannelAdapter):
 
     async def start(self) -> None:
         if not self._allow:
+            from localharness.dispatch.plugin import PAIR_STEP
             raise ChannelStartError(
-                f"{self._adapter.title} allowlist empty — set dispatch.{self.channel_id}.allow to "
-                f"your user id(s); refusing to listen to everyone", permanent=True
+                f"{self._adapter.title} allowlist empty — add your account with {PAIR_STEP} (or set "
+                f"dispatch.{self.channel_id}.allow to your user id); refusing to listen to everyone", permanent=True
             )
         if self._config_dir is not None:
-            self._lock = _session_lock(Path(self._config_dir), self.channel_id)
+            self._lock = session_lock(Path(self._config_dir), self.channel_id)
         try:
             self._handles = [
                 self.bus.subscribe(Action, self.on_action),

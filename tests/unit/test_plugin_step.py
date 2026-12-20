@@ -794,24 +794,66 @@ STORED_TOKEN_QUESTION = ("Discord bot token [stored key kept — type none to cl
 
 def test_dispatch_on_a_terminal_hides_the_token_and_passes_its_check(g, real, typed) -> None:
     calls, answers = typed
-    answers[:] = [SENTINEL, "123"]
+    answers[:] = [SENTINEL]
+    typed_token = _enable(g, "dispatch")
+
+    assert typed_token.exit_code == 0, typed_token.output
+    _token_free(typed_token)
+    assert calls == [TOKEN_QUESTION]
+    assert yaml.safe_load((g / "overrides.yaml").read_text())["dispatch"]["discord"]["token"] == SENTINEL
+    result = _enable(g, "dispatch", "--set", "discord.allow=123")
+
+    assert result.exit_code == 0, result.output
+    _token_free(result)
+    assert _dispatch_settings(g).allow == ["123"]
+    assert AGENT_PROMPT_LEAD not in result.output
+    assert DISPATCH_NEXT in result.output
+
+
+def test_a_token_typed_at_the_prompt_prints_no_help_block_and_names_pair(g, real, typed) -> None:
+    from localharness.dispatch.plugin import DispatchPlugin, PAIR_STEP
+
+    calls, answers = typed
+    answers[:] = [SENTINEL]
     result = _enable(g, "dispatch")
 
     assert result.exit_code == 0, result.output
     _token_free(result)
-    assert calls[0] == TOKEN_QUESTION
-    assert yaml.safe_load((g / "overrides.yaml").read_text())["dispatch"]["discord"]["token"] == SENTINEL
-    assert _dispatch_settings(g).allow == ["123"]
-    assert "✓ dispatch: Discord configured — 1 allowed user(s)" in result.output
+    assert calls == [TOKEN_QUESTION]
+    _in_order(result.output, "dispatch: Discord has no allowed account yet", PAIR_STEP, DISPATCH_NEXT)
+    assert result.output.count(PAIR_STEP) == 1
     assert AGENT_PROMPT_LEAD not in result.output
-    assert DISPATCH_NEXT in result.output
+    assert not any(line in result.output for line in DispatchPlugin.manifest.setup_help.splitlines())
+
+
+def test_a_stored_secret_counts_as_answered(g, real) -> None:
+    from localharness.plugins.api import SetupField
+
+    assert _enable(g, "dispatch", "--set", f"discord.token={SENTINEL}").exit_code == 0
+    resolution, loader, _ = plugins_cmd._resolve(str(g), json_output=False)
+    entry = resolution.plan.entry("dispatch")
+    secret, empty_secret, plain, empty_plain = (SetupField(key=k, prompt="q", secret=s) for k, s in (
+        ("discord.token", True), ("discord.owner", True), ("discord.ack", False), ("discord.owner", False)))
+
+    assert plugins_cmd._answered(resolution, loader, entry, secret)
+    assert not plugins_cmd._answered(resolution, loader, entry, empty_secret)
+    assert plugins_cmd._answered(resolution, loader, entry, plain)
+    assert not plugins_cmd._answered(resolution, loader, entry, empty_plain)
+
+
+def test_step_pending_is_false_for_a_stored_token_and_an_empty_list(g, real) -> None:
+    assert _enable(g, "dispatch", "--set", f"discord.token={SENTINEL}").exit_code == 0
+
+    said = asyncio.run(plugins_cmd.switch_decision("dispatch", True, frozenset({"dispatch"}), g, None))
+
+    assert said == "dispatch is already on."
 
 
 def test_dispatch_with_nothing_typed_prints_its_help_and_its_prompt(g, real, typed) -> None:
     from localharness.dispatch.plugin import DispatchPlugin
 
     _, answers = typed
-    answers[:] = ["", ""]
+    answers[:] = [""]
     result = _enable(g, "dispatch")
 
     assert result.exit_code == 0, result.output
@@ -822,20 +864,20 @@ def test_dispatch_with_nothing_typed_prints_its_help_and_its_prompt(g, real, typ
               DISPATCH_NEXT)
 
 
-def test_a_stored_dispatch_token_never_reaches_the_screen_or_its_prompt(g, real, typed) -> None:
+def test_a_stored_token_and_no_allow_asks_nothing_more_and_prints_no_help(g, real, typed) -> None:
     calls, answers = typed
     stored = _enable(g, "dispatch", "--set", f"discord.token={SENTINEL}")
     assert stored.exit_code == 0, stored.output
     _token_free(stored)
-    answers[:] = ["", ""]  # Enter twice: the stored token is kept, and nothing shows it
+    answers[:] = [""]  # Enter: the stored token is kept, and nothing shows it
     result = _enable(g, "dispatch")
 
     assert result.exit_code == 0, result.output
     _token_free(result)
-    assert calls == [STORED_TOKEN_QUESTION, ("Your Discord user id(s), comma-separated", "", {
-        "hide_input": False, "show_default": False})]
+    assert calls == [STORED_TOKEN_QUESTION]
     assert yaml.safe_load((g / "overrides.yaml").read_text())["dispatch"]["discord"]["token"] == SENTINEL
-    _in_order(result.output, "dispatch.discord.allow is empty", AGENT_PROMPT_LEAD, "never print the token")
+    _in_order(result.output, "Discord has no allowed account yet", "localharness plugins pair dispatch", DISPATCH_NEXT)
+    assert AGENT_PROMPT_LEAD not in result.output
 
 
 def test_dispatch_without_its_extra_asks_nothing(g, real, term, monkeypatch) -> None:

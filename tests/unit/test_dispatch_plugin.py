@@ -9,7 +9,7 @@ import pytest
 
 from localharness.core.bus import EventBus
 from localharness.dispatch.config import DispatchConfig
-from localharness.dispatch.plugin import NOT_CONFIGURED_HINT, DispatchPlugin
+from localharness.dispatch.plugin import NOT_CONFIGURED_HINT, PAIR_STEP, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths, plugin_summary
 from localharness.plugins.lifecycle import doctor_rows, start_plugins, stop_plugins
 from localharness.plugins.plan import build_load_plan
@@ -56,7 +56,7 @@ def test_manifest():
         "dispatch", "0.1.0", "channel", False, "dispatch")
     assert m.channels == ("discord",) == tuple(ADAPTERS) == tuple(DispatchPlugin().channels())
     assert DispatchPlugin().channels() == {"discord": DispatchChannel}
-    assert [(f.key, f.secret) for f in m.setup] == [("discord.token", True), ("discord.allow", False)]
+    assert [(f.key, f.secret) for f in m.setup] == [("discord.token", True)]
     assert "Message Content intent" in m.setup_help and "User ID" in m.setup_help
     assert len(m.setup_help.splitlines()) == 3
     assert "never print the token" in m.agent_prompt and "{" not in m.agent_prompt
@@ -113,15 +113,18 @@ async def test_lifecycle_starts_from_the_settings_alone(tmp_path, fake):
 def test_doctor_not_configured(tmp_path):
     rows = DispatchPlugin().doctor(_ctx(tmp_path))
     assert [(r.status, r.detail, r.hint) for r in rows] == [
-        ("skip", "Discord not configured", NOT_CONFIGURED_HINT)]
-    assert NOT_CONFIGURED_HINT == ("localharness plugins enable dispatch --set discord.token=… "
-                                   "--set discord.allow=<your user id>")
+        ("skip", "Discord not configured", f"{NOT_CONFIGURED_HINT}, then {PAIR_STEP}")]
+    assert NOT_CONFIGURED_HINT == "localharness plugins enable dispatch --set discord.token=…"
 
 
-def test_doctor_half_configured_names_the_missing_key(tmp_path):
+def test_doctor_names_pair_when_only_allow_is_missing(tmp_path):
     rows = DispatchPlugin().doctor(_ctx(tmp_path, token=TOKEN))
-    assert [(r.status, r.detail) for r in rows] == [
-        ("skip", "Discord not configured — dispatch.discord.allow is empty")]
+    assert [(r.status, r.detail, r.hint) for r in rows] == [
+        ("skip", "Discord has no allowed account yet", PAIR_STEP)]
+    assert PAIR_STEP == "localharness plugins pair dispatch"
+    rows = DispatchPlugin().doctor(_ctx(tmp_path, allow=["42"]))
+    assert [(r.detail, r.hint) for r in rows] == [
+        ("Discord not configured — dispatch.discord.token is empty", NOT_CONFIGURED_HINT)]
 
 
 def test_doctor_configured(tmp_path):

@@ -41,8 +41,8 @@ SETTINGS = {"token": "tkn-settings-49-07", "allow": ["42"], "channels": ["7"]}
 DROPPED = ": only the global config may set it"
 TOKEN_MISSING = ("Discord bot token missing — run `localharness plugins enable dispatch` to set "
                  "dispatch.discord.token (~/.claude/channels/discord/.env is no longer read)")
-ALLOW_EMPTY = ("Discord allowlist empty — set dispatch.discord.allow to your user id(s); "
-               "refusing to listen to everyone")
+ALLOW_EMPTY = ("Discord allowlist empty — add your account with localharness plugins pair dispatch "
+               "(or set dispatch.discord.allow to your user id); refusing to listen to everyone")
 
 
 _REAL: dict = {}

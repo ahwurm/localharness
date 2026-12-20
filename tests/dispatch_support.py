@@ -64,6 +64,14 @@ class FakeDiscord:
         self.owner_lookups: list[int] = []
         self.refuse_dms = False
         self.fail_owner_lookup = False
+        self.application_id: int | None = 4242
+        self.guilds: list[Any] = [object()]
+        self.app_owner: Any = types.SimpleNamespace(id=777, name="alex", global_name="Alex", display_name="Alex")
+        self.app_team: Any = None
+        self.app_info_error: BaseException | None = None
+        self.app_info_hangs = False
+        self.login_error: BaseException | None = None
+        self.bot_name = "harnessbot#0"
         self._next_id = 1000
         self._channels: dict[int, Any] = {}
         self._last_sent: Any = None
@@ -77,17 +85,21 @@ class FakeDiscord:
 
     def channel(self, channel_id: int) -> "_FakeChannel":
         if channel_id not in self._channels:
-            self._channels[channel_id] = _FakeChannel(self, channel_id)
+            kind = _FakeDM if channel_id >= DM_CHANNEL_OFFSET else _FakeChannel
+            self._channels[channel_id] = kind(self, channel_id)
         return self._channels[channel_id]
 
     def dm_channel(self, user_id: int) -> "_FakeChannel":
         return self.channel(DM_CHANNEL_OFFSET + int(user_id))
 
     def message(self, author_id: int, channel_id: int, content: str, *, bot: bool = False,
-                attachments: list | None = None) -> "_FakeMessage":
-        author = types.SimpleNamespace(id=author_id, bot=bot)
-        return _FakeMessage(self, self._id(), self.channel(channel_id), content, author,
-                            attachments=attachments or [])
+                attachments: list | None = None, dm: bool = False, name: str | None = None,
+                global_name: str | None = None) -> "_FakeMessage":
+        name = name or f"user{author_id}"
+        author = types.SimpleNamespace(id=author_id, bot=bot, name=name, global_name=global_name,
+                                       display_name=global_name or name)
+        channel = self.dm_channel(author_id) if dm else self.channel(channel_id)
+        return _FakeMessage(self, self._id(), channel, content, author, attachments=attachments or [])
 
     @property
     def last_sent(self) -> "_FakeMessage":
@@ -95,6 +107,9 @@ class FakeDiscord:
 
     async def deliver(self, msg: "_FakeMessage") -> None:
         await self.client.events["on_message"](msg)
+
+    async def deliver_dm(self, author_id: int, content: str, **kw: Any) -> None:
+        await self.deliver(self.message(author_id, 0, content, dm=True, **kw))
 
     async def react(self, message_id: int, user_id: int, emoji: str) -> None:
         payload = types.SimpleNamespace(user_id=user_id, message_id=message_id, emoji=emoji)
@@ -131,10 +146,25 @@ class FakeDiscord:
             def __init__(self, *, intents: Any = None, allowed_mentions: Any = None, **_: Any) -> None:
                 self.intents = intents
                 self.allowed_mentions = allowed_mentions
-                self.user = types.SimpleNamespace(id=BOT_USER_ID)
+                self.user = _BotUser(fake)
                 self.events: dict[str, Any] = {}
                 self._closed = asyncio.Event()
                 fake.client = self
+
+            @property
+            def application_id(self) -> int | None:
+                return fake.application_id
+
+            @property
+            def guilds(self) -> list[Any]:
+                return fake.guilds
+
+            async def application_info(self) -> Any:
+                if fake.app_info_hangs:
+                    await asyncio.sleep(3600)
+                if fake.app_info_error is not None:
+                    raise fake.app_info_error
+                return types.SimpleNamespace(owner=fake.app_owner, team=fake.app_team)
 
             def event(self, fn):
                 self.events[fn.__name__] = fn
@@ -143,6 +173,8 @@ class FakeDiscord:
             async def start(self, token: str) -> None:
                 fake.log.append(("connect", "client",
                                  f"message_content={getattr(self.intents, 'message_content', None)}"))
+                if fake.login_error is not None:
+                    raise fake.login_error
                 await self.events["on_ready"]()
                 await self._closed.wait()
 
@@ -167,6 +199,7 @@ class FakeDiscord:
         mod.AllowedMentions = AllowedMentions
         mod.Client = Client
         mod.File = File
+        mod.DMChannel = _FakeDM
         mod.LoginFailure = type("LoginFailure", (Exception,), {})
         mod.PrivilegedIntentsRequired = type("PrivilegedIntentsRequired", (Exception,), {})
         return mod
@@ -191,6 +224,20 @@ class _FakeChannel:
 
     def typing(self) -> _Typing:
         return _Typing(self._fake, f"c{self.id}")
+
+
+class _FakeDM(_FakeChannel):
+    """What `isinstance(channel, discord.DMChannel)` is true of."""
+
+
+class _BotUser:
+    id = BOT_USER_ID
+
+    def __init__(self, fake: FakeDiscord) -> None:
+        self._fake = fake
+
+    def __str__(self) -> str:
+        return self._fake.bot_name
 
 
 class _Typing:
