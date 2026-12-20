@@ -107,7 +107,7 @@ CHANGELOG_WORDS = (
     "lists the agents its `agent` tool may call",
 )
 CHANGELOG_SECTIONS = ["Added", "Changed", "Security", "Known limitations"]
-UNRELEASED = "## [Unreleased]"
+TOP_HEADING = "## [0.36.0] — 2026-12-19"
 SECTION_LINE = "the entry's sections are not Added, Changed, Security, Known limitations in that order"
 ID_OR_VERSION = re.compile(r"[A-Z]{3,6}-\d{2}|[Pp]hase \d|\d+\.\d+\.\d+")
 SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -130,7 +130,7 @@ def check_changelog_words(entry: str) -> list[str]:
     flat = _flat(entry)
     body = entry.partition("\n")[2]
     found = [f"the top changelog entry does not say {n}" for n in CHANGELOG_WORDS if n not in flat]
-    found += [] if entry.startswith(UNRELEASED) else [f"the top changelog entry is not headed {UNRELEASED}"]
+    found += [] if entry.startswith(TOP_HEADING) else [f"the top changelog entry is not headed {TOP_HEADING}"]
     found += [] if re.findall(r"^### (.+)$", entry, re.M) == CHANGELOG_SECTIONS else [SECTION_LINE]
     found += ["the top changelog entry carries a version number or an id"] if ID_OR_VERSION.search(body) else []
     return found
@@ -144,7 +144,7 @@ def test_changelog_words_bites():
     entry = top_entry(_read("CHANGELOG.md"))
     for needle in CHANGELOG_WORDS:
         assert check_changelog_words(_swap(entry, needle, "x")) == [f"the top changelog entry does not say {needle}"]
-    assert check_changelog_words(entry.replace(UNRELEASED, "## [x]", 1)) == [f"the top changelog entry is not headed {UNRELEASED}"]
+    assert check_changelog_words(entry.replace(TOP_HEADING, "## [x]", 1)) == [f"the top changelog entry is not headed {TOP_HEADING}"]
     assert check_changelog_words(entry.replace("### Security", "### Other")) == [SECTION_LINE]
     assert check_changelog_words(entry + "\nSee 1.2.3.") == ["the top changelog entry carries a version number or an id"]
     assert check_changelog_words(entry + "\nSee Phase 7.") == ["the top changelog entry carries a version number or an id"]
