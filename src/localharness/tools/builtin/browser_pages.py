@@ -13,7 +13,7 @@ class Site(NamedTuple):
     at: str            # where paging works, told to the reader
 
 
-SITES: dict[str, Site] = {}
+SITES = {"mail.google.com": Site(re.compile(r"https://mail\.google\.com/mail/u/[0-9]+/?"), "#inbox/p{n}", "https://mail.google.com/mail/u/<n>/")}
 NO_LEAVE = "Sign-in {name} does not let this agent read further pages. Do not retry; tell the person."
 NO_PAGING = "There is no further page to read at this address: paging is not available here. This does not say the list ends."
 NO_WHERE = "Paging works only at {at}. Read the list there with account_read, then ask for the next page."

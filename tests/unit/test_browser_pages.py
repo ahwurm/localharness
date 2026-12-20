@@ -68,3 +68,15 @@ def test_the_fixed_lines_say_what_each_means_and_those_that_end_a_path_say_not_t
     assert "{n}" in browser_pages.NO_MORE and "{at}" in browser_pages.NO_WHERE and "{name}" in browser_pages.NO_LEAVE
     assert "This does not say the list ends" in browser_pages.NO_PAGING
     assert all(line.endswith("Do not retry in this turn.") for line in (browser_pages.NO_ROWS, browser_pages.NO_NEXT))
+
+
+def test_the_gmail_entry_pages_only_the_inbox_address_with_or_without_its_closing_slash():
+    site = SITES["mail.google.com"]
+    assert site.fragment == "#inbox/p{n}" and site.at == "https://mail.google.com/mail/u/<n>/"
+    assert page_address("https://mail.google.com/mail/u/0", 3) == "https://mail.google.com/mail/u/0#inbox/p3"
+    assert page_address("https://mail.google.com/mail/u/1/", 2) == "https://mail.google.com/mail/u/1/#inbox/p2"
+    assert page_address("https://mail.google.com/mail/u/0/", 1) == "https://mail.google.com/mail/u/0/"
+    for url in ("https://mail.google.com/mail/", "https://mail.google.com/mail/u/0/x", "https://mail.google.com/mail/u/0?a=1",
+                "https://mail.google.com:8443/mail/u/0", "https://mail.google.com/mail/u/0/#inbox"):
+        assert page_address(url, 2) is None
+    assert page_address("https://calendar.google.com/calendar/u/0/r/day", 2) is None
