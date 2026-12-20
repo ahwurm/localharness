@@ -991,6 +991,21 @@ async def test_the_sixth_next_page_is_refused_with_the_number_of_the_constant_an
     assert book.numbers.turns == 4 and (await book.read.run(url=LIST, max_chars=20000, next_page=True)).success is True
 
 
+async def test_the_line_of_a_refused_page_holds_the_constant_as_it_is_now(book, monkeypatch):
+    monkeypatch.setattr(bg, "PAGE_CALLS", 2)
+    await shown(book)
+    for _ in range(2):
+        assert (await book.read.run(url=LIST, max_chars=20000, next_page=True)).success
+    assert (await book.read.run(url=LIST, max_chars=20000, next_page=True)).error == NO_MORE.format(n=2)
+
+
+@pytest.mark.parametrize("tail", ["#inbox/p9", "?a=1", "/%23p9"])
+async def test_a_page_turn_with_an_address_that_holds_a_fragment_or_query_is_refused_before_any_address_is_built(book, tail):
+    await shown(book)
+    got = await book.read.run(url=LIST + tail, next_page=True)
+    assert got.error_type == "validation_error" and book.loaded == [LIST] and book.numbers.turns == 0
+
+
 async def test_two_next_page_calls_at_once_with_four_counted_let_one_through_and_refuse_the_other(book):
     await shown(book)
     book.numbers.turns = 4
