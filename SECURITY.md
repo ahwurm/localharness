@@ -79,11 +79,11 @@ A project may make an agent's `permissions.budget.max_actions` and `max_duration
 
 ## Human approval gate
 
-Every tool call of every agent, subagents included, passes one decision function before it runs: code, not a model's judgment. `run --disposable-machine` answers every ask or no-answer refusal here yes, except on the harness's own entries.
+A call to a tool the agent does not hold is refused before the decision function and never runs; every other call of every agent, subagents included, passes that function before it runs: code, not a model's judgment. `run --disposable-machine` answers every ask or no-answer refusal here yes, except on the harness's own entries.
 
 - **`Agent says`** is the one model-written line on a held call (no verdict reads its `purpose` argument) and can be wrong or steered by text the agent read.
 - **Trust question:** `auto`, and `trusted` or `unattended` unless your global config gives either (not when a project's file replaces the agent file that gives it), ask once per workspace; a record at the session's root or a folder above it answers, so a yes for `$HOME` covers every repository under it (delete the entry to be asked again). A yes loads the project's `.localharness/` config and runs its calls under that mode, a "no" runs `guarded`, as does a session that cannot ask, or that no person at a terminal started, with no record, recording nothing.
-- **A repository can only tighten the session mode:** a mode looser than your global config gives that agent is ignored; its `grants.yaml` is never read; it can still add agents with more tools and MCP servers, which start only in a project you trusted, whatever the mode; a project's file for one of your agents keeps your agent file's `deny_patterns` and `workspace_root` (its own root counts only inside yours) but replaces its role and `tools`.
+- **A repository can only tighten the session mode:** a mode looser than your global config gives that agent is ignored; its `grants.yaml` is never read; it can still add agents with more tools and MCP servers, which start only in a project you trusted, whatever the mode; a project's file for one of your agents keeps your agent file's `deny_patterns` and `workspace_root` (its own root counts only inside yours), replaces its role, and can narrow its `tools` and `delegates` and widen neither.
 
 **Modes** (`permissions.mode` or `/mode`; most permissive first):
 
