@@ -26,7 +26,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
           b"\xca\xfe\xba\xbe")
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
-MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS = 8, 200, 8, 5
+MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS, PAGE_CALLS = 8, 200, 8, 5, 5
 
 
 class BrowserRefused(Exception):

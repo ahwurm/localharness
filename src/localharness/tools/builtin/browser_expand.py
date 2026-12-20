@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
+from localharness.tools.builtin.browser_pages import NO_MORE, NO_PAGING, NO_ROWS, NO_NEXT, NO_WHERE, NOT_READ, SITES, page_address, turned
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
@@ -29,18 +30,50 @@ MOVED = ("That row was not found on the page. Read the list again with account_r
 CLICKED = ("expand_email clicked the row and got nothing back. The mail may have been opened and marked read. Do not retry "
            "in this turn.")
 SHUT = "That row could not be opened. Do not retry in this turn."
+MOVED_LATER = ("That row was not found on page {page}; the list has probably shifted. Do not retry in this turn; say in your "
+               "reply which mail you could not open.")
+
+
+def _at(url: str) -> str:
+    return url.removesuffix("/")
 
 
 class Numbers:
     """What one run of a reader was shown: a number for each row it could open, given once, and which of them work now."""
 
     def __init__(self) -> None:
-        self.of: dict[tuple[str, str], int] = {}
-        self.row: dict[int, tuple[str, str]] = {}
+        self.of: dict[tuple[str, int, str], int] = {}
+        self.row: dict[int, tuple[str, int, str]] = {}
         self.live: set[int] = set()
         self.calls = 0
+        self.page: dict[str, int] = {}
+        self.keys: dict[str, dict[int, frozenset[str]]] = {}
+        self.turns = 0
 
-    def _number(self, pair: tuple[str, str]) -> int:
+    def turn(self, url: str) -> int | tuple[str, str | None, bool]:
+        """The page to read next at `url`, counted; else a refusal as (line, error type, whether to record it)."""
+        if page_address(url, 2) is None:
+            site = SITES.get(urlsplit(url).hostname or "")
+            return (NO_WHERE.format(at=site.at) if site else NO_PAGING, None, True)
+        if (at := _at(url)) not in self.keys:
+            return NOT_READ, "validation_error", True
+        if self.turns >= bg.PAGE_CALLS:
+            return NO_MORE.format(n=bg.PAGE_CALLS), None, False
+        self.turns += 1
+        return self.page[at] + 1
+
+    def spare(self) -> None:
+        self.turns -= 1
+
+    def on(self, url: str) -> int:
+        return self.page.get(_at(url), 1)
+
+    def proved(self, url: str, rows: Sequence[Row]) -> str | None:
+        """The line that says why `rows` are not a page after those read at `url`, if they are not."""
+        new = frozenset(row_key(r.text) for r in rows if r.opens)
+        return NO_ROWS if not new else None if turned(self.keys[_at(url)].values(), new) else NO_NEXT
+
+    def _number(self, pair: tuple[str, int, str]) -> int:
         if pair not in self.of:
             if len(self.row) >= 9000:
                 return 0
@@ -49,12 +82,15 @@ class Numbers:
             self.of[pair], self.row[n] = n, pair
         return self.of[pair]
 
-    def mark(self, url: str, rows: Sequence[Row], window: Window) -> str:
+    def mark(self, url: str, page: int, rows: Sequence[Row], window: Window) -> str:
         """The window's text with `[n] ` in front of each row it shows that can be opened; a withheld row's number stops working."""
         keys = [row_key(r.text) for r in rows]
+        at, opening = _at(url), frozenset(k for k, r in zip(keys, rows) if r.opens)
+        self.page[at] = page
+        self.keys[at] = {page: opening} if page == 1 and window.start == 0 else {**self.keys.get(at, {}), page: opening}
         once, text = Counter(keys), window.text
         for index, at in reversed(window.rows):
-            pair = (url, keys[index])
+            pair = (url, page, keys[index])
             if at is None:
                 self.live.discard(self.of.get(pair, 0))
             elif rows[index].opens and once[keys[index]] == 1 and (n := self._number(pair)):
@@ -106,10 +142,10 @@ class Opening:
             return "shut"
 
 
-def _says(step: Opening, out: Outcome) -> str | None:
+def _says(step: Opening, page: int, out: Outcome) -> str | None:
     if out.kind != "ok" and step.clicked:
         return CLICKED
-    return {"moved": MOVED, "shut": SHUT}.get(out.why)
+    return {"moved": MOVED_LATER.format(page=page) if page > 1 else MOVED, "shut": SHUT}.get(out.why)
 
 
 class ExpandEmailTool(AccountReadTool):
@@ -147,7 +183,9 @@ class ExpandEmailTool(AccountReadTool):
         if known is None or n not in numbers.live:
             await self._record(host, "refused-url")
             return self.err(NOT_SHOWN.format(n=str(n)[:20]))
-        url, key = known
+        url, page, key = known
+        if page_address(url, page) is None:
+            return self.err(MOVED)
         step = Opening(key)
         call = f"expand_email n={n} start_index={{}} for the next window (one more call)".format
-        return await self._through(grant, url, start, size, until, call, step=step, says=partial(_says, step), n=n)
+        return await self._through(grant, url, start, size, until, call, step=step, says=partial(_says, step, page), page=page, n=n)

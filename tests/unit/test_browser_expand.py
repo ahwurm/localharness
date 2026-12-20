@@ -20,7 +20,8 @@ from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_expand, browser_plugin, browser_signin
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import (
-    CLICKED, MOVED, NOT_ALLOWED, NOT_SHOWN, SHUT, TOO_MANY, ExpandEmailTool, Numbers, Opening)
+    CLICKED, MOVED, MOVED_LATER, NOT_ALLOWED, NOT_SHOWN, SHUT, TOO_MANY, ExpandEmailTool, Numbers, Opening)
+from localharness.tools.builtin.browser_pages import NO_LEAVE, NO_MORE, NO_NEXT, NO_PAGING, NO_ROWS, NO_WHERE, NOT_READ, SITES
 from localharness.tools.builtin.browser_rows import Row, row_key
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome
 from localharness.tools.builtin.browser_tool import Rendered
@@ -28,7 +29,8 @@ from localharness.tools.builtin.web_tool import UNTRUSTED_BANNER
 from localharness.tools.registry import _build_validator_model
 from tests.unit.test_browser_signin import (  # noqa: F401  (cfg and world are fixtures)
     SIGNED_OUT, URL, FakeError, FakePage, FakeRequest, FakeRoute, cfg, make_grant, saved, world)
-from tests.unit.test_browser_withhold import CODE, Judge, listing
+from tests.unit.test_browser_pages import PAGED
+from tests.unit.test_browser_withhold import CODE, Judge, listing, mail
 from tests.unit.test_gate_own_cli import MODES, SETTINGS, make_ctx
 
 AGENT = "calendar-reader"
@@ -176,7 +178,7 @@ async def test_two_rows_never_share_a_number_on_one_page_or_on_two(desk):
     one = await shown(desk)
     two = await shown(desk, URL + "/2")
     assert len({*one.values(), *two.values()}) == len(one) + len(two) == 24
-    assert {url for url, _ in desk.numbers.of} == {URL, URL + "/2"}
+    assert {url for url, *_ in desk.numbers.of} == {URL, URL + "/2"}
 
 
 async def test_with_no_line_to_withhold_no_model_call_is_made_and_a_line_asks_the_model_once_a_window(desk):
@@ -215,7 +217,7 @@ async def test_a_page_with_no_rows_or_a_table_with_every_number_given_shows_its_
     rows = desk.rows
     desk.rows = ()
     assert (await desk.read.run(url=URL, max_chars=20000)).output == f"{UNTRUSTED_BANNER}{desk.text}\n\n[chars 0-{len(desk.text)} of {len(desk.text)}]"
-    desk.rows, desk.numbers.row = rows, dict.fromkeys(range(1000, 10000), ("x", "y"))
+    desk.rows, desk.numbers.row = rows, dict.fromkeys(range(1000, 10000), ("x", 1, "y"))
     assert (await desk.read.run(url=URL, max_chars=20000)).output == f"{UNTRUSTED_BANNER}{desk.text}\n\n[chars 0-{len(desk.text)} of {len(desk.text)}]"
 
 
@@ -780,7 +782,7 @@ async def test_an_address_that_changes_while_the_texts_length_never_differs_from
     stage.click, stage.sizes, step = fragment, [4], Opening(row_key(ROW))
     got = await visit(step)
     assert (got.kind, got.why, got.text, got.rows) == ("failed", "shut", "", ()) and step.clicked and stage.clock >= browser_expand.STILL_S
-    assert browser_expand._says(step, Outcome("failed", why="shut")) == CLICKED
+    assert browser_expand._says(step, 1, Outcome("failed", why="shut")) == CLICKED
 
 
 async def test_a_text_whose_length_differs_and_holds_still_goes_on_at_once_and_one_that_never_holds_still_goes_on_after_the_limit(stage):
@@ -889,9 +891,292 @@ def test_the_questions_last_line_the_tools_description_and_the_too_many_line_all
     assert f"called {bg.EXPAND_CALLS} times in this run" in TOO_MANY
 
 
+# --- the pages of a list --------------------------------------------------------------------------
+
+LIST = "https://calendar.google.com/calendar/u/0/r/day"
+
+
+BOOK = PAGED._replace(lists=re.compile(r"https://calendar\.google\.com/calendar/u/[0-9]+/r/day/?"), fragment="#p{n}",
+                      at="https://calendar.google.com/calendar/u/<n>/r/day")
+
+
+def page_text(first: int, count: int = 12) -> tuple[str, tuple[Row, ...]]:
+    mails = [mail(n, "notes from the call") for n in range(first, first + count)]
+    return "\n".join(["Inbox", *(line for m in mails for line in ["", *m]), "", "Footer"]), pairs(tuple("\n" + "\t\n".join(m) + "\n" for m in mails))
+
+
+@pytest.fixture
+def book(desk, monkeypatch):
+    """A reader over a site that pages: page n holds twelve mails of its own, and every address loaded is kept."""
+    monkeypatch.setitem(SITES, "calendar.google.com", BOOK)
+    desk.loaded, desk.shelf, desk.moved, desk.fails = [], lambda n: page_text(100 * (n - 1)), False, None
+
+    async def fake(grant, url, profile, sandbox=True, deadline=float("inf"), step=None):
+        with pytest.raises(LockHeld):
+            bg.lock(desk.folder)
+        desk.loaded.append(url)
+        if desk.fails:
+            raise desk.fails
+        text, rows = desk.shelf(int(url.partition("#p")[2] or 1))
+        if step is None:
+            return Outcome("ok", text, rows=rows)
+        if desk.moved:
+            return Outcome("failed", why="moved")
+        step.clicked = True
+        return desk.opened
+
+    monkeypatch.setattr(browser_signin, "read_through", fake)
+    return desk
+
+
+def event_rows(d) -> list[tuple[str, bool]]:
+    return [(e.outcome, e.clicked) for e in d.sent]
+
+
+async def test_the_schema_has_next_page_for_a_reader_with_expand_on_a_host_with_an_entry_and_for_no_other(book):
+    info = book.read.info()
+    assert info.parameters["properties"]["next_page"] == {"type": "boolean", "default": False, "description": "true to read the page after the one "
+                                                          "you last read at this address, from its top. start_index is ignored with it."}
+    assert info.parameters["required"] == ["url"] and "next_page=true" in info.description
+    assert info.description.endswith(" A row you can open with expand_email begins with its number, as [n].")
+    assert f"at most {bg.PAGE_CALLS} times in a run" in info.description and BOOK.at in info.description
+    plain = book.make(AccountReadTool, None).info()
+    assert "next_page" not in plain.parameters["properties"] and "next_page" not in plain.description
+    book.set(expand=False)
+    assert "next_page" not in book.read.info().parameters["properties"] and "next_page" not in book.read.info().description
+
+
+async def test_a_reader_whose_sites_have_no_entry_has_the_schema_it_had_and_is_told_no_further_page_if_it_asks_anyway(desk):
+    assert tuple(desk.read.info().parameters["properties"]) == ("url", "max_chars", "start_index") and "next_page" not in desk.read.info().description
+    await shown(desk)
+    got = await desk.read.run(url=URL, next_page=True)
+    assert (got.success, got.error) == (False, NO_PAGING) and [u for u, _ in desk.calls] == [URL]
+    assert desk.numbers.turns == 0 and event_rows(desk)[-1] == ("refused-url", False)
+
+
+async def test_next_page_reads_the_page_after_the_one_last_read_from_its_top_and_numbers_its_rows(book):
+    one = await shown(book)
+    two = await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    assert two.success and book.loaded == [LIST, LIST + "#p2"] and two.metadata["page"] == 2 and "#" not in two.metadata["url"]
+    assert two.output.index("Subject 100") < two.output.index("Subject 111") and "[page 2, chars 0-" in two.output.splitlines()[-1]
+    nums = numbered(two.output)
+    assert sorted(nums) == list(range(100, 112)) and not set(nums.values()) & set(one.values()) and set(one.values()) <= book.numbers.live
+    three = await book.read.run(url=LIST, max_chars=500, next_page=True, start_index=5000)
+    assert three.success and book.loaded[-1] == LIST + "#p3" and three.metadata["start_index"] == 0 and "Subject 200" in three.output
+    assert "[page 3, chars 0-" in three.output.splitlines()[-1] and three.output.splitlines()[-1].endswith("for the next window of page 3]")
+    assert all("#" not in e.host for e in book.sent) and all("#" not in u for u, *_ in book.numbers.of) and all("#" not in a for a in book.numbers.keys)
+    assert event_rows(book) == [("ok", False)] * 3
+
+
+async def test_a_later_window_of_a_page_is_one_more_load_of_its_address_and_a_plain_read_goes_back_to_page_one(book):
+    await shown(book)
+    first = await book.read.run(url=LIST, max_chars=500, next_page=True)
+    again = await book.read.run(url=LIST, max_chars=500, start_index=first.metadata["next_start_index"])
+    assert book.loaded == [LIST, LIST + "#p2", LIST + "#p2"] and again.metadata["page"] == 2 and "[page 2, chars" in again.output.splitlines()[-1]
+    assert book.numbers.turns == 1 and "Subject 10" in again.output
+    await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    plain = await book.read.run(url=LIST, max_chars=20000)
+    assert book.loaded[-1] == LIST and plain.metadata["page"] == 1 and "[page" not in plain.output and book.numbers.keys[LIST].keys() == {1}
+    assert (await book.read.run(url=LIST, max_chars=20000, next_page=True)).metadata["page"] == 2
+
+
+async def test_the_sixth_next_page_is_refused_with_the_number_of_the_constant_and_publishes_nothing(book):
+    await shown(book)
+    for n in range(2, 2 + bg.PAGE_CALLS):
+        assert (await book.read.run(url=LIST, max_chars=20000, next_page=True)).metadata["page"] == n
+    sent, loads = len(book.sent), len(book.loaded)
+    got = await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    assert got.error == NO_MORE.format(n=5) and len(book.sent) == sent and len(book.loaded) == loads and book.numbers.turns == 5
+    book.numbers.spare()
+    assert book.numbers.turns == 4 and (await book.read.run(url=LIST, max_chars=20000, next_page=True)).success is True
+
+
+async def test_two_next_page_calls_at_once_with_four_counted_let_one_through_and_refuse_the_other(book):
+    await shown(book)
+    book.numbers.turns = 4
+    a, b = await asyncio.gather(*(book.read.run(url=LIST, max_chars=20000, next_page=True) for _ in range(2)))
+    assert sorted([a.success, b.success]) == [False, True] and NO_MORE.format(n=5) in (a.error, b.error)
+    assert book.numbers.turns == 5
+
+
+async def test_a_refusal_before_the_count_spends_none_of_the_five_and_each_has_its_event_but_the_grant_gone(book):
+    unread = await book.read.run(url=LIST, next_page=True)
+    assert (unread.error, unread.error_type) == (NOT_READ, "validation_error")
+    await shown(book)
+    elsewhere = await book.read.run(url=LIST.replace("/day", "/week"), next_page=True)
+    assert elsewhere.error == NO_WHERE.format(at=BOOK.at) and book.numbers.turns == 0 and book.loaded == [LIST]
+    unread_elsewhere = await book.read.run(url="https://calendar.google.com/other", next_page=True)
+    assert unread_elsewhere.error == NOT_ALLOWED_URL(book)
+    assert [r for r in event_rows(book)] == [("refused-url", False), ("ok", False), ("refused-url", False), ("refused-url", False)]
+    book.set(expand=False)
+    refused = await book.read.run(url=LIST, next_page=True)
+    assert refused.error == NO_LEAVE.format(name="google") and event_rows(book)[-1] == ("refused-url", False)
+    n, loads = len(book.sent), len(book.loaded)
+    book.folder.joinpath("grant.json").unlink()
+    gone = await book.read.run(url=LIST, next_page=True)
+    assert gone.error == browser_signin.GONE.format(name="google") and len(book.sent) == n and len(book.loaded) == loads
+
+
+def NOT_ALLOWED_URL(d) -> str:
+    return browser_signin.NOT_PLAIN.format(sites=", ".join(bg.read_grant(d.folder, AGENT).sites))
+
+
+async def test_a_reader_with_no_table_that_sends_next_page_is_told_it_may_not(book):
+    got = await book.make(AccountReadTool, None).run(url=LIST, next_page=True)
+    assert got.error == NO_LEAVE.format(name="google") and event_rows(book) == [("refused-url", False)] and book.loaded == []
+
+
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, None, "", [], 2])
+async def test_next_page_that_is_not_a_boolean_is_a_validation_error_and_counts_nothing(book, value):
+    await shown(book)
+    got = await book.read.run(url=LIST, next_page=value)
+    assert (got.success, got.error_type) == (False, "validation_error") and book.numbers.turns == 0 and book.loaded == [LIST]
+
+
+async def test_a_list_read_at_one_spelling_is_paged_at_the_other_and_its_numbers_stay_on_the_address_given(book):
+    for read, page in ((LIST + "/", LIST), (LIST, LIST + "/")):
+        book.numbers.keys.clear(), book.numbers.page.clear()
+        book.numbers.turns = 0
+        await book.read.run(url=read, max_chars=20000)
+        got = await book.read.run(url=page, max_chars=20000, next_page=True)
+        assert got.success and book.loaded[-1] == page + "#p2" and got.metadata["page"] == 2
+    assert {u for u, *_ in book.numbers.of} == {LIST, LIST + "/"}
+
+
+async def test_page_one_shown_as_page_three_is_no_next_and_changes_nothing(book):
+    await shown(book)
+    await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    before = (dict(book.numbers.keys[LIST]), book.numbers.page[LIST], len(book.numbers.of))
+    book.shelf = lambda n: page_text(0)
+    got = await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    assert got.error == NO_NEXT and (dict(book.numbers.keys[LIST]), book.numbers.page[LIST], len(book.numbers.of)) == before
+    assert book.numbers.turns == 2 and event_rows(book)[-1] == ("ok", False) and book.last()["decided"]["outcome"] == "ok"
+
+
+async def test_a_site_that_ignores_the_fragment_is_no_next_a_page_with_one_shared_row_is_a_page_and_one_with_no_rows_is_no_rows(book):
+    book.shelf = lambda n: page_text(0)
+    await shown(book)
+    assert (await book.read.run(url=LIST, next_page=True)).error == NO_NEXT
+    book.shelf = lambda n: page_text(11, 12)
+    assert (await book.read.run(url=LIST, next_page=True)).success
+    book.shelf = lambda n: ("a page", ())
+    assert (await book.read.run(url=LIST, next_page=True)).error == NO_ROWS
+    assert book.numbers.page[LIST] == 2 and book.numbers.turns == 3
+
+
+async def test_a_page_of_menu_rows_is_no_rows_though_it_shares_them_with_a_full_page(book):
+    menu = pairs(("Inbox", "Sent", "Drafts"), opens=False)
+    text, rows = page_text(0, 50)
+    book.shelf = lambda n: (text, (*menu, *rows)) if n == 1 else ("menus", menu)
+    await shown(book)
+    assert (await book.read.run(url=LIST, next_page=True)).error == NO_ROWS
+
+
+async def test_page_one_with_no_row_that_opens_is_skipped_by_the_proof(book):
+    book.shelf = lambda n: ("menus", pairs(("Inbox",), opens=False)) if n == 1 else page_text(0)
+    await shown(book)
+    got = await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    assert got.success and numbered(got.output)
+
+
+async def test_a_browser_refused_from_the_launch_inside_the_lock_is_given_back_and_the_same_page_is_read_next(book):
+    await shown(book)
+    book.fails = bg.BrowserRefused("no browser")
+    got = await book.read.run(url=LIST, next_page=True)
+    assert not got.success and book.numbers.turns == 0 and event_rows(book)[-1] == ("failed", False)
+    book.fails = None
+    assert (await book.read.run(url=LIST, next_page=True)).metadata["page"] == 2
+
+
+async def test_a_browser_refused_before_the_lock_a_lock_held_a_sign_in_gone_and_a_grant_changed_give_the_call_back(book, monkeypatch):
+    await shown(book)
+    for fault in ("trusted_browser", "lock", "gone", "changed"):
+        with monkeypatch.context() as m:
+            if fault == "trusted_browser":
+                m.setattr(bg, "trusted_browser", lambda *a: (_ for _ in ()).throw(bg.BrowserRefused("no")))
+            elif fault == "lock":
+                m.setattr(bg, "lock", lambda f: (_ for _ in ()).throw(LockHeld('1')))
+            elif fault == "gone":
+                m.setattr(bg, "lock", lambda f: (_ for _ in ()).throw(FileNotFoundError()))
+            else:
+                real, calls = bg.read_grant, []
+
+                def once(*a):
+                    calls.append(1)
+                    got = real(*a)
+                    return got if len(calls) != 2 else dataclasses.replace(got, withhold="x")
+
+                m.setattr(bg, "read_grant", once)
+            assert not (await book.read.run(url=LIST, next_page=True)).success
+        assert book.numbers.turns == 0 and book.loaded == [LIST], fault
+
+
+@pytest.mark.parametrize("out", [Outcome("failed"), Outcome("lapsed"), Outcome("in-use")])
+async def test_a_visit_that_reached_the_browser_is_counted_whether_it_failed_lapsed_or_found_the_profile_in_use(book, monkeypatch, out):
+    await shown(book)
+
+    async def fake(*a, **k):
+        return out
+
+    monkeypatch.setattr(browser_signin, "read_through", fake)
+    assert not (await book.read.run(url=LIST, next_page=True)).success and book.numbers.turns == 1
+
+
+async def test_a_visit_that_timed_out_is_counted(book, monkeypatch):
+    await shown(book)
+
+    async def slow(*a, **k):
+        raise TimeoutError
+
+    monkeypatch.setattr(browser_signin, "read_through", slow)
+    assert not (await book.read.run(url=LIST, next_page=True)).success and book.numbers.turns == 1
+
+
+async def test_a_row_of_page_two_opens_by_loading_page_two_and_a_row_of_page_one_loads_no_fragment(book):
+    one = await shown(book)
+    await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    n2 = next(n for (u, p, k), n in book.numbers.of.items() if p == 2)
+    got = await book.expand.run(n=n2)
+    assert got.success and book.loaded[-1] == LIST + "#p2" and got.metadata["page"] == 2 and event_rows(book)[-1] == ("ok", True)
+    assert (await book.expand.run(n=next(iter(one.values())))).success and book.loaded[-1] == LIST
+
+
+async def test_the_same_mail_text_on_two_pages_has_two_numbers_and_each_opens_on_its_own_page(book):
+    book.shelf = lambda n: page_text(0)
+    await shown(book)
+    book.shelf = lambda n: page_text(0)
+    book.numbers.keys[LIST][1] = frozenset()
+    await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    ones = {n for (u, p, k), n in book.numbers.of.items() if p == 1}
+    twos = {n for (u, p, k), n in book.numbers.of.items() if p == 2}
+    assert len(ones) == len(twos) == 12 and not ones & twos
+    await book.expand.run(n=min(twos))
+    await book.expand.run(n=min(ones))
+    assert book.loaded[-2:] == [LIST + "#p2", LIST]
+
+
+async def test_a_row_that_moved_on_page_one_says_read_again_and_one_on_a_later_page_says_which_page_and_nothing_is_clicked(book):
+    one = await shown(book)
+    await book.read.run(url=LIST, max_chars=20000, next_page=True)
+    n2 = next(n for (u, p, k), n in book.numbers.of.items() if p == 2)
+    book.moved = True
+    assert (await book.expand.run(n=next(iter(one.values())))).error == MOVED
+    got = await book.expand.run(n=n2)
+    assert got.error == MOVED_LATER.format(page=2) and "page 2" in got.error and "read the list again" not in got.error.lower()
+    assert event_rows(book)[-2:] == [("failed", False)] * 2
+
+
+async def test_a_number_whose_address_has_no_page_is_moved_with_no_visit(book):
+    await shown(book)
+    n = next(iter(book.numbers.row))
+    book.numbers.row[n] = (LIST.replace("/day", "/week"), 2, book.numbers.row[n][2])
+    loads = len(book.loaded)
+    assert (await book.expand.run(n=n)).error == MOVED and len(book.loaded) == loads
+
+
 # --- what the sign-in's modules may do ----------------------------------------------------------------
 
-MODULES = ("browser_signin", "browser_rows", "browser_withhold", "browser_expand")
+MODULES = ("browser_signin", "browser_rows", "browser_withhold", "browser_expand", "browser_pages")
 BANNED_CALLS = {"type", "press", "fill", "hover", "dblclick", "tap"}
 
 
