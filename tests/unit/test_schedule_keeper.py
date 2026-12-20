@@ -30,10 +30,10 @@ from localharness.cli.schedule import (
     load_record,
     plain_name,
     probe_for,
-    read_approval,
+    read_approvals,
     read_record,
     record_key,
-    write_approval,
+    write_approvals,
     write_record,
 )
 from localharness.config.models import ScheduleConfig
@@ -74,8 +74,8 @@ def test_approval_round_trips_and_covers_cron_zone_and_task(tmp_path: Path) -> N
     _z("Europe/Berlin")
     cfg = _cfg(tmp_path)
     s = ScheduleConfig(cron=CRON, task=TASK)
-    write_approval(cfg, "orchestrator", approval_digest(s))
-    assert read_approval(cfg, "orchestrator") == approval_digest(s)
+    write_approvals(cfg, "orchestrator", [approval_digest(s)])
+    assert read_approvals(cfg, "orchestrator") == {approval_digest(s)}
     assert _mode(cfg / "schedule") == 0o700
     assert _mode(cfg / "schedule" / "orchestrator.approved") == 0o600
     variants = (
@@ -188,6 +188,9 @@ UNREADABLE_APPROVALS = {
     "upper case": lambda cfg: _plant(cfg, "orchestrator.approved", KEY.upper().encode()),
     "a symlink": lambda cfg: _link(cfg, "orchestrator.approved", KEY.encode()),
     "200 bytes": lambda cfg: _plant(cfg, "orchestrator.approved", b"a" * 200),
+    "empty": lambda cfg: _plant(cfg, "orchestrator.approved", b""),
+    "a second line that is not a digest": lambda cfg: _plant(cfg, "orchestrator.approved", f"{KEY}\nabc".encode()),
+    "seven digests": lambda cfg: _plant(cfg, "orchestrator.approved", "\n".join([KEY] * 7).encode()),
 }
 
 
@@ -195,14 +198,39 @@ UNREADABLE_APPROVALS = {
 def test_an_unreadable_approval_counts_as_none(tmp_path: Path, plant) -> None:
     cfg = _cfg(tmp_path)
     plant(cfg)
-    assert read_approval(cfg, "orchestrator") is None
+    assert read_approvals(cfg, "orchestrator") == set()
+
+
+GOLDEN_DIGEST = "6457a391f2f2375e15b0836e89a5b9f64f0d90cb5c9d1032ef59a22ef3cd5e73"
+GOLDEN_RECORD_KEY = "0db7fed1d0c6fd9b502e8ab43a76c132025d0c92efed8ebdc6ad1fd0c0012d85"
+GOLDEN_APPROVED = "6457a391f2f2375e15b0836e89a5b9f64f0d90cb5c9d1032ef59a22ef3cd5e73"
+
+
+def test_an_entry_has_the_digest_the_earlier_release_gave_it(tmp_path: Path) -> None:
+    entry = ScheduleConfig(cron="0 7 * * *", timezone="Europe/Berlin", task="Give the morning brief.")
+    assert approval_digest(entry) == GOLDEN_DIGEST
+    cfg = _cfg(tmp_path)
+    _plant(cfg, "orchestrator.approved", GOLDEN_APPROVED.encode())
+    assert read_approvals(cfg, "orchestrator") == {GOLDEN_DIGEST}
+    write_approvals(cfg, "orchestrator", [approval_digest(entry)])
+    assert (cfg / "schedule" / "orchestrator.approved").read_bytes() == GOLDEN_APPROVED.encode()
+
+
+def test_two_entries_make_a_two_line_file_and_a_change_keeps_the_other_digest(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    a, b = (ScheduleConfig(cron=c, timezone="UTC", task=TASK) for c in ("0 7 * * *", "0 17 * * *"))
+    write_approvals(cfg, "orchestrator", [approval_digest(a), approval_digest(b)])
+    assert (cfg / "schedule" / "orchestrator.approved").read_text() == f"{approval_digest(a)}\n{approval_digest(b)}"
+    moved = ScheduleConfig(cron="0 18 * * *", timezone="UTC", task=TASK)
+    assert approval_digest(moved) not in read_approvals(cfg, "orchestrator")
+    assert approval_digest(a) in read_approvals(cfg, "orchestrator")
 
 
 def test_reading_writes_nothing(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     assert read_record(cfg, "orchestrator") is None
     assert load_record(cfg, "orchestrator", KEY, NOW)[1] is True
-    assert read_approval(cfg, "orchestrator") is None
+    assert read_approvals(cfg, "orchestrator") == set()
     assert os.listdir(cfg) == []
 
 
@@ -211,8 +239,8 @@ def test_a_name_that_is_not_a_plain_file_name_is_refused(tmp_path: Path, name: s
     cfg = _cfg(tmp_path)
     assert not plain_name(name)
     record = Record(KEY, NOW, None, None)
-    for call in (lambda: write_record(cfg, name, record), lambda: write_approval(cfg, name, KEY),
-                 lambda: read_record(cfg, name), lambda: read_approval(cfg, name)):
+    for call in (lambda: write_record(cfg, name, record), lambda: write_approvals(cfg, name, [KEY]),
+                 lambda: read_record(cfg, name), lambda: read_approvals(cfg, name)):
         with pytest.raises(ValueError):
             call()
     assert os.listdir(cfg) == []
@@ -261,7 +289,7 @@ class Clock:
 def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool = True, say=None, reachable=None):
     schedule = schedule or ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
     if approved:
-        write_approval(cfg, "orchestrator", approval_digest(schedule))
+        write_approvals(cfg, "orchestrator", [approval_digest(schedule)])
     said, probe = [], types.SimpleNamespace(up=True, calls=0)
 
     async def tell(line: str) -> None:
@@ -390,7 +418,7 @@ async def test_a_session_that_keeps_no_schedule_frees_the_lock_and_takes_it_once
     assert [await keeper.tick() for _ in range(3)] == [None] * 3
     assert said == [CHANGED_LINE] and keeper._lock is None and clock.slept == [60] * 3
     try_lock(cfg / "schedule" / "orchestrator.lock").close()
-    write_approval(cfg, "orchestrator", approval_digest(plan))
+    write_approvals(cfg, "orchestrator", [approval_digest(plan)])
     assert await keeper.tick() is None
     assert keeper._kept and keeper._lock is not None and len(said) == 2 and said[1].startswith("schedule armed")
     keeper._lock.close()
@@ -414,7 +442,7 @@ async def test_changed_task_is_not_kept_until_approved(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     clock = Clock(_utc(2026, 12, 3, 8, 30))
     old, new = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC"), ScheduleConfig(cron=CRON, task="Name the largest file here", timezone="UTC")
-    write_approval(cfg, "orchestrator", approval_digest(old))
+    write_approvals(cfg, "orchestrator", [approval_digest(old)])
     first, said, _ = _keeper(cfg, clock, schedule=new, approved=False)
     assert await first.tick() is None and said == [CHANGED_LINE]
     second, said, _ = _keeper(cfg, clock, schedule=new)
@@ -504,7 +532,7 @@ def test_keeper_for_keeps_only_a_schedule_with_cron_and_task(tmp_path: Path, cap
     _z("Europe/Berlin")
 
     def build(schedule, name: str = "orchestrator"):
-        return keeper_for(tmp_path, types.SimpleNamespace(name=name, schedule=schedule), say=None, reachable=None)
+        return keeper_for(tmp_path, types.SimpleNamespace(name=name, schedule=schedule and [schedule]), say=None, reachable=None)
 
     assert build(None) is None
     assert build(ScheduleConfig()) is None
@@ -872,9 +900,9 @@ async def test_approved_has_one_writer(tmp_path: Path) -> None:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         rel = path.relative_to(root).as_posix()
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "write_approval":
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "write_approvals":
                 defined.add(rel)
-            if isinstance(node, ast.Call) and "write_approval" in _names(node.func):
+            if isinstance(node, ast.Call) and "write_approvals" in _names(node.func):
                 called.add(rel)
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith(".approved"):
                 spelled.add(rel)

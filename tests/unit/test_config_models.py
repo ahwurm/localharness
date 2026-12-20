@@ -458,3 +458,84 @@ def test_managed_server_non_ollama_launch_validators_unchanged(kw):
     from localharness.config.models import ManagedServerConfig
     with pytest.raises(ValidationError):
         ManagedServerConfig(**kw)
+
+
+def _agent_file(tmp_path, schedule, overrides=None):
+    import yaml
+
+    (tmp_path / "agents").mkdir(exist_ok=True)
+    (tmp_path / "agents" / "clock.yaml").write_text(
+        yaml.dump({"name": "clock", "role": "Clock agent", **({"schedule": schedule} if schedule is not None else {})}), encoding="utf-8")
+    if overrides is not None:
+        (tmp_path / "overrides.yaml").write_text(yaml.dump({"agent": overrides}), encoding="utf-8")
+
+
+def _errors(tmp_path):
+    from localharness.config.loader import ConfigLoader, ConfigValidationError
+
+    with pytest.raises(ConfigValidationError) as exc:
+        ConfigLoader(config_dir=tmp_path).load_agent("clock")
+    return [(e.field_path, e.yaml_line) for e in exc.value.errors]
+
+
+def _entry(cron="0 7 * * *", task="Give the morning brief.", **more):
+    return {"cron": cron, "task": task, **more}
+
+
+def test_a_schedule_mapping_loads_as_a_list_of_one():
+    from localharness.config.models import AgentConfig
+
+    lone = AgentConfig(name="a", role="x", schedule=_entry(timezone="Europe/Berlin"))
+    assert [s.model_dump() for s in lone.schedule] == [_entry(timezone="Europe/Berlin")]
+    assert AgentConfig(name="a", role="x", schedule=[_entry(timezone="Europe/Berlin")]).schedule == lone.schedule
+
+
+def test_an_empty_list_and_null_are_no_schedule():
+    from localharness.config.models import AgentConfig
+
+    assert AgentConfig(name="a", role="x", schedule=[]).schedule is None
+    assert AgentConfig(name="a", role="x", schedule=None).schedule is None
+
+
+def test_two_entries_load_in_order_and_seven_are_refused():
+    from localharness.config.models import AgentConfig
+
+    two = AgentConfig(name="a", role="x", schedule=[_entry(), _entry("0 17 * * *", "Wrap up.")])
+    assert [s.cron for s in two.schedule] == ["0 7 * * *", "0 17 * * *"]
+    with pytest.raises(ValidationError, match="a schedule list has 7 entries; the limit is 6"):
+        AgentConfig(name="a", role="x", schedule=[_entry(f"{m} 7 * * *") for m in range(7)])
+
+
+def test_two_entries_at_one_time_load():
+    from localharness.config.models import AgentConfig
+
+    cfg = AgentConfig(name="a", role="x", schedule=[_entry(timezone="UTC"), _entry(task="Another.", timezone="UTC")])
+    assert len(cfg.schedule) == 2
+
+
+def test_an_item_with_neither_field_is_kept():
+    from localharness.config.models import AgentConfig
+
+    cfg = AgentConfig(name="a", role="x", schedule=[{}, _entry()])
+    assert len(cfg.schedule) == 2 and cfg.schedule[0].cron is None
+    assert AgentConfig(name="a", role="x", schedule={"timezone": "Europe/Berlin"}).schedule[0].timezone == "Europe/Berlin"
+
+
+def test_a_lone_mappings_errors_keep_their_path_and_line(tmp_path):
+    _agent_file(tmp_path, {"cron": "0 0 30 2 *", "task": "x"})
+    assert _errors(tmp_path) == [("schedule.cron", 4)]
+    _agent_file(tmp_path, {"cron": "0 9 * * *"})
+    assert _errors(tmp_path) == [("schedule", 3)]
+
+
+def test_a_lone_mappings_errors_are_the_same_in_the_overrides_section(tmp_path):
+    _agent_file(tmp_path, None, overrides={"schedule": {"cron": "0 0 30 2 *", "task": "x"}})
+    (field, _line), = _errors(tmp_path)
+    assert field == "schedule.cron"
+
+
+def test_a_lists_errors_are_counted_from_zero_with_no_line(tmp_path):
+    _agent_file(tmp_path, [_entry(), {"cron": "0 0 30 2 *", "task": "x"}])
+    assert _errors(tmp_path) == [("schedule.1.cron", None)]
+    _agent_file(tmp_path, [_entry(), {"cron": "0 9 * * *"}])
+    assert _errors(tmp_path) == [("schedule.1", None)]

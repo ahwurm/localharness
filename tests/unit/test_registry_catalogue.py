@@ -516,3 +516,20 @@ def test_agent_effort_is_not_a_catalogue_path():
     assert "agent.effort" in AGENT_PATHS_NOT_ADDRESSABLE
     for kept in ("org.default_effort", "server.effort", "active_endpoint.effort"):
         assert kept in entries
+
+
+def test_a_schedule_lists_the_rows_of_one_entry_and_reads_the_first(components_home):
+    from typing import Optional
+
+    from localharness.config.models import AgentConfig
+    from localharness.registry.catalogue import build_catalogue
+
+    agent = AgentConfig(name="a", role="x", schedule=[
+        {"cron": "0 7 * * *", "timezone": "UTC", "task": "First."}, {"cron": "0 17 * * *", "task": "Second."}])
+    entries = build_catalogue(_make_minimal_harness_cfg(), overlays={}, agent_cfg=agent)
+    assert "agent.schedule" not in entries
+    rows = {p: entries[p] for p in ("agent.schedule.cron", "agent.schedule.timezone", "agent.schedule.task")}
+    assert all(r.annotation == Optional[str] for r in rows.values())
+    assert [r.current_value for r in rows.values()] == ["0 7 * * *", "UTC", "First."]
+    bare = build_catalogue(_make_minimal_harness_cfg(), overlays={}, agent_cfg=AgentConfig(name="a", role="x"))
+    assert bare["agent.schedule.cron"].current_value is None

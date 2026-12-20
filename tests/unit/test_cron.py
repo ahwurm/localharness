@@ -45,7 +45,7 @@ def test_a_cron_that_names_a_day_is_refused_when_the_file_loads(tmp_path: Path) 
 
 def test_a_valid_cron_loads_as_written(tmp_path: Path) -> None:
     cfg = _load(tmp_path, {"cron": "30 5 * * 1-5", "task": TASK})
-    assert cfg.schedule.cron == "30 5 * * 1-5"
+    assert cfg.schedule[0].cron == "30 5 * * 1-5"
 
 
 def _z(name: str) -> ZoneInfo:
@@ -190,7 +190,7 @@ def test_a_cron_that_never_comes_due_is_refused_by_the_model() -> None:
 
 
 def test_a_leap_day_cron_loads(tmp_path: Path) -> None:
-    assert _load(tmp_path, {"cron": "0 0 29 2 *", "task": TASK}).schedule.cron == "0 0 29 2 *"
+    assert _load(tmp_path, {"cron": "0 0 29 2 *", "task": TASK}).schedule[0].cron == "0 0 29 2 *"
 
 
 @pytest.fixture
@@ -318,7 +318,7 @@ def test_a_task_that_is_empty_a_command_or_too_long_is_refused_when_the_file_loa
 
 
 def test_a_task_of_2000_characters_loads_stripped(tmp_path: Path) -> None:
-    assert _load(tmp_path, {"cron": "0 9 * * *", "task": f"  {'x' * 2000}  "}).schedule.task == "x" * 2000
+    assert _load(tmp_path, {"cron": "0 9 * * *", "task": f"  {'x' * 2000}  "}).schedule[0].task == "x" * 2000
 
 
 @pytest.mark.parametrize(
@@ -342,7 +342,7 @@ def test_the_model_refuses_a_cron_without_a_task() -> None:
 def test_a_schedule_that_sets_neither_loads(tmp_path: Path) -> None:
     assert ScheduleConfig().cron is None
     cfg = _load(tmp_path, {"timezone": "Europe/Berlin"})
-    assert cfg.schedule.cron is None and cfg.schedule.timezone == "Europe/Berlin"
+    assert cfg.schedule[0].cron is None and cfg.schedule[0].timezone == "Europe/Berlin"
 
 
 def test_the_field_descriptions_say_what_is_true() -> None:

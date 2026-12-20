@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from localharness.config.loader import is_harness_global_only
-from localharness.config.models import AgentConfig, HarnessConfig
+from localharness.config.models import AgentConfig, HarnessConfig, ScheduleConfig
 from localharness.registry.paths import get_value, walk_model_fields
 
 if TYPE_CHECKING:
@@ -184,6 +184,19 @@ def _get_default(model_cls: type, path: str) -> Any:
     return None
 
 
+def _agent_leaves() -> list[tuple[str, Any]]:
+    """The agent's leaves, with `schedule` as the rows of one entry, as a lone mapping has always had."""
+    return [leaf for path, ann in walk_model_fields(AgentConfig)
+            for leaf in (walk_model_fields(ScheduleConfig, path) if path == "schedule" else [(path, ann)])]
+
+
+def _agent_value(agent_cfg: Any, path: str) -> Any:
+    if path.startswith("schedule."):
+        first = (agent_cfg.schedule or [None])[0]
+        return None if first is None else get_value(first, path.removeprefix("schedule."))
+    return get_value(agent_cfg, path)
+
+
 AGENT_PATHS_NOT_ADDRESSABLE: dict[str, str] = {
     "agent.effort": (
         "agent.effort is not settable here: the `agent:` overlay does not carry effort (it is the "
@@ -258,14 +271,14 @@ def build_catalogue(
         except Exception:
             agent_cfg = None
 
-    for path, ann in walk_model_fields(AgentConfig):
+    for path, ann in _agent_leaves():
         agent_path = f"agent.{path}"
         if agent_path in AGENT_PATHS_NOT_ADDRESSABLE:
             continue
         current = None
         if agent_cfg is not None:
             try:
-                current = get_value(agent_cfg, path)
+                current = _agent_value(agent_cfg, path)
             except AttributeError:
                 current = None
         entries[agent_path] = ComponentEntry(

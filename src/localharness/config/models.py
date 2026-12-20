@@ -11,7 +11,9 @@ from pathlib import PurePath
 from typing import Annotated, Any, Literal, Optional, get_args
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     NonNegativeInt,
@@ -1012,6 +1014,19 @@ class ScheduleConfig(BaseModel):
         return self
 
 
+MAX_SCHEDULES = 6
+
+
+def _schedule_list(value: Any) -> Any:
+    return [value] if isinstance(value, (dict, ScheduleConfig)) else value
+
+
+def _schedule_limit(items: list[ScheduleConfig]) -> list[ScheduleConfig] | None:
+    if len(items) > MAX_SCHEDULES:
+        raise ValueError(f"a schedule list has {len(items)} entries; the limit is {MAX_SCHEDULES}")
+    return items or None
+
+
 class BatonGateConfig(BaseModel):
     """Deterministic baton gate at the loop's tool-less acceptance seam (issue #84).
 
@@ -1371,9 +1386,10 @@ class AgentConfig(BaseModel):
         description="Context window management.",
     )
 
-    schedule: Optional[ScheduleConfig] = Field(
+    schedule: Optional[Annotated[list[ScheduleConfig], BeforeValidator(_schedule_list), AfterValidator(_schedule_limit)]] = Field(
         default=None,
-        description="The agent's cron, time zone and task; only the machine-level agent file may set it.",
+        description=(f"One mapping of cron, timezone and task, or a list of up to {MAX_SCHEDULES} such mappings; "
+                     "only the machine-level agent file may set it."),
     )
 
     # --- Channel ---

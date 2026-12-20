@@ -263,7 +263,7 @@ _FAILURE_REASONS: dict[str, str] = {
 
 def _declared_steps(annotations: list[Any], part: str) -> list[Any]:
     """The annotations a path ``part`` can lead to from any of ``annotations``: a field NAME the
-    schema declares on a model, or a list index (digits only). A mapping's key, a model's
+    schema declares on a model (also through a list, as a lone mapping where a list is held), or a list index (digits only). A mapping's key, a model's
     undeclared key and anything else lead nowhere, so the walk stops there."""
     import types
     import typing
@@ -282,8 +282,9 @@ def _declared_steps(annotations: list[Any], part: str) -> list[Any]:
             info = ann.model_fields.get(part)
             if info is not None:
                 out.append(info.annotation)
-        elif origin in (list, set, frozenset, tuple) and part.isdigit():
-            out += [a for a in args if a is not Ellipsis]
+        elif origin in (list, set, frozenset, tuple):
+            items = [a for a in args if a is not Ellipsis]
+            out += items if part.isdigit() else _declared_steps(items, part)
     return out
 
 

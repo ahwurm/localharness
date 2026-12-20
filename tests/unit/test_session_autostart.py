@@ -745,7 +745,7 @@ def schedule_agent(world: World, *, task: str = TASK, cron: str = "0 9 * * *", z
 
 
 def loaded_schedule(world: World, name: str = "orchestrator"):
-    return ConfigLoader(config_dir=world.cfg, local_config_dir=None).load_agent(name).schedule
+    return ConfigLoader(config_dir=world.cfg, local_config_dir=None).load_agent(name).schedule[0]
 
 
 def asking(*replies: bool):
@@ -771,7 +771,7 @@ def test_on_writes_approved(world):
     assert out[:5] == ["cron: 0 9 * * *", "zone: Europe/Berlin", "task:", TASK, sa.MODE_AUTO_LINE]
     assert out[5] == receipt_for(world)
     assert re.fullmatch(r"next: \d{4}-\d\d-\d\d 09:00 Europe/Berlin", out[-1]) and len(out) == 7
-    assert schedule.read_approval(world.cfg, "orchestrator") == schedule.approval_digest(loaded_schedule(world))
+    assert schedule.read_approvals(world.cfg, "orchestrator") == {schedule.approval_digest(loaded_schedule(world))}
     assert not (world.cfg / "schedule" / "orchestrator.json").exists()
 
     said = []
@@ -815,7 +815,7 @@ def test_on_declined_leaves_the_approval_and_says_how_to_approve_later(world):
     code, out, err = on(world, ask=ask)
 
     assert (code, err) == (0, []) and len(asked) == 1
-    assert schedule.read_approval(world.cfg, "orchestrator") is None
+    assert schedule.read_approvals(world.cfg, "orchestrator") == set()
     assert out[-1] == sa.NOT_APPROVED_LINE == ("schedule not approved; the session runs without it. "
                                                 "Approve later with: localharness start --channel discord --autostart on")
     assert units.session_unit_path().exists() and world.verbs == [RELOAD, ENABLE_NOW_SESSION]
@@ -847,7 +847,7 @@ def test_the_default_question_has_no_as_its_default(world):
     assert on(world)[0] == 0
 
     assert seen == [((sa.APPROVE_QUESTION,), {"default": False, "show_default": False, "prompt_suffix": " "})]
-    assert schedule.read_approval(world.cfg, "orchestrator") is None
+    assert schedule.read_approvals(world.cfg, "orchestrator") == set()
 
 
 def test_a_refused_on_asks_nothing_and_writes_no_approval(world):
@@ -1058,7 +1058,7 @@ HEAD = "schedule: 0 9 * * * in Europe/Berlin"
 
 
 def approve_now(world: World, *, fired: datetime | None = None) -> None:
-    schedule.write_approval(world.cfg, "orchestrator", schedule.approval_digest(loaded_schedule(world)))
+    schedule.write_approvals(world.cfg, "orchestrator", [schedule.approval_digest(loaded_schedule(world))])
     if fired is not None:
         schedule.write_record(world.cfg, "orchestrator", schedule.Record(
             schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired))

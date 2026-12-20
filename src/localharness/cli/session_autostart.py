@@ -292,7 +292,7 @@ def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say
         config = ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(agent)
     except Exception:  # noqa: BLE001
         return []
-    plan = config.schedule
+    plan = (config.schedule or [None])[0]
     if plan is None or not (plan.cron and plan.task):
         return []
     if not schedule.plain_name(agent):
@@ -303,9 +303,9 @@ def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say
                  MODE_LINES.get(mode) or MODE_OTHER_LINE.format(mode=visible_text(mode))):
         out(line)
     digest = schedule.approval_digest(plan)
-    approved = schedule.read_approval(cfg, agent) == digest
+    approved = digest in schedule.read_approvals(cfg, agent)
     if not approved and (ask or confirm)(APPROVE_QUESTION):
-        schedule.write_approval(cfg, agent, digest)
+        schedule.write_approvals(cfg, agent, [digest])
         approved = True
     outcome = schedule.next_line(plan, datetime.now(UTC)) if approved else NOT_APPROVED_LINE
     return [*hand_run_holder(cfg, agent, state), *([outcome] if outcome else [])]

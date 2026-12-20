@@ -599,6 +599,9 @@ Never key by key — a workspace file that merely OMITS a key would fall to the 
 lift a stricter global value. Distinct from AGENT_GLOBAL_ONLY_FIELDS, which names dotted keys under
 plugin sections (and the kill switch) and is a label read by the docs gate."""
 
+LIST_SECTIONS: frozenset[str] = frozenset({"schedule"})
+"""Agent-file sections whose value is a list (or one mapping standing for a list of one)."""
+
 AGENT_CORE_LOWER_ONLY_KEYS: frozenset[str] = frozenset({
     "permissions.budget.max_actions", "permissions.budget.max_duration_minutes",
     "context.tool_output_ratio", "context.evict_ratio", "context.result_cap_ratio"})
@@ -700,12 +703,14 @@ def _section_tried(section: str, declared: Any, restored: Any) -> bool:
     an unknown key, or a section that is not a mapping does."""
     if declared is _UNSET:
         return False
-    if not isinstance(declared, dict):
+    listed = section in LIST_SECTIONS and isinstance(declared, list)
+    if not isinstance(declared, dict) and not listed:
         return True
     model = TypeAdapter(AgentConfig.model_fields[section].annotation)
-    base = restored if isinstance(restored, dict) else {}
+    base = restored if isinstance(restored, (dict, list)) else {}
     try:
-        return model.validate_python(deep_merge(base, declared)) != model.validate_python(base)
+        whole = declared if listed or isinstance(base, list) else deep_merge(base, declared)
+        return model.validate_python(whole) != model.validate_python(base)
     except ValidationError:
         return True
 
@@ -2168,6 +2173,8 @@ class ConfigLoader:
             secrets = secret_values(AgentConfig, merged)
             for err in exc.errors():
                 loc = ".".join(str(p) for p in err["loc"])
+                if isinstance(merged.get("schedule"), dict) and re.match(r"schedule\.0(\.|$)", loc):
+                    loc = "schedule" + loc[len("schedule.0"):]
                 owner, field, line, message = path, loc, line_map.get(loc), err["msg"]
                 if err["type"] == "extra_forbidden" and len(err["loc"]) == 1:
                     under = err["loc"][0] not in raw and err["loc"][0] in overlay_agent
@@ -2508,10 +2515,12 @@ class ConfigLoader:
         section, in step 5b's order, so the restore is exactly what a global-only load of the agent
         holds (a key the operator set through `components set agent.task_flow.*` is
         not lost because the agent file also has the section). Either alone when only one has it,
-        else _UNSET. A section that is not a mapping counts as absent, and so does a file that does
+        else _UNSET. A section that is not a mapping counts as absent (a list is kept for a head in LIST_SECTIONS), and so does a file that does
         not parse. Returns a copy: the caller may edit it, the file's dict stays untouched."""
         def declared(data: Any) -> Any:
             section = data.get(head) if isinstance(data, dict) else None
+            if isinstance(section, list) and head in LIST_SECTIONS:
+                return list(section)
             return dict(section) if isinstance(section, dict) else _UNSET
 
         def read(load: Callable[[], Any]) -> Any:
@@ -2528,7 +2537,9 @@ class ConfigLoader:
         under = read(self._overlay_agent)
         if under is _UNSET:
             return found
-        return under if found is _UNSET else deep_merge(under, found)
+        if found is _UNSET:
+            return under
+        return found if isinstance(found, list) or isinstance(under, list) else deep_merge(under, found)
 
     @staticmethod
     def _plugin_agent_default(head: str, key: str) -> Any:

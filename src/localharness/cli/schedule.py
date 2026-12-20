@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from localharness.config.loader import ConfigLoader
+from localharness.config.models import MAX_SCHEDULES
 from localharness.core.cron import next_due, resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text, open_private_dir, read_private_text
@@ -38,7 +39,8 @@ DOWN_LOG = "the model server did not answer; the scheduled run waits and is offe
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OBJECT = re.compile(r"\{.*\}", re.DOTALL)
 _RECORD_CAP = 1024
-_APPROVAL_CAP = 128
+_APPROVALS = re.compile(r"[0-9a-f]{64}(\n[0-9a-f]{64})*")
+_APPROVAL_CAP = 65 * MAX_SCHEDULES
 
 
 class Record(NamedTuple):
@@ -148,12 +150,13 @@ def load_record(config_dir: Path, agent: str, key: str, now: datetime) -> tuple[
     return _clamped(record, now), False
 
 
-def read_approval(config_dir: Path, agent: str) -> str | None:
-    return _read(config_dir, _file(agent, ".approved"), _APPROVAL_CAP, _DIGEST)
+def read_approvals(config_dir: Path, agent: str) -> set[str]:
+    text = _read(config_dir, _file(agent, ".approved"), _APPROVAL_CAP, _APPROVALS)
+    return set() if text is None else set(text.split("\n"))
 
 
-def write_approval(config_dir: Path, agent: str, digest: str) -> None:
-    _write(config_dir, _file(agent, ".approved"), digest)
+def write_approvals(config_dir: Path, agent: str, digests: list[str]) -> None:
+    _write(config_dir, _file(agent, ".approved"), "\n".join(digests))
 
 
 def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> datetime | None:
@@ -177,7 +180,7 @@ def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> dateti
 def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, now: datetime | None = None) -> list[str]:
     """What `status` says of the agent's schedule; nothing is written and a schedule that does not load says nothing."""
     try:
-        plan = ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(agent).schedule
+        plan = (ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(agent).schedule or [None])[0]
     except Exception:  # noqa: BLE001
         return []
     if plan is None or not (plan.cron and plan.task) or not plain_name(agent):
@@ -186,7 +189,7 @@ def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, n
     fields = {"cron": plan.cron, "zone": zone_shown(zone, name)}
     if not unit:
         return [SCHEDULE_LINE.format(**fields), NO_SESSION_LINE]
-    if read_approval(config_dir, agent) != approval_digest(plan):
+    if approval_digest(plan) not in read_approvals(config_dir, agent):
         return [SCHEDULE_LINE.format(**fields), CHANGED_LINE, *([STILL_FIRES_LINE] if running else [])]
     record = read_record(config_dir, agent)
     fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, zone, name))
@@ -241,7 +244,7 @@ class Keeper:
             return self._log_once("held", HELD_LINE.format(pid=held.pid))
         except OSError as exc:
             return self._log_once("lock", f"cannot lock {path}: {exc.strerror or exc}; this session keeps no schedule")
-        if read_approval(self._dir, self._agent) != approval_digest(self._schedule):
+        if approval_digest(self._schedule) not in read_approvals(self._dir, self._agent):
             self._release()
             if "changed" not in self._logged:
                 self._logged.add("changed")
@@ -323,7 +326,7 @@ def keeper_for(
     config_dir: Path, agent_config: Any, *, say: Callable[[str], Awaitable[None]], reachable: Callable[[], Awaitable[bool]],
 ) -> Keeper | None:
     """A keeper for an agent whose schedule has both a cron and a task."""
-    schedule = agent_config.schedule
+    schedule = (agent_config.schedule or [None])[0]
     if schedule is None or not (schedule.cron and schedule.task):
         return None
     if not plain_name(agent_config.name):

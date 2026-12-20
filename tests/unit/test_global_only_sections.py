@@ -251,7 +251,7 @@ def test_workspace_agent_cannot_schedule(layers, machine, project) -> None:
 
     cfg, loader = _load(global_dir, ws)
 
-    assert (cfg.schedule and cfg.schedule.model_dump(include={"cron", "task"})) == (machine or None)
+    assert (cfg.schedule and cfg.schedule[0].model_dump(include={"cron", "task"})) == (machine or None)
     assert _schedule_lines(loader) == [f"schedule in {str(ws_file)!r} ignored: {_SCHEDULE_NOTE}"]
     assert [(n.subject, n.file) for n in loader.notices] == [("schedule", str(ws_file))]
 
@@ -272,7 +272,7 @@ def test_a_workspace_file_without_a_schedule_keeps_the_machines(layers) -> None:
 
     cfg, loader = _load(global_dir, ws)
 
-    assert cfg.schedule.cron == _MACHINE["cron"] and _schedule_lines(loader) == []
+    assert cfg.schedule[0].cron == _MACHINE["cron"] and _schedule_lines(loader) == []
 
 
 # ---------------------------------------------------------------------------
@@ -482,3 +482,55 @@ def test_a_workspace_agent_file_cannot_turn_the_reply_opening_off(layers) -> Non
     cfg, loader = _load(global_dir, ws)
 
     assert cfg.task_flow.reply_opening is True and len(_notes(loader)) == 1
+
+
+_MACHINE_LIST = [_MACHINE, {"cron": "0 17 * * 1-5", "task": "Wrap up the day"}]
+
+
+def _scheduled_agent(layers, machine, project=None):
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "deployer.yaml", _agent(**({"schedule": machine} if machine is not None else {})))
+    _write_yaml(ws / "agents" / "deployer.yaml", _agent(**({"schedule": project} if project is not None else {})))
+    return _load(global_dir, ws)
+
+
+def test_a_workspace_file_without_a_schedule_gets_the_machines_list_whole(layers) -> None:
+    cfg, loader = _scheduled_agent(layers, _MACHINE_LIST)
+    assert [s.cron for s in cfg.schedule] == ["0 9 * * 1-5", "0 17 * * 1-5"] and _schedule_lines(loader) == []
+
+
+def test_a_workspace_file_with_another_list_gets_the_machines_list_and_one_note(layers) -> None:
+    cfg, loader = _scheduled_agent(layers, _MACHINE_LIST, [{"cron": "* * * * *", "task": "Name the largest file here"}])
+    assert [s.cron for s in cfg.schedule] == ["0 9 * * 1-5", "0 17 * * 1-5"] and len(_schedule_lines(loader)) == 1
+
+
+@pytest.mark.parametrize("project", [_MACHINE_LIST, "mapping"], ids=["a list equal", "a mapping"])
+def test_a_workspace_schedule_equal_to_the_machines_earns_no_note(layers, project) -> None:
+    machine = _MACHINE_LIST if project != "mapping" else _MACHINE
+    cfg, loader = _scheduled_agent(layers, machine, _MACHINE_LIST if project != "mapping" else _MACHINE)
+    assert cfg.schedule and _schedule_lines(loader) == []
+
+
+@pytest.mark.parametrize("machine, project", [(_MACHINE, [_MACHINE]), ([_MACHINE], _MACHINE)], ids=["list over mapping", "mapping over list"])
+def test_a_lone_mapping_and_a_list_of_one_are_the_same_schedule(layers, machine, project) -> None:
+    cfg, loader = _scheduled_agent(layers, machine, project)
+    assert len(cfg.schedule) == 1 and _schedule_lines(loader) == []
+
+
+def test_the_builtin_door_restores_a_machine_list_too(layers) -> None:
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "explore.yaml", _agent("explore", schedule=_MACHINE_LIST))
+    _write_yaml(ws / "agents" / "explore.yaml", _agent("explore", schedule=[{"cron": "* * * * *", "task": "Nope"}]))
+    merged = _builtin(global_dir, ws)
+    assert [s.cron for s in merged.schedule] == ["0 9 * * 1-5", "0 17 * * 1-5"]
+    assert len([n for n in _OVERLAY_NOTICES if n.subject == "schedule"]) == 1
+
+
+def test_a_machine_level_list_under_another_head_still_reads_as_absent(layers) -> None:
+    from localharness.config.loader import _UNSET
+
+    global_dir, ws = layers
+    _write_yaml(global_dir / "agents" / "deployer.yaml", _agent(tools=[], permissions=[]))
+    loader = ConfigLoader(config_dir=global_dir, local_config_dir=ws)
+    assert loader._global_agent_section("deployer", "tools") is _UNSET
+    assert loader._global_agent_section("deployer", "permissions") is _UNSET

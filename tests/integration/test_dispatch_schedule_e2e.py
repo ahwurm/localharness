@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import yaml
 
 from localharness.agent.loop import _ACT_GUARD_NUDGE
-from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_record, record_key, write_approval, write_record
+from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_record, record_key, write_approvals, write_record
 from localharness.config.loader import ConfigLoader
 from tests.conftest import FakeLLMResponse
 from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
@@ -32,7 +32,7 @@ def _agent(cfg, name, schedule=None):
 
 
 def _approve(cfg, name="orchestrator", *, record=False):
-    write_approval(cfg, name, approval_digest(ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(name).schedule))
+    write_approvals(cfg, name, [approval_digest(ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(name).schedule[0])])
     if record:
         write_record(cfg, name, Record(record_key(CRON, "UTC"), NOW - timedelta(days=400), None, None))
 
