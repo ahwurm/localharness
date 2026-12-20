@@ -105,7 +105,7 @@ def record_key(cron: str, zone_name: str) -> str:
 
 
 def entries(schedules: Any) -> list[Entry]:
-    """The entries of an agent's schedule, numbered from 1; an item with no cron and task is none, and one at the time of an earlier entry is `skipped_by` it."""
+    """The entries of a schedule, numbered from 1; one at the time of an earlier entry has `skipped_by` set."""
     out: list[Entry] = []
     first: dict[str, int] = {}
     for schedule in schedules or ():
@@ -293,7 +293,7 @@ class Keeper:
         self._lock = None
 
     async def _not_kept(self, entry: Entry, approved: bool) -> None:
-        mark = f"told {entry.digest}"
+        mark = f"told {entry.k} {entry.digest}"
         if mark in self._logged:
             return
         fields = {"cron": entry.cron_shown, "zone": entry.where}

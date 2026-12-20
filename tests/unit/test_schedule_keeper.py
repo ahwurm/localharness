@@ -209,7 +209,6 @@ def test_an_unreadable_approval_counts_as_none(tmp_path: Path, plant) -> None:
 
 
 GOLDEN_DIGEST = "6457a391f2f2375e15b0836e89a5b9f64f0d90cb5c9d1032ef59a22ef3cd5e73"
-GOLDEN_RECORD_KEY = "0db7fed1d0c6fd9b502e8ab43a76c132025d0c92efed8ebdc6ad1fd0c0012d85"
 GOLDEN_APPROVED = "6457a391f2f2375e15b0836e89a5b9f64f0d90cb5c9d1032ef59a22ef3cd5e73"
 
 
@@ -1098,6 +1097,15 @@ async def test_an_entry_at_the_time_of_an_earlier_one_is_skipped_and_the_owner_h
     assert await keeper.tick() is None
     assert [line for line in said if "skipped" in line] == [SKIPPED_LINE.format(cron="0 7 * * *", zone="UTC")]
     keeper._lock.close()
+
+
+async def test_two_identical_unapproved_entries_tell_the_owner_once_and_the_journal_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    keeper, said, _ = _keeper(_cfg(tmp_path), Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, MORNING], approved=False)
+    assert [await keeper.tick(), await keeper.tick()] == [None, None]
+    assert said == [UNAPPROVED_LINE.format(cron="0 7 * * *", zone="UTC")]
+    assert _warnings(caplog) == [SKIPPED_LINE.format(cron="0 7 * * *", zone="UTC")]
 
 
 async def test_entries_due_together_run_in_the_order_written_and_a_missed_older_one_goes_first(tmp_path: Path) -> None:
