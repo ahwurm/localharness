@@ -1,12 +1,16 @@
 """localharness doctor command — prerequisite checks."""
 from __future__ import annotations
 
+import contextlib
 import functools
+import io
+import json
 import os
 import shlex
 import stat
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -24,9 +28,14 @@ from localharness.config.migrate import BACKUP_PREFIX, BACKUP_STAMP_FORMAT
 from localharness.config.models import HarnessConfig
 from localharness.config.paths import RUN_DIR_NAME, resolve_config_dir
 from localharness.core.run_folder import fallback_cause, foreign_count
+from localharness.core.sanitize import visible_text
 from localharness.provider.runtimes import RUNTIMES, has_engine_config
 
 console = Console()
+
+
+def _safe(value: object) -> str:
+    return escape(visible_text(value))
 
 _PASS = "[green]✓[/green]"
 _FAIL = "[bold red]✗[/bold red]"
@@ -725,6 +734,25 @@ def doctor(
         bool,
         typer.Option("--no-input", help=NO_INPUT_HELP),
     ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Print the checks as one JSON document on stdout and nothing else. Asks nothing. "
+            "The exit code is the one without it.",
+        ),
+    ] = False,
+    wait: Annotated[
+        int,
+        typer.Option(
+            "--wait",
+            min=0,
+            max=600,
+            metavar="SECONDS",
+            help="Keep asking the model server for up to this many seconds before calling it "
+            "unreachable. For a script that has just started one.",
+        ),
+    ] = 0,
 ) -> None:
     """Run prerequisite checks and report system health.
 
@@ -733,11 +761,59 @@ def doctor(
 
     Exit code 0 if all pass, 1 if any fail.
     """
+    global console
+    if not as_json:
+        console.print()
+        console.print(Rule("LocalHarness Doctor"))
+        _summarize_and_exit(_run(config_dir, fix, no_input, wait))
+        return
+    shown, console = console, Console(file=io.StringIO(), width=100_000, no_color=True)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            failures = _run(config_dir, fix, True, wait)
+        text = console.file.getvalue()
+    finally:
+        console = shown
+    document = {"schema": 1, "ok": not failures, "failures": failures, "rows": _rows(text)}
+    sys.stdout.buffer.write((json.dumps(document, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
+    sys.stdout.flush()
+    raise typer.Exit(code=1 if failures else 0)
+
+
+def _rows(text: str) -> list[dict]:
+    """The printed lines as rows: a line starting with a glyph and a space opens one, any other line is detail of the row above."""
+    glyphs = {"✓": "pass", "✗": "fail", "⚠": "warn", "i": "info"}
+    rows: list[dict] = []
+    for line in text.splitlines():
+        if line[:1] in glyphs and line[1:2] == " ":
+            rows.append({"status": glyphs[line[0]], "text": line[2:].strip()})
+        elif rows and line.strip():
+            rows[-1].setdefault("detail", []).append(line.strip())
+    return rows
+
+
+def _models_reply(url: str, headers: dict, wait: int) -> "httpx.Response":
+    """The model list's reply; with `wait`, asked again every 2 seconds until a 2xx, then the last reply or error stands."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            resp = httpx.get(url, timeout=5.0, headers=headers)
+            status = getattr(resp, "status_code", None)
+            if not isinstance(status, int) or 200 <= status < 300:
+                return resp
+        except (httpx.ConnectError, httpx.TimeoutException):
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            if time.monotonic() >= deadline:
+                return resp
+        time.sleep(min(2.0, max(0.0, deadline - time.monotonic())))
+
+
+def _run(config_dir: str | None, fix: bool, no_input: bool, wait: int) -> list[str]:
+    """Run every check and return the failure ids; a row printed here starts with one of the four glyphs, or --json merges it into the row above."""
     cfg_path = resolve_config_dir(config_dir)
     failures: list[str] = []
-
-    console.print()
-    console.print(Rule("LocalHarness Doctor"))
 
     # 1. Python version
     py_ver = sys.version_info
@@ -771,7 +847,7 @@ def doctor(
     if not configured and workspace is None:
         # Nothing to report and nothing that can be checked without a config: stop exactly where
         # doctor always stopped (LAYR-03 — a machine with no workspace sees v0.12 behavior).
-        _summarize_and_exit(failures)
+        return failures
     loader = ConfigLoader(config_dir=cfg_path, local_config_dir=workspace)
     # Success criterion 2: the chosen layer is stated, never silently applied. Printed only when
     # a layer applies — with none, doctor's output stays byte-identical to v0.12 (LAYR-03).
@@ -813,7 +889,7 @@ def doctor(
             # attribution still reaches the user as a path they cannot open. escape() only, no
             # string surgery: if the attribution itself is ever wrong, the bug is in
             # config/loader.py.
-            console.print(_FAIL + " " + escape(f"Config invalid: {exc}"))
+            console.print(_FAIL + " " + _safe(f"Config invalid: {exc}"))
             failures.append("config-invalid")
     # No `else`: an absent machine config is ONE failure, already recorded above. Loading anyway
     # would raise ConfigNotFoundError and report the same fact a second time as "config invalid",
@@ -845,8 +921,8 @@ def doctor(
         # (server.require_api_key, default off); otherwise keyless, as this probe always was.
         key = required_key_kwargs(harness.server, harness.provider.api_key).get("api_key")
         try:
-            resp = httpx.get(models_url, timeout=5.0, headers=auth_headers(key))
-            console.print(f"{_PASS} LLM endpoint reachable: {base_url}")
+            resp = _models_reply(models_url, auth_headers(key), wait)
+            console.print(f"{_PASS} LLM endpoint reachable: {_safe(base_url)}")
 
             # 5. Model available
             default_model = harness.provider.default_model
@@ -867,13 +943,13 @@ def doctor(
                 # body must NOT sail through the benefit-of-doubt pass below. (A live
                 # httpx.Response always exposes an int status; the isinstance guard keeps
                 # under-specified test mocks on the benefit-of-doubt path.)
-                console.print(f"{_FAIL} Model check failed: {models_url} returned HTTP {status}")
+                console.print(f"{_FAIL} Model check failed: {_safe(models_url)} returned HTTP {status}")
                 failures.append("model-not-found")
             elif not model_ids or default_model in model_ids:
-                console.print(f"{_PASS} Model available: {default_model}")
+                console.print(f"{_PASS} Model available: {_safe(default_model)}")
             else:
-                console.print(f"{_FAIL} Model not found: {default_model}")
-                console.print(f"       Available: {', '.join(model_ids[:5])}")
+                console.print(f"{_FAIL} Model not found: {_safe(default_model)}")
+                console.print(f"       Available: {_safe(', '.join(model_ids[:5]))}")
                 failures.append("model-not-found")
 
             # 5b. Window reconciliation: configured budget vs served max_model_len.
@@ -916,7 +992,7 @@ def doctor(
                 reserve = response_reserve(served)
                 # Name the value actually checked — a pinned number and the scalar are different
                 # settings, and the fix for each lives in a different place.
-                attr = f" (pinned for {pinned_for})" if pinned_for else ""
+                attr = f" (pinned for {_safe(pinned_for)})" if pinned_for else ""
                 if cfg_ctx > served:
                     # The same three conditions under which `start` fits the budget to the
                     # served window for the session (#127) — and the window it fits to is the
@@ -995,7 +1071,7 @@ def doctor(
                     _mode = _tc.mode
                 except Exception as exc:
                     _mode = "off"
-                    console.print(f"{_INFO}  Token counting: probe failed ({exc})")
+                    console.print(f"{_INFO}  Token counting: probe failed ({_safe(exc)})")
 
                 if _mode in ("vllm", "llamacpp"):
                     console.print(
@@ -1145,14 +1221,14 @@ def doctor(
                         and _has_amd_gpu()
                     ):
                         console.print(
-                            f"{_WARN} AMD GPU detected, but {harness.server.binary} is linked "
+                            f"{_WARN} AMD GPU detected, but {_safe(harness.server.binary)} is linked "
                             f"against Vulkan, not HIP/ROCm — it will run, but on the slower, "
                             f"less-tested backend. Rebuild with -DGGML_HIP=ON -DGGML_VULKAN=OFF "
                             f"-DAMDGPU_TARGETS=<your gfx> (see docs/runtimes/llamacpp.md)."
                         )
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            console.print(f"{_FAIL} LLM endpoint unreachable: {base_url}")
-            console.print(f"       {exc}")
+            console.print(f"{_FAIL} LLM endpoint unreachable: {_safe(base_url)}")
+            console.print(f"       {_safe(exc)}")
             failures.append("llm-unreachable")
     else:
         console.print(f"  (skipped: no valid config)")
@@ -1249,7 +1325,7 @@ def doctor(
         failures.append("ddgs-missing")
 
     _print_plugins(cfg_path, workspace, loader, failures, root_agent)
-    _summarize_and_exit(failures)
+    return failures
 
 
 def _summarize_and_exit(failures: list[str]) -> None:
