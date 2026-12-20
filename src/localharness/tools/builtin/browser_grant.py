@@ -6,7 +6,8 @@ import os
 import re
 import stat
 import sys
-from dataclasses import asdict, dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
@@ -15,7 +16,7 @@ from localharness.config.paths import discover_workspace_dir
 from localharness.core.filelock import try_lock
 from localharness.core.private_files import atomic_write_text, ensure_private_dir
 
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*")
 _PATH = re.compile(r"/[A-Za-z0-9._~/-]*")
 _SYSTEM_BROWSERS = ("/opt/google/chrome/chrome", "/usr/lib/chromium/chromium",
@@ -25,7 +26,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
           b"\xca\xfe\xba\xbe")
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
-MAX_REFUSED, WITHHOLD_MAX = 8, 200
+MAX_REFUSED, WITHHOLD_MAX, READERS_MAX = 8, 200, 8
 
 
 class BrowserRefused(Exception):
@@ -34,6 +35,8 @@ class BrowserRefused(Exception):
 
 @dataclass(frozen=True)
 class Grant:
+    """One reader's view of a sign-in: the sign-in's name, browser and age, and that agent's own pages, hosts, signed-out place and line."""
+
     name: str
     agent: str
     sites: tuple[str, ...]
@@ -53,7 +56,7 @@ def now() -> str:
 
 
 def name_ok(value: str) -> str:
-    if not _NAME.fullmatch(value):
+    if not NAME.fullmatch(value):
         raise ValueError(f"{value!r} is not a name: a lower-case letter or digit, then up to 31 more letters, digits or hyphens")
     return value
 
@@ -125,52 +128,68 @@ def make_private(folder: Path) -> None:
         ensure_private_dir(p)
 
 
-def read_grant(folder: Path) -> Grant | None:
-    """The folder's grant, checked as `login` checks it; None when there is none or it does not pass."""
+def read_grants(folder: Path) -> tuple[Grant, ...]:
+    """Every reader of the folder's sign-in, each checked as `login` checks it; none when one does not pass or the file does not read."""
     try:
         d = json.loads((folder / "grant.json").read_text())
-        grant = Grant(name_ok(d["name"]), agent_ok(d["agent"]), tuple(map(site, d["sites"])), tuple(map(host, d["contacts"])),
-                      str(d["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(d.get("withhold", "")))
+        grants = tuple(Grant(name_ok(d["name"]), agent_ok(r["agent"]), tuple(map(site, r["sites"])), tuple(map(host, r["contacts"])),
+                             str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")))
+                       for r in (d["readers"] if "readers" in d else [d]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return grant if grant.name == folder.name and grant.sites else None
+        return ()
+    apart = len({g.agent for g in grants}) == len(grants)
+    return grants if 0 < len(grants) <= READERS_MAX and apart and grants[0].name == folder.name and all(g.sites for g in grants) else ()
 
 
-def write_grant(folder: Path, grant: Grant, replace: bool = False) -> None:
-    """Written once by a sign-in; replaced only to change what it withholds."""
+def read_grant(folder: Path, agent: str) -> Grant | None:
+    return next((g for g in read_grants(folder) if g.agent == agent), None)
+
+
+def write_grants(folder: Path, grants: Sequence[Grant], replace: bool = False) -> None:
+    """Written once by a sign-in; replaced only to add or remove a reader or to change what one withholds."""
     if not replace and (folder / "grant.json").exists():
         raise FileExistsError(folder / "grant.json")
-    atomic_write_text(folder / "grant.json", json.dumps(asdict(grant), indent=1))
+    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold}
+               for g in grants]
+    atomic_write_text(folder / "grant.json", json.dumps(
+        {"name": grants[0].name, "browser": grants[0].browser, "created": grants[0].created, "readers": readers}, indent=1))
 
 
 def grants(config_dir: Path) -> list[Grant]:
-    return [g for d in sorted(root(config_dir).glob("*")) if (g := read_grant(d))]
+    return [g for d in sorted(root(config_dir).glob("*")) for g in read_grants(d)]
 
 
 def for_agent(config_dir: Path, agent: str) -> Grant | None:
-    return next((g for g in grants(config_dir) if g.agent == agent), None)
+    """The reader that agent is; none when two sign-ins name it, so its tool never depends on the order of two folders."""
+    found = [g for g in grants(config_dir) if g.agent == agent]
+    return found[0] if len(found) == 1 else None
 
 
-def read_last(folder: Path) -> dict:
+def read_last(folder: Path, agent: str) -> dict:
     try:
-        data = json.loads((folder / "last.json").read_text())
+        data = json.loads((folder / f"last-{agent}.json").read_text())
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def record(folder: Path, outcome: str, refused: tuple[str, ...] | None = None,
+def lapsed(folder: Path) -> bool:
+    """Whether a reader the sign-in has now was last decided to have lapsed."""
+    return any((read_last(folder, g.agent).get("decided") or {}).get("outcome") == "lapsed" for g in read_grants(folder))
+
+
+def record(folder: Path, agent: str, outcome: str, refused: tuple[str, ...] | None = None,
            judged: tuple[int, int] | str | None = None) -> None:
-    """Keeps the attempt, the decided outcome when it is ok or lapsed, and the last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked."""
+    """Keeps that reader's attempt, its decided outcome when it is ok or lapsed, and its last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked."""
     if not folder.is_dir():
         return
-    last, stamp = read_last(folder), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged})}
+    last, stamp = read_last(folder, agent), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged})}
     last["attempt"] = stamp
     if outcome in ("ok", "lapsed"):
         last["decided"] = stamp
     if refused is not None:
         last["refused"] = list(refused[:MAX_REFUSED])
-    atomic_write_text(folder / "last.json", json.dumps(last, indent=1))
+    atomic_write_text(folder / f"last-{agent}.json", json.dumps(last, indent=1))
 
 
 def lock(folder: Path) -> BinaryIO:

@@ -196,7 +196,7 @@ async def test_a_started_session_gives_a_sign_ins_agent_its_tool_and_loads_it_fr
     _seed(project, "agents", "reader", role="project reader")
     folder = bg.folder(machine, "google")
     bg.make_private(folder)
-    bg.write_grant(folder, bg.Grant("google", "reader", ("calendar.google.com/calendar",), (), "", "/b/chrome", "2026-12-11T09:00:00Z"))
+    bg.write_grants(folder, (bg.Grant("google", "reader", ("calendar.google.com/calendar",), (), "", "/b/chrome", "2026-12-11T09:00:00Z"),))
     rec = _install_recorders(monkeypatch)
     await _drive()
     runner = _one(rec, "runner")

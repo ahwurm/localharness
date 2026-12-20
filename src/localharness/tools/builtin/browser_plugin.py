@@ -154,41 +154,64 @@ def _age(at: str) -> str:
 
 
 def _sign_in_rows(ctx: PluginContext) -> list[Check]:
-    """One row per sign-in, from its grant and last result on disk; no browser is started and nothing is asked of the network."""
+    """One row per reader of each sign-in, from its grant and that reader's last result on disk; no browser is started and nothing is asked of the network."""
     from localharness.tools.builtin import browser_grant as bg
 
     base, rows = ctx.paths.global_config_dir, []
-    for g in bg.grants(base):
-        folder = bg.folder(base, g.name)
-        last = bg.read_last(folder)
-        decided, attempt, refused = last.get("decided") or {}, last.get("attempt") or {}, last.get("refused") or []
-        machine, project = base / "agents" / f"{g.agent}.yaml", ctx.paths.workspace and ctx.paths.workspace / "agents" / f"{g.agent}.yaml"
-        hints = [f"localharness browser login {g.name}"] if decided.get("outcome") == "lapsed" else []
-        if attempt.get("outcome") in ("failed", "in-use"):
-            hints.append(f"the last read {'failed' if attempt['outcome'] == 'failed' else 'found the sign-in in use'}")
-        if refused:
-            hints.append(f"the last page asked for {len(refused)} hosts not on the list (names from the page): {', '.join(refused)}")
-        if not machine.exists():
-            hints.append(f"write {machine}")
-        if project and project.exists():
-            hints.append(f"{project} is ignored for this agent; it is loaded from {base}")
+    for folder in sorted(bg.root(base).glob("*")):
+        readers = bg.read_grants(folder)
+        if not readers and (folder / "grant.json").exists():
+            rows.append(_unreadable(folder))
+        for g in readers:
+            rows.append(_reader_row(ctx, folder, g, first=g is readers[0]))
+    return rows
+
+
+def _unreadable(folder: Path) -> Check:
+    """The row of a sign-in none of whose readers shows; a folder name nothing has checked is shown quoted, with no command."""
+    from localharness.tools.builtin import browser_grant as bg
+
+    try:
+        name = bg.name_ok(folder.name)
+    except ValueError:
+        return Check(name=f"sign-in folder {str(folder)!r}", status="warn", detail="its grant cannot be read")
+    return Check(name=f"sign-in {name}", status="warn", detail="its grant cannot be read",
+                 hint=f"to drop one reader: localharness browser forget {name} --agent <agent>; "
+                      f"to remove the sign-in: localharness browser forget {name}")
+
+
+def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
+    from localharness.tools.builtin import browser_grant as bg
+
+    base, last = ctx.paths.global_config_dir, bg.read_last(folder, g.agent)
+    decided, attempt, refused = last.get("decided") or {}, last.get("attempt") or {}, last.get("refused") or []
+    machine, project = base / "agents" / f"{g.agent}.yaml", ctx.paths.workspace and ctx.paths.workspace / "agents" / f"{g.agent}.yaml"
+    hints = [f"localharness browser login {g.name}"] if decided.get("outcome") == "lapsed" else []
+    if attempt.get("outcome") in ("failed", "in-use"):
+        hints.append(f"the last read {'failed' if attempt['outcome'] == 'failed' else 'found the sign-in in use'}")
+    if refused:
+        hints.append(f"the last page asked for {len(refused)} hosts not on the list (names from the page): {', '.join(refused)}")
+    if not machine.exists():
+        hints.append(f"write {machine}")
+    if project and project.exists():
+        hints.append(f"{project} is ignored for this agent; it is loaded from {base}")
+    if first:
         try:
             bg.trusted_browser(g.browser, base)
         except bg.BrowserRefused as e:
             hints.append(str(e))
-        if any(p.exists() and p.stat().st_mode & 0o077 for p in (folder, folder / "profile", folder / "grant.json", folder / "last.json")):
+        if any(p.exists() and p.stat().st_mode & 0o077 for p in (folder, folder / "profile", folder / "grant.json", *folder.glob("last-*.json"))):
             hints.append(f"open to other accounts; run chmod -R go-rwx {folder}")
-        judged = decided.get("judged") if decided.get("outcome") == "ok" else None
-        if isinstance(judged, str) and judged.isprintable():
-            hints.append(f"the last read could not check its page ({judged[:60]}), so none of it was shown; the next read "
-                         "tries again, and if it repeats, check the model server")
-        counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
-        state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
-        state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-        extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "")
-        rows.append(Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
-                          detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints)))
-    return rows
+    judged = decided.get("judged") if decided.get("outcome") == "ok" else None
+    if isinstance(judged, str) and judged.isprintable():
+        hints.append(f"the last read could not check its page ({judged[:60]}), so none of it was shown; the next read "
+                     "tries again, and if it repeats, check the model server")
+    counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
+    state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
+    state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "")
+    return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
+                 detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 
 
 class BrowserPlugin(Plugin):
@@ -243,7 +266,7 @@ class BrowserPlugin(Plugin):
 
         def sole_tools(agent: str) -> tuple:
             grant = bg.for_agent(base, agent)
-            return (AccountReadTool(base, grant.name, publish, ctx.config.sandbox, ctx.idle_llm),) if grant else ()
+            return (AccountReadTool(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm),) if grant else ()
 
         ctx.tools.sole_tools = sole_tools
 

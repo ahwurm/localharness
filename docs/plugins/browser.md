@@ -32,11 +32,13 @@ A project cannot set the two machine-level ones: they choose the program the har
 
 ## Signed-in reading
 
-You sign in once, in a plain browser window on your own machine, and one agent you name can then read pages of that account as you, at any time and without asking, with nobody there. It reads through one tool, `account_read`, in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can.
+You sign in once, in a plain browser window on your own machine, and each agent you name can then read its own pages of that account as you, at any time and without asking, with nobody there. It reads through one tool, `account_read`, in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can.
 
 ```bash
 localharness browser login google --site calendar.google.com/calendar --agent calendar-reader
-localharness browser forget google
+localharness browser login google --site mail.google.com/mail --agent mail-reader    # one more reader on the same sign-in
+localharness browser forget google --agent mail-reader                             # removes that reader
+localharness browser forget google                                                 # removes the sign-in
 ```
 
 `--site` is a host and a path prefix, and may be repeated. `--contact <host>` names a host those pages may connect to for their own scripts and data, and may be repeated; the agent can never open one. Hosts are exact: there are no wildcards. The commands exist while the plugin is on, and take `--config-dir` like the others.
@@ -49,7 +51,17 @@ What `login` does, in order:
 4. It reads each site once through the new sign-in. If every one ends on its own pages it writes the grant and prints `Signed in. calendar-reader can now read calendar.google.com/calendar. What it reads goes to the agent that asked, which can use the web.` If not, it prints `Sign-in not made; nothing was granted.`, exits with 2 and leaves nothing behind; run the same command again.
 5. If the page asked for hosts that are not on the list, it names up to 8 of them. Those names come from the page, not from you. If the page was incomplete, `forget` the sign-in and sign in again with the ones you recognise as `--contact`.
 
-On a sign-in that exists, an option you leave out is the one it has, so `localharness browser login google` alone renews it on its own profile: this is what you do when it has lapsed. To change its sites, contacts or agent, `forget` it and sign in again, which always starts from an empty profile.
+On a sign-in that exists, an option you leave out is the one it has, so `localharness browser login google` alone renews it on its own profile: this is what you do when it has lapsed. To change the sites or contact hosts of a sign-in's only reader, `forget` the sign-in and sign in again, which always starts from an empty profile.
+
+### Several readers on one sign-in
+
+A sign-in can be read by up to eight agents, each held to its own pages: a reader's `account_read` takes only addresses under that reader's sites, and its browser connects only to that reader's hosts. To add one, run `login` on the sign-in with an agent it does not have yet, as in the second line above.
+
+It needs you at a terminal. It first looks where the new site sends a visitor who is not signed in, then shows what the agent would get (its pages, the hosts they may contact, what is withheld from it, the readers the sign-in already has, and where it meets one of them) and asks once. On a yes it reads the new pages through the sign-in. When they read, the reader is added and no window opens. When the site has never been opened in that profile, which is what a second site of the same account looks like, the sign-in's window opens: open the site there, sign in if it asks, and close the window. The reader is added only if its pages then read.
+
+`localharness browser login google` renews the sign-in for all its readers. The window links each reader's first site, and afterwards each reader's pages are read: one whose pages do not read is named with the command that drops it, and the others are renewed. `localharness browser forget google --agent mail-reader` removes one reader and prints the command that would put it back; to change a reader's pages or hosts, remove it and add it again with that command. To move an agent from one sign-in to another, run the add on the sign-in you keep: the refusal prints the two commands. A sign-in whose grant no longer reads stops all its readers; `doctor` shows it with the command that drops one reader.
+
+What the readers of a sign-in share is its profile. A page one reader loads can store what another reader's read later loads (a cookie on a parent domain, storage on a host both may contact). A page's own requests can reach any path of a host on its reader's list. And a reader whose pages hold another's reads those by its own address, without what is withheld from the other. The question says when a host of the new reader is one another reader reads.
 
 The agent is a file in your machine-level config directory, `~/.localharness/agents/calendar-reader.yaml` by default. Two lines are enough:
 
@@ -58,7 +70,7 @@ name: calendar-reader
 role: You read pages of my calendar and report what they say, briefly and exactly. Start from https://calendar.google.com/calendar/u/0/r/day.
 ```
 
-Its `tools` section is ignored: the agent holds `account_read` and nothing else, and only the root agent can delegate to it. A file of that name in a project is ignored for this agent, and `login` and `doctor` say so when one exists. What the agent returns comes back to the root as outside content, marked untrusted like a fetched page.
+Its `tools` section is ignored: the agent holds `account_read` and nothing else, and only the root agent can delegate to it. Leave that section out: when the sign-in is removed or its grant stops reading, the agent is an ordinary agent again and the section applies. A file of that name in a project is ignored for this agent, and `login` and `doctor` say so when one exists. What the agent returns comes back to the root as outside content, marked untrusted like a fetched page.
 
 `account_read(url)` loads one plain `https://` address at or under a listed prefix and returns its text the way `browser_fetch` does, with `max_chars` and `start_index` for a long page. A plain address has no user name, port, query, fragment or `%` escape. The tool cannot click, type, upload or download. A redirect the site sends is followed, and the text comes back only when it ends under a listed prefix. The browser connects to listed hosts only, and a host that is not listed is not even looked up. A page's own script cannot move the page elsewhere, and a window it opens is closed.
 
@@ -70,8 +82,8 @@ A sign-in can carry one line, in your words, that says what its agent should not
 
 ```bash
 localharness browser login mail --site mail.example.com/inbox --agent mail-reader --withhold "sign-in codes, password reset links, anything from a bank"
-localharness browser withhold mail                    # shows the line
-localharness browser withhold mail "sign-in codes"    # changes it after one question at a terminal; "" turns it off
+localharness browser withhold mail                    # shows each reader's line
+localharness browser withhold mail "sign-in codes"    # changes it after one question at a terminal; "" turns it off; --agent says which reader
 ```
 
 Before `account_read` returns a page, the model the agent runs on is shown the page as numbered items, with your line, and answers with the numbers of the items that hold any of it. An item is a row of a list or a table where the page marks rows, and a line otherwise. The harness puts `[one item withheld]` in place of each item named and returns the rest; nothing the model writes reaches anyone. When its answer cannot be used, or does not come in time, the agent gets `account_read could not check this page before you saw it, so none of it is shown.` and nothing of the page.
@@ -80,7 +92,7 @@ This is a model's judgment, so it misses. It lets some items through and withhol
 
 The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
 
-`localharness doctor` shows one row per sign-in: the agent, the pages, how many contact hosts, and the last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
+`localharness doctor` shows one row per reader of a sign-in: the agent, its pages, how many contact hosts, and its last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
 
 Which browser: `browser.executable_path` when set; otherwise the first that passes of `/opt/google/chrome/chrome`, `/usr/lib/chromium/chromium`, `/usr/lib64/chromium-browser/chromium-browser`, Chrome in `/Applications` on macOS, and last Playwright's own full Chromium when it is in Playwright's cache. The plugin's own download is the headless shell, which cannot show a window, so on a machine with none of these `login` stops and names the command that downloads the full one (`python -m playwright install chromium`, with the harness's own Python). `PATH` is not searched, because the file is started on every read with nobody there. A browser is refused when it is not a compiled binary (a wrapper script reads files any process of yours can change), when it or a folder above it belongs to another account or can be written by one, when it is a snap, and when it lies in a project or the config directory. The path is recorded in the grant, and the same checks run at every read. The headless shell never opens a sign-in.
 

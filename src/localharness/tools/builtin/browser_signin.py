@@ -35,7 +35,7 @@ LAPSED = "Sign-in {name} has lapsed. Sign in again on the machine: localharness 
 LEFT = "account_read left the listed pages and returned nothing."
 NOT_LOADED = "account_read could not load the page. Do not retry in this turn."
 HTTP_ERROR = "The page answered HTTP {status}."
-GONE = "Sign-in {name} no longer exists. Do not retry."
+GONE = "Sign-in {name} is not available to read. Do not retry; tell the person."
 UNCHECKED = "account_read could not check this page before you saw it, so none of it is shown. Do not retry in this turn."
 WITHHOLDS = (" A line saying an item was withheld stands for text you may not see: do not try to get it, and say in your "
              "reply how many were withheld, or that a page could not be checked.")
@@ -232,13 +232,13 @@ def _window(text: str, url: str, start: int, end: int, shown: str | None = None)
 class AccountReadTool(Tool):
     timeout_s = NAV_TIMEOUT_S + 30
 
-    def __init__(self, config_dir: Path, sign_in: str, publish: Callable[[Any], Awaitable[None]], sandbox: bool = True,
-                 llm: Any = None) -> None:
-        self.sign_in, self._config_dir, self._folder = sign_in, config_dir, bg.folder(config_dir, sign_in)
+    def __init__(self, config_dir: Path, sign_in: str, agent: str, publish: Callable[[Any], Awaitable[None]],
+                 sandbox: bool = True, llm: Any = None) -> None:
+        self.sign_in, self._agent, self._config_dir, self._folder = sign_in, agent, config_dir, bg.folder(config_dir, sign_in)
         self._publish, self._sandbox, self._llm = publish, sandbox, llm
 
     def info(self) -> ToolSchema:
-        grant = bg.read_grant(self._folder)
+        grant = bg.read_grant(self._folder, self._agent)
         pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
         return ToolSchema(
             name="account_read", group="web", gate_family="allow", ingest="untrusted", host="safe",
@@ -258,17 +258,17 @@ class AccountReadTool(Tool):
                       judged: tuple[int, int] | str | None = None) -> None:
         from localharness.core.events import SignInRead
 
-        decided = (bg.read_last(self._folder).get("decided") or {}).get("outcome")
+        told = bg.lapsed(self._folder)
         if outcome != "refused-url":
-            bg.record(self._folder, outcome, refused, judged)
+            bg.record(self._folder, grant.agent, outcome, refused, judged)
         log.info("account_read %s: %s%s", grant.name, outcome, f", page not checked ({judged})" if isinstance(judged, str) else "")
         await self._publish(SignInRead(sign_in=grant.name, agent=grant.agent, host=host, outcome=outcome,  # type: ignore[arg-type]
-                                       first_lapse=outcome == "lapsed" and decided != "lapsed"))
+                                       first_lapse=outcome == "lapsed" and not told))
 
     async def _execute(self, url: str, max_chars: int = FETCH_DEFAULT_CHARS, start_index: int = 0) -> ToolResult:
         until = _now() + self.timeout_s
         start, size = max(0, int(start_index)), max(500, min(int(max_chars), FETCH_MAX_CHARS))
-        if (grant := bg.read_grant(self._folder)) is None:
+        if (grant := bg.read_grant(self._folder, self._agent)) is None:
             return self.err(GONE.format(name=self.sign_in))
         if not isinstance(url, str) or not plain_url(grant.sites, url):
             await self._record(grant, bg.split_site(grant.sites[0])[0], "refused-url")
@@ -286,7 +286,7 @@ class AccountReadTool(Tool):
         except FileNotFoundError:
             return self.err(GONE.format(name=self.sign_in))
         with held:
-            if bg.read_grant(self._folder) != grant:
+            if bg.read_grant(self._folder, self._agent) != grant:
                 return self.err(GONE.format(name=self.sign_in))
             try:
                 async with asyncio.timeout(self.timeout_s - 2):

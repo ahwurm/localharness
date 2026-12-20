@@ -110,7 +110,7 @@ async def test_the_plugin_gives_the_sign_ins_agent_its_one_tool_and_a_read_is_au
     cfg = tmp_path / "cfg"
     folder = bg.folder(cfg, grant.name)
     bg.make_private(folder)
-    bg.write_grant(folder, grant)
+    bg.write_grants(folder, (grant,))
     (cfg / "config.yaml").write_text(_minimal_config())
     (cfg / "agents").mkdir()
     (cfg / "agents" / "reader.yaml").write_text("name: reader\nrole: reads one page\n")
@@ -128,3 +128,37 @@ async def test_the_plugin_gives_the_sign_ins_agent_its_one_tool_and_a_read_is_au
     (row,) = browser_plugin._sign_in_rows(ctx)
     assert (row.name, row.status) == ("sign-in live", "pass") and row.detail.endswith("ok just now"), row
     assert ToolRegistry.from_allowed(["account_read"], base_registry=base, agent_id="other").has("account_read") is False
+
+
+async def test_two_readers_of_one_sign_in_each_read_their_own_page_and_are_refused_the_others(grant, tmp_path):
+    from localharness.config.models import ToolConfig
+    from localharness.core.bus import EventBus
+    from localharness.plugins.api import PluginContext, PluginPaths
+    from localharness.tools.builtin.browser_plugin import BrowserConfig, BrowserPlugin
+    from localharness.tools.registry import ToolRegistry
+
+    cfg, second = tmp_path / "cfg", dataclasses.replace(grant, agent="second", sites=("github.com/",))
+    folder = bg.folder(cfg, grant.name)
+    bg.make_private(folder)
+    bg.write_grants(folder, (grant, second))
+    (cfg / "config.yaml").write_text(_minimal_config())
+    (cfg / "agents").mkdir()
+    base = ToolRegistry()
+    ctx = PluginContext(bus=EventBus(), tools=base, hooks=None, config=BrowserConfig(sandbox=SANDBOX), agent_config=None,
+                        paths=PluginPaths(global_config_dir=cfg, workspace=None, state_dir=tmp_path / "state"), llm=None)
+    await BrowserPlugin().start(ctx)
+    for mine, other in ((grant, second), (second, grant)):
+        (cfg / "agents" / f"{mine.agent}.yaml").write_text(f"name: {mine.agent}\nrole: reads one page\n")
+        child = ToolRegistry.from_allowed(["read"], base_registry=base, agent_id=mine.agent)
+        call = dict(agent_id=mine.agent, division_id="default", tool_config=ToolConfig())
+        own = await child.dispatch("account_read", {"url": f"https://{mine.sites[0]}"}, **call)
+        theirs = await child.dispatch("account_read", {"url": f"https://{other.sites[0]}"}, **call)
+        assert own.success and own.output.startswith("UNTRUSTED WEB CONTENT"), own
+        assert theirs.error == f"account_read reads only: {mine.sites[0]} (a plain address, no ? or #)."
+    audit = [json.loads(line) for line in (cfg / "audit.jsonl").read_text().splitlines()]
+    assert [(e["agent"], e["outcome"]) for e in audit] == [
+        ("reader", "ok"), ("reader", "refused-url"), ("second", "ok"), ("second", "refused-url")]
+    first, other = browser_plugin._sign_in_rows(ctx)
+    assert (first.name, first.status, first.detail.split(" ")[0]) == ("sign-in live", "pass", "reader"), first
+    assert (other.name, other.detail.split(" ")[0]) == ("sign-in live", "second") and other.detail.endswith("ok just now"), other
+    assert other.hint.startswith("the last page asked for") or other.status == "pass", other
