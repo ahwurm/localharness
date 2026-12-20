@@ -1,4 +1,5 @@
 """The pinned llama.cpp build: its release tag and, per variant, each archive as (name, bytes, sha256)."""
+# unverified: no attestation was checked
 TAG = "b13368"
 ARCHIVES = {
     "cuda-12.8-x64": (

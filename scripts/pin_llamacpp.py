@@ -39,7 +39,7 @@ def render(tag: str, assets: dict[str, tuple[str, int, str]], *, unverified: boo
         f'    "{variant}": (\n' + "".join(f'        ("{n}", {assets[n][1]}, "{assets[n][2]}"),\n' for n in names) + "    ),\n"
         for variant, names in asset_names(tag).items())
     return ('"""The pinned llama.cpp build: its release tag and, per variant, each archive as (name, bytes, sha256)."""\n'
-            + ("# unverified: gh was not found, so no attestation was checked\n" if unverified else "")
+            + ("# unverified: no attestation was checked\n" if unverified else "")
             + f'TAG = "{tag}"\nARCHIVES = {{\n{rows}}}\n')
 
 

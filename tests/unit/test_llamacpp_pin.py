@@ -29,7 +29,8 @@ def test_the_tag_and_every_archive_have_the_shape_the_install_relies_on():
 
 def test_the_module_is_what_the_script_prints_for_these_assets():
     assets = {name: (name, size, sha) for archives in llamacpp_pin.ARCHIVES.values() for name, size, sha in archives}
-    assert script.render(llamacpp_pin.TAG, assets) == (ROOT / "src/localharness/provider/llamacpp_pin.py").read_text()
+    text = (ROOT / "src/localharness/provider/llamacpp_pin.py").read_text()
+    assert script.render(llamacpp_pin.TAG, assets, unverified="# unverified" in text) == text
     assert script.asset_names(llamacpp_pin.TAG) == {v: tuple(a[0] for a in archives) for v, archives in llamacpp_pin.ARCHIVES.items()}
 
 
