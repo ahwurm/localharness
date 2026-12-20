@@ -790,7 +790,7 @@ def test_on_writes_approved(world):
     assert isinstance(keeper, Keeper)
     keeper._sleep = no_wait
     asyncio.run(keeper.tick())
-    assert schedule.CHANGED_LINE not in said and keeper._kept
+    assert schedule.CHANGED_LINE not in said and keeper._slots
     keeper._lock.close()
 
 
@@ -1060,8 +1060,8 @@ HEAD = "schedule: 0 9 * * * in Europe/Berlin"
 def approve_now(world: World, *, fired: datetime | None = None) -> None:
     schedule.write_approvals(world.cfg, "orchestrator", [schedule.approval_digest(loaded_schedule(world))])
     if fired is not None:
-        schedule.write_record(world.cfg, "orchestrator", schedule.Record(
-            schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired))
+        schedule.write_records(world.cfg, "orchestrator", [schedule.Record(
+            schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired)])
 
 
 def shown_lines(world: World, *, unit: bool = True, running: bool = True) -> list[str]:

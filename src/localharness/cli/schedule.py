@@ -17,6 +17,7 @@ from localharness.config.models import MAX_SCHEDULES
 from localharness.core.cron import next_due, resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text, open_private_dir, read_private_text
+from localharness.core.sanitize import visible_text
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,10 @@ PROBE_TIMEOUT_S = 5
 ARMED_LINE = "schedule armed, next {time} {zone}: {task}"
 CHANGED_LINE = ("this schedule has not been approved as it stands. "
                 "Run at the machine: localharness start --channel discord --autostart on")
+UNAPPROVED_LINE = ("the schedule '{cron}' in {zone} has not been approved as it stands. "
+                   "Run at the machine: localharness start --channel discord --autostart on")
+SKIPPED_LINE = ("schedule '{cron}' in {zone} runs at the same time as an entry above it and is skipped; "
+                "change one time, or put both tasks in one")
 HELD_LINE = "session {pid} keeps the schedule"
 NEXT_LINE = "next: {time} {zone}"
 SCHEDULE_LINE = "schedule: {cron} in {zone}"
@@ -37,8 +42,8 @@ LATE_AFTER = timedelta(minutes=5)
 LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
 DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
-_RECORD_CAP = 1024
+_RECORDS = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
+_RECORD_CAP = 1024 * MAX_SCHEDULES
 _APPROVALS = re.compile(r"[0-9a-f]{64}(\n[0-9a-f]{64})*")
 _APPROVAL_CAP = 65 * MAX_SCHEDULES
 
@@ -48,6 +53,26 @@ class Record(NamedTuple):
     armed_at: datetime
     last_due: datetime | None
     fired_at: datetime | None
+
+
+class Entry(NamedTuple):
+    k: int
+    schedule: Any
+    digest: str
+    zone: tzinfo
+    zone_name: str
+    key: str
+    cron_shown: str
+    skipped_by: int | None
+
+    @property
+    def where(self) -> str:
+        return zone_shown(self.zone, self.zone_name)
+
+
+class Slot(NamedTuple):
+    entry: Entry
+    record: Record
 
 
 def shown_time(t: datetime, zone: tzinfo, name: str) -> dict[str, str]:
@@ -74,6 +99,21 @@ def approval_digest(schedule: Any) -> str:
 
 def record_key(cron: str, zone_name: str) -> str:
     return _sha(f"{cron}\0{zone_name}")
+
+
+def entries(schedules: Any) -> list[Entry]:
+    """The entries of an agent's schedule, numbered from 1; an item with no cron and task is none, and one at the time of an earlier entry is `skipped_by` it."""
+    out: list[Entry] = []
+    first: dict[str, int] = {}
+    for schedule in schedules or ():
+        if not (schedule.cron and schedule.task):
+            continue
+        zone, name = resolve_zone(schedule.timezone)
+        key = record_key(schedule.cron, name)
+        k = len(out) + 1
+        out.append(Entry(k, schedule, approval_digest(schedule), zone, name, key, visible_text(schedule.cron), first.get(key)))
+        first.setdefault(key, k)
+    return out
 
 
 def _file(agent: str, suffix: str) -> str:
@@ -116,12 +156,8 @@ def _iso(t: datetime | None) -> str | None:
     return None if t is None else t.astimezone(UTC).isoformat()
 
 
-def read_record(config_dir: Path, agent: str) -> Record | None:
-    text = _read(config_dir, _file(agent, ".json"), _RECORD_CAP, _OBJECT)
-    if text is None:
-        return None
+def _parse_record(d: Any) -> Record | None:
     try:
-        d = json.loads(text)
         if not isinstance(d, dict) or not isinstance(d["key"], str) or not _DIGEST.fullmatch(d["key"]):
             return None
         return Record(d["key"], _instant(d["armed_at"]), _optional(d["last_due"]), _optional(d["fired_at"]))
@@ -129,25 +165,33 @@ def read_record(config_dir: Path, agent: str) -> Record | None:
         return None
 
 
-def write_record(config_dir: Path, agent: str, record: Record) -> None:
+def read_records(config_dir: Path, agent: str) -> dict[str, Record]:
+    text = _read(config_dir, _file(agent, ".json"), _RECORD_CAP, _RECORDS)
+    if text is None:
+        return {}
+    try:
+        d = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return {r.key: r for r in map(_parse_record, d if isinstance(d, list) else [d]) if r is not None}
+
+
+def write_records(config_dir: Path, agent: str, records: list[Record]) -> None:
     name = _file(agent, ".json")
-    _write(config_dir, name, json.dumps({
-        "key": record.key, "armed_at": _iso(record.armed_at),
-        "last_due": _iso(record.last_due), "fired_at": _iso(record.fired_at),
-    }))
+    shown = [{"key": r.key, "armed_at": _iso(r.armed_at), "last_due": _iso(r.last_due), "fired_at": _iso(r.fired_at)}
+             for r in records]
+    _write(config_dir, name, json.dumps(shown[0] if len(shown) == 1 else shown))
 
 
 def _clamped(record: Record, now: datetime) -> Record:
     return Record(record.key, *(None if t is None else min(t, now) for t in record[1:]))
 
 
-def load_record(config_dir: Path, agent: str, key: str, now: datetime) -> tuple[Record, bool]:
+def load_record(records: dict[str, Record], key: str, now: datetime) -> tuple[Record, bool]:
     """The record for `key`, with any time later than `now` reset to it; a fresh one armed at `now` and True when none is kept."""
     now = now.astimezone(UTC)
-    record = read_record(config_dir, agent)
-    if record is None or record.key != key:
-        return Record(key, now, None, None), True
-    return _clamped(record, now), False
+    record = records.get(key)
+    return (Record(key, now, None, None), True) if record is None else (_clamped(record, now), False)
 
 
 def read_approvals(config_dir: Path, agent: str) -> set[str]:
@@ -180,18 +224,18 @@ def latest_due(base: datetime, now: datetime, cron: str, zone: tzinfo) -> dateti
 def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, now: datetime | None = None) -> list[str]:
     """What `status` says of the agent's schedule; nothing is written and a schedule that does not load says nothing."""
     try:
-        plan = (ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(agent).schedule or [None])[0]
+        found = entries(ConfigLoader(config_dir=config_dir, local_config_dir=None).load_agent(agent).schedule)
     except Exception:  # noqa: BLE001
         return []
-    if plan is None or not (plan.cron and plan.task) or not plain_name(agent):
+    if not found or not plain_name(agent):
         return []
-    zone, name = resolve_zone(plan.timezone)
-    fields = {"cron": plan.cron, "zone": zone_shown(zone, name)}
+    plan, zone, name = found[0].schedule, found[0].zone, found[0].zone_name
+    fields = {"cron": found[0].cron_shown, "zone": found[0].where}
     if not unit:
         return [SCHEDULE_LINE.format(**fields), NO_SESSION_LINE]
-    if approval_digest(plan) not in read_approvals(config_dir, agent):
+    if found[0].digest not in read_approvals(config_dir, agent):
         return [SCHEDULE_LINE.format(**fields), CHANGED_LINE, *([STILL_FIRES_LINE] if running else [])]
-    record = read_record(config_dir, agent)
+    record = read_records(config_dir, agent).get(found[0].key)
     fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, zone, name))
     return [line for line in (SCHEDULE_APPROVED_LINE.format(**fields), next_line(plan, now or datetime.now(UTC)), fired) if line]
 
@@ -206,18 +250,17 @@ def late_line(due: datetime, now: datetime) -> str | None:
 
 class Keeper:
     def __init__(
-        self, config_dir: Path, agent: str, schedule: Any, zone: tuple[tzinfo, str], *,
+        self, config_dir: Path, agent: str, schedules: Any, *,
         say: Callable[[str], Awaitable[None]], reachable: Callable[[], Awaitable[bool]],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        self._dir, self._agent, self._schedule = config_dir, agent, schedule
-        self._zone, self._zone_name = zone
+        self._dir, self._agent, self._entries = config_dir, agent, entries(schedules)
         self._say, self._reachable, self._now, self._sleep = say, reachable, now, sleep
         self._lock: Any = None
-        self._kept = False
+        self._slots: list[Slot] = []
+        self._table: dict[str, Record] = {}
         self._down = False
-        self._record: Record | None = None
         self._retry_at: datetime | None = None
         self._logged: set[str] = set()
 
@@ -236,6 +279,28 @@ class Keeper:
         self._lock.close()
         self._lock = None
 
+    async def _not_kept(self, entry: Entry, approved: bool) -> None:
+        mark = f"told {entry.digest}"
+        if mark in self._logged:
+            return
+        fields = {"cron": entry.cron_shown, "zone": entry.where}
+        if entry.skipped_by is not None:
+            line, owner = SKIPPED_LINE.format(**fields), approved
+        else:
+            line, owner = CHANGED_LINE if len(self._entries) == 1 else UNAPPROVED_LINE.format(**fields), True
+        if owner:
+            self._logged.add(mark)
+            await self._tell(line)
+        else:
+            self._log_once(mark, line)
+
+    def _save(self, slots: list[Slot]) -> dict[str, Record]:
+        table = {**self._table, **{s.entry.key: s.record for s in slots}}
+        keys = dict.fromkeys(e.key for e in self._entries)
+        table = {k: table[k] for k in keys if k in table}
+        write_records(self._dir, self._agent, list(table.values()))
+        return table
+
     async def _take(self) -> None:
         path = self._dir / "schedule" / f"{self._agent}.lock"
         try:
@@ -244,47 +309,67 @@ class Keeper:
             return self._log_once("held", HELD_LINE.format(pid=held.pid))
         except OSError as exc:
             return self._log_once("lock", f"cannot lock {path}: {exc.strerror or exc}; this session keeps no schedule")
-        if approval_digest(self._schedule) not in read_approvals(self._dir, self._agent):
-            self._release()
-            if "changed" not in self._logged:
-                self._logged.add("changed")
-                await self._tell(CHANGED_LINE)
-            return
-        record, first = load_record(self._dir, self._agent, record_key(self._schedule.cron, self._zone_name), self._now())
-        if first:
+        approved = read_approvals(self._dir, self._agent)
+        kept = [e for e in self._entries if e.digest in approved and e.skipped_by is None]
+        for entry in self._entries:
+            if entry not in kept:
+                await self._not_kept(entry, entry.digest in approved)
+        if not kept:
+            return self._release()
+        table = read_records(self._dir, self._agent)
+        now = self._now()
+        loaded = [(e, *load_record(table, e.key, now)) for e in kept]
+        slots = [Slot(e, record) for e, record, _ in loaded]
+        self._table = table
+        if any(first for *_, first in loaded):
             try:
-                write_record(self._dir, self._agent, record)
+                self._table = self._save(slots)
             except Exception as exc:
+                self._table = {}
                 self._release()
                 return self._log_once("record", f"the schedule record could not be written: {exc}; this session keeps no schedule")
-        self._record, self._kept = record, True
-        if first:
-            due = next_due(record.armed_at, self._schedule.cron, self._zone)
-            if due is not None:
+        self._slots = slots
+        for entry, record, first in loaded:
+            if first and (due := next_due(record.armed_at, entry.schedule.cron, entry.zone)) is not None:
                 await self._tell(ARMED_LINE.format(
-                    **shown_time(due, self._zone, self._zone_name), task=self._schedule.task.splitlines()[0]))
+                    **shown_time(due, entry.zone, entry.zone_name), task=entry.schedule.task.splitlines()[0]))
 
-    def _base(self) -> datetime:
-        return max(self._record.armed_at, self._record.last_due or self._record.armed_at)
+    @staticmethod
+    def _base(record: Record) -> datetime:
+        return max(record.armed_at, record.last_due or record.armed_at)
 
     def _held_back(self) -> bool:
         return self._retry_at is not None and self._now() < self._retry_at
 
+    def _clamp(self) -> datetime:
+        now = self._now().astimezone(UTC)
+        self._slots = [s._replace(record=_clamped(s.record, now)) for s in self._slots]
+        return now
+
+    def _pending(self) -> list[tuple[datetime, Slot]]:
+        """The kept entries with a due not yet recorded, each with its latest due: the oldest first, then the file's order."""
+        now = self._clamp()
+        found = [(due, s) for s in self._slots
+                 if (due := latest_due(self._base(s.record), now, s.entry.schedule.cron, s.entry.zone)) is not None]
+        return sorted(found, key=lambda p: (p[0], p[1].entry.k))
+
     def _due(self) -> datetime | None:
-        if not self._kept or self._held_back():
+        if not self._slots or self._held_back():
             return None
-        self._record = _clamped(self._record, self._now().astimezone(UTC))
-        return latest_due(self._base(), self._now(), self._schedule.cron, self._zone)
+        pending = self._pending()
+        return pending[0][0].astimezone(pending[0][1].entry.zone) if pending else None
 
     def _wait(self) -> float:
-        if not self._kept:
+        if not self._slots:
             return TICK_CAP_S
         now = self._now()
-        self._record = _clamped(self._record, now.astimezone(UTC))
+        self._clamp()
         if self._held_back():
             ahead = self._retry_at
         else:
-            ahead = next_due(max(self._base(), now), self._schedule.cron, self._zone)
+            ahead = min((a for s in self._slots
+                         if (a := next_due(max(self._base(s.record), now), s.entry.schedule.cron, s.entry.zone)) is not None),
+                        default=None)
         return TICK_CAP_S if ahead is None else max(0.0, min(TICK_CAP_S, (ahead - now).total_seconds()))
 
     async def tick(self) -> datetime | None:
@@ -295,14 +380,14 @@ class Keeper:
             if due is None:
                 await self._sleep(self._wait())
                 due = self._due()
-            return None if due is None else due.astimezone(self._zone)
+            return due
         except Exception:
             log.exception("the schedule keeper's tick failed")
             await self._sleep(TICK_CAP_S)
             return None
 
     async def fire(self, due: datetime) -> str | None:
-        if not self._kept:
+        if not self._slots:
             return None
         try:
             if not await self._reachable():
@@ -312,10 +397,13 @@ class Keeper:
                 self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
                 return None
             self._down = False
-            record = self._record._replace(last_due=due.astimezone(UTC), fired_at=self._now().astimezone(UTC))
-            write_record(self._dir, self._agent, record)
-            self._record = record
-            return self._schedule.task
+            slot = next((s for d, s in self._pending() if d == due), None)
+            if slot is None:
+                return None
+            fired = slot._replace(record=slot.record._replace(last_due=due.astimezone(UTC), fired_at=self._now().astimezone(UTC)))
+            self._table = self._save([fired])
+            self._slots = [fired if s.entry.k == slot.entry.k else s for s in self._slots]
+            return slot.entry.schedule.task
         except Exception:
             log.exception("the scheduled run was not started")
             self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
@@ -325,14 +413,13 @@ class Keeper:
 def keeper_for(
     config_dir: Path, agent_config: Any, *, say: Callable[[str], Awaitable[None]], reachable: Callable[[], Awaitable[bool]],
 ) -> Keeper | None:
-    """A keeper for an agent whose schedule has both a cron and a task."""
-    schedule = (agent_config.schedule or [None])[0]
-    if schedule is None or not (schedule.cron and schedule.task):
+    """A keeper for an agent whose schedule has an entry with both a cron and a task."""
+    if not entries(agent_config.schedule):
         return None
     if not plain_name(agent_config.name):
         log.warning(BAD_NAME_LINE)
         return None
-    return Keeper(config_dir, agent_config.name, schedule, resolve_zone(schedule.timezone), say=say, reachable=reachable)
+    return Keeper(config_dir, agent_config.name, agent_config.schedule, say=say, reachable=reachable)
 
 
 def probe_for(config: Callable[[], Any]) -> Callable[[], Awaitable[bool]]:

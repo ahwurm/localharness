@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import yaml
 
 from localharness.agent.loop import _ACT_GUARD_NUDGE
-from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_record, record_key, write_approvals, write_record
+from localharness.cli.schedule import CHANGED_LINE, Keeper, Record, approval_digest, late_line, read_records, record_key, write_approvals, write_records
 from localharness.config.loader import ConfigLoader
 from tests.conftest import FakeLLMResponse
 from tests.dispatch_support import at_a_terminal, install_fake_discord, isolate_discord_env
@@ -25,6 +25,10 @@ NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 THIS_YEAR = datetime(NOW.year, 1, 1, tzinfo=UTC)
 
 
+def _only(cfg, name="orchestrator"):
+    return next(iter(read_records(cfg, name).values()), None)
+
+
 def _agent(cfg, name, schedule=None):
     (cfg / "agents").mkdir(exist_ok=True)
     data = {"name": name, "role": "General-purpose assistant", "model": "inherit", **({"schedule": schedule} if schedule else {})}
@@ -34,7 +38,7 @@ def _agent(cfg, name, schedule=None):
 def _approve(cfg, name="orchestrator", *, record=False):
     write_approvals(cfg, name, [approval_digest(ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(name).schedule[0])])
     if record:
-        write_record(cfg, name, Record(record_key(CRON, "UTC"), NOW - timedelta(days=400), None, None))
+        write_records(cfg, name, [Record(record_key(CRON, "UTC"), NOW - timedelta(days=400), None, None)])
 
 
 def _arrange(tmp_path, monkeypatch, *, terminal=False, fail_on=None):
@@ -105,7 +109,7 @@ async def test_a_background_session_runs_a_missed_due_once_and_a_restart_runs_no
     w = _arrange(tmp_path, monkeypatch)
     _agent(tmp_path, "orchestrator", SCHEDULE)
     _approve(tmp_path, record=True)
-    seeded = read_record(tmp_path, "orchestrator")
+    seeded = _only(tmp_path)
 
     async def first(repl):
         w.keeper = repl._keeper
@@ -116,7 +120,7 @@ async def test_a_background_session_runs_a_missed_due_once_and_a_restart_runs_no
     await _start(tmp_path)
     assert isinstance(w.keeper, Keeper)
     assert w.user == [TASK] and w.dues == [THIS_YEAR] and str(w.dues[0].tzinfo) == "UTC"
-    record = read_record(tmp_path, "orchestrator")
+    record = _only(tmp_path)
     assert record.last_due == THIS_YEAR and record.fired_at is not None and record.armed_at == seeded.armed_at
     (args, kwargs), = w.probes
     assert args == (_DISCARD_URL,) and (kwargs["timeout_seconds"], kwargs["poll_seconds"], kwargs["liveness"]) == (5, 1.0, True)
@@ -138,7 +142,7 @@ async def test_a_background_session_runs_a_missed_due_once_and_a_restart_runs_no
     await _start(tmp_path)
     assert w.keeper._lock is not None
     assert w.user == [TASK, "hello"] and len(w.probes) == 1
-    assert read_record(tmp_path, "orchestrator") == record
+    assert _only(tmp_path) == record
     w.keeper._lock.close()
 
 
@@ -194,7 +198,7 @@ async def test_a_schedule_not_approved_as_it_stands_is_said_to_the_owner_at_the_
     w.script = script
     await _start(tmp_path)
     assert w.user == [] and w.probes == [] and not [r for r in w.fake.log if r[:2] == ("send", "c7")]
-    assert read_record(tmp_path, "orchestrator") is None
+    assert _only(tmp_path) is None
 
 
 async def test_a_failed_scheduled_run_reaches_the_owner_and_is_not_retried(tmp_path, monkeypatch):
@@ -224,5 +228,5 @@ async def test_a_failed_scheduled_run_reaches_the_owner_and_is_not_retried(tmp_p
     assert re.fullmatch(r"Scheduled for \d{4}-01-01 00:00, ran .*", owner[1]) and owner[2].startswith("❌") and len(owner) == 3
     assert "the model server dropped the connection" in owner[2]
     assert started == [TASK, "hello"] and w.user == [TASK, "hello"]
-    assert read_record(tmp_path, "orchestrator").last_due == THIS_YEAR
+    assert _only(tmp_path).last_due == THIS_YEAR
     w.keeper._lock.close()

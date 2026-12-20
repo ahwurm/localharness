@@ -20,10 +20,13 @@ import pytest
 from localharness.cli import schedule
 from localharness.cli.schedule import (
     CHANGED_LINE,
+    SKIPPED_LINE,
+    UNAPPROVED_LINE,
     DOWN_LOG,
     Keeper,
     Record,
     approval_digest,
+    entries,
     keeper_for,
     late_line,
     latest_due,
@@ -31,10 +34,10 @@ from localharness.cli.schedule import (
     plain_name,
     probe_for,
     read_approvals,
-    read_record,
+    read_records,
     record_key,
     write_approvals,
-    write_record,
+    write_records,
 )
 from localharness.config.models import ScheduleConfig
 from localharness.core.cron import resolve_zone
@@ -64,6 +67,10 @@ def _cfg(tmp_path: Path) -> Path:
     cfg = tmp_path / "cfg"
     cfg.mkdir()
     return cfg
+
+
+def _only(cfg: Path) -> Record | None:
+    return next(iter(read_records(cfg, "orchestrator").values()), None)
 
 
 def _mode(path: Path) -> int:
@@ -101,8 +108,8 @@ def test_record_round_trips_private(tmp_path: Path) -> None:
     bare = Record(key, _utc(2026, 12, 3, 9, 0), None, None)
     full = Record(key, _utc(2026, 12, 3, 9, 0), _utc(2026, 12, 3, 9, 1), _utc(2026, 12, 3, 9, 2, 30))
     for record in (bare, full):
-        write_record(cfg, "orchestrator", record)
-        assert read_record(cfg, "orchestrator") == record
+        write_records(cfg, "orchestrator", [record])
+        assert _only(cfg) == record
     assert _mode(cfg / "schedule" / "orchestrator.json") == 0o600
     assert os.listdir(cfg / "schedule") == ["orchestrator.json"]
 
@@ -150,7 +157,7 @@ UNREADABLE_RECORDS = {
     "armed_at not a time": lambda cfg: _plant(cfg, "orchestrator.json", _good(armed_at="yesterday")),
     "naive armed_at": lambda cfg: _plant(cfg, "orchestrator.json", _good(armed_at="2026-12-03T09:00:00")),
     "last_due a number": lambda cfg: _plant(cfg, "orchestrator.json", _good(last_due=5)),
-    "over the cap": lambda cfg: _plant(cfg, "orchestrator.json", _good(pad="x" * 1900)),
+    "over the cap": lambda cfg: _plant(cfg, "orchestrator.json", _good(pad="x" * 7000)),
     "a symlink": lambda cfg: _link(cfg, "orchestrator.json", _good()),
     "a directory": lambda cfg: _directory(cfg, "orchestrator.json"),
     "another cron's key": lambda cfg: _plant(cfg, "orchestrator.json", _good(key=record_key("0 10 * * *", "Europe/Berlin"))),
@@ -161,7 +168,7 @@ UNREADABLE_RECORDS = {
 def test_unreadable_record_rearms(tmp_path: Path, plant) -> None:
     cfg = _cfg(tmp_path)
     plant(cfg)
-    assert load_record(cfg, "orchestrator", KEY, NOW) == (Record(KEY, NOW, None, None), True)
+    assert load_record(read_records(cfg, "orchestrator"), KEY, NOW) == (Record(KEY, NOW, None, None), True)
     elsewhere = tmp_path / "elsewhere"
     assert not elsewhere.exists() or elsewhere.read_bytes() == _good()
 
@@ -175,11 +182,11 @@ def test_future_dated_record_is_reset(tmp_path: Path) -> None:
         return _good(armed_at=armed.isoformat(), last_due=last_due.isoformat(), fired_at=fired.isoformat())
 
     _plant(cfg, "orchestrator.json", stamp(NOW + hour, NOW + day, NOW + 2 * day))
-    assert load_record(cfg, "orchestrator", KEY, NOW) == (Record(KEY, NOW, NOW, NOW), False)
+    assert load_record(read_records(cfg, "orchestrator"), KEY, NOW) == (Record(KEY, NOW, NOW, NOW), False)
     _plant(cfg, "orchestrator.json", stamp(*past))
-    assert load_record(cfg, "orchestrator", KEY, NOW) == (Record(KEY, *past), False)
+    assert load_record(read_records(cfg, "orchestrator"), KEY, NOW) == (Record(KEY, *past), False)
     _plant(cfg, "orchestrator.json", stamp(*past[:2], NOW + 2 * day))
-    assert load_record(cfg, "orchestrator", KEY, NOW) == (Record(KEY, past[0], past[1], NOW), False)
+    assert load_record(read_records(cfg, "orchestrator"), KEY, NOW) == (Record(KEY, past[0], past[1], NOW), False)
 
 
 UNREADABLE_APPROVALS = {
@@ -228,8 +235,8 @@ def test_two_entries_make_a_two_line_file_and_a_change_keeps_the_other_digest(tm
 
 def test_reading_writes_nothing(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
-    assert read_record(cfg, "orchestrator") is None
-    assert load_record(cfg, "orchestrator", KEY, NOW)[1] is True
+    assert _only(cfg) is None
+    assert load_record(read_records(cfg, "orchestrator"), KEY, NOW)[1] is True
     assert read_approvals(cfg, "orchestrator") == set()
     assert os.listdir(cfg) == []
 
@@ -239,8 +246,8 @@ def test_a_name_that_is_not_a_plain_file_name_is_refused(tmp_path: Path, name: s
     cfg = _cfg(tmp_path)
     assert not plain_name(name)
     record = Record(KEY, NOW, None, None)
-    for call in (lambda: write_record(cfg, name, record), lambda: write_approvals(cfg, name, [KEY]),
-                 lambda: read_record(cfg, name), lambda: read_approvals(cfg, name)):
+    for call in (lambda: write_records(cfg, name, [record]), lambda: write_approvals(cfg, name, [KEY]),
+                 lambda: read_records(cfg, name), lambda: read_approvals(cfg, name)):
         with pytest.raises(ValueError):
             call()
     assert os.listdir(cfg) == []
@@ -286,10 +293,11 @@ class Clock:
             await self._moved.wait()
 
 
-def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool = True, say=None, reachable=None):
-    schedule = schedule or ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
+def _keeper(cfg: Path, clock: Clock, *, schedule=None, approved=True, say=None, reachable=None):
+    """A keeper over one schedule or a list of them; `approved` is True (all), False, or the ones the file approves."""
+    schedules = schedule if isinstance(schedule, list) else [schedule or ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")]
     if approved:
-        write_approvals(cfg, "orchestrator", [approval_digest(schedule)])
+        write_approvals(cfg, "orchestrator", [approval_digest(s) for s in (schedules if approved is True else approved)])
     said, probe = [], types.SimpleNamespace(up=True, calls=0)
 
     async def tell(line: str) -> None:
@@ -299,7 +307,7 @@ def _keeper(cfg: Path, clock: Clock, *, schedule=None, zone=None, approved: bool
         probe.calls += 1
         return probe.up
 
-    keeper = Keeper(cfg, "orchestrator", schedule, zone or resolve_zone(schedule.timezone),
+    keeper = Keeper(cfg, "orchestrator", schedules,
                     say=say or tell, reachable=reachable or answer, now=clock.now, sleep=clock.sleep)
     return keeper, said, probe
 
@@ -331,7 +339,7 @@ async def test_first_seen_schedule_is_armed_not_fired(tmp_path: Path) -> None:
     keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task=TASK, timezone="Europe/Berlin"))
     assert await keeper.tick() is None
     assert said == ["schedule armed, next 2026-12-04 09:00 Europe/Berlin: Say what day it is"]
-    assert read_record(cfg, "orchestrator") == Record(record_key(CRON, "Europe/Berlin"), _utc(2026, 12, 3, 8, 30), None, None)
+    assert _only(cfg) == Record(record_key(CRON, "Europe/Berlin"), _utc(2026, 12, 3, 8, 30), None, None)
     assert len(clock.slept) == 1 and clock.slept[0] <= 60
     clock.t = _utc(2026, 12, 4, 8, 0, 30)
     due = await keeper.tick()
@@ -355,7 +363,7 @@ async def test_record_written_before_turn(fake, tmp_path: Path) -> None:
         inner = s.repl._agent.run_turn
 
         async def run_turn(task, **kw):
-            seen.append((read_record(cfg, "orchestrator"), clock.now()))
+            seen.append((_only(cfg), clock.now()))
             await inner(task, **kw)
 
         s.repl._agent.run_turn = run_turn
@@ -385,13 +393,13 @@ async def test_restart_after_fire_does_not_fire_again(tmp_path: Path) -> None:
     second, said, _ = _keeper(cfg, clock)
     assert await second.tick() is None
     assert second._lock is not None and said == []
-    assert read_record(cfg, "orchestrator").last_due == due
+    assert _only(cfg).last_due == due
     second._lock.close()
 
 
 def _stamp(cfg: Path, cron: str, zone: str, **at: datetime | None) -> bytes:
     fields = {"armed_at": _utc(2026, 12, 1, 8, 30), "last_due": None, "fired_at": None} | at
-    write_record(cfg, "orchestrator", Record(record_key(cron, zone), **fields))
+    write_records(cfg, "orchestrator", [Record(record_key(cron, zone), **fields)])
     return (cfg / "schedule" / "orchestrator.json").read_bytes()
 
 
@@ -420,7 +428,7 @@ async def test_a_session_that_keeps_no_schedule_frees_the_lock_and_takes_it_once
     try_lock(cfg / "schedule" / "orchestrator.lock").close()
     write_approvals(cfg, "orchestrator", [approval_digest(plan)])
     assert await keeper.tick() is None
-    assert keeper._kept and keeper._lock is not None and len(said) == 2 and said[1].startswith("schedule armed")
+    assert keeper._slots and keeper._lock is not None and len(said) == 2 and said[1].startswith("schedule armed")
     keeper._lock.close()
 
 
@@ -431,10 +439,10 @@ async def test_a_record_that_cannot_be_first_written_frees_the_lock_and_says_so_
     def refuse(*_args) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(schedule, "write_record", refuse)
+    monkeypatch.setattr(schedule, "write_records", refuse)
     assert [await keeper.tick() for _ in range(3)] == [None] * 3
     assert len(_warnings(caplog)) == 1 and "disk full" in _warnings(caplog)[0]
-    assert keeper._lock is None and not keeper._kept and said == []
+    assert keeper._lock is None and not keeper._slots and said == []
     try_lock(cfg / "schedule" / "orchestrator.lock").close()
 
 
@@ -461,7 +469,7 @@ async def test_changed_cron_rearms_and_says_so(tmp_path: Path) -> None:
     keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron="30 7 * * *", task=TASK, timezone="UTC"))
     assert await keeper.tick() is None
     assert said == ["schedule armed, next 2026-12-04 07:30 UTC: Say what day it is"]
-    assert read_record(cfg, "orchestrator") == Record(record_key("30 7 * * *", "UTC"), _utc(2026, 12, 3, 8, 0), None, None)
+    assert _only(cfg) == Record(record_key("30 7 * * *", "UTC"), _utc(2026, 12, 3, 8, 0), None, None)
     keeper._lock.close()
 
 
@@ -484,10 +492,10 @@ async def test_zone_move_rearms_without_new_approval(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     clock = Clock(_utc(2026, 12, 3, 8, 0))
     _stamp(cfg, CRON, "Europe/Berlin", last_due=_utc(2026, 12, 2, 8, 0), fired_at=_utc(2026, 12, 2, 8, 0, 5))
-    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task=TASK), zone=resolve_zone("America/New_York"))
+    keeper, said, _ = _keeper(cfg, clock, schedule=ScheduleConfig(cron=CRON, task=TASK, timezone="America/New_York"))
     assert await keeper.tick() is None
     assert said == ["schedule armed, next 2026-12-03 09:00 America/New_York: Say what day it is"]
-    assert read_record(cfg, "orchestrator").key == record_key(CRON, "America/New_York")
+    assert _only(cfg).key == record_key(CRON, "America/New_York")
     keeper._lock.close()
 
 
@@ -542,7 +550,7 @@ def test_keeper_for_keeps_only_a_schedule_with_cron_and_task(tmp_path: Path, cap
     assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["WARNING"]
     for timezone in ("Europe/Berlin", None):
         keeper = build(ScheduleConfig(cron=CRON, task=TASK, timezone=timezone))
-        assert isinstance(keeper, Keeper) and (keeper._zone, keeper._zone_name) == resolve_zone(timezone)
+        assert isinstance(keeper, Keeper) and (keeper._entries[0].zone, keeper._entries[0].zone_name) == resolve_zone(timezone)
 
 
 @pytest.mark.parametrize("approved", [True, False], ids=["armed line", "changed line"])
@@ -581,7 +589,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 async def _armed(cfg: Path, clock: Clock, **kw):
     """A keeper that has armed at the clock's time."""
     keeper, said, probe = _keeper(cfg, clock, **kw)
-    assert await keeper.tick() is None and keeper._kept
+    assert await keeper.tick() is None and keeper._slots
     return keeper, said, probe
 
 
@@ -591,7 +599,7 @@ async def test_a_held_lock_is_logged_once_and_tried_again_at_each_tick(tmp_path:
     holder = try_lock(cfg / "schedule" / "orchestrator.lock")
     assert [await keeper.tick(), await keeper.tick()] == [None, None]
     assert _warnings(caplog) == [f"session {os.getpid()} keeps the schedule"]
-    assert said == [] and read_record(cfg, "orchestrator") is None and keeper._lock is None
+    assert said == [] and _only(cfg) is None and keeper._lock is None
     holder.close()
     assert await keeper.tick() is None
     assert keeper._lock is not None and len(said) == 1 and said[0].startswith("schedule armed")
@@ -622,7 +630,7 @@ async def test_a_lock_that_cannot_be_taken_keeps_nothing(tmp_path: Path, caplog:
     (cfg / "schedule" / "orchestrator.lock").mkdir()
     assert [await keeper.tick(), await keeper.tick()] == [None, None]
     assert len(_warnings(caplog)) == 1 and said == []
-    assert keeper._lock is None and not keeper._kept and read_record(cfg, "orchestrator") is None
+    assert keeper._lock is None and not keeper._slots and _only(cfg) is None
 
 
 async def test_down_server_leaves_record(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -638,7 +646,7 @@ async def test_down_server_leaves_record(tmp_path: Path, caplog: pytest.LogCaptu
     assert _warnings(caplog) == [DOWN_LOG]
     probe.up = True
     assert await keeper.fire(due) == TASK
-    assert read_record(cfg, "orchestrator").last_due == due
+    assert _only(cfg).last_due == due
     probe.up = False
     assert await keeper.fire(due + timedelta(days=1)) is None
     assert _warnings(caplog) == [DOWN_LOG, DOWN_LOG]
@@ -669,10 +677,10 @@ async def test_a_record_that_cannot_be_written_fires_nothing(tmp_path: Path, mon
     def refuse(*_a: object) -> None:
         raise OSError("read-only")
 
-    monkeypatch.setattr(schedule, "write_record", refuse)
+    monkeypatch.setattr(schedule, "write_records", refuse)
     assert await keeper.fire(due) is None
     assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["ERROR"]
-    assert read_record(cfg, "orchestrator").last_due is None
+    assert _only(cfg).last_due is None
     clock.slept.clear()
     assert await keeper.tick() == due and clock.slept == [60]
     keeper._lock.close()
@@ -687,7 +695,7 @@ async def test_a_failing_say_does_not_stop_the_keeper(tmp_path: Path, caplog: py
 
     keeper, _, _ = _keeper(cfg, clock, say=broken)
     assert await keeper.tick() is None
-    assert read_record(cfg, "orchestrator") is not None and keeper._kept
+    assert _only(cfg) is not None and keeper._slots
     assert [r.levelname for r in caplog.records if r.name == "localharness.cli.schedule"] == ["ERROR"]
     clock.t = _utc(2026, 12, 4, 9, 0, 30)
     assert await keeper.tick() == _utc(2026, 12, 4, 9, 0)
@@ -783,9 +791,9 @@ async def test_a_bracket_opened_during_the_probe_holds_the_scheduled_turn(fake, 
         s.repl._turn_task = turn = asyncio.ensure_future(turn_gate.wait())
         turn.add_done_callback(lambda _t: s.repl._close_bracket(token))
         release_probe.set()
-        await until(lambda: read_record(cfg, "orchestrator").last_due is not None)
+        await until(lambda: _only(cfg).last_due is not None)
         await settle()
-        due = read_record(cfg, "orchestrator").last_due
+        due = _only(cfg).last_due
         assert due == clock.now() and s.events == [] and s.repl._bracket is token and s.ch._parked is sentinel
         assert [o for o, _ in s.started] == ["parked"]
         turn_gate.set()
@@ -932,3 +940,195 @@ def test_a_due_time_is_the_wall_clock_time_across_a_clock_change() -> None:
 def test_a_time_already_fired_is_not_due_again() -> None:
     due = _utc(2026, 12, 3, 8, 0)
     assert latest_due(due, due + timedelta(minutes=30), CRON, _z("Europe/Berlin")) is None
+
+
+MORNING = ScheduleConfig(cron="0 7 * * *", timezone="UTC", task="Give the morning brief.")
+EVENING = ScheduleConfig(cron="0 17 * * *", timezone="UTC", task="Wrap up the day's mail.")
+GOLDEN_RECORD = ('{"key": "0db7fed1d0c6fd9b502e8ab43a76c132025d0c92efed8ebdc6ad1fd0c0012d85", "armed_at": "2026-12-01T05:00:00+00:00", '
+                 '"last_due": "2026-12-19T05:00:00+00:00", "fired_at": "2026-12-19T05:00:03+00:00"}')
+
+
+def test_entries_number_the_items_that_have_a_cron_and_a_task() -> None:
+    same_time = ScheduleConfig(cron="0 7 * * *", timezone="UTC", task="Another.")
+    found = entries([MORNING, same_time, EVENING, ScheduleConfig()])
+    assert [(e.k, e.skipped_by) for e in found] == [(1, None), (2, 1), (3, None)]
+    assert entries([ScheduleConfig(), MORNING])[0].k == 1 and entries(None) == [] and entries([ScheduleConfig()]) == []
+
+
+def test_an_unset_zone_is_the_machines_for_the_time_two_entries_share(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(schedule, "resolve_zone", lambda configured: (UTC, "UTC"))
+    unset = ScheduleConfig(cron="0 7 * * *", task="Another.")
+    assert [e.skipped_by for e in entries([MORNING, unset])] == [None, 1]
+
+
+def test_a_cron_is_shown_without_a_control_character() -> None:
+    (entry,) = entries([ScheduleConfig(cron="*/5\r0 7 * *", timezone="UTC", task=TASK)])
+    assert "\r" not in entry.cron_shown and entry.schedule.cron == "*/5\r0 7 * *"
+
+
+def test_a_record_file_of_the_earlier_release_reads_and_a_lone_record_writes_the_same_bytes(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    _plant(cfg, "orchestrator.json", GOLDEN_RECORD.encode())
+    (record,) = read_records(cfg, "orchestrator").values()
+    assert record.key == "0db7fed1d0c6fd9b502e8ab43a76c132025d0c92efed8ebdc6ad1fd0c0012d85"
+    write_records(cfg, "orchestrator", [record])
+    assert (cfg / "schedule" / "orchestrator.json").read_text() == GOLDEN_RECORD
+
+
+def test_several_records_round_trip_as_a_list(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    one, two = Record(record_key(CRON, "UTC"), NOW, None, None), Record(record_key("0 10 * * *", "UTC"), NOW, NOW, NOW)
+    write_records(cfg, "orchestrator", [one, two])
+    assert (cfg / "schedule" / "orchestrator.json").read_text().startswith("[")
+    assert read_records(cfg, "orchestrator") == {one.key: one, two.key: two}
+
+
+async def test_an_agent_the_earlier_release_ran_keeps_running_and_is_not_asked_again(tmp_path: Path) -> None:
+    _z("Europe/Berlin")
+    cfg = _cfg(tmp_path)
+    _plant(cfg, "orchestrator.approved", GOLDEN_APPROVED.encode())
+    _plant(cfg, "orchestrator.json", GOLDEN_RECORD.encode())
+    lone = ScheduleConfig(cron="0 7 * * *", timezone="Europe/Berlin", task="Give the morning brief.")
+    clock = Clock(_utc(2026, 12, 20, 7, 0))
+    keeper, said, _ = _keeper(cfg, clock, schedule=lone, approved=False)
+    due = await keeper.tick()
+    assert said == [] and due == _utc(2026, 12, 20, 6, 0)
+    assert await keeper.fire(due) == "Give the morning brief."
+    assert len(read_records(cfg, "orchestrator")) == 1 and (cfg / "schedule" / "orchestrator.json").read_text().startswith("{")
+    keeper._lock.close()
+
+
+async def _two_fired(cfg: Path, clock: Clock):
+    keeper, said, probe = _keeper(cfg, clock, schedule=[MORNING, EVENING])
+    assert await keeper.tick() is None
+    return keeper, said
+
+
+async def test_two_entries_each_fire_at_their_time_with_their_own_record(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 6, 0))
+    keeper, said = await _two_fired(cfg, clock)
+    assert len(said) == 2 and all(line.startswith("schedule armed") for line in said)
+    clock.t = _utc(2026, 12, 3, 7, 0, 30)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 3, 7, 0) and await keeper.fire(due) == MORNING.task
+    clock.t = _utc(2026, 12, 3, 17, 0, 30)
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 3, 17, 0) and await keeper.fire(due) == EVENING.task
+    table = read_records(cfg, "orchestrator")
+    assert table[record_key("0 7 * * *", "UTC")].last_due == _utc(2026, 12, 3, 7, 0)
+    assert table[record_key("0 17 * * *", "UTC")].last_due == _utc(2026, 12, 3, 17, 0)
+    keeper._lock.close()
+    again, said, _ = _keeper(cfg, clock, schedule=[MORNING, EVENING])
+    assert await again.tick() is None and said == []
+    again._lock.close()
+    reordered, said, _ = _keeper(cfg, clock, schedule=[EVENING, MORNING])
+    assert await reordered.tick() is None and said == []
+    reordered._lock.close()
+
+
+async def test_a_changed_time_arms_that_entry_afresh_and_leaves_the_other_record(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 0))
+    write_records(cfg, "orchestrator", [
+        Record(record_key("0 7 * * *", "UTC"), _utc(2026, 12, 1, 8, 0), _utc(2026, 12, 3, 7, 0), _utc(2026, 12, 3, 7, 0, 2)),
+        Record(record_key("0 17 * * *", "UTC"), _utc(2026, 12, 1, 8, 0), _utc(2026, 12, 2, 17, 0), _utc(2026, 12, 2, 17, 0, 2))])
+    moved = ScheduleConfig(cron="30 17 * * *", timezone="UTC", task=EVENING.task)
+    keeper, said, _ = _keeper(cfg, clock, schedule=[MORNING, moved])
+    assert await keeper.tick() is None
+    assert said == ["schedule armed, next 2026-12-03 17:30 UTC: Wrap up the day's mail."]
+    table = read_records(cfg, "orchestrator")
+    assert table[record_key("0 7 * * *", "UTC")].last_due == _utc(2026, 12, 3, 7, 0)
+    assert table[record_key("30 17 * * *", "UTC")].armed_at == _utc(2026, 12, 3, 8, 0)
+    assert record_key("0 17 * * *", "UTC") not in table
+    keeper._lock.close()
+
+
+async def test_a_write_for_one_entry_keeps_the_record_of_an_entry_that_waits(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 0))
+    waiting = Record(record_key("0 17 * * *", "UTC"), _utc(2026, 12, 1, 8, 0), _utc(2026, 12, 2, 17, 0), _utc(2026, 12, 2, 17, 0, 2))
+    write_records(cfg, "orchestrator", [Record(record_key("0 7 * * *", "UTC"), _utc(2026, 12, 1, 8, 0), None, None), waiting])
+    keeper, said, _ = _keeper(cfg, clock, schedule=[MORNING, EVENING], approved=[MORNING])
+    due = await keeper.tick()
+    assert due == _utc(2026, 12, 3, 7, 0) and await keeper.fire(due) == MORNING.task
+    assert read_records(cfg, "orchestrator")[waiting.key] == waiting
+    keeper._lock.close()
+
+
+async def test_only_the_approved_entry_runs_and_the_owner_is_told_of_the_other_once(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 6, 0))
+    keeper, said, _ = _keeper(cfg, clock, schedule=[MORNING, EVENING], approved=[MORNING])
+    assert await keeper.tick() is None
+    assert [line for line in said if not line.startswith("schedule armed")] == [UNAPPROVED_LINE.format(cron="0 17 * * *", zone="UTC")]
+    clock.t = _utc(2026, 12, 3, 18, 0)
+    assert await keeper.tick() == _utc(2026, 12, 3, 7, 0)
+    assert await keeper.fire(_utc(2026, 12, 3, 7, 0)) == MORNING.task
+    assert await keeper.tick() is None
+    assert len(said) == 2
+    keeper._lock.close()
+
+
+async def test_a_session_keeping_no_entry_takes_the_lock_once_one_is_approved(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, EVENING], approved=False)
+    assert [await keeper.tick(), await keeper.tick()] == [None, None]
+    assert keeper._lock is None and not keeper._slots
+    assert said == [UNAPPROVED_LINE.format(cron=c, zone="UTC") for c in ("0 7 * * *", "0 17 * * *")]
+    try_lock(cfg / "schedule" / "orchestrator.lock").close()
+    write_approvals(cfg, "orchestrator", [approval_digest(EVENING)])
+    assert await keeper.tick() is None and len(keeper._slots) == 1 and keeper._lock is not None
+    keeper._lock.close()
+
+
+async def test_an_entry_at_the_time_of_an_earlier_one_is_skipped_and_the_owner_hears_only_when_it_had_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    cfg = _cfg(tmp_path)
+    clash = ScheduleConfig(cron="0 7 * * *", timezone="UTC", task="Another.")
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, clash], approved=[MORNING])
+    assert await keeper.tick() is None and len(keeper._slots) == 1
+    assert [line for line in said if "skipped" in line] == []
+    assert _warnings(caplog) == [SKIPPED_LINE.format(cron="0 7 * * *", zone="UTC")]
+    keeper._lock.close()
+    (tmp_path / "again").mkdir()
+    other = _cfg(tmp_path / "again")
+    keeper, said, _ = _keeper(other, Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, clash], approved=[MORNING, clash])
+    assert await keeper.tick() is None
+    assert [line for line in said if "skipped" in line] == [SKIPPED_LINE.format(cron="0 7 * * *", zone="UTC")]
+    keeper._lock.close()
+
+
+async def test_entries_due_together_run_in_the_order_written_and_a_missed_older_one_goes_first(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 7, 6, 0))
+    noon = ScheduleConfig(cron="0 12 * * *", timezone="UTC", task="Noon.")
+    weekly = ScheduleConfig(cron="0 7 * * 1", timezone="UTC", task="Monday.")
+    daily = ScheduleConfig(cron="0 7 * * *", timezone="UTC", task="Daily.")
+    keeper, _, _ = _keeper(cfg, clock, schedule=[noon, weekly, daily])
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 7, 12, 30)
+    got = []
+    for _ in range(3):
+        due = await keeper.tick()
+        got.append((due, await keeper.fire(due)))
+    assert got == [(_utc(2026, 12, 7, 7, 0), "Monday."), (_utc(2026, 12, 7, 7, 0), "Daily."), (_utc(2026, 12, 7, 12, 0), "Noon.")]
+    assert await keeper.tick() is None
+    keeper._lock.close()
+
+
+async def test_a_failing_probe_holds_every_entry_and_a_due_nobody_has_writes_nothing(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 6, 0))
+    keeper, _, probe = _keeper(cfg, clock, schedule=[MORNING, EVENING])
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 3, 18, 0)
+    due = await keeper.tick()
+    before = (cfg / "schedule" / "orchestrator.json").read_bytes()
+    probe.up = False
+    assert await keeper.fire(due) is None and await keeper.tick() == due
+    probe.up = True
+    assert await keeper.fire(_utc(2026, 12, 3, 9, 0)) is None
+    assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
+    keeper._lock.close()
