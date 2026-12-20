@@ -351,7 +351,7 @@ class AccountReadTool(Tool):
             page, start, spare = got, 0, numbers.spare
         elif start and numbered:
             page = numbers.on(url)
-        call = lambda end: f"account_read start_index={end} for the next window" + (f" of page {page}" if page > 1 else "")  # noqa: E731
+        call = f"account_read start_index={{}} for the next window{f' of page {page}' if page > 1 else ''}".format
         return await self._through(grant, url, start, size, until, call, numbered=numbered, page=page, spare=spare,
                                    lead=f"page {page}, " if page > 1 else "", proved=partial(numbers.proved, url) if next_page else None)
 

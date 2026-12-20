@@ -39,7 +39,7 @@ def _at(url: str) -> str:
 
 
 class Numbers:
-    """What one run of a reader was shown: a number for each row it could open, given once, and which of them work now."""
+    """What one run of a reader was shown: a number for each row it could open, given once, which of them work now, which page each list is on and how many pages were turned."""
 
     def __init__(self) -> None:
         self.of: dict[tuple[str, int, str], int] = {}
@@ -85,9 +85,9 @@ class Numbers:
     def mark(self, url: str, page: int, rows: Sequence[Row], window: Window) -> str:
         """The window's text with `[n] ` in front of each row it shows that can be opened; a withheld row's number stops working."""
         keys = [row_key(r.text) for r in rows]
-        at, opening = _at(url), frozenset(k for k, r in zip(keys, rows) if r.opens)
-        self.page[at] = page
-        self.keys[at] = {page: opening} if page == 1 and window.start == 0 else {**self.keys.get(at, {}), page: opening}
+        held, opening = _at(url), frozenset(k for k, r in zip(keys, rows) if r.opens)
+        self.page[held] = page
+        self.keys[held] = {page: opening} if page == 1 and window.start == 0 else {**self.keys.get(held, {}), page: opening}
         once, text = Counter(keys), window.text
         for index, at in reversed(window.rows):
             pair = (url, page, keys[index])
