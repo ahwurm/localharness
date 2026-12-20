@@ -298,7 +298,8 @@ class Keeper:
             return
         fields = {"cron": entry.cron_shown, "zone": entry.where}
         if entry.skipped_by is not None:
-            line, owner = SKIPPED_LINE.format(**fields), approved
+            copy = any(e.digest == entry.digest for e in self._entries[: entry.k - 1])
+            line, owner = SKIPPED_LINE.format(**fields), approved and not copy
         else:
             line, owner = CHANGED_LINE if len(self._entries) == 1 else UNAPPROVED_LINE.format(**fields), True
         if owner:

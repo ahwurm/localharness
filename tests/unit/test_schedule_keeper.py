@@ -1099,6 +1099,16 @@ async def test_an_entry_at_the_time_of_an_earlier_one_is_skipped_and_the_owner_h
     keeper._lock.close()
 
 
+async def test_a_copy_of_an_approved_entry_is_skipped_in_the_journal_and_the_owner_is_not_told(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    keeper, said, _ = _keeper(_cfg(tmp_path), Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, MORNING], approved=[MORNING])
+    assert await keeper.tick() is None and len(keeper._slots) == 1
+    assert [line for line in said if "skipped" in line] == []
+    assert _warnings(caplog) == [SKIPPED_LINE.format(cron="0 7 * * *", zone="UTC")]
+    keeper._lock.close()
+
+
 async def test_two_identical_unapproved_entries_tell_the_owner_once_and_the_journal_once(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
