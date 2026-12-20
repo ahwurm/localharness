@@ -30,12 +30,13 @@ from localharness.config.paths import RUN_DIR_NAME, resolve_config_dir
 from localharness.core.run_folder import fallback_cause, foreign_count
 from localharness.core.sanitize import visible_text
 from localharness.provider.runtimes import RUNTIMES, has_engine_config
+from localharness.provider.server import strip_url_credentials
 
 console = Console()
 
 
 def _safe(value: object) -> str:
-    return escape(visible_text(value))
+    return escape(visible_text(strip_url_credentials(str(value))))
 
 _PASS = "[green]✓[/green]"
 _FAIL = "[bold red]✗[/bold red]"

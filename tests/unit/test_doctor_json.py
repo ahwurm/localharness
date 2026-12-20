@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -211,3 +212,13 @@ def test_wait_that_is_dropped_to_the_end_fails_with_llm_unreachable(flags, tmp_p
     result = runner.invoke(app, ["doctor", "--wait", "4", *flags, "--config-dir", str(tmp_path)])
     assert result.exit_code == 1
     assert json.loads(result.stdout)["failures"] == ["llm-unreachable"] if flags else "LLM endpoint unreachable" in result.output
+
+
+@patch("localharness.cli.doctor_cmd.httpx")
+def test_a_url_with_credentials_is_printed_without_them(mock_httpx, tmp_path, monkeypatch):
+    _write_valid_config(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_text(re.sub(r"base_url: \S+", "base_url: http://u:p@host/v1", config.read_text()))
+    _server(mock_httpx)
+    text, js, _ = _both(tmp_path, monkeypatch)
+    assert "host/v1" in text.output and "u:p@" not in text.output and "u:p@" not in js.stdout
