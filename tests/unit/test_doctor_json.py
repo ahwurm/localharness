@@ -1,7 +1,9 @@
 """`localharness doctor --json` and `--wait`: the same checks and exit code as the text form, as one document."""
 from __future__ import annotations
 
+import io
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -181,3 +183,31 @@ def test_wait_that_gets_503_to_the_end_fails_with_model_not_found(tmp_path, monk
     _replies(monkeypatch, httpx.Response(503))
     result = runner.invoke(app, ["doctor", "--wait", "4", "--json", "--config-dir", str(tmp_path)])
     assert result.exit_code == 1 and json.loads(result.stdout)["failures"] == ["model-not-found"]
+
+
+def test_a_plugin_check_with_a_newline_forges_no_row():
+    check = SimpleNamespace(status="pass", name="p", detail="x\n✓ Memory model ready", hint="h\n✗ forged")
+    row = SimpleNamespace(name="p", state="on", detail="", bundled=False, checks=(check,))
+    shown, doctor_cmd.console = doctor_cmd.console, doctor_cmd.Console(file=io.StringIO(), width=100_000, no_color=True)
+    try:
+        doctor_cmd.print_plugin_row(row, [])
+        text = doctor_cmd.console.file.getvalue()
+    finally:
+        doctor_cmd.console = shown
+    assert len(doctor_cmd._rows(text)) == 1
+
+
+def test_wait_keeps_asking_when_the_server_drops_the_connection_while_loading(monkeypatch):
+    ok = httpx.Response(200, json={"data": []})
+    seen = _replies(monkeypatch, httpx.ReadError("dropped"), httpx.RemoteProtocolError("closed"), ok)
+    assert doctor_cmd._models_reply("http://x/v1/models", {}, 60) is ok
+    assert seen == [0.0, 2.0, 4.0]
+
+
+@pytest.mark.parametrize("flags", [["--json"], []])
+def test_wait_that_is_dropped_to_the_end_fails_with_llm_unreachable(flags, tmp_path, monkeypatch):
+    _write_valid_config(tmp_path)
+    _replies(monkeypatch, httpx.ReadError("dropped"))
+    result = runner.invoke(app, ["doctor", "--wait", "4", *flags, "--config-dir", str(tmp_path)])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["failures"] == ["llm-unreachable"] if flags else "LLM endpoint unreachable" in result.output

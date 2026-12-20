@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Annotated
 
 import httpx
+from httpx import TransportError
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.rule import Rule
 
-from localharness.channels.base import sanitize_for_display
 from localharness.cli.workspace import NO_INPUT_HELP, run_home
 from localharness.config.loader import ConfigLoader
 from localharness.config.migrate import BACKUP_PREFIX, BACKUP_STAMP_FORMAT
@@ -505,10 +505,10 @@ def print_plugin_row(row, failures: list[str]) -> None:
     """One plugin's doctor lines — its checks (hint on the next line) or its state row. Shared with
     `plugins enable`, so the check it runs after setup prints exactly as doctor prints it."""
     for check in row.checks:
-        console.print(_CHECK_GLYPH[check.status] + escape(sanitize_for_display(
-            check.name + (f": {check.detail}" if check.detail else ""))), soft_wrap=True)
+        console.print(_CHECK_GLYPH[check.status] + _safe(
+            check.name + (f": {check.detail}" if check.detail else "")), soft_wrap=True)
         if check.hint:
-            console.print(escape(sanitize_for_display(f"       {check.hint}")), soft_wrap=True)
+            console.print("       " + _safe(check.hint), soft_wrap=True)
         if check.status == "fail":
             failures.append(f"plugin-{row.name}")
     if row.state == "on":
@@ -516,7 +516,7 @@ def print_plugin_row(row, failures: list[str]) -> None:
     glyph = _ROW_GLYPH.get(row.state, _FAIL + " ")
     if row.state == "needs-extra" and row.bundled:
         glyph = _INFO + "  "
-    console.print(glyph + escape(sanitize_for_display(f"{row.name}: {row.detail}")), soft_wrap=True)
+    console.print(glyph + _safe(f"{row.name}: {row.detail}"), soft_wrap=True)
     if row.state not in _ROW_GLYPH:
         failures.append(f"plugin-{row.name}")
 
@@ -801,7 +801,7 @@ def _models_reply(url: str, headers: dict, wait: int) -> "httpx.Response":
             status = getattr(resp, "status_code", None)
             if not isinstance(status, int) or 200 <= status < 300:
                 return resp
-        except (httpx.ConnectError, httpx.TimeoutException):
+        except TransportError:
             if time.monotonic() >= deadline:
                 raise
         else:
@@ -1226,7 +1226,7 @@ def _run(config_dir: str | None, fix: bool, no_input: bool, wait: int) -> list[s
                             f"less-tested backend. Rebuild with -DGGML_HIP=ON -DGGML_VULKAN=OFF "
                             f"-DAMDGPU_TARGETS=<your gfx> (see docs/runtimes/llamacpp.md)."
                         )
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+        except TransportError as exc:
             console.print(f"{_FAIL} LLM endpoint unreachable: {_safe(base_url)}")
             console.print(f"       {_safe(exc)}")
             failures.append("llm-unreachable")
