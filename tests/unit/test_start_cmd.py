@@ -3938,6 +3938,15 @@ async def test_the_no_config_message_names_the_directory(tmp_path, capsys, no_in
     assert lines.index(named[0]) < next(i for i, ln in enumerate(lines) if "To begin, run: localharness start" in ln)
 
 
+def test_start_help_says_no_input_with_no_config_exits_78():
+    from typer.testing import CliRunner
+
+    from localharness.cli.app import app
+
+    out = CliRunner().invoke(app, ["start", "--help"], env={"COLUMNS": "200"}).output
+    assert "With no config, exits 78 after saying so." in " ".join(out.split()).replace("│ ", "")
+
+
 def test_an_agents_colour_is_read_from_its_file_once_and_is_none_without_one():
     from types import SimpleNamespace
 

@@ -14,6 +14,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`localharness runtime install llamacpp` fetches a pinned llama.cpp build that uses your GPU into the config folder, checks it, and installs nothing where no such build exists**; `localharness init` at a terminal offers it in the same question as the model, and `runtime install` points an earlier install's `server.binary` at the new build.
 - **`localharness init --no-input --accept-offer` fetches the model of your reference row, checked against its pinned size and sha256.**
 - **`localharness model --autostart on --yes` arms autostart with no terminal and asks nothing** (`--autostart off --yes` removes it the same way); it confirms nothing, so it arms only a llama.cpp record your machine already holds, on the build `runtime install` put in the config folder, in the default config folder, with a fixed `PATH` (a vLLM record is armed on a terminal); it now also checks that the binary and the model file are there before it arms anything.
+- **`docs/runtimes/llamacpp.md` no longer says there is no PATH fallback where `init` and `start` record one**, and `localharness start --help` says that `--no-input` with no config exits 78. `docs/unattended-setup.md` is the six commands that set localharness up with nobody at the terminal, what each prints and exits with, and the shape of `doctor --json`.
 
 ## [0.37.0] — 2026-12-20
 

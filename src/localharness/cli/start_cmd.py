@@ -4069,7 +4069,7 @@ def start_app(
         # run with nobody watching must not be asked to trust an outside workspace, and must not
         # be offered a new one either. Both questions this command can ask write something
         # permanent — a trust record, or a directory.
-        typer.Option("--no-input", help=NO_INPUT_HELP),
+        typer.Option("--no-input", help=NO_INPUT_HELP + " With no config, exits 78 after saying so."),
     ] = False,
     show_reasoning: Annotated[bool, typer.Option(
         "--show-reasoning",
