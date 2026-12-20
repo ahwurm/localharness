@@ -569,7 +569,7 @@ async def test_end_of_input_and_ctrl_c_write_nothing(world, answer):
         return None
 
     out = await drive(world, confirm=ask, answers=[])
-    assert out.saves == [] and out.code == 1
+    assert out.saves == [] and out.code == 1 and the_code(out.said) is None
 
 
 async def test_a_name_with_control_characters_or_markup_is_printed_clean(world):

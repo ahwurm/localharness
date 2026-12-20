@@ -25,6 +25,7 @@ LOOKUP_LINE = "Could not read the bot's owner from Discord ({why})."
 CODE_LINE = "From your own Discord account, send the bot this code as a direct message: {code}"
 ANOTHER_LINE = "To add another account, send the bot this code from it as a direct message: {code}"
 WAIT_LINE = "Waiting up to 5 minutes. Ctrl-C stops it and writes nothing."
+STOPPED = "Stopped. Nothing was written."
 TIMED_OUT = "No message with the code arrived in 5 minutes. Nothing was written. "
 TIMED_OUT_IN_A_SERVER = TIMED_OUT + ("The code may have been mistyped, or your account and the bot may not "
                                      "share a server; run the command again for a new code.")
@@ -73,12 +74,12 @@ def _shown(sender: Sender) -> tuple[str, str, str]:
 
 
 async def _allowed(sender: Sender, note: str, confirm: Callable[..., Awaitable[bool | None]],
-                   say: Callable[[str], None]) -> bool:
+                   say: Callable[[str], None]) -> bool | None:
     ident, handle, name = _shown(sender)
     say(f"@{handle}   id {ident}   shown as \"{name}\"")
     say(note)
     say(MEANING)
-    return await confirm(text=f"Allow @{one_line(sender.username)}?", default=False) is True
+    return await confirm(text=f"Allow @{one_line(sender.username)}?", default=False)
 
 
 def _already(sender: Sender, say: Callable[[str], None]) -> int:
@@ -120,7 +121,10 @@ async def _pair(client, code: str, allowed: list[str], configured_owner: str, en
     elif owner.id in allowed:
         say(f"The bot's owner @{_shown(owner)[1]} is already allowed.")
         code_line = ANOTHER_LINE
-    elif await _allowed(owner, OWNER_NOTE, confirm, say):
+    elif (yes := await _allowed(owner, OWNER_NOTE, confirm, say)) is None:
+        say(STOPPED)
+        return 1
+    elif yes:
         return _write(owner, save, configured_owner, enabled, say)
     say(code_line.format(code=code))
     say(WAIT_LINE)
@@ -130,7 +134,7 @@ async def _pair(client, code: str, allowed: list[str], configured_owner: str, en
         return 1
     if sender.id in allowed:
         return _already(sender, say)
-    if not await _allowed(sender, CODE_NOTE, confirm, say):
+    if await _allowed(sender, CODE_NOTE, confirm, say) is not True:
         say("Nothing was written.")
         return 1
     return _write(sender, save, configured_owner, enabled, say)
@@ -158,7 +162,7 @@ async def run(token: str, allowed: list[str], configured_owner: str, enabled: bo
         say(escape(str(err)))
         return 2
     except (KeyboardInterrupt, asyncio.CancelledError):
-        say("Stopped. Nothing was written.")
+        say(STOPPED)
         return 1
     finally:
         lock.close()
