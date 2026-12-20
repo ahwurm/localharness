@@ -19,13 +19,17 @@ from localharness.core.private_files import ensure_private_dir
 from localharness.core.sanitize import visible_text
 from localharness.provider import llamacpp_pin as pin
 from localharness.provider import units
-from localharness.provider.autosense import GpuReading
+from localharness.provider.autosense import GpuReading, smi_phrase
 from localharness.provider.refarch import REF_ARCHS
 
 UNIT_PATH = "/usr/local/bin:/usr/bin:/bin"
 HOST = "github.com/ggml-org/llama.cpp"
 DEVICES_TIMEOUT = 30
 ELSEWHERE = "localharness init --endpoint http://host:port/v1 --model <name>"
+NO_GPU = ("no GPU localharness has a build for was found. localharness runs models on the GPU. "
+          "Use a machine that has one, or serve a model elsewhere: " + ELSEWHERE)
+ALREADY_NO_GPU = ("llama.cpp {tag} is installed at {path} but could not use the GPU now: {why}. "
+                  "Update or repair the driver, then run this again.")
 MISMATCH_TAIL = "nothing was kept. Update localharness, or report it if it is already current"
 CUDA_FLOOR = {"x64": ((12, 8), "12.8 (driver 570 or later)"), "arm64": ((13, 0), "13.0")}
 FREE_FIGURE = re.compile(r", \d+ MiB free\)")
@@ -76,8 +80,7 @@ def choose_build(os_name: str, machine: str, reading: GpuReading) -> Build | NoB
         return NoBuild(f"No GPU build of llama.cpp is published for {os_name} {machine}. "
                        "Build one for your GPU (docs/runtimes/llamacpp.md), then set server.binary.")
     if reading.kind is None:
-        return NoBuild("No GPU that localharness has a build for was found on this machine. localharness runs models on "
-                       f"the GPU, so it installs no CPU build. Use a machine with a supported GPU, or serve a model elsewhere: {ELSEWHERE}")
+        return NoBuild(NO_GPU)
     if reading.kind == "apple":
         return _build("macos-arm64")
     if reading.kind == "amd":
@@ -88,8 +91,7 @@ def choose_build(os_name: str, machine: str, reading: GpuReading) -> Build | NoB
                            "localharness runs models on the GPU, so it installs no build for it.")
         return _build(f"vulkan-{arch}")
     if reading.smi != "ok":
-        why = "is not installed" if reading.smi == "absent" else f"failed: {visible_text(reading.why)}"
-        return NoBuild(f"An NVIDIA GPU is present but nvidia-smi {why}. Install or repair the NVIDIA driver, then run this again.")
+        return NoBuild(f"An NVIDIA GPU is present but nvidia-smi {smi_phrase(reading)}. Install or repair the NVIDIA driver, then run this again.")
     if reading.cuda is None:
         return NoBuild("nvidia-smi did not say which CUDA version the driver supports. Update the NVIDIA driver or run "
                        "nvidia-smi yourself to see why, then run this again.")
@@ -111,8 +113,11 @@ def target_of(config_dir: Path, build: Build) -> Path:
     return home_of(config_dir) / f"{pin.TAG}-{build.variant}"
 
 
+def variant_of(target: Path) -> str:
+    return target.name.partition("-")[2]
+
+
 def managed(global_dir: Path) -> str | None:
-    """The real path of the `llama-server` the installed `current` build holds, if it is a file."""
     binary = home_of(global_dir) / "current" / "llama-server"
     return os.path.realpath(binary) if binary.is_file() else None
 
@@ -129,7 +134,7 @@ def device_env() -> dict[str, str]:
 
 
 def list_devices(binary: str | os.PathLike[str], env: Mapping[str, str]) -> tuple[list[tuple[str, str]], str]:
-    """`(id, description)` of each device `llama-server --list-devices` lists under `env`, and, when it failed, the first line of its output."""
+    """`(id, description)` of each device `--list-devices` lists under `env`, and the first line of its output when it failed."""
     try:
         done = subprocess.run([str(binary), "--list-devices"], env=dict(env), cwd=units.harness_home(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors="replace", timeout=DEVICES_TIMEOUT)
@@ -164,7 +169,7 @@ HIDDEN_LINE = ("autostart on: LD_LIBRARY_PATH={value} hides the libraries of {pa
 
 
 def check_serves(record, env: Mapping[str, str], resolve: Callable[[str, str], tuple[str | None, str]], global_dir: Path) -> str | None:
-    """The line saying why a llama.cpp record would not be served in `env`, else None: the binary runs, the model file is there, and a managed build lists a GPU."""
+    """Why a llama.cpp record would not be served in `env`: no runnable binary, no model file, or a managed build listing no GPU."""
     spec = record.spec
     binary, _ = resolve(str(spec.binary or ""), env.get("PATH", ""))
     if binary is None:
@@ -175,7 +180,7 @@ def check_serves(record, env: Mapping[str, str], resolve: Callable[[str, str], t
     if not is_managed(binary, global_dir):
         return None
     real = os.path.realpath(binary)
-    variant = Path(real).parent.name.partition("-")[2]
+    variant = variant_of(Path(real).parent)
     if gpu_device(real, env, variant)[0]:
         return None
     if "LD_LIBRARY_PATH" in env and gpu_device(real, {k: v for k, v in env.items() if k != "LD_LIBRARY_PATH"}, variant)[0]:
@@ -285,6 +290,10 @@ def _clear_stale(home: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _tilde(path: Path) -> str:
+    return visible_text(str(path).replace(os.path.expanduser("~"), "~", 1))
+
+
 def _room(home: Path, build: Build) -> None:
     existing = next(p for p in (home, *home.parents) if p.exists())
     try:
@@ -292,14 +301,7 @@ def _room(home: Path, build: Build) -> None:
     except OSError:
         return
     if free < 2 * build.size:
-        shown = str(home).replace(os.path.expanduser("~"), "~", 1)
-        raise InstallError(f"need {gb(2 * build.size)} free in {shown}, {gb(free)} is free")
-
-
-def installed(config_dir: Path, build: Build) -> Path | None:
-    """The folder of this build when it is already there."""
-    target = target_of(config_dir, build)
-    return target if (target / "llama-server").is_file() else None
+        raise InstallError(f"need {gb(2 * build.size)} free in {_tilde(home)}, {gb(free)} is free")
 
 
 def point_current(home: Path, target: Path) -> None:
@@ -310,11 +312,19 @@ def point_current(home: Path, target: Path) -> None:
 
 
 def install(build: Build, config_dir: Path, say: Callable[[str], None]) -> tuple[Path, str]:
-    """Fetch, check and put `build` under `<config>/runtimes/llamacpp/`, point `current` at it; its folder and the GPU it lists, else InstallError."""
+    """Fetch, check and install `build`, or find it installed, and point `current` at it; its folder and the GPU it lists, else InstallError."""
+    home, target = home_of(config_dir), target_of(config_dir, build)
+    if (target / "llama-server").is_file():
+        gpu, why = gpu_device(target / "llama-server", device_env(), build.variant)
+        if not gpu:
+            raise InstallError(ALREADY_NO_GPU.format(tag=pin.TAG, path=_tilde(target), why=visible_text(why)))
+        if os.path.realpath(home / "current") != os.path.realpath(target):
+            point_current(home, target)
+        say("already installed; nothing fetched")
+        return target, gpu
     archives = len(build.archives)
     say(f"llama.cpp {pin.TAG} for this machine: {build.variant}, {archives} archive{'s' if archives > 1 else ''}, "
         f"{gb(build.size)}, from {HOST}")
-    home, target = home_of(config_dir), target_of(config_dir, build)
     _room(home, build)
     ensure_private_dir(Path(config_dir))
     home.mkdir(parents=True, exist_ok=True)

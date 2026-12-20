@@ -144,12 +144,7 @@ def _verb_error(mode: str, verb: str, result: "units.ManagerResult | None", harn
 def turn_on(harness: Any, record: Any, config_dir: Path, *, environ: Mapping[str, str], cwd: str,
             out: Say, err: Say, ready: Callable[["units.CapturedShell"], str | None] | None = None,
             fixed_path: bool = False) -> int:
-    """Install and enable the harness's own autostart unit for ``config_dir`` (spec 20 §9.2). ``record`` is
-    what the unit will serve (its name is in the receipt); ``environ`` and ``cwd`` are the shell's, from
-    which `PATH` (always) and `HF_HOME` / `LD_LIBRARY_PATH` (when set) are captured. ``ready`` sees what was
-    captured and returns the line saying why the record would not be served, which stops with exit 1 before
-    anything is written; ``fixed_path`` says ``environ`` is not a shell's. ``out`` and ``err`` each take one
-    line. Returns the exit code (see the module doc)."""
+    """Install and enable the harness's own autostart unit; `ready` returns why the record would not be served, which stops with exit 1 before anything is written."""
     if units.systemctl_path() is None:
         err(NO_MANAGER_LINE)
         return 1

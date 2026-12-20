@@ -27,6 +27,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from localharness.core.sanitize import visible_text
 from localharness.core.which import which_outside_cwd
 from localharness.provider.gguf_header import shard_paths
 from localharness.provider.runtimes import row_of
@@ -218,8 +219,7 @@ def free_memory(ratios: Any) -> FreeMemory | None:
 
 @dataclass(frozen=True)
 class GpuReading:
-    """What this machine's GPU is: `kind` (nvidia, amd, apple or None), whether nvidia-smi answered (`smi`: ok, absent
-    or failed with `why`), and what it reports. `unified`: the memory is the machine's RAM."""
+    """What the GPU is: `kind`, whether nvidia-smi answered (`smi`, `why`), and what it reports; `unified` means the machine's RAM."""
 
     kind: str | None = None
     smi: str = "absent"
@@ -231,6 +231,10 @@ class GpuReading:
     total: int | None = None
     free: int | None = None
     unified: bool = False
+
+
+def smi_phrase(reading: GpuReading) -> str:
+    return "is not installed" if reading.smi == "absent" else f"failed: {visible_text(reading.why)}"
 
 
 def _cards() -> list[tuple[Path, str]]:
@@ -250,7 +254,6 @@ def _cards() -> list[tuple[Path, str]]:
 
 
 def pci_vendors() -> set[str]:
-    """The PCI vendor ids of the cards in sysfs, Linux only."""
     return {vendor for _, vendor in _cards()}
 
 
@@ -268,7 +271,6 @@ def _pair(text: str, pattern: str) -> tuple[int, int] | None:
 
 
 def _nvidia_reading(exe: str, out: str) -> GpuReading:
-    """The reading of an nvidia-smi that answered the memory query with `out`; each further call fails alone."""
     mib = _memory(out) if out.strip() else None
     unified = mib is None and platform.machine() in ("aarch64", "arm64")
     header = _call([exe])[0] or ""
@@ -283,8 +285,7 @@ def _nvidia_reading(exe: str, out: str) -> GpuReading:
 
 
 def gpu_reading() -> GpuReading:
-    """The one reader of the GPU: nvidia-smi first, then sysfs for AMD, then Apple silicon. A wedged nvidia-smi
-    costs one timeout."""
+    """The one reader of the GPU: nvidia-smi, then sysfs for AMD, then Apple silicon."""
     vendors = pci_vendors()
     exe = which_outside_cwd("nvidia-smi")
     smi = "absent"

@@ -64,7 +64,7 @@ def _setup(config_dir: Optional[str], *, person: bool) -> None:
 
 
 def _autostart(mode: str, config_dir: Optional[str], *, with_other_arguments: bool, yes: bool = False) -> None:
-    """`localharness model --autostart <mode>`: the terminal check, or a `--yes` the person typed, comes before anything is decided, asked, loaded or written; `status` only reads."""
+    """The terminal check, or a `--yes` the person typed, comes before anything is decided, asked, loaded or written."""
     if with_other_arguments:
         _refuse_autostart(autostart.AUTOSTART_ALONE_LINE)
     if mode not in ("on", "off", "status"):
@@ -84,7 +84,7 @@ def _autostart(mode: str, config_dir: Optional[str], *, with_other_arguments: bo
 
 
 def _own_account_only(cfg_path: Path) -> None:
-    """Under `--yes`, the home, the config folder and the unit folder must be the account's own, not ones a `HOME` or `XDG_CONFIG_HOME` the caller set redirects."""
+    """Under `--yes`, the home, config and unit folders must be the account's own, not ones a caller's `HOME` or `XDG_CONFIG_HOME` redirects."""
     try:
         home = pwd.getpwuid(os.getuid()).pw_dir
     except KeyError:
@@ -127,7 +127,7 @@ def _autostart_off(cfg_path: Path) -> None:
 
 
 def _autostart_on(cfg_path: Path, yes: bool) -> None:
-    """`--autostart on` after the gate: a person is asked the machine-trust question, `--yes` reads the record as it stands and confirms nothing; then what the unit would serve is resolved from the global config alone and handed to `autostart.turn_on`."""
+    """A person is asked the machine-trust question; `--yes` reads the record as it stands and confirms nothing."""
     if yes:
         machine_trust = model_ops.trust_as_recorded(cfg_path)
     else:

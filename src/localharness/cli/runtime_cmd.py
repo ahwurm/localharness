@@ -1,7 +1,6 @@
 """`localharness runtime install llamacpp`: fetch, check and install a llama.cpp build that uses this machine's GPU."""
 from __future__ import annotations
 
-import os
 import platform
 import sys
 from pathlib import Path
@@ -15,7 +14,7 @@ from localharness.config import trust
 from localharness.config.overlay import deep_merge
 from localharness.config.paths import resolve_config_dir
 from localharness.core.run_folder import agent_command
-from localharness.provider import autosense, llamacpp_pin, llamacpp_runtime
+from localharness.provider import autosense, llamacpp_runtime
 from localharness.provider.llamacpp_runtime import InstallError, NoBuild
 from localharness.provider.runtimes import row_of
 
@@ -33,9 +32,6 @@ COMPONENTS_SET = "to use this build: localharness components set server.binary {
 BINARY_KEPT = "server.binary is already {path}; " + COMPONENTS_SET
 BINARY_NOT_WRITTEN = "server.binary not written; " + COMPONENTS_SET
 NO_CONFIG = "init and start find it from here"
-ALREADY = "llama.cpp {tag} ({variant}) is already installed: {path}"
-ALREADY_NO_GPU = ("llama.cpp {tag} is installed at {path} but could not use the GPU now: {why}. "
-                  "Update or repair the driver, then run this again.")
 
 
 def _fail(line: str, code: int = 1) -> NoReturn:
@@ -94,14 +90,6 @@ def install(
     build = llamacpp_runtime.choose_build(sys.platform, platform.machine(), autosense.gpu_reading())
     if isinstance(build, NoBuild):
         _fail(build.reason)
-    if (folder := llamacpp_runtime.installed(config_path, build)) is not None:
-        gpu, why = llamacpp_runtime.gpu_device(folder / "llama-server", llamacpp_runtime.device_env(), build.variant)
-        if not gpu:
-            _fail(ALREADY_NO_GPU.format(tag=llamacpp_pin.TAG, path=shown_path(folder), why=visible_text(why)))
-        if os.path.realpath(llamacpp_runtime.home_of(config_path) / "current") != os.path.realpath(folder):
-            llamacpp_runtime.point_current(llamacpp_runtime.home_of(config_path), folder)
-        _say(ALREADY.format(tag=llamacpp_pin.TAG, variant=build.variant, path=shown_path(folder)))
-        return _point_binary(config_path, llamacpp_runtime.managed(config_path) or str(folder / "llama-server"))
     try:
         folder, gpu = llamacpp_runtime.install(build, config_path, _say)
     except InstallError as exc:

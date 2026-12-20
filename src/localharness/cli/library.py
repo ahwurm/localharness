@@ -140,8 +140,7 @@ RESULT_SERVER_ANSWERS = "result: runs here — a server already answers; localha
 RESULT_SERVER_EMPTY = ("result: does not run here — a server answers at {url} but lists no model. "
                        "Load a model on it, or stop it, then run this again.")
 ELSEWHERE = "Serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE
-RESULT_NO_GPU = ("result: does not run here — no GPU localharness has a build for was found. localharness runs "
-                 "models on the GPU. Use a machine that has one, or serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE)
+RESULT_NO_GPU = "result: does not run here — " + llamacpp_runtime.NO_GPU
 RESULT_NO_SMI = ("result: does not run here — an NVIDIA GPU is present but nvidia-smi {why}. "
                  "Install or repair the NVIDIA driver, then run this again.")
 RESULT_NO_MEMORY = "result: does not run here — the GPU's memory could not be read. " + ELSEWHERE
@@ -421,7 +420,7 @@ def _record_dicts_of(server: ManagedServerConfig | None,
 
 def _adopt_written(global_dir: Path, file: str, server: dict | None, peers: Sequence[dict], *,
                    kinds: frozenset[str] = frozenset({trust.LAUNCH_KIND, trust.LAUNCH_MODEL_KIND})) -> None:
-    """Record the launch entries just written and shown as approved; with no machine record the first is made, of `kinds`."""
+    """Record the launch entries just written and shown as approved; with no machine record the first is made."""
     written: dict[str, dict] = {}  # entry-name prefix -> the dict written under it
     if server is not None:
         written["server."] = server
@@ -1096,7 +1095,6 @@ def _consent(row: RefArch, global_dir: Path) -> str:
 
 
 def _build_for(row: RefArch, choice: Choice, global_dir: Path) -> llamacpp_runtime.Build | None:
-    """The build the offer installs with the model: a llama.cpp row, no llama-server found, and a build that fits."""
     if not RUNTIMES[row.runtime].path_binary or _llama_server(global_dir):
         return None
     build = llamacpp_runtime.choose_build(choice.plat, choice.machine, choice.reading)
@@ -1178,7 +1176,6 @@ class NoFit:
 
 
 def found_here(config_path: Path) -> tuple[str, str] | None:
-    """The name and path of the model `init` would find under the model roots, read without writing anything."""
     found = _found(config_path, _machine_autosense(config_path))
     return (visible_text(_label(found)), shown_path(found.path)) if found else None
 
@@ -1189,7 +1186,6 @@ def _stop(line: str) -> typer.Exit:
 
 
 def _cache_space() -> tuple[Path, int | None]:
-    """The Hugging Face cache folder and the bytes free where it is (or would be made); None when that cannot be read."""
     from huggingface_hub import constants
 
     folder = Path(constants.HF_HUB_CACHE)
@@ -1200,7 +1196,6 @@ def _cache_space() -> tuple[Path, int | None]:
 
 
 def _accepted(config_path: Path, choice: Choice, *, person: bool) -> InitRecords | NoFit:
-    """The offer answered yes ahead of time: the row `init --plan` shows, fetched once this machine can serve it."""
     result, code = plan_result(choice)
     if code:
         return NoFit(result)
@@ -1217,7 +1212,6 @@ def _accepted(config_path: Path, choice: Choice, *, person: bool) -> InitRecords
 
 @dataclass(frozen=True)
 class Choice:
-    """The machine as a row choice sees it: the GPU, the rows that suit the platform, the sensed row and the figure it was sensed with."""
     reading: autosense.GpuReading
     rows: tuple[RefArch, ...]
     sensed: RefArch | None
@@ -1239,7 +1233,6 @@ def reference_row(config_path: Path) -> Choice:
 
 
 def _usable(choice: Choice) -> float | None:
-    """What a model may use: RAM less the reserve on unified memory, else the card's free memory less the margin."""
     r = choice.reading
     if r.unified:
         return _ram(choice.auto)
@@ -1247,14 +1240,13 @@ def _usable(choice: Choice) -> float | None:
 
 
 def plan_result(choice: Choice) -> tuple[str, int]:
-    """The `result:` line of `init --plan` and its exit code, for a machine with no server answering."""
     r, usable = choice.reading, _usable(choice)
     if not choice.rows or choice.sensed is None or (choice.plat.startswith("darwin") and r.kind != "apple"):
         return RESULT_NO_ROW.format(os=choice.plat, arch=choice.machine), 1
     if r.kind is None:
         return RESULT_NO_GPU, 1
     if r.kind == "nvidia" and r.smi != "ok":
-        return RESULT_NO_SMI.format(why="is not installed" if r.smi == "absent" else f"failed: {visible_text(r.why)}"), 1
+        return RESULT_NO_SMI.format(why=autosense.smi_phrase(r)), 1
     if usable is None:
         return RESULT_NO_MEMORY, 1
     if usable < (smallest := min(row.bytes for row in choice.rows)):
@@ -1266,7 +1258,7 @@ def _gpu_line(r: autosense.GpuReading) -> str:
     if r.kind is None:
         return "gpu: none"
     if r.kind == "nvidia" and r.smi != "ok":
-        return "gpu: NVIDIA — nvidia-smi " + ("is not installed" if r.smi == "absent" else f"failed: {visible_text(r.why)}")
+        return "gpu: NVIDIA — nvidia-smi " + autosense.smi_phrase(r)
     parts = [visible_text(r.name) if r.name else {"nvidia": "NVIDIA GPU", "amd": "AMD GPU", "apple": "Apple silicon"}[r.kind],
              f"driver {visible_text(r.driver)}" if r.driver else None,
              f"CUDA {r.cuda[0]}.{r.cuda[1]}" if r.cuda else None,
@@ -1300,7 +1292,6 @@ def _config_exists(config_path: Path) -> bool:
 
 
 def _found(config_path: Path, auto: AutosenseConfig) -> model_library.Shown | None:
-    """The model `init` would find under the roots, best first, read without writing the library."""
     global_dir = global_config_dir(config_path)
     found = model_library.scan(auto.model_roots, frozenset(), model_library.library_path(global_dir), scope="all",
                                rank=list, first_run=True, checkpoints=_vllm_world(global_dir)[0])
@@ -1316,7 +1307,7 @@ def _build_line(build: llamacpp_runtime.Build | llamacpp_runtime.NoBuild) -> str
 
 
 def _runtime(row: RefArch, global_dir: Path, choice: Choice) -> tuple[list[str], str | None, str | None]:
-    """The `runtime:` and `build:` lines for the row, the `missing:` line it leaves, and why no build fits when no llama-server is found either."""
+    """The `runtime:` and `build:` lines, the `missing:` line they leave, and why no build fits when no llama-server is found."""
     if binary := RUNTIMES[row.runtime].path_binary:
         if managed := llamacpp_runtime.managed(global_dir):
             return [f"runtime: {binary} at {shown_path(managed)} (installed by localharness)"], None, None
@@ -1333,7 +1324,6 @@ def _runtime(row: RefArch, global_dir: Path, choice: Choice) -> tuple[list[str],
 
 
 def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> tuple[list[str], int]:
-    """Every line of `init --plan` and its exit code: what this machine can run and what is missing."""
     r, serving = choice.reading, detected.found
     config = _config_exists(config_path)
     lines = [f"os: {choice.plat} {choice.machine}", _gpu_line(r)]
@@ -1378,7 +1368,7 @@ def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> t
 
 
 def offer(config_path: Path, *, person: bool, accept: bool = False) -> InitRecords | OfferVllm | NotNow | NoFit | None:
-    """One question over this platform's reference rows, the sensed one first (`accept` answers it yes); None when nobody could be asked or no row fits."""
+    """One question over this platform's reference rows, the sensed one first; `accept` answers it yes."""
     if not (person or accept):
         return None
     global_dir = global_config_dir(config_path)

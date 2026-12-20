@@ -130,7 +130,7 @@ def test_the_build_that_fits_the_machine(os_name, machine, gpu, variant):
 
 
 @pytest.mark.parametrize("os_name, machine, gpu, says", [
-    ("linux", "x86_64", GpuReading(), "No GPU that localharness has a build for was found on this machine"),
+    ("linux", "x86_64", GpuReading(), "no GPU localharness has a build for was found"),
     ("linux", "x86_64", reading(cuda=(12, 2)), "The NVIDIA driver here supports CUDA 12.2; the oldest published llama.cpp GPU build needs 12.8"),
     ("linux", "aarch64", reading(cuda=(12, 9)), "The NVIDIA driver here supports CUDA 12.9; the oldest published llama.cpp GPU build needs 13.0"),
     ("linux", "x86_64", reading(cuda=None), "nvidia-smi did not say which CUDA version the driver supports"),
@@ -155,7 +155,7 @@ def test_a_missing_cuda_header_never_guesses_a_build():
 
 
 @pytest.mark.parametrize("gpu, says", [
-    (GpuReading(), "No GPU that localharness has a build for"),
+    (GpuReading(), "no GPU localharness has a build for"),
     (reading(cuda=(12, 2)), "Update the NVIDIA driver, then run this again."),
 ])
 def test_where_no_build_fits_nothing_is_fetched_or_written(g, home, monkeypatch, gpu, says):
@@ -367,7 +367,9 @@ def test_a_second_run_fetches_nothing_and_checks_the_gpu_again(g, home, monkeypa
     monkeypatch.setattr(llamacpp_runtime, "download", NoNet())
     again = install(g)
     folder = g / "runtimes" / "llamacpp" / f"{llamacpp_pin.TAG}-{VARIANT}"
-    assert (again.exit_code, again.stdout.strip()) == (0, f"llama.cpp {llamacpp_pin.TAG} ({VARIANT}) is already installed: {folder}")
+    assert (again.exit_code, again.stdout.splitlines()) == (0, [
+        "already installed; nothing fetched", f"installed: {folder}", "GPU: CUDA0 NVIDIA GeForce RTX 5090 (32607 MiB)",
+        f"llama-server: {folder / 'llama-server'}"])
     (folder / "llama-server").write_text(NO_DEVICES)
     stale = install(g)
     assert stale.exit_code == 1 and stale.stdout == ""
