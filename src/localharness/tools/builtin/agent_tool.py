@@ -157,6 +157,7 @@ class AgentTool(Tool):
 
     def info(self) -> ToolSchema:
         agent_list = _roster(self._available_agents, getattr(self._available_agents, "purpose", None)) or "none configured"
+        cruncher = "Delegate over-window analysis to 'cruncher'. " if "cruncher" in self._available_agents else ""
         return ToolSchema(
             name="agent",
             group="delegate",
@@ -169,7 +170,7 @@ class AgentTool(Tool):
                 "If you only hold a LARGE document as a handle (you saw a stub like "
                 "\"[tool result evicted — call tool_result_get('<id>')]\" or a 'pg-N' page), pass "
                 "that id in grant_handles to let the subagent read the full body by handle — the "
-                f"bytes never enter your or its prompt. {"Delegate over-window analysis to 'cruncher'. " if "cruncher" in self._available_agents else ""}"
+                f"bytes never enter your or its prompt. {cruncher}"
                 "For substantial work, add purpose/inputs/constraints/expected_output/checks/"
                 "stop_condition: the subagent gets a structured assignment and ends with a "
                 "HANDOFF block."
