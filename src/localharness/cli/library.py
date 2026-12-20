@@ -139,16 +139,14 @@ RESULT_RUNS_MISSING = "result: runs here — {n} step{s} missing"
 RESULT_SERVER_ANSWERS = "result: runs here — a server already answers; localharness init uses it"
 RESULT_SERVER_EMPTY = ("result: does not run here — a server answers at {url} but lists no model. "
                        "Load a model on it, or stop it, then run this again.")
-ELSEWHERE = "Serve a model elsewhere: localharness init --endpoint http://host:port/v1 --model <name>"
+ELSEWHERE = "Serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE
 RESULT_NO_GPU = ("result: does not run here — no GPU localharness has a build for was found. localharness runs "
-                 "models on the GPU. Use a machine that has one, or serve a model elsewhere: "
-                 "localharness init --endpoint http://host:port/v1 --model <name>")
+                 "models on the GPU. Use a machine that has one, or serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE)
 RESULT_NO_SMI = ("result: does not run here — an NVIDIA GPU is present but nvidia-smi {why}. "
                  "Install or repair the NVIDIA driver, then run this again.")
 RESULT_NO_MEMORY = "result: does not run here — the GPU's memory could not be read. " + ELSEWHERE
 RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory is less than the smallest reference "
-                    "model ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: "
-                    "localharness init --endpoint http://host:port/v1 --model <name>")
+                    "model ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE)
 RESULT_NO_ROW = "result: does not run here — no reference row for {os} {arch}. " + ELSEWHERE
 NEEDS_VLLM_LINE = "{name} needs vLLM, which init installs with questions: run localharness init on a terminal."
 NO_LLAMACPP_LINE = "llama.cpp is not installed: localharness runtime install llamacpp, then run this again"
@@ -1380,8 +1378,7 @@ def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> t
 
 
 def offer(config_path: Path, *, person: bool, accept: bool = False) -> InitRecords | OfferVllm | NotNow | NoFit | None:
-    """One question over this platform's reference rows, the sensed one first; None when nobody could be asked or no row fits.
-    `accept` answers the download yes without the question."""
+    """One question over this platform's reference rows, the sensed one first (`accept` answers it yes); None when nobody could be asked or no row fits."""
     if not (person or accept):
         return None
     global_dir = global_config_dir(config_path)
