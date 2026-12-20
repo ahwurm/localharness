@@ -1745,15 +1745,22 @@ class AgentLoop:
             return None
         if not (isinstance(refusal, ToolResult) and refusal.success is False):
             return None
+        self._log_first_refusal(tool_call.name, refusal)
+        return refusal
+
+    def _refused_text(self, refusal: ToolResult) -> str:
+        return self._masked(f"[tool error] {refusal.error}")
+
+    def _log_first_refusal(self, tool_name: str, refusal: ToolResult) -> None:
+        """Log the first refusal of a tool by this agent in a session, the name cut to 64."""
         try:
-            logged, name = getattr(self._gate, "refused_logged", set()), tool_call.name[:64]
+            logged, name = self._gate.refused_logged, tool_name[:64]
             if (self._config.name, name) not in logged:
                 logged.add((self._config.name, name))
                 hint = "; add it to tools.add in the agent's file to allow it" if refusal.error_type == "permission_denied" else ""
                 log.warning("agent %r was refused tool %r%s", self._config.name, name, hint)
         except Exception:  # noqa: BLE001 — a fault in the log memory must not undo the refusal
             pass
-        return refusal
 
     def _declares_purpose(self, name: str) -> bool:
         try:
@@ -1812,7 +1819,7 @@ class AgentLoop:
 
     def _warn_unknown_tool_meta(self, tool_name: str) -> None:
         """Say once per session that a tool's schema could not be read (it now asks instead)."""
-        if (tool_name := str(tool_name)) in self._unknown_tool_meta_warned:
+        if (tool_name := str(tool_name)) in self._unknown_tool_meta_warned:  # a name that is not hashable must not raise here
             return
         self._unknown_tool_meta_warned.add(tool_name)
         log.warning(
@@ -3089,7 +3096,7 @@ class AgentLoop:
                 artifact: ArtifactRef | None = None
                 delegation_status: DelegationStatus | None = None
                 if refusal is not None:
-                    result_content = self._masked(f"[tool error] {refusal.error}")
+                    result_content = self._refused_text(refusal)
                     is_error = True
                 elif self._tools is not None:
                     cut = budget.cut(session)
@@ -3951,7 +3958,7 @@ class AgentLoop:
         executed = 0
         for tool_call in tool_calls:
             if (refusal := self._refusal(tool_call)) is not None:
-                session.push(_tool_message(tool_call, self._masked(f"[tool error] {refusal.error}"), ok=False))
+                session.push(_tool_message(tool_call, self._refused_text(refusal), ok=False))
                 continue
             perm = await self._gate_check(session, tool_call)
             if not perm.allowed:
