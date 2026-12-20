@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import re
 import sys
 from types import SimpleNamespace
@@ -142,7 +143,7 @@ def test_a_non_ascii_message_is_not_a_code():
     assert accept("SSSSSSSS") and not accept("ſſſſſſſſ") and not accept("ßßßß")
 
 
-# ---- P1 to P3: the command and what it refuses -----------------------------------------------------
+# ---- the command and what it refuses -----------------------------------------------------
 
 def test_pair_only_for_dispatch(person):
     put(person)
@@ -222,7 +223,7 @@ def test_token_never_in_any_output(person, caplog, path):
     assert TOKEN not in everything
 
 
-# ---- P4: one client on one token --------------------------------------------------------------------
+# ---- one client on one token --------------------------------------------------------------------
 
 async def test_pair_refused_while_the_lock_is_held(world):
     held = try_lock(world.g / "dispatch" / "discord.lock")
@@ -231,7 +232,7 @@ async def test_pair_refused_while_the_lock_is_held(world):
     finally:
         held.close()
     assert out.code == 2 and world.fake.client is None
-    assert out.said[0] == LOCK_HELD_LINE.format(channel="discord", pid=str(__import__("os").getpid()))
+    assert out.said[0] == LOCK_HELD_LINE.format(channel="discord", pid=str(os.getpid()))
     assert "--autostart off" in out.said[0] and out.said[1] == pairing.WAY_BACK
 
 
@@ -276,7 +277,7 @@ async def test_the_client_is_closed_and_the_lock_released_on_every_exit(world, h
         assert out.said[-1] == "Stopped. Nothing was written."
 
 
-# ---- P5: the owner first, then the code, and the window ---------------------------------------------
+# ---- the owner first, then the code, and the window ---------------------------------------------
 
 async def test_the_bots_owner_is_offered_first_and_no_code_is_shown(world):
     out = await drive(world, answers=[True])
@@ -379,17 +380,20 @@ async def test_pair_client_requests_the_message_content_intent(world):
 async def test_the_wait_starts_after_the_owner_step_and_a_missing_application_id_leaves_out_the_link(world):
     world.fake.application_id, world.fake.guilds[:] = None, []
 
+    questions = []
+
     async def slow(text, default):
+        questions.append(text)
         await asyncio.sleep(0.5)
-        return False
+        return len(questions) == 2
 
     async def deliver(code):
         await world.fake.deliver_dm(5, code, name="bee")
 
     out = await drive(world, confirm=slow, deliver=deliver, answers=[])
     assert "client_id" not in out.text and "None" not in out.text and "no server yet" not in out.text
-    assert out.asked == [] and out.code == 1 and "send the bot this code" in out.text
-    assert "5" not in out.saves
+    assert len(questions) == 2 and out.code == 0 and "send the bot this code" in out.text
+    assert out.saves == ["5"]
 
 
 async def test_the_code_in_a_server_channel_is_ignored(world):
@@ -501,7 +505,7 @@ def test_invite_permissions_are_the_five_named_bits():
     assert INVITE_PERMISSIONS == view | send | react | attach | history == 101440
 
 
-# ---- P6: what the person is shown -----------------------------------------------------------------
+# ---- what the person is shown -----------------------------------------------------------------
 
 async def test_the_owner_is_shown_as_the_owner_and_not_as_having_sent_the_code(world):
     out = await drive(world, answers=[True])
@@ -583,7 +587,7 @@ async def test_a_name_with_control_characters_or_markup_is_printed_clean(world):
     assert "Logged in as bot [link=x] [/x]" in page.getvalue()
 
 
-# ---- P7: the write ---------------------------------------------------------------------------------
+# ---- the write ---------------------------------------------------------------------------------
 
 def test_yes_appends_to_the_machine_overlay(person):
     put(person, allow=["10"])
@@ -676,7 +680,7 @@ async def test_a_refused_write_exits_2_with_its_text(world):
     assert out.code == 2 and out.said[-1] == "Validation failed for dispatch: nope"
 
 
-# ---- P8: exit codes and a failed login --------------------------------------------------------------
+# ---- exit codes and a failed login --------------------------------------------------------------
 
 async def test_exit_codes(world):
     assert (await drive(world, answers=[True])).code == 0
@@ -708,7 +712,7 @@ async def test_connect_keeps_its_login_wording(world, kind, permanent):
     assert err.value.permanent is permanent
 
 
-# ---- P9: the start refusal is unchanged but for its words -----------------------------------------
+# ---- the start refusal is unchanged but for its words -----------------------------------------
 
 async def test_start_still_refuses_an_empty_allowlist_and_drops_strangers(world):
     ch = build_dispatch_discord(EventBus(), allow=(), channels=(), ack="✅")
