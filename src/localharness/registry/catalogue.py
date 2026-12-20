@@ -185,7 +185,7 @@ def _get_default(model_cls: type, path: str) -> Any:
 
 
 def _agent_leaves() -> list[tuple[str, Any]]:
-    """The agent's leaves, with `schedule` as the rows of one entry, as a lone mapping has always had."""
+    """The agent's leaves, with `schedule` as the rows of one entry."""
     return [leaf for path, ann in walk_model_fields(AgentConfig)
             for leaf in (walk_model_fields(ScheduleConfig, path) if path == "schedule" else [(path, ann)])]
 

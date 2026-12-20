@@ -302,7 +302,7 @@ def approve_question(places: list[int], total: int) -> str:
 
 
 def entry_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
-    """What `on` prints of each entry: the lone entry's lines as ever, else a block headed by its place and whether it is approved."""
+    """What `on` prints of each entry: a block headed by its place when there are several."""
     out: list[str] = []
     for e in found:
         if len(found) > 1:

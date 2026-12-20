@@ -263,8 +263,8 @@ _FAILURE_REASONS: dict[str, str] = {
 
 def _declared_steps(annotations: list[Any], part: str) -> list[Any]:
     """The annotations a path ``part`` can lead to from any of ``annotations``: a field NAME the
-    schema declares on a model (also through a list, as a lone mapping where a list is held), or a list index (digits only). A mapping's key, a model's
-    undeclared key and anything else lead nowhere, so the walk stops there."""
+    schema declares on a model (also under a list, where a lone mapping stands for a one-item list), or a
+    list index (digits only). A mapping's key, a model's undeclared key and anything else lead nowhere, so the walk stops there."""
     import types
     import typing
 

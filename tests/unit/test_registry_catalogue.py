@@ -531,5 +531,8 @@ def test_a_schedule_lists_the_rows_of_one_entry_and_reads_the_first(components_h
     rows = {p: entries[p] for p in ("agent.schedule.cron", "agent.schedule.timezone", "agent.schedule.task")}
     assert all(r.annotation == Optional[str] for r in rows.values())
     assert [r.current_value for r in rows.values()] == ["0 7 * * *", "UTC", "First."]
+    lone = build_catalogue(_make_minimal_harness_cfg(), overlays={}, agent_cfg=AgentConfig(
+        name="a", role="x", schedule={"cron": "0 7 * * *", "task": "Only."}))
+    assert [lone[f"agent.schedule.{f}"].current_value for f in ("cron", "timezone", "task")] == ["0 7 * * *", None, "Only."]
     bare = build_catalogue(_make_minimal_harness_cfg(), overlays={}, agent_cfg=AgentConfig(name="a", role="x"))
     assert bare["agent.schedule.cron"].current_value is None
