@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -16,7 +17,6 @@ from localharness.cli.workspace import local_operator, visible_text
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader, ConfigValidationError
 from localharness.config.paths import WORKSPACE_DIR_NAME, global_config_dir, resolve_config_dir
-from localharness.core.cron import resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import PRIVATE_DIR_MODE
 from localharness.plugins.resolve import resolve
@@ -73,8 +73,14 @@ ON_AGAIN = "once that is fixed, run localharness start --channel discord --autos
 OFF_AGAIN = "nothing was removed; once that is fixed, run localharness start --channel discord --autostart off again"
 RELOAD_AGAIN = "the file is removed; run systemctl --user daemon-reload"
 APPROVE_QUESTION = "Approve this schedule? It will run with nobody watching. [y/N] (N starts the session without it)"
-NOT_APPROVED_LINE = ("schedule not approved; the session runs without it. "
-                     "Approve later with: localharness start --channel discord --autostart on")
+APPROVE_ONE = "Approve schedule {names} of {total}? It will run with nobody watching. [y/N] (N starts the session without it)"
+APPROVE_SEVERAL = "Approve schedules {names} of {total}? They will run with nobody watching. [y/N] (N starts the session without them)"
+LATER = "Approve later with: localharness start --channel discord --autostart on"
+NOT_APPROVED_LINE = f"schedule not approved; the session runs without it. {LATER}"
+NOT_APPROVED_ENTRY = "schedule {k} of {n} not approved; the session runs without it. " + LATER
+ENTRY_SKIPPED_LINE = "schedule {k} of {n} " + schedule.SKIPPED_ROW
+ENTRY_NEXT_LINE = "schedule {k} of {n} {next}"
+ENTRY_HEAD = "schedule {k} of {n}: {state}"
 CRON_LINE = "cron: {cron}"
 ZONE_LINE = "zone: {zone}"
 TASK_LINE = "task:"
@@ -140,7 +146,9 @@ def schedule_invalid_line(cfg: Path, agent: str) -> str | None:
     except ConfigValidationError as exc:
         bad = next((e for e in exc.errors if e.field_path.split(".")[0] == "schedule"), None)
         if bad is not None:
-            return SCHEDULE_INVALID_LINE.format(file=autostart.display_path(exc.path), field=bad.field_path,
+            found = re.fullmatch(r"schedule\.(\d+)(?:\.(.+))?", bad.field_path)
+            field = bad.field_path if found is None else " ".join(filter(None, ("schedule entry", str(int(found[1]) + 1), found[2])))
+            return SCHEDULE_INVALID_LINE.format(file=autostart.display_path(exc.path), field=field,
                                                 why=visible_text(bad.message))
     except Exception:  # noqa: BLE001
         pass
@@ -285,30 +293,65 @@ def hand_run_holder(cfg: Path, agent: str, state: object) -> list[str]:
     return []
 
 
+def approve_question(places: list[int], total: int) -> str:
+    """The one question, naming by place the entries it is about."""
+    if total == 1:
+        return APPROVE_QUESTION
+    names = str(places[0]) if len(places) == 1 else f"{', '.join(map(str, places[:-1]))} and {places[-1]}"
+    return (APPROVE_ONE if len(places) == 1 else APPROVE_SEVERAL).format(names=names, total=total)
+
+
+def entry_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
+    """What `on` prints of each entry: the lone entry's lines as ever, else a block headed by its place and whether it is approved."""
+    out: list[str] = []
+    for e in found:
+        if len(found) > 1:
+            state = (f"skipped, it runs at the same time as schedule {e.skipped_by}" if e.skipped_by is not None
+                     else "approved" if e.digest in approved else "not approved")
+            out.append(ENTRY_HEAD.format(k=e.k, n=len(found), state=state))
+        out += [CRON_LINE.format(cron=e.cron_shown), ZONE_LINE.format(zone=e.where)]
+        if e.skipped_by is None:
+            first, *more = e.schedule.task.splitlines()
+            known = len(found) > 1 and e.digest in approved
+            out += [TASK_LINE, visible_text(first) + (" ..." if more else "") if known else visible_text(e.schedule.task)]
+    return out
+
+
+def receipt_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
+    out: list[str] = []
+    for e in found:
+        n = len(found)
+        if e.skipped_by is not None:
+            out.append(ENTRY_SKIPPED_LINE.format(k=e.k, n=n, j=e.skipped_by))
+        elif e.digest not in approved:
+            out.append(NOT_APPROVED_ENTRY.format(k=e.k, n=n) if n > 1 else NOT_APPROVED_LINE)
+        elif (line := schedule.next_line(e.schedule, datetime.now(UTC))) is not None:
+            out.append(ENTRY_NEXT_LINE.format(k=e.k, n=n, next=line) if n > 1 else line)
+    return out
+
+
 def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say,
                      ask: Callable[[str], bool] | None) -> list[str]:
-    """Show the agent's schedule, ask once per change, write the approval on yes; the lines the receipt adds."""
+    """Show the agent's schedule, ask once for the entries not approved, write the approvals on yes; the lines the receipt adds."""
     try:
         config = ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent(agent)
     except Exception:  # noqa: BLE001
         return []
-    plan = (config.schedule or [None])[0]
-    if plan is None or not (plan.cron and plan.task):
+    found = schedule.entries(config.schedule)
+    if not found:
         return []
     if not schedule.plain_name(agent):
         return [schedule.BAD_NAME_LINE]
     mode = config.permissions.mode
-    for line in (CRON_LINE.format(cron=plan.cron), ZONE_LINE.format(zone=zone_shown(*resolve_zone(plan.timezone))),
-                 TASK_LINE, visible_text(plan.task),
-                 MODE_LINES.get(mode) or MODE_OTHER_LINE.format(mode=visible_text(mode))):
+    approved = schedule.read_approvals(cfg, agent)
+    for line in (*entry_lines(found, approved), MODE_LINES.get(mode) or MODE_OTHER_LINE.format(mode=visible_text(mode))):
         out(line)
-    digest = schedule.approval_digest(plan)
-    approved = digest in schedule.read_approvals(cfg, agent)
-    if not approved and (ask or confirm)(APPROVE_QUESTION):
-        schedule.write_approvals(cfg, agent, [digest])
-        approved = True
-    outcome = schedule.next_line(plan, datetime.now(UTC)) if approved else NOT_APPROVED_LINE
-    return [*hand_run_holder(cfg, agent, state), *([outcome] if outcome else [])]
+    fresh = [e.k for e in found if e.skipped_by is None and e.digest not in approved]
+    if fresh and (ask or confirm)(approve_question(fresh, len(found))):
+        schedule.write_approvals(cfg, agent, list(dict.fromkeys(
+            e.digest for e in found if e.skipped_by is None or e.digest in approved)))
+        approved = schedule.read_approvals(cfg, agent)
+    return [*hand_run_holder(cfg, agent, state), *receipt_lines(found, approved)]
 
 
 def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], cwd: str,

@@ -33,8 +33,11 @@ SKIPPED_LINE = ("schedule '{cron}' in {zone} runs at the same time as an entry a
 HELD_LINE = "session {pid} keeps the schedule"
 NEXT_LINE = "next: {time} {zone}"
 SCHEDULE_LINE = "schedule: {cron} in {zone}"
-SCHEDULE_APPROVED_LINE = SCHEDULE_LINE + ", approved"
 LAST_FIRED_LINE = "last fired: {time} {zone}"
+ENTRY_LINE = "schedule {k} of {n}: {cron} in {zone}"
+SEVERAL_CHANGED_LINE = ("schedules marked not approved have not been approved as they stand. "
+                        "Run at the machine: localharness start --channel discord --autostart on")
+SKIPPED_ROW = "skipped: it runs at the same time as schedule {j}; change one time, or put both tasks in one"
 NO_SESSION_LINE = "no background session is on, so nothing runs this schedule"
 STILL_FIRES_LINE = "the running session still fires what was approved when it started."
 BAD_NAME_LINE = "the agent's name is not a plain file name; its schedule is not kept"
@@ -229,15 +232,25 @@ def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, n
         return []
     if not found or not plain_name(agent):
         return []
-    plan, zone, name = found[0].schedule, found[0].zone, found[0].zone_name
-    fields = {"cron": found[0].cron_shown, "zone": found[0].where}
+    one = len(found) == 1
+    header = {e.k: (SCHEDULE_LINE if one else ENTRY_LINE).format(k=e.k, n=len(found), cron=e.cron_shown, zone=e.where) for e in found}
     if not unit:
-        return [SCHEDULE_LINE.format(**fields), NO_SESSION_LINE]
-    if found[0].digest not in read_approvals(config_dir, agent):
-        return [SCHEDULE_LINE.format(**fields), CHANGED_LINE, *([STILL_FIRES_LINE] if running else [])]
-    record = read_records(config_dir, agent).get(found[0].key)
-    fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, zone, name))
-    return [line for line in (SCHEDULE_APPROVED_LINE.format(**fields), next_line(plan, now or datetime.now(UTC)), fired) if line]
+        return [*header.values(), NO_SESSION_LINE]
+    approved, records = read_approvals(config_dir, agent), read_records(config_dir, agent)
+    waiting = [e.k for e in found if e.skipped_by is None and e.digest not in approved]
+    out: list[str] = []
+    for e in found:
+        if e.skipped_by is not None:
+            out += [header[e.k], SKIPPED_ROW.format(j=e.skipped_by)]
+        elif e.k in waiting:
+            out.append(header[e.k] if one else f"{header[e.k]}, not approved")
+            if e.k == waiting[-1]:
+                out += [CHANGED_LINE if one else SEVERAL_CHANGED_LINE, *([STILL_FIRES_LINE] if running else [])]
+        else:
+            record = records.get(e.key)
+            fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, e.zone, e.zone_name))
+            out += [line for line in (f"{header[e.k]}, approved", next_line(e.schedule, now or datetime.now(UTC)), fired) if line]
+    return out
 
 
 def late_line(due: datetime, now: datetime) -> str | None:

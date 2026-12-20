@@ -1152,3 +1152,210 @@ def test_the_lock_line_names_this_command(world):
     result = invoke(world, *command.split()[1:])
 
     assert result.exit_code == 0 and not units.session_unit_path().exists()
+
+
+MORNING = {"cron": "0 7 * * *", "timezone": "Europe/Berlin", "task": "Give the morning brief."}
+EVENING = {"cron": "0 17 * * *", "timezone": "Europe/Berlin", "task": "Wrap up the day's mail."}
+CLASH = {"cron": "0 7 * * *", "task": "Another thing at the same time."}
+ANSWER_LATER = "Approve later with: localharness start --channel discord --autostart on"
+
+
+def schedule_entries(world: World, *blocks: dict, name: str = "orchestrator") -> None:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo("Europe/Berlin")
+    except ZoneInfoNotFoundError:
+        pytest.skip("Europe/Berlin is not in the system zone database")
+    world.monkeypatch.setattr(sa.schedule, "resolve_zone", lambda configured: (ZoneInfo(configured or "Europe/Berlin"), configured or "Europe/Berlin"))
+    (world.cfg / "agents" / f"{name}.yaml").write_text(
+        yaml.safe_dump({"name": name, "role": "keeps a diary", "schedule": list(blocks)}), encoding="utf-8")
+
+
+def digest_of(block: dict) -> str:
+    from localharness.config.models import ScheduleConfig
+    return schedule.approval_digest(ScheduleConfig(**block))
+
+
+def approved_file(world: World) -> list[str]:
+    path = world.cfg / "schedule" / "orchestrator.approved"
+    return path.read_text().split("\n") if path.exists() else []
+
+
+def test_two_entries_not_approved_are_shown_and_asked_about_once(world):
+    schedule_entries(world, MORNING, EVENING)
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, [])
+    assert asked == ["Approve schedules 1 and 2 of 2? They will run with nobody watching. [y/N] (N starts the session without them)"]
+    assert out[:10] == ["schedule 1 of 2: not approved", "cron: 0 7 * * *", "zone: Europe/Berlin", "task:", "Give the morning brief.",
+                        "schedule 2 of 2: not approved", "cron: 0 17 * * *", "zone: Europe/Berlin", "task:", "Wrap up the day's mail."]
+    assert out[10] == sa.MODE_AUTO_LINE and out[11] == receipt_for(world)
+    assert re.fullmatch(r"schedule 1 of 2 next: \d{4}-\d\d-\d\d 07:00 Europe/Berlin", out[12])
+    assert re.fullmatch(r"schedule 2 of 2 next: \d{4}-\d\d-\d\d 17:00 Europe/Berlin", out[13]) and len(out) == 14
+    assert approved_file(world) == [digest_of(MORNING), digest_of(EVENING)]
+
+
+def test_a_no_to_two_entries_writes_nothing_and_says_each_is_not_approved(world):
+    schedule_entries(world, MORNING, EVENING)
+    ask, asked = asking(False)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and len(asked) == 1 and approved_file(world) == []
+    assert out[-2:] == [f"schedule 1 of 2 not approved; the session runs without it. {ANSWER_LATER}",
+                        f"schedule 2 of 2 not approved; the session runs without it. {ANSWER_LATER}"]
+
+
+def test_one_approved_and_one_new_entry_asks_about_the_new_one_only(world):
+    first = {**MORNING, "task": "Give the morning brief.\nThen list the open pull requests."}
+    schedule_entries(world, first, EVENING)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(first)])
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, [])
+    assert asked == ["Approve schedule 2 of 2? It will run with nobody watching. [y/N] (N starts the session without it)"]
+    assert out[:5] == ["schedule 1 of 2: approved", "cron: 0 7 * * *", "zone: Europe/Berlin", "task:", "Give the morning brief. ..."]
+    assert out[5:10] == ["schedule 2 of 2: not approved", "cron: 0 17 * * *", "zone: Europe/Berlin", "task:", "Wrap up the day's mail."]
+    assert approved_file(world) == [digest_of(first), digest_of(EVENING)]
+
+
+def test_an_entry_at_the_time_of_an_earlier_one_is_shown_skipped_and_never_asked_about(world):
+    schedule_entries(world, MORNING, CLASH)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(MORNING)])
+    ask, asked = asking(True)
+
+    code, out, err = on(world, ask=ask)
+
+    assert (code, err) == (0, []) and asked == []
+    assert out[5:8] == ["schedule 2 of 2: skipped, it runs at the same time as schedule 1", "cron: 0 7 * * *", "zone: Europe/Berlin"]
+    assert "task:" not in out[6:8] and out[8] == sa.MODE_AUTO_LINE
+    assert out[-2].startswith("schedule 1 of 2 next: ")
+    assert out[-1] == "schedule 2 of 2 skipped: it runs at the same time as schedule 1; change one time, or put both tasks in one"
+    assert approved_file(world) == [digest_of(MORNING)]
+
+
+def test_a_yes_adds_no_digest_for_a_skipped_entry_and_keeps_one_the_file_has(world):
+    schedule_entries(world, MORNING, CLASH, EVENING)
+    ask, asked = asking(True)
+    assert on(world, ask=ask)[0] == 0
+    assert asked[0].startswith("Approve schedules 1 and 3 of 3?")
+    assert approved_file(world) == [digest_of(MORNING), digest_of(EVENING)]
+
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(CLASH), digest_of(MORNING)])
+    other = {**EVENING, "cron": "0 18 * * *"}
+    schedule_entries(world, MORNING, CLASH, other)
+    assert on(world, ask=ask)[0] == 0
+    assert approved_file(world) == [digest_of(MORNING), digest_of(CLASH), digest_of(other)]
+
+
+def test_the_cron_is_printed_without_a_control_character_and_an_approved_task_line_is_escaped(world):
+    odd = {"cron": "*/5\r0 7 * *", "timezone": "Europe/Berlin", "task": "Say it\x1b[2J\nThen more."}
+    schedule_entries(world, odd, EVENING)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(odd)])
+    ask, _ = asking(False)
+
+    _code, out, _err = on(world, ask=ask)
+
+    assert "\r" not in "".join(out) and "\x1b" not in "".join(out)
+    assert out[1] == "cron: */5\\x0d0 7 * *"
+    assert out[4] == "Say it\\x1b[2J ..."
+
+
+@pytest.mark.parametrize(("blocks", "field", "why"), [
+    ([MORNING, {"cron": "@daily", "task": TASK}], "schedule entry 2 cron",
+     "Value error, names and @ aliases are not supported: write five numeric fields, for example 0 0 * * *"),
+    ([{"cron": "@daily", "task": TASK}], "schedule entry 1 cron",
+     "Value error, names and @ aliases are not supported: write five numeric fields, for example 0 0 * * *"),
+    ([MORNING, {"cron": "0 9 * * *"}], "schedule entry 2", "Value error, task is missing: a schedule needs both cron and task"),
+], ids=["second entry", "one-item list", "no task"])
+def test_a_bad_entry_of_a_list_is_named_by_its_number(world, blocks, field, why):
+    schedule_entries(world, *blocks)
+    line = invalid_line(world, field, why)
+
+    refused(world, line)
+
+    assert not line.endswith(" ")
+
+
+def test_a_schedule_list_with_seven_entries_is_refused_with_its_message(world):
+    schedule_entries(world, *({**MORNING, "cron": f"{m} 7 * * *"} for m in range(7)))
+
+    refused(world, invalid_line(world, "schedule", "Value error, a schedule list has 7 entries; the limit is 6"))
+
+
+def entry_head(k: int, n: int, cron: str, state: str) -> str:
+    return f"schedule {k} of {n}: {cron} in Europe/Berlin, {state}"
+
+
+def test_status_shows_each_entry_with_its_next_and_last_run(world):
+    schedule_entries(world, MORNING, EVENING)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(MORNING)])
+    fired = datetime(2026, 12, 3, 6, 0, tzinfo=UTC)
+    schedule.write_records(world.cfg, "orchestrator", [schedule.Record(
+        schedule.record_key("0 7 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired)])
+
+    assert shown_lines(world) == [
+        entry_head(1, 2, "0 7 * * *", "approved"), "next: 2026-12-04 07:00 Europe/Berlin", "last fired: 2026-12-03 07:00 Europe/Berlin",
+        entry_head(2, 2, "0 17 * * *", "not approved"), schedule.SEVERAL_CHANGED_LINE, schedule.STILL_FIRES_LINE]
+    assert shown_lines(world, running=False)[-1] == schedule.SEVERAL_CHANGED_LINE
+
+
+def test_status_prints_the_fix_line_once_under_the_last_entry_not_approved(world):
+    third = {**EVENING, "cron": "0 20 * * *"}
+    schedule_entries(world, MORNING, EVENING, third)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(EVENING)])
+
+    lines = shown_lines(world, running=False)
+
+    assert lines[:2] == [entry_head(1, 3, "0 7 * * *", "not approved"), entry_head(2, 3, "0 17 * * *", "approved")]
+    assert lines.count(schedule.SEVERAL_CHANGED_LINE) == 1 and lines[-1] == schedule.SEVERAL_CHANGED_LINE
+    assert lines[lines.index(schedule.SEVERAL_CHANGED_LINE) - 1] == entry_head(3, 3, "0 20 * * *", "not approved")
+
+
+def test_status_says_a_skipped_entry_is_skipped_and_does_not_count_it_as_not_approved(world):
+    schedule_entries(world, MORNING, CLASH)
+    schedule.write_approvals(world.cfg, "orchestrator", [digest_of(MORNING)])
+
+    lines = shown_lines(world, running=False)
+
+    assert lines[-2:] == ["schedule 2 of 2: 0 7 * * * in Europe/Berlin",
+                          "skipped: it runs at the same time as schedule 1; change one time, or put both tasks in one"]
+    assert schedule.SEVERAL_CHANGED_LINE not in lines and not any("last fired" in line for line in lines)
+
+
+def test_status_with_no_unit_gives_each_header_and_one_closing_line_and_writes_nothing(world):
+    schedule_entries(world, MORNING, EVENING)
+    before = tree(world.cfg)
+
+    assert shown_lines(world, unit=False, running=False) == [
+        "schedule 1 of 2: 0 7 * * * in Europe/Berlin", "schedule 2 of 2: 0 17 * * * in Europe/Berlin", schedule.NO_SESSION_LINE]
+    shown_lines(world)
+    assert tree(world.cfg) == before
+
+
+def test_status_shows_a_cron_without_its_control_character(world):
+    schedule_entries(world, MORNING, {**EVENING, "cron": "*/5\r0 7 * *"})
+
+    assert entry_head(2, 2, "*/5\\x0d0 7 * *", "not approved") in shown_lines(world)
+
+
+def test_moving_one_entry_onto_the_time_of_another_keeps_the_others_approval(world):
+    schedule_entries(world, MORNING, EVENING)
+    ask, asked = asking(True)
+    assert on(world, ask=ask)[0] == 0 and len(asked) == 1
+    onto = {**MORNING, "cron": "0 17 * * *"}
+    schedule_entries(world, onto, EVENING)
+
+    assert on(world, ask=ask)[0] == 0
+    assert asked[-1].startswith("Approve schedule 1 of 2?") and approved_file(world) == [digest_of(onto), digest_of(EVENING)]
+
+    away = {**MORNING, "cron": "0 9 * * *"}
+    schedule_entries(world, away, EVENING)
+    assert on(world, ask=ask)[0] == 0
+    assert asked[-1].startswith("Approve schedule 1 of 2?") and len(asked) == 3
+    assert digest_of(EVENING) in approved_file(world)
+    assert on(world, ask=ask)[0] == 0 and len(asked) == 3

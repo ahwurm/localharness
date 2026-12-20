@@ -1132,3 +1132,40 @@ async def test_a_failing_probe_holds_every_entry_and_a_due_nobody_has_writes_not
     assert await keeper.fire(_utc(2026, 12, 3, 9, 0)) is None
     assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
     keeper._lock.close()
+
+
+async def test_the_owner_line_shows_a_cron_without_its_control_character(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    odd = ScheduleConfig(cron="*/5\r0 7 * *", timezone="UTC", task=TASK)
+    keeper, said, _ = _keeper(cfg, Clock(_utc(2026, 12, 3, 6, 0)), schedule=[MORNING, odd], approved=[MORNING])
+    assert await keeper.tick() is None
+    assert UNAPPROVED_LINE.format(cron="*/5\\x0d0 7 * *", zone="UTC") in said and not any("\r" in line for line in said)
+    keeper._lock.close()
+
+
+@pytest.mark.parametrize("shape", ["mapping", "one-item list"])
+async def test_an_approval_file_of_the_earlier_release_approves_the_entry_in_either_shape(tmp_path: Path, shape: str) -> None:
+    import yaml
+
+    from localharness.config.loader import ConfigLoader
+
+    _z("Europe/Berlin")
+    cfg = _cfg(tmp_path)
+    block = {"cron": "0 7 * * *", "timezone": "Europe/Berlin", "task": "Give the morning brief."}
+    (cfg / "agents").mkdir()
+    (cfg / "agents" / "orchestrator.yaml").write_text(yaml.safe_dump(
+        {"name": "orchestrator", "role": "keeps a diary", "schedule": block if shape == "mapping" else [block]}), encoding="utf-8")
+    _plant(cfg, "orchestrator.approved", GOLDEN_APPROVED.encode())
+    said = []
+
+    async def tell(line: str) -> None:
+        said.append(line)
+
+    async def up() -> bool:
+        return True
+
+    keeper = keeper_for(cfg, ConfigLoader(config_dir=cfg, local_config_dir=None).load_agent("orchestrator"), say=tell, reachable=up)
+    keeper._now, keeper._sleep = lambda: _utc(2026, 12, 20, 6, 30), Clock(_utc(2026, 12, 20, 6, 30)).sleep
+    assert await keeper.tick() is None
+    assert CHANGED_LINE not in said and keeper._slots and keeper._lock is not None
+    keeper._lock.close()
