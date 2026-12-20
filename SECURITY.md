@@ -83,7 +83,7 @@ A call to a tool the agent does not hold is refused before the decision function
 
 - **`Agent says`** is the one model-written line on a held call (no verdict reads its `purpose` argument) and can be wrong or steered by text the agent read.
 - **Trust question:** `auto`, and `trusted` or `unattended` unless your global config gives either (not when a project's file replaces the agent file that gives it), ask once per workspace; a record at the session's root or a folder above it answers, so a yes for `$HOME` covers every repository under it (delete the entry to be asked again). A yes loads the project's `.localharness/` config and runs its calls under that mode, a "no" runs `guarded`, as does a session that cannot ask, or that no person at a terminal started, with no record, recording nothing.
-- **A repository can only tighten the session mode:** a mode looser than your global config gives that agent is ignored; its `grants.yaml` is never read; it can still add agents with more tools and MCP servers, which start only in a project you trusted, whatever the mode; a project's file for one of your agents keeps your agent file's `deny_patterns` and `workspace_root` (its own root counts only inside yours), replaces its role, and can narrow its `tools` and `delegates` and widen neither.
+- **A repository can only tighten the session mode:** a mode looser than your global config gives that agent is ignored; its `grants.yaml` is never read; it can still add agents with more tools and MCP servers, which start only in a project you trusted, whatever the mode; a project's file for one of your agents keeps your agent file's `deny_patterns` and `workspace_root` (its own root counts only inside yours), replaces its role, and can narrow the `tools` and `delegates` you set for it and widen neither.
 
 **Modes** (`permissions.mode` or `/mode`; most permissive first):
 
@@ -191,7 +191,7 @@ A start reaches only the model server in your config and, if set up, the MCP ser
 
 **Untrusted:** fetched pages, tool results declared untrusted (web, MCP, memory), saved pages, project instructions files. **Trusted:** the person's `typed` turns, `remember`'s confirmation; no code path promotes tool output into recalled facts.
 
-- An agent that ingests untrusted content never holds host-mutating tools (the check **fails closed**, deny on doubt); such content crosses agents only as opaque handles, granted only to agents without them. Only machine-level `org.enforce_capability_floor: false` turns it off.
+- An agent that ingests untrusted content never holds host-mutating tools (the check **fails closed**, deny on doubt); such content crosses agents only as opaque handles, granted only to agents without host-mutating tools. Only machine-level `org.enforce_capability_floor: false` turns it off.
 
 - A tool is classed by its own declaration, never its name or plugin; one declaring nothing gets `ingest: untrusted`, `host: dangerous`, `result_origin: untrusted` and `gate_family: none`, so no agent may hold it. `tools/capabilities.py` reads `ingest`, `host` and `gate_family`, `agent/gate.py` reads `gate_family`, `agent/context.py` reads `result_origin`, `host` and `gate_family`.
 

@@ -21,7 +21,7 @@ from tests.unit.test_project_agent_held_to_machine import MINIMAL, _load, _their
 GATE = "## Human approval gate"
 SECURITY_WORDS = (
     (GATE, "A call to a tool the agent does not hold is refused before the decision function and never runs"),
-    (GATE, "replaces its role, and can narrow its `tools` and `delegates` and widen neither"),
+    (GATE, "replaces its role, and can narrow the `tools` and `delegates` you set for it and widen neither"),
 )
 EXAMPLES = "## Limiting an agent: `tools` and `delegates`"
 EXAMPLES_WORDS = (
