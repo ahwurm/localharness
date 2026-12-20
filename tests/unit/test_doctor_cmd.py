@@ -564,30 +564,33 @@ def test_has_amd_gpu_reads_sysfs_pci_vendor(tmp_path, monkeypatch):
     """_has_amd_gpu reads /sys/class/drm/card*/device/vendor for AMD's PCI vendor id
     (0x1002) — no subprocess, so it works even without rocm-smi/lspci installed."""
     from localharness.cli import doctor_cmd
+    from localharness.provider import autosense
 
     drm = tmp_path / "drm"
     (drm / "card0" / "device").mkdir(parents=True)
     (drm / "card0" / "device" / "vendor").write_text("0x1002\n")
-    monkeypatch.setattr(doctor_cmd, "Path", lambda p: Path(str(drm)) if p == "/sys/class/drm" else Path(p))
-    monkeypatch.setattr(doctor_cmd.sys, "platform", "linux")
+    monkeypatch.setattr(autosense, "_SYSFS_DRM", drm)
+    monkeypatch.setattr(autosense.sys, "platform", "linux")
     assert doctor_cmd._has_amd_gpu() is True
 
 
 def test_has_amd_gpu_false_for_other_vendor(tmp_path, monkeypatch):
     from localharness.cli import doctor_cmd
+    from localharness.provider import autosense
 
     drm = tmp_path / "drm"
     (drm / "card0" / "device").mkdir(parents=True)
     (drm / "card0" / "device" / "vendor").write_text("0x10de\n")  # NVIDIA
-    monkeypatch.setattr(doctor_cmd, "Path", lambda p: Path(str(drm)) if p == "/sys/class/drm" else Path(p))
-    monkeypatch.setattr(doctor_cmd.sys, "platform", "linux")
+    monkeypatch.setattr(autosense, "_SYSFS_DRM", drm)
+    monkeypatch.setattr(autosense.sys, "platform", "linux")
     assert doctor_cmd._has_amd_gpu() is False
 
 
 def test_has_amd_gpu_false_off_linux(monkeypatch):
     from localharness.cli import doctor_cmd
+    from localharness.provider import autosense
 
-    monkeypatch.setattr(doctor_cmd.sys, "platform", "win32")
+    monkeypatch.setattr(autosense.sys, "platform", "win32")
     assert doctor_cmd._has_amd_gpu() is False
 
 

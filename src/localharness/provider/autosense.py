@@ -16,9 +16,11 @@ anything or writes a file.
 from __future__ import annotations
 
 import os
+import platform
 import re
 import stat
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -52,6 +54,10 @@ FIT_BY_SERVER_LINE = "window: served by llama-server's --fit"
 
 _MIB = 2**20
 _SMI_TIMEOUT = 5.0
+_CSV = "--format=csv,noheader,nounits"
+_MEMORY_QUERY = "--query-gpu=memory.free,memory.total"
+_SYSFS_DRM = Path("/sys/class/drm")
+_NVIDIA, _AMD = "0x10de", "0x1002"
 
 
 @dataclass(frozen=True)
@@ -64,22 +70,27 @@ class FreeMemory:
     ram_held: int = 0  # system RAM a stopping incumbent returns, lifted onto MemAvailable by `compute_fit`
 
 
+def _call(argv: list[str]) -> tuple[str | None, str]:
+    """(stdout, "") of one short command; (None, why) when it hangs, cannot start or exits non-zero."""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=_SMI_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+    except OSError as exc:
+        return None, (str(exc).splitlines() or [type(exc).__name__])[0]
+    if done.returncode == 0:
+        return done.stdout, ""
+    return None, next((ln.strip() for ln in (done.stdout or done.stderr).splitlines() if ln.strip()), f"exit {done.returncode}")
+
+
 def _smi(query: str) -> str | None:
     """nvidia-smi's CSV for `query` (MiB), or None when it is absent, fails or hangs."""
     exe = which_outside_cwd("nvidia-smi")
-    if exe is None:
-        return None
-    try:
-        done = subprocess.run(
-            [exe, query, "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=_SMI_TIMEOUT, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+    return None if exe is None else _call([exe, query, _CSV])[0]
 
 
 def _run_nvidia_smi() -> str | None:
-    return _smi("--query-gpu=memory.free,memory.total")
+    return _smi(_MEMORY_QUERY)
 
 
 def _container_pid(name: str) -> int | None:
@@ -180,22 +191,117 @@ def _meminfo(mem: "FreeMemory | None") -> dict[str, int] | None:
     return {**mi, "MemAvailable": mi["MemAvailable"] + max(0, min(mem.ram_held, mi["MemTotal"] - mi["MemAvailable"]))}
 
 
+def _memory(out: str) -> tuple[int, int] | None:
+    """(free, total) in MiB of the first line of `memory.free,memory.total`, or None when it does not read (`[N/A]`)."""
+    try:
+        free, total = (int(field.strip()) for field in out.strip().splitlines()[0].split(","))
+    except ValueError:
+        return None
+    return free, total
+
+
 def free_memory(ratios: Any) -> FreeMemory | None:
     """Free and total bytes of the first GPU; on a unified-memory machine (`[N/A]`) the available
     RAM less `unified_reserve_ratio` of the total. None when nvidia-smi is absent, fails or hangs."""
     out = _run_nvidia_smi()
     if out is None or not out.strip():
         return None
-    try:
-        free_mib, total_mib = (int(field.strip()) for field in out.strip().splitlines()[0].split(","))
-    except ValueError:
+    if (mib := _memory(out)) is None:
         mi = _read_meminfo()
         if mi is None:
             return None
         # Clamped: with less available than the reserve there is nothing free, not a negative amount.
         free = max(0, int(mi["MemAvailable"] - ratios.unified_reserve_ratio * mi["MemTotal"]))
         return FreeMemory(free, mi["MemTotal"], "meminfo")
-    return FreeMemory(free_mib * _MIB, total_mib * _MIB, "nvidia-smi")
+    return FreeMemory(mib[0] * _MIB, mib[1] * _MIB, "nvidia-smi")
+
+
+@dataclass(frozen=True)
+class GpuReading:
+    """What this machine's GPU is: `kind` (nvidia, amd, apple or None), whether nvidia-smi answered (`smi`: ok, absent
+    or failed with `why`), and what it reports. `unified`: the memory is the machine's RAM."""
+
+    kind: str | None = None
+    smi: str = "absent"
+    why: str = ""
+    name: str | None = None
+    driver: str | None = None
+    cuda: tuple[int, int] | None = None
+    compute_cap: tuple[int, int] | None = None
+    total: int | None = None
+    free: int | None = None
+    unified: bool = False
+
+
+def _cards() -> list[tuple[Path, str]]:
+    """(device folder, PCI vendor id) of each card the kernel lists; none off Linux or where /sys is unreadable."""
+    if not sys.platform.startswith("linux"):
+        return []
+    found = []
+    try:
+        for vendor_file in _SYSFS_DRM.glob("card[0-9]*/device/vendor"):
+            try:
+                found.append((vendor_file.parent, vendor_file.read_text().strip().lower()))
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return found
+
+
+def pci_vendors() -> set[str]:
+    """The PCI vendor ids of the cards in sysfs, Linux only."""
+    return {vendor for _, vendor in _cards()}
+
+
+def _vram(device: Path) -> tuple[int, int] | None:
+    try:
+        total, used = (int((device / f"mem_info_vram_{n}").read_text()) for n in ("total", "used"))
+    except (OSError, ValueError):
+        return None
+    return total, max(0, total - used)
+
+
+def _pair(text: str, pattern: str) -> tuple[int, int] | None:
+    m = re.search(pattern, text)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _nvidia_reading(exe: str, out: str) -> GpuReading:
+    """The reading of an nvidia-smi that answered the memory query with `out`; each further call fails alone."""
+    mib = _memory(out) if out.strip() else None
+    unified = mib is None and platform.machine() in ("aarch64", "arm64")
+    header = _call([exe])[0] or ""
+    names = (_call([exe, "--query-gpu=name", "--format=csv,noheader"])[0] or "").strip().splitlines()
+    caps = (_call([exe, "--query-gpu=compute_cap", "--format=csv,noheader"])[0] or "").splitlines()
+    driver = re.search(r"Driver Version:\s*(\S+)", header)
+    return GpuReading(
+        "nvidia", "ok", name=names[0].strip() if names else None, driver=driver.group(1) if driver else None,
+        cuda=_pair(header, r"CUDA Version:\s*(\d+)\.(\d+)"),
+        compute_cap=min((c for c in (_pair(line, r"^\s*(\d+)\.(\d+)\s*$") for line in caps) if c), default=None),
+        total=mib[1] * _MIB if mib else None, free=mib[0] * _MIB if mib else None, unified=unified)
+
+
+def gpu_reading() -> GpuReading:
+    """The one reader of the GPU: nvidia-smi first, then sysfs for AMD, then Apple silicon. A wedged nvidia-smi
+    costs one timeout."""
+    vendors = pci_vendors()
+    exe = which_outside_cwd("nvidia-smi")
+    smi = "absent"
+    why = ""
+    if exe is not None:
+        out, why = _call([exe, _MEMORY_QUERY, _CSV])
+        if out is not None:
+            return _nvidia_reading(exe, out)
+        smi = "failed"
+    if _NVIDIA in vendors:
+        return GpuReading("nvidia", smi, why)
+    if _AMD in vendors:
+        vram = max(filter(None, (_vram(device) for device, vendor in _cards() if vendor == _AMD)), default=None)
+        return GpuReading("amd", total=vram[0] if vram else None, free=vram[1] if vram else None)
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        return GpuReading("apple", unified=True)
+    return GpuReading()
 
 
 def _pos_int(value: object) -> int | None:

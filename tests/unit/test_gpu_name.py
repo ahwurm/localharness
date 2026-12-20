@@ -2,7 +2,7 @@
 a coding-agent prompt. nvidia-smi first (the only source that names a GB10), then the PCI vendor
 in sysfs, then a Mac's chip; None when nothing answers, so the prompt prints no sentence.
 
-Every source is faked (setup.which_outside_cwd, setup._lines, setup._SYSFS_DRM, setup.sys): no test runs
+Every source is faked (setup.which_outside_cwd, setup._lines, autosense._SYSFS_DRM, setup.sys): no test runs
 nvidia-smi or reads the real /sys. `_lines` itself runs only this Python interpreter."""
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from localharness.plugins import setup
+from localharness.provider import autosense
 
 SMI = "/usr/bin/nvidia-smi"
 
@@ -38,7 +39,8 @@ def _machine(monkeypatch, tmp_path: Path, *, smi=None, vendors=(), platform="lin
     for i, vendor in enumerate(vendors):
         (drm / f"card{i}" / "device").mkdir(parents=True)
         (drm / f"card{i}" / "device" / "vendor").write_text(f"{vendor}\n", encoding="utf-8")
-    monkeypatch.setattr(setup, "_SYSFS_DRM", drm)
+    monkeypatch.setattr(autosense, "_SYSFS_DRM", drm)
+    monkeypatch.setattr(autosense, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(setup, "sys", SimpleNamespace(platform=platform))
 
 

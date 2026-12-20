@@ -30,7 +30,7 @@ from localharness.provider.gguf_header import (
     read_header_from,
     unique_preset_name,
 )
-from localharness.cli import interview, workspace
+from localharness.cli import autostart, interview, workspace
 from localharness.cli.interview import Option
 from localharness.cli.workspace import shown_path, visible_text
 from localharness.config import trust
@@ -43,7 +43,7 @@ from localharness.core.private_files import NotRegularFile, open_regular
 from localharness.core.which import which_outside_cwd
 from localharness.provider import autosense, model_library, speed_stats
 from localharness.provider import server as managed_server
-from localharness.provider.detector import DetectorResult, detect_provider
+from localharness.provider.detector import DEFAULT_PORTS, DetectorResult, detect_provider
 from localharness.provider.refarch import REF_ARCHS, RefArch, default_row, needs_met
 from localharness.provider.runtimes import RUNTIMES, row_of
 from localharness.provider.server import RUNTIME_LABELS
@@ -117,6 +117,37 @@ NO_BINARY_TEXT = "none — set server.binary"
 VERIFY_MISMATCH_LINE = "{path}: {what} — nothing recorded"
 VERIFIED_LINE = "Verified {file} at {commit} (sha256 {sha256})"
 START_FINDS_IT_LINE = "Not recorded ({why}) — the next localharness start finds it"
+SERVER_ANSWERING = "server: answering at {url} ({runtime}, {n} models)"
+SERVER_NONE = "server: none answering on the ports localharness probes ({ports})"
+FOUND_LINE = "found: {name} — {path}; "
+FOUND_UNADOPTED = "init sets it up at a terminal, and --accept-offer fetches nothing here"
+FOUND_KEPT = "the model is here, and init keeps the config and fetches nothing"
+CONFIG_LINE = "config: exists — init keeps it"
+CONFIG_FORCE = ("; localharness init --force --no-input --accept-offer discards the saved server and model "
+                "choices and starts over")
+ROW_PLAN_LINE = "row: {key} — {name} ({status}: {page})"
+MISSING_LLAMACPP = "llama.cpp — localharness runtime install llamacpp"
+MISSING_VLLM = "vLLM — localharness init"
+MISSING_MODEL = "the model — localharness init --no-input --accept-offer"
+MISSING_VLLM_MODEL = "the model — localharness init, on a terminal"
+MISSING_FOUND = "the model found here — localharness init, on a terminal"
+MISSING_KEPT = "the model — init keeps the config and fetches nothing; the config: line says how to start over"
+RESULT_RUNS_NONE = "result: runs here — nothing missing"
+RESULT_RUNS_MISSING = "result: runs here — {n} step{s} missing"
+RESULT_SERVER_ANSWERS = "result: runs here — a server already answers; localharness init uses it"
+RESULT_SERVER_EMPTY = ("result: does not run here — a server answers at {url} but lists no model. "
+                       "Load a model on it, or stop it, then run this again.")
+ELSEWHERE = "Serve a model elsewhere: localharness init --endpoint http://host:port/v1 --model <name>"
+RESULT_NO_GPU = ("result: does not run here — no GPU localharness has a build for was found. localharness runs "
+                 "models on the GPU. Use a machine that has one, or serve a model elsewhere: "
+                 "localharness init --endpoint http://host:port/v1 --model <name>")
+RESULT_NO_SMI = ("result: does not run here — an NVIDIA GPU is present but nvidia-smi {why}. "
+                 "Install or repair the NVIDIA driver, then run this again.")
+RESULT_NO_MEMORY = "result: does not run here — the GPU's memory could not be read. " + ELSEWHERE
+RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory is less than the smallest reference "
+                    "model ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: "
+                    "localharness init --endpoint http://host:port/v1 --model <name>")
+RESULT_NO_ROW = "result: does not run here — no reference row for {os} {arch}. " + ELSEWHERE
 INSTALL_LINES = {
     "darwin": "brew install llama.cpp",
     "linux": "a llama.cpp release build for your GPU from github.com/ggml-org/llama.cpp/releases, "
@@ -1103,18 +1134,163 @@ def _fetch(config_path: Path, row: RefArch, *, person: bool) -> InitRecords | No
     return recs
 
 
-def offer(config_path: Path, *, person: bool) -> InitRecords | OfferVllm | NotNow | None:
-    """One question over this platform's reference rows, the sensed one first; None when nobody could be asked or no row fits."""
-    if not person:
-        return None
+@dataclass(frozen=True)
+class Choice:
+    """The machine as a row choice sees it: the GPU, the rows that suit the platform, the sensed row and the figure it was sensed with."""
+    reading: autosense.GpuReading
+    rows: tuple[RefArch, ...]
+    sensed: RefArch | None
+    memory: float | None
+    auto: AutosenseConfig
+    plat: str
+    machine: str
+
+
+def reference_row(config_path: Path) -> Choice:
     auto = _machine_autosense(config_path)
-    global_dir = global_config_dir(config_path)
     has_nvidia, memory = _sense(auto)
     plat, machine = sys.platform, platform.machine()
     rows = tuple(r for r in REF_ARCHS if any(plat.startswith(p) for p in r.platforms)
                  and needs_met(r, platform=plat, machine=machine, has_nvidia=has_nvidia))
-    sensed = row = default_row(rows, platform=plat, machine=machine, has_nvidia=has_nvidia,
-                               on_path=partial(_on_path, global_dir=global_dir), memory=memory)
+    sensed = default_row(rows, platform=plat, machine=machine, has_nvidia=has_nvidia,
+                         on_path=partial(_on_path, global_dir=global_config_dir(config_path)), memory=memory)
+    return Choice(autosense.gpu_reading(), rows, sensed, memory, auto, plat, machine)
+
+
+def _usable(choice: Choice) -> float | None:
+    """What a model may use: RAM less the reserve on unified memory, else the card's free memory less the margin."""
+    r = choice.reading
+    if r.unified:
+        return _ram(choice.auto)
+    return None if r.free is None else r.free * (1 - choice.auto.compute_margin_ratio)
+
+
+def plan_result(choice: Choice) -> tuple[str, int]:
+    """The `result:` line of `init --plan` and its exit code, for a machine with no server answering."""
+    r, usable = choice.reading, _usable(choice)
+    if not choice.rows or choice.sensed is None or (choice.plat.startswith("darwin") and r.kind != "apple"):
+        return RESULT_NO_ROW.format(os=choice.plat, arch=choice.machine), 1
+    if r.kind is None:
+        return RESULT_NO_GPU, 1
+    if r.kind == "nvidia" and r.smi != "ok":
+        return RESULT_NO_SMI.format(why="is not installed" if r.smi == "absent" else f"failed: {visible_text(r.why)}"), 1
+    if usable is None:
+        return RESULT_NO_MEMORY, 1
+    if usable < (smallest := min(row.bytes for row in choice.rows)):
+        return RESULT_TOO_SMALL.format(usable=_gb(usable), size=_gb(smallest)), 1
+    return "", 0
+
+
+def _gpu_line(r: autosense.GpuReading) -> str:
+    if r.kind is None:
+        return "gpu: none"
+    if r.kind == "nvidia" and r.smi != "ok":
+        return "gpu: NVIDIA — nvidia-smi " + ("is not installed" if r.smi == "absent" else f"failed: {visible_text(r.why)}")
+    parts = [visible_text(r.name) if r.name else {"nvidia": "NVIDIA GPU", "amd": "AMD GPU", "apple": "Apple silicon"}[r.kind],
+             f"driver {visible_text(r.driver)}" if r.driver else None,
+             f"CUDA {r.cuda[0]}.{r.cuda[1]}" if r.cuda else None,
+             f"compute {r.compute_cap[0]}.{r.compute_cap[1]}" if r.compute_cap else None,
+             _gb(r.total) if r.total is not None and not r.unified else None]
+    return "gpu: " + " · ".join(p for p in parts if p)
+
+
+def _memory_line(choice: Choice) -> str | None:
+    r, usable = choice.reading, _usable(choice)
+    if r.kind is None or (r.kind == "nvidia" and r.smi != "ok"):
+        return None
+    if usable is None:
+        return "memory: could not be read"
+    if r.unified:
+        text = f"{_gb(usable)} usable of unified memory after a {choice.auto.unified_reserve_ratio:.0%} reserve"
+    else:
+        source = "nvidia-smi" if r.kind == "nvidia" else "/sys/class/drm"
+        text = (f"{_gb(r.free)} free of {_gb(r.total)}, read from {source} · "
+                f"{_gb(usable)} usable after a {choice.auto.compute_margin_ratio:.0%} margin")
+    if choice.sensed is not None and usable < choice.sensed.bytes <= (r.total or 0):
+        text += " · something else holds the GPU"
+    return "memory: " + text
+
+
+def _config_exists(config_path: Path) -> bool:
+    try:
+        return (config_path / "config.yaml").exists()
+    except OSError:
+        return False
+
+
+def _found(config_path: Path, auto: AutosenseConfig) -> model_library.Shown | None:
+    """The model `init` would find under the roots, best first, read without writing the library."""
+    global_dir = global_config_dir(config_path)
+    found = model_library.scan(auto.model_roots, frozenset(), model_library.library_path(global_dir), scope="all",
+                               rank=list, first_run=True, checkpoints=_vllm_world(global_dir)[0])
+    shown = _listable((*found.new, *found.seen, *found.declined))
+    return _ranked(config_path, auto, shown)[0] if shown else None
+
+
+def _runtime(row: RefArch, global_dir: Path) -> tuple[str, str | None]:
+    """The `runtime:` line for the row and the `missing:` line it leaves, if any."""
+    if binary := RUNTIMES[row.runtime].path_binary:
+        path = which_outside_cwd(binary)
+        if path is None:
+            return f"runtime: {binary} not found", MISSING_LLAMACPP
+        return f"runtime: {binary} at {shown_path(path)} (on PATH)", None
+    found = managed_server.vllm_binary(global_dir)
+    if found is None:
+        return f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} — installed by localharness init", MISSING_VLLM
+    return f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} at {shown_path(found[0])}", None
+
+
+def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> tuple[list[str], int]:
+    """Every line of `init --plan` and its exit code: what this machine can run and what is missing."""
+    r, serving = choice.reading, detected.found
+    config = _config_exists(config_path)
+    lines = [f"os: {choice.plat} {choice.machine}", _gpu_line(r)]
+    if memory := _memory_line(choice):
+        lines.append(memory)
+    if serving:
+        lines.append(SERVER_ANSWERING.format(url=visible_text(detected.base_url), runtime=visible_text(detected.provider_type),
+                                             n=len(detected.models)))
+        found = None
+    else:
+        lines.append(SERVER_NONE.format(ports=", ".join(str(p) for p in DEFAULT_PORTS)))
+        found = _found(config_path, choice.auto)
+    if found:
+        lines.append(FOUND_LINE.format(name=visible_text(_label(found)), path=shown_path(found.path))
+                     + (FOUND_KEPT if config else FOUND_UNADOPTED))
+    if config:
+        lines.append(CONFIG_LINE + ("" if serving or found else CONFIG_FORCE))
+    autostart_line = "autostart: " + autostart.plan_line()
+    if serving:
+        if detected.models:
+            return [*lines, autostart_line, RESULT_SERVER_ANSWERS], 0
+        return [*lines, autostart_line, RESULT_SERVER_EMPTY.format(url=visible_text(detected.base_url))], 1
+    result, code = plan_result(choice)
+    if code:
+        return [*lines, autostart_line, result], code
+    row, missing = choice.sensed, []
+    lines.append(ROW_PLAN_LINE.format(key=row.key, name=visible_text(row.name), status=row.status, page=row.page))
+    if not found:
+        lines.append(f"model: {visible_text(_where(row))} · {_gb(row.bytes)}")
+    runtime, absent = _runtime(row, global_config_dir(config_path))
+    lines += [runtime, autostart_line]
+    missing += [absent] if absent else []
+    if found and not config:
+        missing.append(MISSING_FOUND)
+    elif not found:
+        missing.append(MISSING_KEPT if config else MISSING_VLLM_MODEL if not RUNTIMES[row.runtime].gguf else MISSING_MODEL)
+    lines += [f"missing: {m}" for m in missing]
+    n = len(missing)
+    return [*lines, RESULT_RUNS_NONE if not n else RESULT_RUNS_MISSING.format(n=n, s="" if n == 1 else "s")], 0
+
+
+def offer(config_path: Path, *, person: bool) -> InitRecords | OfferVllm | NotNow | None:
+    """One question over this platform's reference rows, the sensed one first; None when nobody could be asked or no row fits."""
+    if not person:
+        return None
+    global_dir = global_config_dir(config_path)
+    choice = reference_row(config_path)
+    rows, memory = choice.rows, choice.memory
+    sensed = row = choice.sensed
     if row is None:
         return None
     _tell_install(row)

@@ -14,6 +14,7 @@ from typing import Annotated, Optional
 from urllib.parse import urlparse
 
 import typer
+from click.core import ParameterSource
 from rich.console import Console
 from rich.markup import escape
 from rich.prompt import Confirm, IntPrompt, Prompt
@@ -471,6 +472,7 @@ class Attached:
 
 
 def init_app(
+    ctx: typer.Context,
     endpoint: Annotated[
         str | None,
         typer.Option(
@@ -519,12 +521,18 @@ def init_app(
         "--no-input",
         help="Ask nothing: use what is detected and the usual settings, write the config, and "
              "print what to do next.")] = False,
+    plan: Annotated[bool, typer.Option(
+        "--plan",
+        help="Print what this machine can run and what is missing, and change nothing: no file is "
+             "written, no server is started, nothing is downloaded.")] = False,
 ) -> None:
     """Auto-detect local LLM and write initial configuration.
 
     Writes config to <config-dir>/config.yaml on success. The --help probe-order
     line is derived from detector.DEFAULT_PORTS (see the __doc__ assignment below).
     """
+    if plan:
+        _plan(ctx, endpoint=endpoint, model=model, config_dir=config_dir, force=force, workspace=workspace)
     # Fork BEFORE the line below: `resolve_config_dir` answers with the machine-GLOBAL dir, and a
     # workspace branch placed after it (or reusing `config_path`) scaffolds a perfectly shaped tree
     # into ~/.localharness while passing every "the files exist" assertion.
@@ -533,6 +541,36 @@ def init_app(
         return
     core_setup(config_dir, endpoint=endpoint, model=model, force=force,
                interactive=local_operator(no_input))
+
+
+PLAN_REFUSED_LINE = "--plan changes nothing, so it takes only --config-dir"
+PLAN_ENDPOINT_LINE = "endpoint: {value} — set by LOCALHARNESS_ENDPOINT; init uses it and fetches nothing"
+PLAN_MODEL_LINE = "model: {value} — set by LOCALHARNESS_MODEL; init uses this model name"
+PLAN_NOT_COMPUTED_LINE = ("result: not computed — {names} decides what init sets up, so there is no "
+                          "reference row to plan")
+
+
+def _plan(ctx: typer.Context, *, endpoint: str | None, model: str | None, config_dir: str | None,
+          force: bool, workspace: bool) -> None:
+    """`init --plan`: print what this machine can run, change nothing, and exit 0 when it runs here."""
+    source = ctx.get_parameter_source
+    if force or workspace or any(source(n) is ParameterSource.COMMANDLINE for n in ("endpoint", "model")):
+        err_console.print(PLAN_REFUSED_LINE, markup=False)
+        raise typer.Exit(2)
+    set_by_variable = [(n, v, line) for n, v, line in (("LOCALHARNESS_ENDPOINT", endpoint, PLAN_ENDPOINT_LINE),
+                                                       ("LOCALHARNESS_MODEL", model, PLAN_MODEL_LINE)) if v]
+    if set_by_variable:
+        lines = [line.format(value=visible_text(managed_server.strip_url_credentials(value)))
+                 for _, value, line in set_by_variable]
+        lines.append(PLAN_NOT_COMPUTED_LINE.format(names=" and ".join(name for name, _, _ in set_by_variable)))
+        code = 0
+    else:
+        config_path = resolve_config_dir(config_dir)
+        detected = asyncio.run(detect_provider(timeout_seconds=1.0))
+        lines, code = library.plan_lines(config_path, library.reference_row(config_path), detected)
+    for line in lines:
+        console.print(line, markup=False, highlight=False, soft_wrap=True)
+    raise typer.Exit(code)
 
 
 def core_setup(config_dir: str | None, *, endpoint: str | None, model: str | None, force: bool,

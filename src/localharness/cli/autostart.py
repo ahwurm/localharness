@@ -70,7 +70,10 @@ SERVES_UNKNOWN_LINE = "serves: (the config could not be loaded: {why})"
 SERVES_REFUSED_LINE = "serves: ({why})"
 LINGER_ON_LINE = "linger: on"
 LINGER_OFF_LINE = "linger: off — at boot too after: loginctl enable-linger {user}"
-CAPTURED_PATH_LINE = "PATH captured: {path}"
+PLAN_UNAVAILABLE = "unavailable — no systemctl here"
+PLAN_LINGER_ON = "linger on"
+PLAN_LINGER_OFF = "linger off — at boot too after: loginctl enable-linger {user}"
+CAPTURED_PATH_LINE ="PATH captured: {path}"
 MARKER_LINE = "serving {name} at the {shape} shape since boot{parts}"
 IN_FLIGHT_LINE = "in flight: {name} (requested by pid {pid})"
 IN_FLIGHT_OUTRANKS_LINE = ("in flight: {name} (requested by pid {pid}) — "
@@ -399,6 +402,16 @@ def _gather(config_dir: Any) -> tuple[list[str], str | None]:
     if stopped is not None:
         lines.append(stopped)
     return lines, outranks
+
+
+def plan_line() -> str:
+    """The `autostart:` line of `init --plan`: what the unit file and linger say, without asking the manager."""
+    if units.systemctl_path() is None:
+        return PLAN_UNAVAILABLE
+    path = units.harness_unit_path()
+    state = f"on — {display_path(path)}" if os.path.lexists(path) else "off"
+    linger = PLAN_LINGER_ON if units.linger_on() else PLAN_LINGER_OFF.format(user=visible_text(units.current_user()))
+    return f"{state} · {linger}"
 
 
 def status_lines(config_dir: Any) -> list[str]:

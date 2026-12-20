@@ -33,26 +33,12 @@ _FAIL = "[bold red]✗[/bold red]"
 _INFO = "[cyan]i[/cyan]"
 _WARN = "[yellow]⚠[/yellow]"
 
-_AMD_PCI_VENDOR_ID = "0x1002"
-
 
 def _has_amd_gpu() -> bool:
-    """An AMD/ATI GPU is present, via sysfs PCI vendor IDs — no subprocess, no extra binary
-    required (rocm-smi/lspci may not be installed even when an AMD GPU is). Linux-only
-    (issue #144's plan): returns False, never raises, on any other platform, and degrades the
-    same way in a container/sandbox where /sys/class/drm isn't readable."""
-    if not sys.platform.startswith("linux"):
-        return False
-    try:
-        for vendor_file in Path("/sys/class/drm").glob("card[0-9]*/device/vendor"):
-            try:
-                if vendor_file.read_text().strip().lower() == _AMD_PCI_VENDOR_ID:
-                    return True
-            except OSError:
-                continue
-    except OSError:
-        pass
-    return False
+    """An AMD/ATI GPU is present, via sysfs PCI vendor IDs (no rocm-smi or lspci needed); False off Linux."""
+    from localharness.provider.autosense import pci_vendors
+
+    return "0x1002" in pci_vendors()
 
 
 def _llama_server_linked_backends(binary: str) -> "set[str] | None":

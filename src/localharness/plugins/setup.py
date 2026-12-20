@@ -8,13 +8,12 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping
-from pathlib import Path
 
 from localharness.core.which import which_outside_cwd
 from localharness.plugins.api import AGENT_PROMPT_PLACEHOLDER, Plugin
+from localharness.provider import autosense
 
 AGENT_PROMPT_LEAD = "Or paste this into your coding agent to set it up for your hardware:"
-_SYSFS_DRM = Path("/sys/class/drm")
 _TIMEOUT_S = 2.0
 _VENDORS = {"0x10de": "an NVIDIA GPU", "0x1002": "an AMD GPU"}
 
@@ -69,10 +68,7 @@ def gpu_name() -> str | None:
         counts = {n: names.count(n) for n in dict.fromkeys(names)}
         return ", ".join(n if c == 1 else f"{c}x {n}" for n, c in counts.items())
     if sys.platform.startswith("linux"):
-        try:
-            vendors = {p.read_text().strip().lower() for p in _SYSFS_DRM.glob("card[0-9]*/device/vendor")}
-        except OSError:
-            vendors = set()
+        vendors = autosense.pci_vendors()
         found = next((label for vid, label in _VENDORS.items() if vid in vendors), None)
         if found:
             return found
