@@ -14,7 +14,7 @@ import pytest
 from localharness.tools.builtin import browser_grant as bg
 from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_move
-from localharness.tools.builtin.browser_move import CAUSES, SETTLE_S, TAIL_S, Moving, held, verdict
+from localharness.tools.builtin.browser_move import SETTLE_S, TAIL_S, Moving, held, verdict
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
 from localharness.tools.builtin.browser_rows import MenuState, Row, State, row_key
@@ -380,13 +380,6 @@ def test_a_failed_write_or_a_page_that_is_not_clean_makes_a_row_that_left_unprov
 def test_held_needs_the_first_row_in_the_list_and_never_holds_an_empty_one():
     assert not held([], ["a"]) and not held(["z"], ["a"]) and held(["a", "b"], ["x", "a", "b"]) and not held(["a", "b", "c"], ["x", "a"])
     assert held(["a", "b", "c"], ["x", "a", "b"])
-
-
-# --- the cause words ---------------------------------------------------------------------------------
-
-def test_there_are_eight_causes_with_a_phrase_and_one_thing_to_check_each():
-    assert set(CAUSES) == {"address", "state", "box", "id", "menu", "entry", "record", "view"}
-    assert all(len(v) == 2 and all(isinstance(x, str) and x for x in v) for v in CAUSES.values())
 
 
 # --- the grant's places and the record -----------------------------------------------------------------

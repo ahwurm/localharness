@@ -47,8 +47,8 @@ def test_an_address_that_is_not_one_of_the_entrys_is_not_listed(url):
 def test_no_pattern_is_built_from_an_entry_and_no_file_of_the_browser_code_names_a_site():
     assert not any(isinstance(v, re.Pattern) for v in entry(SITES, "lists.example"))
     src = Path(browser_pages.__file__).parent
-    named = {f.name: re.findall(r"[a-z0-9-]+\.(?:com|org|net|io|dev)\b", f.read_text()) for f in src.glob("browser_*.py") if f.name != "browser_tool.py"}
-    assert {name: hosts for name, hosts in named.items() if hosts} == {}
+    named = {f.name: re.findall(r"[a-z0-9-]+\.(?:com|org|net|io|dev)\b", f.read_text()) for f in src.glob("browser_*.py")}
+    assert {name: hosts for name, hosts in named.items() if hosts} == {"browser_tool.py": ["googlesource.com", "localharness.dev"]}
 
 
 def k(*names: str) -> frozenset[str]:
