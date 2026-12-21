@@ -1,6 +1,8 @@
 """`localharness start --channel discord --autostart on|off|status` — the Discord session's user unit."""
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import os
 import re
 import sys
@@ -8,6 +10,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 import typer
 from rich.console import Console
@@ -85,6 +88,8 @@ CRON_LINE = "cron: {cron}"
 ZONE_LINE = "zone: {zone}"
 TASK_LINE = "task:"
 MODE_AUTO_LINE = "Mode auto: shell commands run unasked. A risky one is held and sent to you."
+NO_SERVER_LINE = ("No model server answers and model autostart is off, so a scheduled run will wait. "
+                  "Run: localharness model --autostart on")
 MODE_OTHER_LINE = "Mode {mode}: a call that needs an answer is put to you, and refused if you do not answer."
 MODE_LINES = {
     "auto": MODE_AUTO_LINE,
@@ -332,6 +337,25 @@ def receipt_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
     return out
 
 
+def on_this_machine(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def no_server_line(cfg: Path) -> str | None:
+    """The warning when the model server is on this machine, has no unit and does not answer."""
+    try:
+        provider = ConfigLoader(config_dir=cfg, local_config_dir=None).load_harness().provider
+    except Exception:  # noqa: BLE001
+        return None
+    if not on_this_machine(provider.base_url) or os.path.lexists(units.harness_unit_path()):
+        return None
+    return None if asyncio.run(schedule.probe_for(lambda: provider)()) else NO_SERVER_LINE
+
+
 def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say,
                      ask: Callable[[str], bool] | None) -> list[str]:
     """Show the agent's schedule, ask once for the entries not approved, write the approvals on yes; the lines the receipt adds."""
@@ -353,7 +377,8 @@ def approve_schedule(cfg: Path, agent: str, state: object, *, out: autostart.Say
         schedule.write_approvals(cfg, agent, list(dict.fromkeys(
             e.digest for e in found if e.skipped_by is None or e.digest in approved)))
         approved = schedule.read_approvals(cfg, agent)
-    return [*hand_run_holder(cfg, agent, state), *receipt_lines(found, approved)]
+    warn = no_server_line(cfg) if any(e.digest in approved for e in found) else None
+    return [*hand_run_holder(cfg, agent, state), *receipt_lines(found, approved), *([warn] if warn else [])]
 
 
 def turn_on(config_dir: Path, agent: str | None, *, environ: Mapping[str, str], cwd: str,

@@ -77,6 +77,11 @@ def session_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manager: Fake
     monkeypatch.setattr(units, "LINGER_DIR", str(lingering))
     monkeypatch.setattr(units, "systemctl_path", lambda: "/usr/bin/systemctl")
     never_asked(monkeypatch)
+
+    async def answering() -> bool:
+        return True
+
+    monkeypatch.setattr(schedule, "probe_for", lambda config: answering)
     monkeypatch.setitem(resolve.resolve.__kwdefaults__, "extra_installed", lambda name: True)
     manager.answer(RELOAD, out="")
     for verb in ("enable", "disable", "reset-failed", "restart"):
@@ -865,6 +870,51 @@ def test_a_refused_on_asks_nothing_and_writes_no_approval(world):
     assert on(world, ask=ask)[0] == 2
 
     assert asked == [] and not (world.cfg / "schedule").exists()
+
+
+def no_server(world: World, *, answers: bool = False, base_url: str | None = None, unit: bool = False) -> None:
+    async def reachable() -> bool:
+        return answers
+
+    world.monkeypatch.setattr(sa.schedule, "probe_for", lambda config: reachable)
+    if base_url:
+        path = world.cfg / "config.yaml"
+        body = yaml.safe_load(path.read_text(encoding="utf-8"))
+        body["provider"]["base_url"] = base_url
+        path.write_text(yaml.safe_dump(body), encoding="utf-8")
+    if unit:
+        units.harness_unit_path().parent.mkdir(parents=True)
+        units.harness_unit_path().write_text("[Unit]\n", encoding="utf-8")
+
+
+def test_on_warns_when_a_schedule_is_approved_and_no_model_server_answers_here(world):
+    schedule_agent(world)
+    no_server(world)
+
+    code, out, err = on(world, ask=asking(True)[0])
+
+    assert (code, err) == (0, []) and out[-1] == sa.NO_SERVER_LINE == (
+        "No model server answers and model autostart is off, so a scheduled run will wait. "
+        "Run: localharness model --autostart on")
+
+
+@pytest.mark.parametrize("case", ["remote", "unit", "answers", "refused"])
+def test_on_gives_no_warning_when_the_advice_would_be_wrong(world, case):
+    schedule_agent(world)
+    no_server(world, answers=case == "answers", unit=case == "unit",
+              base_url="http://models.example.com/v1" if case == "remote" else None)
+
+    code, out, err = on(world, ask=asking(case != "refused")[0])
+
+    assert (code, err) == (0, []) and sa.NO_SERVER_LINE not in out
+
+
+def test_on_with_no_schedule_gives_no_warning(world):
+    no_server(world)
+
+    code, out, err = on(world)
+
+    assert (code, err) == (0, []) and sa.NO_SERVER_LINE not in out
 
 
 def invalid_line(world: World, field: str, why: str) -> str:
