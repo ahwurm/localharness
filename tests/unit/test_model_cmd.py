@@ -586,7 +586,7 @@ def test_switch_kind_follows_the_endpoint_the_session_is_bound_to(entry, current
 STATUS_UNIT = "Autostart: on — localharness-llm.service (enabled, active)"
 STATUS_OFF = "Autostart: off — localharness model --autostart on serves the last choice at login"
 STATUS_ALONE = "--status takes nothing else, bar --config-dir"
-NO_LIST = "(not running, still loading, or it refused the key)"
+NO_LIST = "(not running, still loading, or it refused the request)"
 EP = "http://127.0.0.1:9000/v1"
 
 
@@ -601,13 +601,13 @@ def _nothing():
 
 
 class StatusWorld:
-    def __init__(self, tmp_path, monkeypatch, *, detected, endpoint, base_url=EP, config=True, unit=(STATUS_OFF,)):
+    def __init__(self, tmp_path, monkeypatch, *, detected, endpoint, base_url=EP, config=True, unit=(STATUS_OFF,), text=None):
         from localharness.cli import model_cmd
         self.dir, self.dialed, self.before = tmp_path / "cfg", [], None
         self.dir.mkdir()
         if config:
             (self.dir / "config.yaml").write_text(
-                f"provider:\n  provider_type: vllm\n  base_url: {base_url}\n  default_model: x\n", encoding="utf-8")
+                text or f"provider:\n  provider_type: vllm\n  base_url: {base_url}\n  default_model: x\n", encoding="utf-8")
         self.before = sorted(p.name for p in self.dir.iterdir())
 
         async def detect(**kw):
@@ -621,7 +621,13 @@ class StatusWorld:
 
         monkeypatch.setattr(model_cmd, "detect_provider", detect)
         monkeypatch.setattr(model_cmd.server, "wait_ready", ready)
-        monkeypatch.setattr(model_cmd.autostart, "status_lines", lambda cfg: list(unit))
+
+        def lines(cfg):
+            if isinstance(unit, BaseException):
+                raise unit
+            return list(unit)
+
+        monkeypatch.setattr(model_cmd.autostart, "status_lines", lines)
 
     def run(self, *args):
         res = runner.invoke(app, ["model", "--status", "--config-dir", str(self.dir), *args])
@@ -739,3 +745,31 @@ def test_status_a_hanging_probe_ends_in_two_seconds(tmp_path, monkeypatch):
 def test_status_changes_nothing_and_dials_only_the_config_endpoint(tmp_path, monkeypatch):
     w, _, _ = _status(tmp_path, monkeypatch, detected=_found(), endpoint=["m"])
     assert sorted(p.name for p in w.dir.iterdir()) == w.before and w.dialed == [EP]
+
+
+def test_status_config_that_is_not_valid_yaml_reads_as_no_config(tmp_path, monkeypatch):
+    from localharness.cli import library
+    w, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["m"], text="provider: [unclosed\n  : :\n")
+    assert out == [library.server_line(_nothing()), "endpoint: not checked, there is no readable config", "served: no", STATUS_OFF]
+    assert code == 1 and w.dialed == []
+
+
+def test_status_default_port_server_with_an_empty_list_while_nothing_else_answers(tmp_path, monkeypatch):
+    d = _found(models=())
+    _, code, out = _status(tmp_path, monkeypatch, detected=d, endpoint=ConnectionError())
+    assert out[1:] == [f"endpoint: no model list from {EP} {NO_LIST}", "served: no", STATUS_OFF] and code == 1
+
+
+def test_status_still_says_served_when_the_unit_cannot_be_read(tmp_path, monkeypatch):
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["m"], unit=OSError("denied"))
+    assert f"served: yes, m at {EP}" in out and out[-1] == "Autostart: not read" and code == 0
+
+
+def test_status_unit_unreadable_and_nothing_answers_points_at_the_unit(tmp_path, monkeypatch):
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=ConnectionError(), unit=OSError("denied"))
+    assert out[-3:] == ["served: no", "Check the unit below, or run: localharness doctor", "Autostart: not read"] and code == 1
+
+
+def test_status_prints_an_id_without_emoji_replacement(tmp_path, monkeypatch):
+    _, _, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["a:heart:b"])
+    assert "serving a:heart:b" in "\n".join(out)

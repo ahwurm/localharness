@@ -29,10 +29,9 @@ from localharness.cli.workspace import (
 from localharness.config import session_presence, trust
 from localharness.config.loader import ConfigLoader
 from localharness.config.paths import global_config_dir, resolve_config_dir
-from localharness.provider.detector import DetectorResult, detect_provider
 from localharness.provider import lifecycle, llamacpp_runtime, procfs, server, speed_stats, strata, tuning, units
+from localharness.provider.detector import DetectorResult, detect_provider
 from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
-from localharness.provider.server import strip_url_credentials
 from localharness.provider.units import read_target
 
 console = Console()
@@ -50,8 +49,9 @@ YES_ALONE_LINE = "--yes goes with --autostart on or off"
 STATUS_ALONE_LINE = "--status takes nothing else, bar --config-dir"
 STATUS_NO_CONFIG_LINE = "endpoint: not checked, there is no readable config"
 STATUS_ANSWERING_LINE = "endpoint: answering at {url} ({runtime}), {what}"
-STATUS_NO_LIST_LINE = "endpoint: no model list from {url} (not running, still loading, or it refused the key)"
+STATUS_NO_LIST_LINE = "endpoint: no model list from {url} (not running, still loading, or it refused the request)"
 STATUS_NEXT_LINE = "Check the unit below, or run: localharness doctor"
+STATUS_UNIT_UNREAD_LINE = "Autostart: not read"
 STATUS_ID_CUT = 80
 
 
@@ -134,21 +134,21 @@ def _status(config_dir: Optional[str]) -> None:
         harness = ConfigLoader(config_dir=cfg_path, local_config_dir=None).load_harness()
     except Exception:  # noqa: BLE001 — a config that cannot be read is a line, not a crash
         harness = None
-    base_url = harness.provider.base_url if harness else ""
-    key = server.required_key_kwargs(harness.server, harness.provider.api_key).get("api_key") if harness else None
+    none = DetectorResult(False, "unknown", "", [], "", 0.0)
+    if harness is None:
+        detected, listed, url = asyncio.run(_bounded(detect_provider(timeout_seconds=1.0), none)), None, ""
+    else:
+        key = server.required_key_kwargs(harness.server, harness.provider.api_key).get("api_key")
+        url = visible_text(server.strip_url_credentials(harness.provider.base_url))
+        ready = server.wait_ready(harness.provider.base_url.rstrip("/"), timeout_seconds=1.0, poll_seconds=0.1, api_key=key)
 
-    async def probes():
-        ready = server.wait_ready(base_url.rstrip("/"), timeout_seconds=1.0, poll_seconds=0.1, api_key=key) if harness else None
-        return await asyncio.gather(
-            _bounded(detect_provider(timeout_seconds=1.0), DetectorResult(False, "unknown", "", [], "", 0.0)),
-            _bounded(ready, None) if harness else asyncio.sleep(0))
+        async def both():
+            return await asyncio.gather(_bounded(detect_provider(timeout_seconds=1.0), none), _bounded(ready, None))
 
-    detected, listed = asyncio.run(probes())
-    default_ids = _shown_ids(detected.models)
-    url = visible_text(strip_url_credentials(base_url))
+        detected, listed = asyncio.run(both())
+    default_ids, served_ids = _shown_ids(detected.models), _shown_ids(listed)
     lines = [library.server_line(detected), *(f"model: {i}" for i in default_ids[:1])]
-    served_ids = _shown_ids(listed)
-    if not harness:
+    if harness is None:
         lines.append(STATUS_NO_CONFIG_LINE)
     elif listed is None:
         lines.append(STATUS_NO_LIST_LINE.format(url=url))
@@ -157,20 +157,26 @@ def _status(config_dir: Optional[str]) -> None:
             url=url, runtime=visible_text(harness.provider.provider_type),
             what=f"serving {served_ids[0]}" if served_ids else "no model listed"))
     if served_ids:
-        served = f"served: yes, {served_ids[0]} at {url}"
-    elif not harness and default_ids:
-        served = f"served: yes, {default_ids[0]} at {visible_text(detected.base_url)}"
-    elif harness and default_ids:
-        served = f"served: no, but a server on a default port lists {default_ids[0]}; your config points at {url}"
+        served_at = f"{served_ids[0]} at {url}"
+    elif harness is None and default_ids:
+        served_at = f"{default_ids[0]} at {visible_text(detected.base_url)}"
     else:
-        served = "served: no"
-    lines.append(served)
-    unit = autostart.status_lines(cfg_path)
-    if served.startswith("served: no") and not unit[0].startswith("Autostart: off"):
+        served_at = None
+    if served_at:
+        lines.append(f"served: yes, {served_at}")
+    elif default_ids and harness is not None:
+        lines.append(f"served: no, but a server on a default port lists {default_ids[0]}; your config points at {url}")
+    else:
+        lines.append("served: no")
+    try:
+        unit = autostart.status_lines(cfg_path)
+    except Exception:  # noqa: BLE001 — the answer above stands when the unit cannot be read
+        unit = [STATUS_UNIT_UNREAD_LINE]
+    if not served_at and not unit[0].startswith("Autostart: off"):
         lines.append(STATUS_NEXT_LINE)
     for line in [*lines, *unit]:
-        console.print(line, markup=False, soft_wrap=True)
-    raise typer.Exit(0 if served.startswith("served: yes") else 1)
+        console.print(line, markup=False, soft_wrap=True, emoji=False)
+    raise typer.Exit(0 if served_at else 1)
 
 
 def _autostart_off(cfg_path: Path) -> None:
@@ -728,7 +734,7 @@ def model(
         False, "--setup", help="Choose which of the models found on this machine to set up as presets."),
     status: bool = typer.Option(
         False, "--status",
-        help="Say whether a model is served: the configured endpoint, the default ports, and autostart. Changes nothing."),
+        help="Say whether a model is served: the configured endpoint, the default ports, and autostart. Changes nothing. Exits 1 when none is."),
 ) -> None:
     """List available models, or switch the persisted default with `localharness model <name>`."""
     if status:
