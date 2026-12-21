@@ -747,11 +747,16 @@ def test_status_changes_nothing_and_dials_only_the_config_endpoint(tmp_path, mon
     assert sorted(p.name for p in w.dir.iterdir()) == w.before and w.dialed == [EP]
 
 
-def test_status_config_that_is_not_valid_yaml_reads_as_no_config(tmp_path, monkeypatch):
+def test_status_config_that_does_not_load_says_so(tmp_path, monkeypatch):
     from localharness.cli import library
     w, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["m"], text="provider: [unclosed\n  : :\n")
-    assert out == [library.server_line(_nothing()), "endpoint: not checked, there is no readable config", "served: no", STATUS_OFF]
+    assert out == [library.server_line(_nothing()), "endpoint: not checked, the config could not be loaded; localharness doctor says why", "served: no", STATUS_OFF]
     assert code == 1 and w.dialed == []
+
+
+def test_status_config_that_fails_validation_says_so(tmp_path, monkeypatch):
+    w, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["m"], text="provider:\n  base_url: 7\nnot_a_section: {}\n")
+    assert "endpoint: not checked, the config could not be loaded; localharness doctor says why" in out and code == 1 and w.dialed == []
 
 
 def test_status_default_port_server_with_an_empty_list_while_nothing_else_answers(tmp_path, monkeypatch):

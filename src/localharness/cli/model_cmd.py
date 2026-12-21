@@ -48,6 +48,7 @@ SETUP_ALONE_LINE = "--setup takes nothing else"
 YES_ALONE_LINE = "--yes goes with --autostart on or off"
 STATUS_ALONE_LINE = "--status takes nothing else, bar --config-dir"
 STATUS_NO_CONFIG_LINE = "endpoint: not checked, there is no readable config"
+STATUS_BAD_CONFIG_LINE = "endpoint: not checked, the config could not be loaded; localharness doctor says why"
 STATUS_ANSWERING_LINE = "endpoint: answering at {url} ({runtime}), {what}"
 STATUS_NO_LIST_LINE = "endpoint: no model list from {url} (not running, still loading, or it refused the request)"
 STATUS_NEXT_LINE = "Check the unit below, or run: localharness doctor"
@@ -149,7 +150,7 @@ def _status(config_dir: Optional[str]) -> None:
     default_ids, served_ids = _shown_ids(detected.models), _shown_ids(listed)
     lines = [library.server_line(detected), *(f"model: {i}" for i in default_ids[:1])]
     if harness is None:
-        lines.append(STATUS_NO_CONFIG_LINE)
+        lines.append(STATUS_BAD_CONFIG_LINE if (cfg_path / "config.yaml").exists() else STATUS_NO_CONFIG_LINE)
     elif listed is None:
         lines.append(STATUS_NO_LIST_LINE.format(url=url))
     else:
