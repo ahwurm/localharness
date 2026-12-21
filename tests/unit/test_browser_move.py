@@ -828,8 +828,7 @@ async def test_the_line_for_a_move_that_worked_says_the_person_can_put_it_back_o
         assert step.finish(Outcome("ok")).output == (
             f"The row [1234] left the list after the key for archive was pressed, and the other rows stayed. It is recorded as move {step.seq}{clause}; "
             "give that number in your reply. Read the list again to see whether the site kept it.")
-        for old in (stage.folder / "moves.jsonl",):
-            old.unlink()
+        (stage.folder / "moves.jsonl").unlink()
 
 
 @pytest.mark.parametrize("how", ["fails", "never finishes"])
