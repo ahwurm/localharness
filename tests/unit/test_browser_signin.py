@@ -1550,8 +1550,9 @@ def test_a_stamp_edited_into_something_else_shows_neither_a_count_nor_a_cause(ro
 # --- browser apparmor -----------------------------------------------------------------------
 
 PROFILE = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
-INSTALL_LEAD = "To install it, run these two commands, one line each. They need sudo, and this command ran neither:"
-THEN = "Then run localharness browser login again."
+INSTALL_LEAD = ("To install it, run these two commands, one line each. They replace any earlier localharness-browser profile, "
+                "need sudo, and this command ran neither:")
+THEN = "Then run localharness browser login <name> again."
 OFF = "No AppArmor profile is needed: AppArmor is not enabled on this machine."
 UNRESTRICTED = "No AppArmor profile is needed: this machine does not restrict unprivileged user namespaces."
 
@@ -1599,14 +1600,21 @@ def test_the_printf_line_writes_the_profile_back_through_a_shell_into_a_temp_fil
     assert target.read_text().splitlines() == [ln.format(path=str(apparmor.chrome.resolve())) for ln in PROFILE]
 
 
-def test_the_output_is_the_header_the_profile_two_commands_and_what_to_do_next(apparmor, cfg):
-    lines = apparmor_run(cfg).output.splitlines()
+def test_the_output_is_word_for_word_the_header_the_profile_two_commands_and_what_to_do_next(apparmor, cfg):
     path = str(apparmor.chrome.resolve())
-    assert lines[0] == (f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
-                        "unprivileged user namespaces), it needs this profile.")
-    assert lines[1] == lines[5] == lines[9] == "" and lines[6] == INSTALL_LEAD and lines[-1] == THEN
-    assert [ln.split()[0] for ln in lines[7:9]] == ["printf", "sudo"] and len(lines) == 11
-    assert not any("<<" in ln for ln in lines)
+    assert apparmor_run(cfg).output == "\n".join([
+        f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
+        "unprivileged user namespaces), it needs this profile.", "",
+        *(ln.format(path=path) for ln in PROFILE), "", INSTALL_LEAD,
+        f"printf '%s\\n' 'profile localharness-browser {path} flags=(unconfined) {{' '  userns,' '}}' "
+        f"| sudo tee {browser_cmd.PROFILE_FILE} >/dev/null",
+        f"sudo apparmor_parser -r {browser_cmd.PROFILE_FILE}", "", THEN, ""])
+
+
+def test_the_last_line_names_the_sign_in_when_one_was_given_and_no_line_holds_a_heredoc(apparmor, cfg):
+    saved(cfg, make_grant(browser=str(apparmor.chrome)))
+    lines = apparmor_run(cfg, "google").output.splitlines()
+    assert lines[-1] == "Then run localharness browser login google again." and not any("<<" in ln for ln in lines)
 
 
 def test_the_command_starts_no_process_writes_nothing_and_says_nothing_on_stderr(apparmor, cfg, monkeypatch):
@@ -1654,13 +1662,41 @@ def with_profile(apparmor, cfg, text) -> str:
     return apparmor_run(cfg).output
 
 
-def test_a_profile_that_starts_for_exactly_the_path_is_found_and_says_how_to_load_it_again(apparmor, cfg):
+def test_a_profile_that_starts_for_exactly_the_path_is_found_and_the_line_says_how_to_load_it(apparmor, cfg):
     path, file = str(apparmor.chrome.resolve()), apparmor.dir / "browser-profile"
     for text in (f"profile example {path} flags=(unconfined) {{\n  userns,\n}}\n", f"  {path} {{\n  userns,\n}}\n",
                  f"{path}{{\n}}\n", f"abi <abi/4.0>,\nprofile example {path} {{\n}}\n"):
         assert with_profile(apparmor, cfg, text) == (
-            f"A profile for {path} is already installed in {file}. If login still cannot start it sandboxed, "
-            f"load it again with: sudo apparmor_parser -r {file}\n")
+            f"A profile for {path} is already in {file}. If login still cannot start it sandboxed, "
+            f"load it with: sudo apparmor_parser -r {file}\n")
+
+
+@pytest.mark.parametrize("name", ["browser.dpkg-old", "browser.orig", "browser.rpmsave", "browser~", ".browser", "README"])
+def test_a_file_the_loader_skips_is_no_profile(apparmor, cfg, name):
+    (apparmor.dir / name).write_text(f"profile example {apparmor.chrome.resolve()} {{\n}}\n")
+    got = apparmor_run(cfg)
+    assert got.exit_code == 0 and got.output.splitlines()[-1] == THEN
+
+
+def test_a_symlink_is_no_profile(apparmor, cfg, tmp_path):
+    (tmp_path / "elsewhere").write_text(f"profile example {apparmor.chrome.resolve()} {{\n}}\n")
+    (apparmor.dir / "linked").symlink_to(tmp_path / "elsewhere")
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
+
+
+def test_the_file_is_quoted_in_the_command(apparmor, cfg):
+    (apparmor.dir / "my profile").write_text(f"profile example {apparmor.chrome.resolve()} {{\n}}\n")
+    assert f"load it with: sudo apparmor_parser -r '{apparmor.dir / 'my profile'}'" in apparmor_run(cfg).output
+
+
+def test_a_named_sign_in_with_no_grant_stops_as_the_other_commands_do(apparmor, cfg):
+    got = apparmor_run(cfg, "nobody")
+    assert (got.exit_code, got.output) == (1, "There is no sign-in named nobody.\n")
+
+
+def test_a_reading_that_cannot_be_decoded_goes_on_to_print(apparmor, cfg):
+    apparmor.sysctl.write_bytes(b"\xff\xfe")
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
 
 
 def test_a_comment_a_rule_in_another_profile_a_longer_path_a_glob_and_an_unreadable_folder_do_not_count(apparmor, cfg, monkeypatch):
@@ -1706,6 +1742,6 @@ async def test_the_sandbox_failure_line_names_the_command_with_the_sign_ins_name
 
 def test_the_browser_page_says_what_the_command_prints_and_the_help_lists_it():
     docs = " ".join((Path(__file__).parents[2] / "docs" / "plugins" / "browser.md").read_text().split())
-    assert "`localharness browser apparmor [name]` prints the profile for the browser that sign-in would open" in docs
+    assert "as the headless shell does. `localharness browser apparmor [name]` prints the profile for the browser that sign-in would open" in docs
     helps = " ".join(runner.invoke(browser_cmd.app, ["--help"], env={"COLUMNS": "400"}).output.replace("│", " ").split())
     assert "apparmor Print the AppArmor profile the sign-in browser needs and the commands that install it. Installs nothing." in helps

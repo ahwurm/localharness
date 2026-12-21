@@ -44,7 +44,6 @@ PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
 APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
 USERNS_SYSCTL = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 APPARMOR_DIR = Path("/etc/apparmor.d")
-PROFILE_PATH = re.compile(r"[A-Za-z0-9._/+-]+")
 NO_PROFILE = "No AppArmor profile is needed: {why}."
 PREFERENCES = {"credentials_enable_service": False, "profile": {"password_manager_enabled": False},
                "autofill": {"profile_enabled": False, "credit_card_enabled": False}}
@@ -369,28 +368,35 @@ def _add_reader(base: Path, folder: Path, readers: tuple[bg.Grant, ...], new: bg
                  f"{new.agent} can now read {', '.join(new.sites)} through sign-in {name}.", alone=False)
 
 
-def _stops(path: Path, says: Callable[[str], bool]) -> bool:
-    """A file that is absent stops; one that cannot be read does not."""
+def _unneeded(path: Path, says: Callable[[str], bool]) -> bool:
+    """True when the file is absent or its text says no profile is needed; a file that cannot be read says nothing."""
     try:
         return says(path.read_text().strip())
     except FileNotFoundError:
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
+def _skipped(name: str) -> bool:
+    """The names libapparmor's `_aa_is_blacklisted` makes the loader skip."""
+    return name.startswith(".") or name == "README" or name.endswith(
+        ("~", ".dpkg-new", ".dpkg-old", ".dpkg-dist", ".dpkg-bak", ".dpkg-remove", ".pacsave", ".pacnew",
+         ".rpmnew", ".rpmsave", ".orig", ".rej"))
+
+
 def _installed(path: str) -> Path | None:
-    """The file in the AppArmor folder with a line that starts a profile for exactly `path`."""
+    """The file in the AppArmor folder, one the loader reads, with a line that starts a profile for exactly `path`."""
     starts = re.compile(rf"^ *(?:profile +(?:\S+ +)?)?{re.escape(path)}(?=[ {{])[^{{#]*\{{")
     try:
-        files = sorted(f for f in APPARMOR_DIR.iterdir() if f.is_file())
+        files = sorted(f for f in APPARMOR_DIR.iterdir() if not _skipped(f.name) and not f.is_symlink() and f.is_file())
     except OSError:
         return None
     for f in files:
         try:
             if any(starts.match(line) for line in f.read_text().splitlines()):
                 return f
-        except (OSError, UnicodeDecodeError):
+        except (OSError, ValueError):
             pass
     return None
 
@@ -403,30 +409,34 @@ def apparmor(name: Annotated[Optional[str], typer.Argument(help="A sign-in; its 
 
     if name:
         _valid(bg.name_ok, name)
-    if _stops(APPARMOR_ENABLED, lambda v: v != "Y"):
-        _fail(NO_PROFILE.format(why="AppArmor is not enabled on this machine"), 0)
-    if _stops(USERNS_SYSCTL, lambda v: v == "0"):
-        _fail(NO_PROFILE.format(why="this machine does not restrict unprivileged user namespaces"), 0)
+    for file, unneeded, why in ((APPARMOR_ENABLED, lambda v: v != "Y", "AppArmor is not enabled on this machine"),
+                                (USERNS_SYSCTL, lambda v: v == "0", "this machine does not restrict unprivileged user namespaces")):
+        if _unneeded(file, unneeded):
+            typer.echo(NO_PROFILE.format(why=why))
+            raise typer.Exit(0)
     base = resolve_config_dir(config_dir)
     old = bg.read_grants(bg.folder(base, name)) if name else []
+    if name and not old:
+        _fail(UNREADABLE.format(name=name) if (bg.folder(base, name) / "grant.json").exists() else f"There is no sign-in named {name}.")
     try:
         path = str(bg.trusted_browser(old[0].browser if old else _settings(base).executable_path or None, base))
     except bg.BrowserRefused as e:
         _fail(str(e))
-    if not PROFILE_PATH.fullmatch(path):
+    if not re.fullmatch(r"[A-Za-z0-9._/+-]+", path):
         _fail(f"{visible_text(path)} has a character a profile path may not hold (letters, digits and . _ / + - are allowed). "
               "Use a browser at another path, or run the browser without its sandbox with browser.sandbox: false in the machine-level config.")
     if file := _installed(path):
-        _fail(f"A profile for {path} is already installed in {file}. If login still cannot start it sandboxed, "
-              f"load it again with: sudo apparmor_parser -r {file}", 0)
+        typer.echo(f"A profile for {path} is already in {visible_text(str(file))}. If login still cannot start it sandboxed, "
+                   f"load it with: sudo apparmor_parser -r {shlex.quote(str(file))}")
+        raise typer.Exit(0)
     lines = [line.format(path=path) for line in PROFILE_LINES]
     typer.echo(f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
                "unprivileged user namespaces), it needs this profile.\n")
     typer.echo("\n".join(lines) + "\n")
-    typer.echo("To install it, run these two commands, one line each. They need sudo, and this command ran neither:")
+    typer.echo("To install it, run these two commands, one line each. They replace any earlier localharness-browser profile, need sudo, and this command ran neither:")
     typer.echo(f"printf '%s\\n' {' '.join(map(shlex.quote, lines))} | sudo tee {PROFILE_FILE} >/dev/null")
     typer.echo(f"sudo apparmor_parser -r {PROFILE_FILE}\n")
-    typer.echo("Then run localharness browser login again.")
+    typer.echo(f"Then run localharness browser login {name or '<name>'} again.")
 
 
 @app.command()
