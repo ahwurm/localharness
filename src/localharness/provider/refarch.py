@@ -86,19 +86,16 @@ MAC_MINI = RefArch(
     name="Apple Mac mini — M4, 16 GB unified",
     status="proposed",
     page="docs/reference-architectures/mac-mini.md",
-    runtime="vllm",
+    runtime="llamacpp",
     platforms=("darwin",),
     needs="apple-silicon",
-    repo="mlx-community/Qwen3.5-9B-MLX-4bit",
-    file=None,
-    bytes=5977074591,
-    revision=None,
-    sha256=None,
+    repo="empero-ai/Qwen3.8-9B-Distill-GGUF",
+    file="Qwen3.8-9B-Q4_K_M.gguf",
+    bytes=5780090176,
+    revision="760121cd70bb4c36b2b5ec58eb765e0df5987efe",
+    sha256="df13d66021cef676f82be74053220fd75af6bf2a6a7fb77f5222ab9e50744a7a",
     launch="binary",
-    pip_package="vllm-metal",
-    model_note="MLX 4-bit (~5.7 GB download). vllm-metal needs native arm64 Python 3.12.",
-    serve_extra_args=("--max-model-len", "65536"),
-    context_tokens=65536,
+    model_note="GGUF Q4_K_M (5.8 GB); Qwen3.8-distilled 9B, hybrid attention — fits 16 GB at 64k",
 )
 
 REF_ARCHS: tuple[RefArch, ...] = (RTX_4060, DGX_SPARK, MAC_MINI)
@@ -118,8 +115,11 @@ def default_row(
 ) -> RefArch | None:
     fits = [r for r in rows if any(platform.startswith(p) for p in r.platforms)
             and needs_met(r, platform=platform, machine=machine, has_nvidia=has_nvidia)]
-    pool = [r for r in fits if on_path(r.runtime)] or [r for r in fits if getattr(row_of(r.runtime), "path_binary", None) is not None]
+    installed = [r for r in fits if on_path(r.runtime)]
+    pool = installed or [r for r in fits if getattr(row_of(r.runtime), "path_binary", None) is not None]
     if not pool:
         return None
     within = [r for r in pool if memory is not None and r.bytes <= memory]
-    return max(within, key=lambda r: r.bytes) if within else min(pool, key=lambda r: r.bytes)
+    if not within:
+        return min(pool, key=lambda r: r.bytes)
+    return max(within, key=lambda r: (r.bytes, bool(installed) and r.needs is not None))

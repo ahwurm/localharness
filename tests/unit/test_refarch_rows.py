@@ -11,9 +11,9 @@ from localharness.provider.refarch import DGX_SPARK, MAC_MINI, REF_ARCHS, RTX_40
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_the_8gb_row_leads_and_the_vllm_rows_follow():
+def test_the_8gb_row_leads_then_the_vllm_and_apple_rows():
     assert REF_ARCHS == (RTX_4060, DGX_SPARK, MAC_MINI)
-    assert (RTX_4060.runtime, DGX_SPARK.runtime, MAC_MINI.runtime) == ("llamacpp", "vllm", "vllm")
+    assert (RTX_4060.runtime, DGX_SPARK.runtime, MAC_MINI.runtime) == ("llamacpp", "vllm", "llamacpp")
     assert (RTX_4060.needs, DGX_SPARK.needs, MAC_MINI.needs) == (None, "nvidia", "apple-silicon")
 
 
@@ -67,9 +67,9 @@ def _pick(platform, machine, nvidia, path, memory):
     (("linux", "x86_64", False, (), 16e9), RTX_4060),
     (("linux", "x86_64", True, ("vllm",), 120e9), DGX_SPARK),
     (("linux", "x86_64", True, (), 120e9), RTX_4060),
-    (("darwin", "arm64", False, ("llamacpp",), 16e9), RTX_4060),
+    (("darwin", "arm64", False, ("llamacpp",), 16e9), MAC_MINI),
     (("darwin", "arm64", False, (), 16e9), RTX_4060),
-    (("darwin", "arm64", False, ("vllm",), 16e9), MAC_MINI),
+    (("darwin", "arm64", False, ("vllm",), 16e9), RTX_4060),
     (("linux", "x86_64", True, (), 4e9), RTX_4060),
     (("linux", "x86_64", True, ("vllm", "llamacpp"), 4e9), RTX_4060),
     (("linux", "x86_64", True, ("vllm", "llamacpp"), None), RTX_4060),

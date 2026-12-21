@@ -175,15 +175,15 @@ def test_a_cpu_only_linux_box_is_never_offered_the_spark_row(box, monkeypatch):
     assert [o.key for o in script.asked[1].options] == [box.row.key]
 
 
-def test_darwin_arm64_with_llama_server_is_offered_the_gguf_row_and_no_install_line(box, monkeypatch, capsys):
+def test_darwin_arm64_with_llama_server_is_offered_the_mini_row_and_no_install_line(box, monkeypatch, capsys):
     box.at(platform="darwin", machine="arm64", llama=True, rows=(box.row, DGX_SPARK, MAC_MINI))
     monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
-    script = scripted(monkeypatch, "rows", CANCEL)
+    script = scripted(monkeypatch, "not-now")
 
     library.offer(box.cfg, person=True)
 
     assert _question(script).startswith("Download Qwen3.8-9B-Q4_K_M.gguf") and "13.9 GB of free memory" in _question(script)
-    assert [o.key for o in script.asked[1].options] == [box.row.key, MAC_MINI.key]
+    assert _question(script).endswith(f"({MAC_MINI.bytes / 1e9:.1f} GB of weights, 13.9 GB of free memory)?")
     assert library.INSTALL_LINES["darwin"] not in capsys.readouterr().out
 
 
@@ -376,16 +376,17 @@ def test_a_file_larger_than_the_row_says_more_than_the_expected_size_and_a_short
 
 
 def test_a_vllm_row_without_a_runtime_carries_the_install_in_its_description_and_fetches_nothing_itself(box, monkeypatch):
-    box.at(platform="darwin", machine="arm64", rows=(MAC_MINI,))
+    vrow = replace(DGX_SPARK, key="vllm-bin", launch="binary", docker_image=None, pip_package="vllm-metal")
+    box.at(smi="100000, 131072\n", rows=(vrow,))
     monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
-    monkeypatch.setattr(library, "REF_ARCHS", (box.row, MAC_MINI))
-    script = scripted(monkeypatch, "rows", MAC_MINI.key, "download")
+    monkeypatch.setattr(library, "REF_ARCHS", (box.row, vrow))
+    script = scripted(monkeypatch, "rows", vrow.key, "download")
 
     result = library.offer(box.cfg, person=True)
 
     venv = shown_path(managed_server.server_dir(library.global_config_dir(box.cfg)) / "venv")
-    assert script.asked[2].options[0].hint == f"download {MAC_MINI.repo} and install vllm-metal into {venv}"
-    assert result == library.OfferVllm(MAC_MINI) and box.calls == []
+    assert script.asked[2].options[0].hint == f"download {vrow.repo} and install {vrow.pip_package} into {venv}"
+    assert result == library.OfferVllm(vrow) and box.calls == []
 
 
 def test_the_docker_row_carries_the_image_pull(box, monkeypatch):
@@ -399,7 +400,8 @@ def test_the_docker_row_carries_the_image_pull(box, monkeypatch):
 
 
 def test_a_chosen_vllm_row_installs_and_fetches_through_the_reduced_guided_setup(box, monkeypatch):
-    box.at(platform="darwin", machine="arm64", rows=(box.row, MAC_MINI))
+    vrow = replace(DGX_SPARK, key="vllm-bin", launch="binary", docker_image=None, pip_package="vllm-metal")
+    box.at(smi="100000, 131072\n", rows=(box.row, vrow))
     monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
     installed: list[str] = []
     fetched: list[str] = []
@@ -409,15 +411,15 @@ def test_a_chosen_vllm_row_installs_and_fetches_through_the_reduced_guided_setup
     monkeypatch.setattr(managed_server, "download_model", lambda repo: fetched.append(repo) or "/cache")
     for name in ("Confirm", "IntPrompt", "Prompt"):
         monkeypatch.setattr(init_cmd, name, _Asked)
-    scripted(monkeypatch, "rows", MAC_MINI.key, "download")
+    scripted(monkeypatch, "rows", vrow.key, "download")
     monkeypatch.setattr(init_cmd, "detect_provider", _not_found())
 
     result = _init(box.cfg)
 
     _exited(result, 0)
-    assert installed == ["vllm-metal"] and fetched == [MAC_MINI.repo]
+    assert installed == [vrow.pip_package] and fetched == [vrow.repo]
     written = yaml.safe_load((box.cfg / "config.yaml").read_text(encoding="utf-8"))["server"]
-    assert written["refarch"] == "mac-mini" and written["model"] == MAC_MINI.repo and written["port"] == 8081
+    assert written["refarch"] == "vllm-bin" and written["model"] == vrow.repo and written["port"] == 8081
     assert written["binary"] == "/v/vllm"
 
 
