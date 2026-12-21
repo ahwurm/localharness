@@ -27,7 +27,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, Protocol
+from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, NamedTuple, Protocol
 
 import structlog
 
@@ -145,7 +145,13 @@ async def _hold_typing(typing: Callable[[Any], Any], conversation: Any) -> None:
 
 _FENCE_OPEN = re.compile(r" {0,3}(`{3,})([^`]*)")
 _FENCE_CLOSE = re.compile(r" {0,3}(`+) *")
-_FENCE_LANGUAGE = re.compile(r"[A-Za-z0-9_+-]+")
+_REOPEN_SHARE = 4
+
+
+class _Fence(NamedTuple):
+    run: str
+    language: str
+    content_at: int
 
 
 def _fence(line: str) -> tuple[str, str] | None:
@@ -154,67 +160,87 @@ def _fence(line: str) -> tuple[str, str] | None:
     if not m:
         return None
     word = (m[2].split() or [""])[0]
-    return m[1], word if _FENCE_LANGUAGE.fullmatch(word) else ""
+    return m[1], word if re.fullmatch(r"[A-Za-z0-9_+-]+", word) else ""
+
+
+def _closes(line: str, fence: _Fence) -> bool:
+    m = _FENCE_CLOSE.fullmatch(line)
+    return bool(m and len(m[1]) >= len(fence.run))
+
+
+def _after_break(text: str, p: int) -> int:
+    return p + (text[p] == "\n")
+
+
+def _scan(text: str, win: int, fence: _Fence | None) -> tuple[list[tuple[int, _Fence | None]], int]:
+    """The fence open after each complete line of the window, and the longest backtick run on a fence line."""
+    marks, state, run, off = [], fence, len(fence.run) if fence else 0, 0
+    lines = text[: win + 1].split("\n")
+    for i, line in enumerate(lines):
+        opened = _fence(line)
+        run = max(run, len(opened[0])) if opened else run
+        if i < len(lines) - 1:
+            if state and _closes(line, state):
+                state = None
+            elif not state and opened:
+                state = _Fence(*opened, off + len(line) + 1)
+            marks.append((off + len(line), state))
+        off += len(line) + 1
+    return marks, run
+
+
+def _state_at(marks: list[tuple[int, _Fence | None]], fence: _Fence | None, p: int) -> _Fence | None:
+    return ([s for e, s in marks if e <= p] or [fence])[-1]
+
+
+def _cut(text: str, win: int, marks: list[tuple[int, _Fence | None]], fence: _Fence | None) -> int:
+    """The last newline, else the last space, in the second half of the window that leaves its fence content; else the window edge."""
+
+    def leaves_content(p: int) -> bool:
+        state = _state_at(marks, fence, p)
+        rest = text[_after_break(text, p):].split("\n", 1)[0]
+        return not state or bool(text[state.content_at:p].strip("\n")) and not _closes(rest, state)
+
+    half = max(1, win // 2)
+    found = next((p for c in "\n " for p in range(win - 1, half - 1, -1) if text[p] == c and leaves_content(p)), None)
+    if found is not None:
+        return found
+    line_start = text.rfind("\n", 0, win) + 1
+    before = _state_at(marks, fence, line_start - 1)
+    line = text[line_start:].split("\n", 1)[0]
+    on_fence_line = _closes(line, before) if before else _fence(line)
+    if line_start < win and on_fence_line and line_start > 1:
+        return line_start - 1
+    state = _state_at(marks, fence, win)
+    if state and _closes(text[_after_break(text, win):], state):
+        return win - 1
+    return win
 
 
 def _chunk(text: str, limit: int) -> list[str]:
     """Split text into <=limit pieces at a newline, else a space, closing and reopening a code fence a cut falls in."""
     text = text or ""
     chunks: list[str] = []
-    fence = None  # (run, language, where the fence's content starts in text)
+    fence = None
     while text:
-        head = f"{fence[0]}{fence[1]}\n" if fence else ""
+        head = f"{fence.run}{fence.language}\n" if fence else ""
         win = limit - len(head)
         if len(text) <= win:
             chunks.append(head + text)
             break
-        narrowed = False
-        while True:
-            marks, state, run, off = [], fence, len(fence[0]) if fence else 0, 0
-            lines = text[: win + 1].split("\n")
-            for i, line in enumerate(lines):
-                opened = _fence(line)
-                run = max(run, len(opened[0])) if opened else run
-                if i < len(lines) - 1:
-                    closed = state and _FENCE_CLOSE.fullmatch(line)
-                    if closed and len(closed[1]) >= len(state[0]):
-                        state = None
-                    elif not state and opened:
-                        state = (*opened, off + len(line) + 1)
-                    marks.append((off + len(line), state))
-                off += len(line) + 1
-            at = lambda p: ([s for e, s in marks if e <= p] or [fence])[-1]  # noqa: E731
-
-            def whole_closing(rest, s):
-                m = _FENCE_CLOSE.fullmatch(rest)
-                return bool(m and len(m[1]) >= len(s[0]))
-
-            def ok(p):
-                s = at(p)
-                rest = text[p + (text[p] == "\n"):]
-                return not s or bool(text[s[2]:p].strip("\n")) and not whole_closing(rest.split("\n", 1)[0], s)
-
-            half = max(1, win // 2)
-            cut = next((p for c in "\n " for p in range(win - 1, half - 1, -1) if text[p] == c and ok(p)), None)
-            if cut is None:
-                cut, start = win, text.rfind("\n", 0, win) + 1
-                before = at(start - 1)
-                line = text[start:].split("\n", 1)[0]
-                on_fence_line = whole_closing(line, before) if before else _fence(line)
-                if start < cut and on_fence_line and start > 1:
-                    cut = start - 1
-                elif at(cut) and whole_closing(text[cut + (text[cut] == "\n"):], at(cut)):
-                    cut -= 1
-            state = at(cut)
-            if state and len(head) + run > limit // 4:
-                state = None
-            if state and not narrowed:
-                win, narrowed = win - 1 - run, True
-                continue
-            break
+        marks, run = _scan(text, win, fence)
+        cut = _cut(text, win, marks, fence)
+        state = _state_at(marks, fence, cut)
+        if state and len(head) + run > limit // _REOPEN_SHARE:
+            state = None
         if state:
-            chunks.append(f"{head}{text[:cut]}\n{state[0]}")
-            fence, text = (state[0], state[1], 0), text[cut + (text[cut] == "\n"):]
+            win -= 1 + run
+            marks, _ = _scan(text, win, fence)
+            cut = _cut(text, win, marks, fence)
+            state = _state_at(marks, fence, cut)
+        if state:
+            chunks.append(f"{head}{text[:cut]}\n{state.run}")
+            fence, text = _Fence(state.run, state.language, 0), text[_after_break(text, cut):]
         else:
             chunks.append(head + text[:cut])
             fence, text = None, text[cut:].lstrip("\n")
