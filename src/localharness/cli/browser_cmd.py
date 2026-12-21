@@ -884,7 +884,7 @@ def put_back(
         _fail(BUSY.format(name=name))
     except FileNotFoundError:
         _fail(CHANGED.format(name=name, what="put back"))
-    _audit(base, name, grant.agent, None, {"put_back": seq, "place": line["place"], "key": line.get("key")})
+    _audit(base, name, grant.agent, None, {"put_back": seq, "place": line["place"], "key": line.get("key"), "done": done})
     typer.echo(said)
     if not done:
         raise typer.Exit(1)

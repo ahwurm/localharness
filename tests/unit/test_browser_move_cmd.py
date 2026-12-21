@@ -432,7 +432,9 @@ def test_put_back_needs_a_terminal_prints_what_it_takes_and_what_the_run_said_an
     assert got.exit_code == 0, got.output
     lines = got.output.splitlines()
     assert lines[0].startswith("Putting back move 1 (") and lines[0].endswith(", to archive).") and lines[1] == "Put move 1 back." and putting.put == [1]
-    assert '"put_back":1' in putting.audit.read_text() and '"key":"y"' in putting.audit.read_text()
+    assert '"put_back":1' in putting.audit.read_text() and '"key":"y"' in putting.audit.read_text() and '"done":true' in putting.audit.read_text()
+    putting.done = False
+    assert run(cfg, "put-back", "google", "1").exit_code == 1 and '"done":false' in putting.audit.read_text()
 
 
 @pytest.mark.parametrize("args, line", [
