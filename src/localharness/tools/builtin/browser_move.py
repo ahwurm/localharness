@@ -46,6 +46,8 @@ NOT_DONE = "Move {seq}: the put-back did not finish, so the mail may or may not 
 PUT_BACK = "Put move {seq} back: the site was asked to move it back to the list and its row changed. Look in the list."
 UNPROVED_BACK = ("Move {seq} was not proved to have moved. Its keys were sent and its row changed or left the view; nothing is recorded as "
                  "put back. Look in the list.")
+WRITE_FAILED = ("Move {seq}: the keys were sent and a write the site made after them failed or did not finish, so the mail may or may not be "
+                "back in the list. Nothing is recorded as put back. Look in {place} and in the list.")
 UNCHANGED = ("Move {seq}: the keys were sent and its row in {place} did not change, so it is probably still there. Nothing is recorded as "
              "put back. Look in {place}.")
 NOT_NOTED = "Move {seq} was put back, but the record of moves cannot be read, so it is not marked as put back there. Look in the list."
@@ -58,8 +60,9 @@ COULD_NOT = "Move {seq} could not be put back: {why}. Nothing was moved."
 CHANGED = "Sign-in {name} changed while you were reading; nothing was put back. Run the command again."
 WHY = {"twice": "its row was found twice", "moved": "its row changed while it was being ticked", "menu": "the menu's field did not take focus",
        "entry": "the menu showed no one entry named {entry}", "selection": "the selection changed after the menu opened"}
-ROW_LEFT = ("The row [{n}] left the list after the key for {to} was pressed, and the other rows stayed. It is recorded as move {seq}, so "
-            "the person can put it back; give that number in your reply. Read the list again to see whether the site kept it.")
+ROW_LEFT = ("The row [{n}] left the list after the key for {to} was pressed, and the other rows stayed. It is recorded as move {seq}{back}; "
+            "give that number in your reply. Read the list again to see whether the site kept it.")
+CAN_PUT_BACK = ", so the person can put it back"
 ROW_STILL = ("The key for [{n}] had no effect that was seen: its row is still in the list. The site's keyboard shortcuts may be off, the "
              "page may not have had focus, or the site may have refused it. Do not ask again; no more moves are made in this run. "
              "Recorded as move {seq}.")
@@ -200,7 +203,7 @@ class Moving(Reads):
     """The step of a visit that, after its `turn` if it has one, ticks the row with `key` and moves it to `place`."""
 
     key: str
-    place: str
+    place: str = field()
     site: Site
     page: int
     folder: Path
@@ -209,6 +212,7 @@ class Moving(Reads):
     hosts: frozenset[str]
     n: int
     turn: Turn | None = None
+    ident: str = ""
     seq: int = 0
     why: str = ""
     before: list[str] = field(default_factory=list)
@@ -257,6 +261,7 @@ class Moving(Reads):
             return self._stop("box")
         if not bg.IDENT.fullmatch(ident := await ident_of(box, self.site.move.id_attr)):
             return self._stop("id")
+        self.ident = ident
         if why := await _select(self, page, find, self.key, self.site.move.id_attr, ident, clean):
             return why if why == "moved" else self._stop(why)
         cause = "state"
@@ -309,7 +314,8 @@ class Moving(Reads):
                 pass
 
     def finish(self, out: Outcome) -> ToolResult:
-        return ToolResult(output=ROW_LEFT.format(n=self.n, to=self.place, seq=self.seq), success=True)
+        back = CAN_PUT_BACK if view_url(self.site, {"list": self.url, "id": self.ident, "place": self.place}) else ""
+        return ToolResult(output=ROW_LEFT.format(n=self.n, to=self.place, seq=self.seq, back=back), success=True)
 
 
 def _says(step: Moving, host: str, out: Outcome) -> str | None:
@@ -390,7 +396,7 @@ class PuttingBack(Reads):
     """The step of a visit that finds the row of conversation `ident` on the view `expect` and moves it back with the entry's menu word."""
 
     ident: str
-    place: str
+    place: str = field()
     site: Site
     expect: str
     hosts: frozenset[str]
@@ -437,18 +443,23 @@ class PuttingBack(Reads):
         if cause := await _menu(page, self.site, move.back_entry, key, sent):
             return self._stop("selection" if cause in ("state", "box") else cause)
 
-        async def moved() -> bool:
+        async def changed() -> bool:
             await rest_pointer(page)
             count, now = await box_by_ident(page, move.id_attr, self.ident)
             after = [row_key(r.text) for r in await page_rows(page)]
-            if self.unfinished or not clean():
+            if not clean():
                 return False
             if not count:
                 return held(_without(before, key), after)
             at, text = before.index(key), None if now is None else await box_text(now)
             return text is not None and row_key(text) != key and len(after) == len(before) and after[:at] + after[at + 1:] == before[:at] + before[at + 1:]
 
-        self.changed = await _within(MOVE_S, moved, page) and not self.failed
+        async def settled() -> bool:
+            return not self.unfinished and await changed()
+
+        await _within(MOVE_S, settled, page)
+        self.failed = self.failed or bool(self.unfinished)
+        self.changed = await changed()
         return "done"
 
     async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
@@ -474,6 +485,8 @@ def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, site: 
         if out.kind == "lapsed":
             return LAPSED.format(name=grant.name) + " Nothing was done.", False
         if out.kind == "ok":
+            if step.failed:
+                return WRITE_FAILED.format(seq=seq, place=place), False
             if not step.changed:
                 return UNCHANGED.format(seq=seq, place=place), False
             if line.get("result") != "proved":

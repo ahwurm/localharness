@@ -657,12 +657,12 @@ def putback(monkeypatch, tmp_path):
     seq = bg.open_move(folder, line())
     bg.close_move(folder, seq, "proved")
     grant = bg.Grant("g", "mail-reader", ("lists.example/box",), (), "x/y", "/b", "2026-01-01T00:00:00Z")
-    state = SimpleNamespace(out=Outcome("ok"), changed=True, urls=[], site=full, pressed=False, stopped="")
+    state = SimpleNamespace(out=Outcome("ok"), changed=True, failed=False, urls=[], site=full, pressed=False, stopped="")
     monkeypatch.setattr(bg, "trusted_browser", lambda path, base: Path("/b"))
 
     async def visit(folder, grant, browser, url, sandbox, seconds, step, places=()):
         state.urls.append((url, places))
-        step.changed, step.pressed, step.stopped = state.changed, state.pressed and "archive", state.stopped
+        step.changed, step.failed, step.pressed, step.stopped = state.changed, state.failed, state.pressed and "archive", state.stopped
         return state.out
 
     monkeypatch.setattr(browser_move, "guarded_visit", visit)
@@ -750,18 +750,6 @@ async def test_a_row_that_left_with_another_row_gone_too_is_not_changed(stage):
     assert why == "done" and not step.changed
 
 
-async def test_a_failed_write_after_the_keys_makes_the_change_not_a_change(stage):
-    def after(s):
-        req = request()
-        s.handlers["request"](req)
-        s.handlers["requestfailed"](req)
-        s.rows.remove(ROWS[0])
-        s.found = (0, None)
-
-    step, why = await put_with(stage, after)
-    assert why == "done" and not step.changed
-
-
 async def test_a_browser_error_after_the_keys_is_not_a_stop_before_them(stage):
     step, why = await put_with(stage, lambda s: (_ for _ in ()).throw(FakeError("closed")))
     assert why == "unproved" and step.pressed == "archive" and not step.changed
@@ -830,5 +818,38 @@ async def test_a_visit_that_ends_after_the_key_with_the_page_unread_says_it_coul
     assert "the page could not be read after the key" in browser_move._says(step, "lists.example", Outcome("failed", why="unproved"))
 
 
-def test_the_line_for_a_move_that_worked_says_the_person_can_put_it_back():
-    assert "so the person can put it back; give that number in your reply" in browser_move.ROW_LEFT
+async def test_the_line_for_a_move_that_worked_says_the_person_can_put_it_back_only_when_the_entry_has_a_view_for_its_place(stage):
+    full = SITE._replace(move=MOVE.model_copy(update={"archive_view": "#everything"}))
+    for site, clause in ((full, ", so the person can put it back"), (SITE, "")):
+        step = moving(stage)
+        step.site = site
+        stage.rows, stage.ticked, stage.log = list(ROWS), False, []
+        await run(stage, step)
+        assert step.finish(Outcome("ok")).output == (
+            f"The row [1234] left the list after the key for archive was pressed, and the other rows stayed. It is recorded as move {step.seq}{clause}; "
+            "give that number in your reply. Read the list again to see whether the site kept it.")
+        for old in (stage.folder / "moves.jsonl",):
+            old.unlink()
+
+
+@pytest.mark.parametrize("how", ["fails", "never finishes"])
+async def test_a_write_that_failed_or_did_not_finish_with_the_row_changed_leaves_the_row_changed_and_the_write_failed(stage, how):
+    def after(s):
+        req = request()
+        s.handlers["request"](req)
+        if how == "fails":
+            s.handlers["requestfailed"](req)
+        s.rows.remove(ROWS[0])
+        s.found = (0, None)
+
+    step, why = await put_with(stage, after)
+    assert why == "done" and step.changed and step.failed
+
+
+def test_a_put_back_whose_write_failed_says_so_exits_not_done_and_writes_no_back_line(putback):
+    putback.state.failed = True
+    assert putback.run() == ("Move 1: the keys were sent and a write the site made after them failed or did not finish, so the mail may or may not be "
+                             "back in the list. Nothing is recorded as put back. Look in archive and in the list.")
+    assert putback.done() is False and "back" not in bg.read_moves(putback.folder)[0]
+    putback.state.failed, putback.state.changed = False, False
+    assert putback.run().startswith("Move 1: the keys were sent and its row in archive did not change")
