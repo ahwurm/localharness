@@ -5,12 +5,13 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from localharness.tools.builtin.browser_plugin import Control, SiteEntry
+    from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
 
 
 class Site(NamedTuple):
     lists: tuple[str, ...]  # the full addresses of the site's lists, each without a closing slash
     older: Control          # the control that shows older items
+    move: Move | None = None
 
 
 POLL_MS = 250
@@ -54,7 +55,7 @@ BUSY = ("input[type=checkbox]:checked, [role=checkbox][aria-checked=true], [role
 
 
 def entry(sites: Mapping[str, SiteEntry], host: str) -> Site | None:
-    return Site(tuple(bare(f"https://{host}{path}") for path in e.lists), e.older) if (e := sites.get(host)) else None
+    return Site(tuple(bare(f"https://{host}{path}") for path in e.lists), e.older, e.move) if (e := sites.get(host)) else None
 
 
 def bare(url: str) -> str:

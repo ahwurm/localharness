@@ -1801,7 +1801,7 @@ async def test_after_the_session_ends_the_label_falls_back_to_the_name_set(cache
 # --- a site's entry: the key, its validation, and doctor's rows -------------------------------------------
 
 from localharness.config.loader import ConfigLoader  # noqa: E402
-from localharness.tools.builtin.browser_plugin import Control, SiteEntry  # noqa: E402
+from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry  # noqa: E402
 
 ENTRY = {"lists.example": {"lists": ["/box/u/0/", "/box/u/1/"], "older": {"role": "button", "name": "Show earlier items"}}}
 
@@ -1856,6 +1856,64 @@ AT = ("site_entries", "lists.example")
 ])
 def test_each_refusal_of_an_entry_has_its_line_at_the_field_that_has_it(entries, loc, line):
     assert entry_errors(entries)[0] == (loc, line)
+
+
+MOVE = {"archive_key": "y", "menu_key": "m", "id_attr": "data-thread", "back_entry": "Home", "archive_view": "#everything",
+        "label_view": "#tag/{name}", "not_places": ["Dump", "Scrap", "Outbox", "Make one"]}
+KEY_LINE = "String should match pattern '^[a-z0-9#!?/.,*=-]$'"
+VIEW_LINE = ("a view is a fragment: # then letters, digits and / _ . - only; the label's has {name} once, the archive's has none")
+MOVE_AT = (*AT, "move")
+
+
+def with_move(**change):
+    return entry_with(move={**MOVE, **change})
+
+
+def test_an_entry_with_a_move_part_loads_and_one_without_has_none():
+    loaded = BrowserConfig.model_validate({"site_entries": with_move()}).site_entries["lists.example"]
+    assert loaded.move == Move(**MOVE) and loaded.move.not_places == ["Dump", "Scrap", "Outbox", "Make one"]
+    assert BrowserConfig.model_validate({"site_entries": ENTRY}).site_entries["lists.example"].move is None
+    optional = {k: v for k, v in MOVE.items() if k in ("archive_key", "menu_key", "id_attr", "back_entry")}
+    assert BrowserConfig.model_validate({"site_entries": entry_with(move=optional)}).site_entries["lists.example"].move == Move(**optional)
+
+
+@pytest.mark.parametrize("entries, loc, line", [
+    (with_move(**{field: key}), (*MOVE_AT, field), KEY_LINE)
+    for field in ("archive_key", "menu_key") for key in ("Y", "ab", " ", "+", "", "Enter", "ctrl+a", "é")
+] + [
+    (with_move(menu_key="y"), MOVE_AT, "the archive key and the menu key must differ"),
+    (with_move(id_attr="data thread"), (*MOVE_AT, "id_attr"), "String should match pattern '^[A-Za-z][A-Za-z0-9-]{0,39}$'"),
+    (with_move(id_attr="a'b"), (*MOVE_AT, "id_attr"), "String should match pattern '^[A-Za-z][A-Za-z0-9-]{0,39}$'"),
+    (with_move(id_attr="1thread"), (*MOVE_AT, "id_attr"), "String should match pattern '^[A-Za-z][A-Za-z0-9-]{0,39}$'"),
+    (with_move(id_attr="a" * 41), (*MOVE_AT, "id_attr"), "String should match pattern '^[A-Za-z][A-Za-z0-9-]{0,39}$'"),
+    (with_move(back_entry=""), (*MOVE_AT, "back_entry"), "String should have at least 1 character"),
+    (with_move(back_entry="Home "), (*MOVE_AT, "back_entry"), NAME_LINE),
+    (with_move(back_entry="a" * 41), (*MOVE_AT, "back_entry"), "String should have at most 40 characters"),
+    (with_move(not_places=["Dump"] * 13), (*MOVE_AT, "not_places"), "List should have at most 12 items after validation, not 13"),
+    (with_move(not_places=["Dump\n"]), (*MOVE_AT, "not_places", 0), NAME_LINE),
+    (with_move(label_view="#tag/{name}/{name}"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="#tag?{name}"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="#tag {name}"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="#tag"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="tag/{name}"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="#{name}{"), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(label_view="#" + "a" * 41), (*MOVE_AT, "label_view"), VIEW_LINE),
+    (with_move(archive_view="#all/{name}"), (*MOVE_AT, "archive_view"), VIEW_LINE),
+    (with_move(archive_view="#all?"), (*MOVE_AT, "archive_view"), VIEW_LINE),
+    (with_move(extra=1), (*MOVE_AT, "extra"), "Extra inputs are not permitted"),
+])
+def test_each_refusal_of_a_move_part_has_its_line_at_the_field_that_has_it(entries, loc, line):
+    assert entry_errors(entries)[0] == (loc, line)
+
+
+@pytest.mark.parametrize("field", ["archive_key", "menu_key", "id_attr", "back_entry"])
+def test_a_move_part_without_a_required_field_is_refused_by_name(field):
+    part = {k: v for k, v in MOVE.items() if k != field}
+    assert entry_errors(entry_with(move=part))[0] == ((*MOVE_AT, field), "Field required")
+
+
+def test_a_site_that_only_moves_must_still_name_its_older_control():
+    assert entry_errors({"lists.example": {"lists": ["/box/"], "move": MOVE}})[0] == ((*AT, "older"), "Field required")
 
 
 def test_an_address_may_end_in_one_slash_and_a_dotted_name_is_a_name():
@@ -1946,8 +2004,8 @@ def test_an_address_may_end_in_a_fragment_of_letters_digits_and_four_marks(path)
 
 def test_the_field_description_says_an_address_may_carry_the_fragment_the_site_shows():
     assert BrowserConfig.model_fields["site_entries"].description == (
-        "Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one) "
-        "and the button that shows its older items.")
+        "Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one), "
+        "the button that shows its older items and, for a move, the keys and menu words.")
 
 
 def test_doctor_shows_an_entry_with_a_fragment_as_written_and_tests_the_path_a_reader_covers(machine):

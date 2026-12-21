@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from localharness.plugins.api import (
@@ -46,16 +46,55 @@ def _name(value: str) -> str:
     return value
 
 
+Word = Annotated[str, Field(min_length=1, max_length=40), AfterValidator(_name)]
+Key = Annotated[str, Field(pattern=r"^[a-z0-9#!?/.,*=-]$")]
+_VIEW = re.compile(r"#[A-Za-z0-9/_.{}-]{1,40}")
+
+
+def _view(value: str | None, hole: bool) -> str | None:
+    if value is not None and not (_VIEW.fullmatch(value) and value.count("{") + value.count("}") == 2 * hole and value.count("{name}") == hole):
+        raise PydanticCustomError("view", "a view is a fragment: # then letters, digits and / _ . - only; the label's has {hole} once, the archive's has none", {"hole": "{name}"})
+    return value
+
+
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["button"]
-    name: Annotated[str, Field(min_length=1, max_length=40), AfterValidator(_name)]
+    name: Word
+
+
+class Move(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archive_key: Key
+    menu_key: Key
+    id_attr: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{0,39}$")
+    back_entry: Word
+    not_places: list[Word] = Field(default_factory=list, max_length=12)
+    archive_view: str | None = None
+    label_view: str | None = None
+
+    @model_validator(mode="after")
+    def _keys_differ(self) -> Move:
+        if self.archive_key == self.menu_key:
+            raise PydanticCustomError("keys", "the archive key and the menu key must differ")
+        return self
+
+    @field_validator("archive_view")
+    @classmethod
+    def _archive(cls, value: str | None) -> str | None:
+        return _view(value, False)
+
+    @field_validator("label_view")
+    @classmethod
+    def _label(cls, value: str | None) -> str | None:
+        return _view(value, True)
 
 
 class SiteEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lists: list[Annotated[str, Field(max_length=80), AfterValidator(_address)]] = Field(min_length=1, max_length=4)
     older: Control
+    move: Move | None = None
 
 
 class BrowserConfig(BaseModel):
@@ -70,7 +109,7 @@ class BrowserConfig(BaseModel):
     sandbox: bool = Field(True, json_schema_extra=GLOBAL_ONLY,
                           description="Launch Chromium sandboxed; false accepts an unsandboxed browser.")
     site_entries: dict[str, SiteEntry] = Field(default_factory=dict, json_schema_extra=GLOBAL_ONLY,
-                                               description="Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one) and the button that shows its older items.")
+                                               description="Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one), the button that shows its older items and, for a move, the keys and menu words.")
 
     @field_validator("site_entries")
     @classmethod

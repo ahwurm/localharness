@@ -9,7 +9,7 @@ import pytest
 
 from localharness.tools.builtin import browser_pages
 from localharness.tools.builtin.browser_pages import BUSY, INSIDE, POLL_MS, TURN_LINES, Site, entry, find, listed, turned, vetted
-from localharness.tools.builtin.browser_plugin import Control, SiteEntry
+from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
 
 OLDER = Control(role="button", name="Show earlier items")
 SITES = {"lists.example": SiteEntry(lists=["/box/u/0/", "/box/u/1"], older=OLDER)}
@@ -19,8 +19,14 @@ LIST = "https://lists.example/box/u/0"
 def test_a_host_with_no_entry_has_none_and_an_entry_builds_each_address_without_its_closing_slash():
     assert entry(SITES, "other.example") is None and entry({}, "lists.example") is None and entry(SITES, "") is None
     site = entry(SITES, "lists.example")
-    assert site == Site(("https://lists.example/box/u/0", "https://lists.example/box/u/1"), OLDER) and set(Site._fields) == {"lists", "older"}
+    assert site == Site(("https://lists.example/box/u/0", "https://lists.example/box/u/1"), OLDER, None) and set(Site._fields) == {"lists", "older", "move"}
     assert " or ".join(site.lists) == "https://lists.example/box/u/0 or https://lists.example/box/u/1"
+
+
+def test_an_entry_with_a_move_part_gives_its_site_that_part_and_one_without_gives_none():
+    part = Move(archive_key="y", menu_key="m", id_attr="data-thread", back_entry="Home")
+    assert entry({"lists.example": SiteEntry(lists=["/box/u/0/"], older=OLDER, move=part)}, "lists.example").move == part
+    assert entry(SITES, "lists.example").move is None
 
 
 @pytest.mark.parametrize("url", [LIST, LIST + "/", "https://lists.example/box/u/1", "https://lists.example/box/u/1/"])
@@ -41,7 +47,7 @@ def test_an_address_that_is_not_one_of_the_entrys_is_not_listed(url):
 def test_no_pattern_is_built_from_an_entry_and_no_file_of_the_browser_code_names_a_site():
     assert not any(isinstance(v, re.Pattern) for v in entry(SITES, "lists.example"))
     src = Path(browser_pages.__file__).parent
-    named = {f.name: re.findall(r"[a-z0-9-]+\.(?:com|org|net|io|dev)\b", f.read_text()) for f in map(src.joinpath, ("browser_pages.py", "browser_expand.py", "browser_signin.py", "browser_plugin.py", "browser_grant.py"))}
+    named = {f.name: re.findall(r"[a-z0-9-]+\.(?:com|org|net|io|dev)\b", f.read_text()) for f in src.glob("browser_*.py") if f.name != "browser_tool.py"}
     assert {name: hosts for name, hosts in named.items() if hosts} == {}
 
 
