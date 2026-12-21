@@ -166,8 +166,10 @@ def rows(monkeypatch, cfg):  # noqa: F811
     (cfg / "agents").mkdir(parents=True)
     for agent in ("calendar-reader", MAIL):
         (cfg / "agents" / f"{agent}.yaml").write_text(f"name: {agent}\n")
-    ctx = SimpleNamespace(paths=SimpleNamespace(global_config_dir=cfg, workspace=None))
-    return lambda: browser_plugin._sign_in_rows(ctx)
+    ctx = SimpleNamespace(paths=SimpleNamespace(global_config_dir=cfg, workspace=None), config=SimpleNamespace(site_entries={}))
+    read = lambda: browser_plugin._sign_in_rows(ctx)  # noqa: E731
+    read.ctx = ctx
+    return read
 
 
 def test_doctor_shows_each_reader_with_its_own_last_result_and_the_sign_ins_own_hints_once(rows, cfg):  # noqa: F811

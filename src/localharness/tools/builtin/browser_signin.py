@@ -41,7 +41,8 @@ GONE = "Sign-in {name} is not available to read. Do not retry; tell the person."
 UNCHECKED = "account_read could not check this page before you saw it, so none of it is shown. Do not retry in this turn."
 PAGING = (" To read further back in a list, call again with the same address and next_page=true: the harness clicks the list's own "
           "control for older items and gives the page after the one you last read there, at most {n} times in a run. Paging works "
-          "only at {at}. A row of an earlier page can still be opened. A site that has no next page says so.")
+          "only at {at}. A row of an earlier page can still be opened. When there is no further page, the call returns a line that "
+          "says the list may end or why the harness cannot tell.")
 NEXT_PAGE = "true to read the page after the one you last read at this address, from its top. start_index is ignored with it."
 BAD_FLAG = "next_page is true or false."
 NUMBERED = " A row you can open with expand_email begins with its number, as [n]."
@@ -283,12 +284,13 @@ class AccountReadTool(Tool):
         pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
         numbered = NUMBERED if grant and grant.expand and self._numbers is not None else ""
         paging = {" or ".join(e.lists) for h, _ in map(bg.split_site, grant.sites) if (e := entry(self._numbers.sites, h))} if numbered else set()
+        cannot = "you cannot click, type or leave those pages yourself" if paging else "it cannot click, type or leave those pages"
         turning = PAGING.format(n=bg.PAGE_CALLS, at=", ".join(sorted(paging))) if paging else ""
         return ToolSchema(
             name="account_read", group="web", gate_family="allow", ingest="untrusted", host="safe",
             result_origin="untrusted",
             description=("Read one page of a signed-in account and return its text (slow, up to 45 s). Give a plain https "
-                         "address (no ? or #) at or under a listed page; it cannot click, type or leave those pages. "
+                         f"address (no ? or #) at or under a listed page; {cannot}. "
                          f"Call again with start_index for the next window.{pages}{WITHHOLDS if grant and grant.withhold else ''}{turning}{numbered}"),
             parameters={"type": "object", "properties": {
                 "url": {"type": "string", "description": "The plain https address to read."},

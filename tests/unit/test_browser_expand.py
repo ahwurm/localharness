@@ -963,7 +963,9 @@ async def test_the_schema_offers_next_page_only_to_a_reader_with_a_table_and_an_
     assert tuple(info.parameters["properties"]) == ("url", "max_chars", "start_index", "next_page")
     assert info.parameters["properties"]["next_page"] == {"type": "boolean", "description": browser_signin.NEXT_PAGE, "default": False}
     assert info.parameters["required"] == ["url"]
-    assert info.description == plain.description + browser_signin.PAGING.format(n=5, at=LIST) + browser_signin.NUMBERED
+    cannot = plain.description.replace("it cannot click, type or leave those pages", "you cannot click, type or leave those pages yourself")
+    assert info.description == cannot + browser_signin.PAGING.format(n=5, at=LIST) + browser_signin.NUMBERED
+    assert info.description.endswith("the call returns a line that says the list may end or why the harness cannot tell." + browser_signin.NUMBERED)
     desk.set(expand=False)
     assert desk.read.info() == desk.make(AccountReadTool, None).info()
 
@@ -1396,7 +1398,7 @@ async def test_the_proof_that_rows_are_another_page_is_kept(book):
 
 
 def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not_to_retry():
-    assert all(line.endswith("Do not retry in this turn.") for line in (NO_NEXT, NO_ROWS))
+    assert all(line.endswith("Do not retry in this turn.") and "may end here or that the entry's control does not turn this list" in line for line in (NO_NEXT, NO_ROWS))
     assert "{n}" in NO_CLICKS and "50 times" in NO_CLICKS.format(n=50)
     assert turn_line("last", SITE, "h").count("probably") == 1 and turn_line("nothing", SITE, "h") is None
     assert 'named "Show earlier items"' in turn_line("unknown", SITE, "h") and "calendar.example" in turn_line("slow", SITE, "calendar.example")

@@ -220,18 +220,22 @@ def _entry_rows(ctx: PluginContext) -> list[Check]:
     from localharness.tools.builtin.browser_pages import entry
     from localharness.tools.builtin.browser_signin import plain_url
 
-    readers = [g for f in bg.root(ctx.paths.global_config_dir).glob("*") for g in bg.read_grants(f) if g.expand]
+    grants = [g for f in bg.root(ctx.paths.global_config_dir).glob("*") for g in bg.read_grants(f)]
     rows = []
     for host in sorted(ctx.config.site_entries):
-        site, using = entry(ctx.config.site_entries, host), [g for g in readers if host in {bg.split_site(x)[0] for x in g.sites}]
+        site, covering = entry(ctx.config.site_entries, host), [g for g in grants if host in {bg.split_site(x)[0] for x in g.sites}]
+        using = [g for g in covering if g.expand]
         detail = (f"in the config file, which a running session reads at start; lists at {' or '.join(site.lists)}; "
                   f'clicks the button named "{site.older.name}"')
         if not using:
-            said, hint = f"{detail}; no reader can use it", "localharness browser expand <name> lets a reader of that host use it"
+            first = covering[0] if covering else None
+            said, hint = f"{detail}; no reader can use it", (
+                f"localharness browser expand {first.name} --agent {first.agent} lets that reader use it" if first else
+                f"no sign-in reads {host}: run localharness browser login <name> --agent <agent> --site {host}/<path> first")
         elif not any(plain_url(g.sites, a) for g in using for a in site.lists):
             said, hint = f"{detail}; its lists lie outside every page a reader may read", "change the entry's lists, or the sign-in's --site"
         else:
-            said, hint = f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}", ""
+            said, hint = f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}; not yet matched on a page", ""
         rows.append(Check(name=f"browser-entry {host}", status="warn" if hint else "pass", detail=said, hint=hint))
     return rows
 
@@ -278,7 +282,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows and pages" if g.expand else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" + (" and pages" if {bg.split_site(x)[0] for x in g.sites} & ctx.config.site_entries.keys() else "") if g.expand else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 

@@ -23,10 +23,11 @@ NO_MORE = ("account_read has read a further page {n} times in this run, the most
            "your reply which page you stopped at.")
 NO_CLICKS = ("The harness has clicked a list's control {n} times in this run, the most it may. Do not read further pages or open rows "
              "of a later page again; say in your reply where you stopped.")
-NO_ROWS = ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load; say you "
-           "cannot tell which, and why. Do not retry in this turn.")
+NO_ROWS = ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load. Say that the "
+           "list may end here or that the entry's control does not turn this list, and why you think so. Do not retry in this turn.")
 NO_NEXT = ("That page showed rows you have already read, which can mean there is no further page or that the entry's control does not "
-           "turn this list. Say that the list may end here, and why you think so. Do not retry in this turn.")
+           "turn this list. Say that the list may end here or that the entry's control does not turn this list, and why you think so. "
+           "Do not retry in this turn.")
 TURN_LINES = {
     "last": ("The list's control for older items, which this entry named and which worked earlier in this run, is now switched off or "
              "not there, so this is probably the last page, or the list shifted. Say that the list may end here, and why you think so. "

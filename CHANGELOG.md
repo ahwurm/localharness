@@ -7,7 +7,7 @@ All notable changes to LocalHarness are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **`browser.site_entries`** — machine-level only: which addresses are a list and the name of the button the site gives its older items, for each site host; an entry is checked each time the config is read, `localharness doctor` shows one row for each, and `browser expand` says when your config has no entry for a reader's hosts.
+- **`browser.site_entries`** — machine-level only: which addresses are a list and the name of the button the site gives its older items, for each site host; an entry is checked each time the config is read and a mistake in one turns the browser plugin off until it is fixed, `localharness doctor` shows one row for each, and `browser expand` says when your config has no entry for a reader's hosts.
 - **`account_read` takes `next_page` for a reader you let open rows** — the harness clicks the list's own button for older items, which an entry in your machine-level config names, once for each page back, and returns that page's rows numbered; at most five pages each time the agent is asked; no site has an entry until you add one.
 
 ### Changed

@@ -1920,15 +1920,16 @@ def test_doctor_shows_a_valid_entry_a_reader_with_expand_can_use_as_a_pass_that_
     assert (row.name, row.status, row.hint) == ("browser-entry mail.example", "pass", "")
     assert row.detail == ('in the config file, which a running session reads at start; lists at https://mail.example/mail/inbox or '
                           'https://mail.example/mail/box/1; clicks the button named "Show earlier items"; '
-                          f"read by {MAIL}")
+                          f"read by {MAIL}; not yet matched on a page")
 
 
 def test_doctor_warns_when_no_reader_with_expand_has_the_host_and_when_its_lists_lie_outside_every_page_one_may_read(machine):
     (row,) = entry_rows(machine, MAIL_ENTRY, expand=False)
     assert row.status == "warn" and row.detail.endswith("; no reader can use it") and "read by" not in row.detail
-    assert row.hint == "localharness browser expand <name> lets a reader of that host use it"
+    assert row.hint == f"localharness browser expand google --agent {MAIL} lets that reader use it"
     (row,) = entry_rows(machine, {"other.example": MAIL_ENTRY["mail.example"]})
     assert row.status == "warn" and row.detail.endswith("; no reader can use it")
+    assert row.hint == "no sign-in reads other.example: run localharness browser login <name> --agent <agent> --site other.example/<path> first"
     outside = {"mail.example": {**MAIL_ENTRY["mail.example"], "lists": ["/elsewhere/"]}}
     (row,) = entry_rows(machine, outside)
     assert row.status == "warn" and row.detail.endswith("; its lists lie outside every page a reader may read")
