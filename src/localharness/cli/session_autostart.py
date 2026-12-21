@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import os
 import re
 import sys
@@ -10,12 +9,11 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import urlsplit
 
 import typer
 from rich.console import Console
 
-from localharness.cli import autostart, schedule
+from localharness.cli import autostart, model_ops, schedule
 from localharness.cli.workspace import local_operator, visible_text
 from localharness.config import trust
 from localharness.config.loader import ConfigLoader, ConfigValidationError
@@ -337,21 +335,13 @@ def receipt_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
     return out
 
 
-def on_this_machine(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
-    try:
-        return host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def no_server_line(cfg: Path) -> str | None:
     """The warning when the model server is on this machine, has no unit and does not answer."""
     try:
         provider = ConfigLoader(config_dir=cfg, local_config_dir=None).load_harness().provider
     except Exception:  # noqa: BLE001
         return None
-    if not on_this_machine(provider.base_url) or os.path.lexists(units.harness_unit_path()):
+    if not model_ops.is_loopback(provider.base_url) or os.path.lexists(units.harness_unit_path()):
         return None
     return None if asyncio.run(schedule.probe_for(lambda: provider)()) else NO_SERVER_LINE
 

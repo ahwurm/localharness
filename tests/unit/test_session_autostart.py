@@ -48,6 +48,9 @@ class World:
         return [c for c in self.manager.calls if c[2] not in ("show", "list-unit-files")]
 
 
+REAL_PROBE = schedule.probe_for
+
+
 def session_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manager: FakeManager, *,
                   linger: bool = True) -> World:
     home = tmp_path / "home"
@@ -902,11 +905,39 @@ def test_on_warns_when_a_schedule_is_approved_and_no_model_server_answers_here(w
 def test_on_gives_no_warning_when_the_advice_would_be_wrong(world, case):
     schedule_agent(world)
     no_server(world, answers=case == "answers", unit=case == "unit",
-              base_url="http://models.example.com/v1" if case == "remote" else None)
+              base_url="http://models.example.com:8000/v1" if case == "remote" else None)
 
     code, out, err = on(world, ask=asking(case != "refused")[0])
 
     assert (code, err) == (0, []) and sa.NO_SERVER_LINE not in out
+
+
+def test_on_warns_when_the_probe_itself_fails(world):
+    from localharness.provider import server
+
+    async def refused(*args, **kwargs):
+        raise OSError("refused")
+
+    schedule_agent(world)
+    world.monkeypatch.setattr(sa.schedule, "probe_for", REAL_PROBE)
+    world.monkeypatch.setattr(server, "wait_ready", refused)
+
+    assert on(world, ask=asking(True)[0])[1][-1] == sa.NO_SERVER_LINE
+
+
+def test_a_dangling_unit_link_counts_as_a_unit(world):
+    schedule_agent(world)
+    no_server(world)
+    units.harness_unit_path().parent.mkdir(parents=True)
+    units.harness_unit_path().symlink_to(world.home / "gone.service")
+
+    assert sa.NO_SERVER_LINE not in on(world, ask=asking(True)[0])[1]
+
+
+def test_a_config_that_cannot_be_read_gives_no_warning(world):
+    no_server(world)
+
+    assert sa.no_server_line(world.home / "missing") is None
 
 
 def test_on_with_no_schedule_gives_no_warning(world):
