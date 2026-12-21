@@ -300,7 +300,7 @@ async def test_the_menu_says_its_field_its_entries_and_the_highlighted_one_and_n
 
 async def put(lab, v, fragment: str = "everything"):
     await rest_pointer(v.page)
-    step = PuttingBack(ID, "archive", site(), "everything")
+    step = PuttingBack(ID, "archive", site(), "everything", HOSTS)
     await v.page.evaluate(f"location.hash = '#{fragment}'")
     return step, await step(lab.api, v.page, v.clean)
 
