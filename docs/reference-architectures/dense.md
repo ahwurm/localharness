@@ -38,4 +38,4 @@ has the command.
 | Qwen3.8-27B | [DGX Spark](dgx-spark.md) | llama.cpp, MTP drafting | `UD-Q4_K_XL`, 17.9 GB | 64k | 17 prose, 19.5–21.3 code | Aug 2026 |
 | Qwen3.6-27B | [DGX Spark](dgx-spark.md) | vLLM | NVFP4, ~15.6 GB | 64k | 9.5 | Jun 2026 |
 | Qwen3.8-9B-Distill | [8 GB GPU](rtx-4060.md) | llama.cpp | `Q4_K_M`, 5.38 GiB | 32k, or 64k with `q8_0` KV | ~39, on a stand-in machine | Sep 2026 |
-| Qwen3.5-9B | [Mac mini](mac-mini.md) | vLLM (vllm-metal) | MLX 4-bit, ~5.7 GB | 64k | 10–15, estimated | not yet |
+| Qwen3.8-9B-Distill | [Mac mini](mac-mini.md) | llama.cpp | `Q4_K_M`, 5.8 GB | 64k | not yet worked out | not yet |

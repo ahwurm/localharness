@@ -21,7 +21,7 @@ the numbers and the known issues.
 | [RTX 5090 workstation](rtx-5090.md) | 32 GB VRAM, 64 GB RAM | TESTED, Dec 2026 | Qwen4-35B-A3B, Swift Qwen3.8 Flash-Next, Qwen3.8-27B |
 | [DGX Spark](dgx-spark.md) | 128 GB unified, 273 GB/s | TESTED, Jun to Aug 2026 | Qwen3.8-27B, DeepSeek V4 Flash, Qwen3.6-35B-A3B, Qwen3.6-27B |
 | [8 GB GPU](rtx-4060.md) | 8 GB VRAM, 16 GB RAM, 272 GB/s | PROPOSED, Sep 2026 | Qwen3.8-9B-Distill |
-| [Mac mini](mac-mini.md) | 16 GB unified, 120 GB/s | PROPOSED, Jun 2026 | Qwen3.5-9B |
+| [Mac mini](mac-mini.md) | 16 GB unified, 120 GB/s | PROPOSED, Jun 2026 | Qwen3.8-9B-Distill |
 
 TESTED: every number was measured on that machine. PROPOSED: the configuration fits on paper or
 ran on a stand-in machine. The DGX Spark and 8 GB numbers come from servers started by hand,
