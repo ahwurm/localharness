@@ -4,14 +4,23 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.40.0] — 2026-12-21
 
 ### Added
-- **`browser.site_entries`** — machine-level only: which addresses are a list and the name of the button the site gives its older items, for each site host; an entry is checked each time the config is read and a mistake in one turns the browser plugin off until it is fixed, `localharness doctor` shows one row for each, and `browser expand` says when your config has no entry for a reader's hosts.
-- **`account_read` takes `next_page` for a reader you let open rows** — the harness clicks the list's own button for older items, which an entry in your machine-level config names, once for each page back, and returns that page's rows numbered; at most five pages each time the agent is asked; no site has an entry until you add one.
+- **`account_read` takes `next_page` for a reader you let open rows** — the harness turns the page by clicking the one control that an entry in your machine-level config names for that site's older items, once for each page back, in a fresh visit each time, and returns that page's rows numbered like the first. At most five further pages and 50 clicks each time the agent is asked. The agent gives no selector, key or address, only "next". A click that opens a window, leaves the list or asks for another document is stopped and returns nothing. Until you add an entry, nothing turns a page and the agent is told there is no entry.
+- **`browser.site_entries`** — machine-level only: for a site's host, which addresses are a list and the button, by its exact name, that shows its older items. The harness ships no site's entry. Entries are read when a session starts; a mistake in one turns the browser plugin off until it is fixed, `localharness doctor` shows one row for each entry, and `browser expand` says when your config has no entry for a reader's hosts.
 
 ### Changed
-- **A reader you already let open rows (`localharness browser expand`) can now also read later pages of a list where your config has an entry** — `--off` takes both away.
+- **A reader you already let open rows (`localharness browser expand`) can now also read further pages of a list where your config has an entry for its host** — the question says so, and `--off` takes both away.
+
+### Fixed
+- **`pydantic-core` is declared as a dependency** — the entry's validation imports it, and it was already installed with `pydantic`.
+
+### Known limitations
+- **No real site was tried.** Nothing here was run against a real mailbox or any real site: which control turns a real list's page, whether its page loads under the visit's host rules, and whether turning changes anything in an account are all unmeasured. The harness ships no site's entry for that reason. The click was run in a real browser against the tests' own invented pages only.
+- **One display language for each entry** — a control's name is read in the account's language, so an entry written for one language matches nothing in another.
+- **A list whose control adds rows to the page, where it does not replace them, never proves a turn** — each call ends as "ran out of time".
+- **A row whose text changes between two reads (an age, a counter) can make a repeated page look new.**
 
 ## [0.39.0] — 2026-12-20
 
