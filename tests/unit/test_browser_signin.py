@@ -1703,3 +1703,10 @@ async def test_the_sandbox_failure_line_names_the_command_with_the_sign_ins_name
         "unprivileged user namespaces): run localharness browser apparmor mail and follow what it prints. Or run the browser "
         "without its sandbox with browser.sandbox: false in the machine-level config.")
 
+
+
+    docs = " ".join((Path(__file__).parents[2] / "docs" / "plugins" / "browser.md").read_text().split())
+    docs = " ".join(Path(__file__).parents[2] / "docs" / "plugins" / "browser.md".read_text().split())
+    assert "`localharness browser apparmor [name]` prints the profile for the browser that sign-in would open" in docs
+    helps = " ".join(runner.invoke(browser_cmd.app, ["--help"], env={"COLUMNS": "400"}).output.replace("│", " ").split())
+    assert "apparmor Print the AppArmor profile the sign-in browser needs and the commands that install it. Installs nothing." in helps

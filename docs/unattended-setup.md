@@ -74,6 +74,8 @@ Each `missing:` line carries its command. localharness runs models on the GPU an
 
 `schema` is 1. `ok` is true when `failures` is empty. `failures` are the ids doctor collects, in order, each once; they are the stable part to test on. `rows` are the rows doctor prints: `status` is `pass`, `fail`, `warn` or `info`, `text` is the row's first line, and `detail` is there only when the row printed more lines. A row has no id and its text is display data, so read `ok` and `failures` and not `rows`.
 
+**`localharness browser apparmor [name]`** prints and changes nothing: the profile for the sign-in browser on a machine whose AppArmor restricts unprivileged user namespaces, then two commands, one line each, that install it with `sudo`. A script cannot run them; hand them to the person. Exit 0 when it printed, or when no profile is needed or one is already installed; exit 1 when no browser passes the harness's checks or its path is not safe in a profile.
+
 ## What the flags answer, and what they cannot
 
 - `--accept-offer` answers "Download {what}?" for the row `init --plan` shows, and adopts the record of its own fetch and nothing else: a model found on the machine, a record read from a running server, and a `llama-server` found on `PATH` are not adopted, and `model --autostart on --yes` then exits 2.
