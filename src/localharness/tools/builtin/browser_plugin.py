@@ -79,15 +79,10 @@ class Move(BaseModel):
             raise PydanticCustomError("keys", "the archive key and the menu key must differ")
         return self
 
-    @field_validator("archive_view")
+    @field_validator("archive_view", "label_view")
     @classmethod
-    def _archive(cls, value: str | None) -> str | None:
-        return _view(value, False)
-
-    @field_validator("label_view")
-    @classmethod
-    def _label(cls, value: str | None) -> str | None:
-        return _view(value, True)
+    def _views(cls, value: str | None, info) -> str | None:
+        return _view(value, info.field_name == "label_view")
 
 
 class SiteEntry(BaseModel):

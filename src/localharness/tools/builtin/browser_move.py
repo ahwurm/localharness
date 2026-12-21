@@ -459,7 +459,7 @@ class PuttingBack(Reads):
 
 
 def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, site: Site | None, sandbox: bool = True) -> tuple[str, bool]:
-    """Puts move `line` back under the sign-in's lock; what to tell the person and whether it was put back. BrowserRefused, LockHeld and FileNotFoundError as `bg.trusted_browser` and `bg.lock` raise them."""
+    """Puts move `line` back under the sign-in's lock: what to tell the person, and whether it was put back."""
     seq, place = line["seq"], line["place"]
     if site is None or (url := view_url(site, line)) is None:
         return NO_WAY.format(seq=seq, place=place), False
