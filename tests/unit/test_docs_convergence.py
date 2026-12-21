@@ -24,6 +24,7 @@ import pytest
 
 from localharness.agent.gate_types import PROTECTED_CONFIG_DIR_ENTRIES
 from localharness.channels.base import finding_item
+from localharness.cli.schedule import DOWN_LINE
 from localharness.cli.model_switch import LAUNCH_NO, LAUNCH_YES, ROW_LOCKED, ROW_WITHHELD
 from localharness.cli.plugins_cmd import CONSENT, THIRD_PARTY_CONFIRM
 from localharness.config.loader import (
@@ -2562,7 +2563,8 @@ def test_the_security_notes_describe_the_discord_session_unit_and_its_folder():
     for needle in ("`localharness start --channel discord --autostart on`",
                    "it loads no agent, skill, instruction file or MCP server from that folder",
                    "`localharness model --autostart on`",
-                   "has not been run across a reboot"):
+                   "has not been run across a reboot",
+                   DOWN_LINE):
         assert needle in dispatch
 
 

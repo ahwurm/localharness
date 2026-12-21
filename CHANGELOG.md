@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Added
+- **A scheduled run that finds no model server tells you** — one fixed line in your direct messages when a due run first finds none, once for each outage and never on a retry; `start --channel discord --autostart on` warns when model autostart is off and no server answers.
+
 ## [0.38.0] — 2026-12-20
 
 ### Added
