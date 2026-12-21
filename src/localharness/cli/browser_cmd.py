@@ -416,8 +416,8 @@ def apparmor(name: Annotated[Optional[str], typer.Argument(help="A sign-in; its 
             raise typer.Exit(0)
     base = resolve_config_dir(config_dir)
     old = bg.read_grants(bg.folder(base, name)) if name else []
-    if name and not old:
-        _fail(UNREADABLE.format(name=name) if (bg.folder(base, name) / "grant.json").exists() else f"There is no sign-in named {name}.")
+    if name and not old and (bg.folder(base, name) / "grant.json").exists():
+        _fail(UNREADABLE.format(name=name))
     try:
         path = str(bg.trusted_browser(old[0].browser if old else _settings(base).executable_path or None, base))
     except bg.BrowserRefused as e:
@@ -429,6 +429,8 @@ def apparmor(name: Annotated[Optional[str], typer.Argument(help="A sign-in; its 
         typer.echo(f"A profile for {path} is already in {visible_text(str(file))}. If login still cannot start it sandboxed, "
                    f"check that the profile allows userns and is not in complain mode, then load it with: sudo apparmor_parser -r {shlex.quote(str(file))}")
         raise typer.Exit(0)
+    if name and not old:
+        typer.echo(f"{name} has no sign-in yet, so this is for the browser a new sign-in opens.")
     lines = [line.format(path=path) for line in PROFILE_LINES]
     typer.echo(f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
                "unprivileged user namespaces), it needs this profile.\n")

@@ -1689,9 +1689,31 @@ def test_the_file_is_quoted_in_the_command(apparmor, cfg):
     assert f"load it with: sudo apparmor_parser -r '{apparmor.dir / 'my profile'}'" in apparmor_run(cfg).output
 
 
-def test_a_named_sign_in_with_no_grant_stops_as_the_other_commands_do(apparmor, cfg):
+def test_a_name_with_no_sign_in_yet_gets_a_note_then_the_profile_for_the_configured_browser(apparmor, cfg):
     got = apparmor_run(cfg, "nobody")
-    assert (got.exit_code, got.output) == (1, "There is no sign-in named nobody.\n")
+    plain = apparmor_run(cfg).output.splitlines()
+    lines = got.output.splitlines()
+    assert got.exit_code == 0 and lines[0] == "nobody has no sign-in yet, so this is for the browser a new sign-in opens."
+    assert lines[1:-1] == plain[:-1] and lines[-1] == "Then run localharness browser login nobody again."
+
+
+def test_the_three_outcomes_that_need_nothing_come_before_the_note(apparmor, cfg):
+    apparmor.enabled.write_text("N\n")
+    assert apparmor_run(cfg, "nobody").output == OFF + "\n"
+    apparmor.enabled.write_text("Y\n")
+    apparmor.sysctl.write_text("0\n")
+    assert apparmor_run(cfg, "nobody").output == UNRESTRICTED + "\n"
+    apparmor.sysctl.write_text("1\n")
+    (apparmor.dir / "p").write_text(f"profile example {apparmor.chrome.resolve()} {{\n}}\n")
+    assert "no sign-in yet" not in apparmor_run(cfg, "nobody").output
+
+
+def test_a_grant_that_cannot_be_read_still_gets_its_own_line(apparmor, cfg):
+    folder = bg.folder(cfg, "broken")
+    folder.mkdir(parents=True)
+    (folder / "grant.json").write_text("{")
+    got = apparmor_run(cfg, "broken")
+    assert (got.exit_code, got.output) == (1, browser_cmd.UNREADABLE.format(name="broken") + "\n")
 
 
 def test_a_reading_that_cannot_be_decoded_goes_on_to_print(apparmor, cfg):
