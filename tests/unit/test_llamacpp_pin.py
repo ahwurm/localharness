@@ -43,6 +43,17 @@ def test_an_unverified_module_says_so_above_the_data():
     assert ns["ARCHIVES"] == llamacpp_pin.ARCHIVES
 
 
+def test_a_gh_with_no_attestation_command_is_named_before_anything_is_fetched(monkeypatch, tmp_path, capsys):
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\n[ \"$1\" = attestation ] && exit 1\nexit 0\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(script, "_get", lambda url: pytest.fail("fetched"))
+    with pytest.raises(SystemExit, match="no attestation command"):
+        script.main(["b1"])
+    assert capsys.readouterr().out == ""
+
+
 def test_an_asset_with_no_digest_is_refused(monkeypatch):
     names = [n for names in script.asset_names("b1").values() for n in names]
     release = {"assets": [{"name": n, "size": 1, "digest": "sha256:" + "a" * 64} for n in names]}

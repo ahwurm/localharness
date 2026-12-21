@@ -79,9 +79,11 @@ def attest(tag: str, assets: dict[str, tuple[str, int, str]]) -> None:
 
 
 def main(argv: list[str]) -> None:
+    have_gh = shutil.which("gh") is not None
+    if have_gh and subprocess.run(["gh", "attestation", "verify", "--help"], capture_output=True).returncode:
+        sys.exit("this gh has no attestation command; a newer gh is needed")
     tag = argv[0] if argv else newest_named_tag()
     assets = pinned_assets(tag)
-    have_gh = shutil.which("gh") is not None
     if have_gh:
         attest(tag, assets)
     sys.stdout.write(render(tag, assets, unverified=not have_gh))
