@@ -23,6 +23,7 @@ start() and kept until the process ends; None takes none).
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -142,25 +143,81 @@ async def _hold_typing(typing: Callable[[Any], Any], conversation: Any) -> None:
         pass
 
 
+_FENCE_OPEN = re.compile(r" {0,3}(`{3,})([^`]*)")
+_FENCE_CLOSE = re.compile(r" {0,3}(`+) *")
+_FENCE_LANGUAGE = re.compile(r"[A-Za-z0-9_+-]+")
+
+
+def _fence(line: str) -> tuple[str, str] | None:
+    """The run and language of a backtick fence-opening line, else None."""
+    m = _FENCE_OPEN.fullmatch(line)
+    if not m:
+        return None
+    word = (m[2].split() or [""])[0]
+    return m[1], word if _FENCE_LANGUAGE.fullmatch(word) else ""
+
+
 def _chunk(text: str, limit: int) -> list[str]:
-    """Split text into <=limit pieces, preferring newline then space boundaries."""
+    """Split text into <=limit pieces at a newline, else a space, closing and reopening a code fence a cut falls in."""
     text = text or ""
-    if not text:
-        return []
-    if len(text) <= limit:
-        return [text]
     chunks: list[str] = []
+    fence = None  # (run, language, where the fence's content starts in text)
     while text:
-        if len(text) <= limit:
-            chunks.append(text)
+        head = f"{fence[0]}{fence[1]}\n" if fence else ""
+        win = limit - len(head)
+        if len(text) <= win:
+            chunks.append(head + text)
             break
-        cut = text.rfind("\n", 0, limit)
-        if cut < limit // 2:
-            cut = text.rfind(" ", 0, limit)
-        if cut < limit // 2:
-            cut = limit
-        chunks.append(text[:cut])
-        text = text[cut:].lstrip("\n")
+        narrowed = False
+        while True:
+            marks, state, run, off = [], fence, len(fence[0]) if fence else 0, 0
+            lines = text[: win + 1].split("\n")
+            for i, line in enumerate(lines):
+                opened = _fence(line)
+                run = max(run, len(opened[0])) if opened else run
+                if i < len(lines) - 1:
+                    closed = state and _FENCE_CLOSE.fullmatch(line)
+                    if closed and len(closed[1]) >= len(state[0]):
+                        state = None
+                    elif not state and opened:
+                        state = (*opened, off + len(line) + 1)
+                    marks.append((off + len(line), state))
+                off += len(line) + 1
+            at = lambda p: ([s for e, s in marks if e <= p] or [fence])[-1]  # noqa: E731
+
+            def whole_closing(rest, s):
+                m = _FENCE_CLOSE.fullmatch(rest)
+                return bool(m and len(m[1]) >= len(s[0]))
+
+            def ok(p):
+                s = at(p)
+                rest = text[p + (text[p] == "\n"):]
+                return not s or bool(text[s[2]:p].strip("\n")) and not whole_closing(rest.split("\n", 1)[0], s)
+
+            half = max(1, win // 2)
+            cut = next((p for c in "\n " for p in range(win - 1, half - 1, -1) if text[p] == c and ok(p)), None)
+            if cut is None:
+                cut, start = win, text.rfind("\n", 0, win) + 1
+                before = at(start - 1)
+                line = text[start:].split("\n", 1)[0]
+                on_fence_line = whole_closing(line, before) if before else _fence(line)
+                if start < cut and on_fence_line and start > 1:
+                    cut = start - 1
+                elif at(cut) and whole_closing(text[cut + (text[cut] == "\n"):], at(cut)):
+                    cut -= 1
+            state = at(cut)
+            if state and len(head) + run > limit // 4:
+                state = None
+            if state and not narrowed:
+                win, narrowed = win - 1 - run, True
+                continue
+            break
+        if state:
+            chunks.append(f"{head}{text[:cut]}\n{state[0]}")
+            fence, text = (state[0], state[1], 0), text[cut + (text[cut] == "\n"):]
+        else:
+            chunks.append(head + text[:cut])
+            fence, text = None, text[cut:].lstrip("\n")
     return chunks
 
 

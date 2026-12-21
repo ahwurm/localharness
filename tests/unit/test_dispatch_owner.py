@@ -16,7 +16,7 @@ from localharness.config.loader import ConfigLoader
 from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
-from localharness.dispatch.channel import PENDING_RESOLVED_LINES, PERMISSION_REACTIONS, InboundMessage
+from localharness.dispatch.channel import PENDING_RESOLVED_LINES, PERMISSION_REACTIONS, InboundMessage, _chunk
 from localharness.dispatch.config import DiscordSettings, DispatchConfig
 from localharness.dispatch.plugin import OWNER_LESS_LINE, DispatchPlugin
 from localharness.plugins.api import PluginContext, PluginPaths
@@ -1104,5 +1104,128 @@ async def test_a_full_owner_budget_drops_the_down_line_after_one_cut_line(fake):
         await ch.send_to_owner(DOWN_LINE)
         sent = [r[2] for r in fake.log if r[0] == "send"]
         assert sent == [OWNER_CUT_LINE.format(n=0)] and DOWN_LINE not in sent
+    finally:
+        await ch.stop()
+
+
+def _chunk_before(text, limit):
+    chunks = []
+    while text:
+        if len(text) <= limit:
+            chunks.append(text)
+            break
+        cut = text.rfind("\n", 0, limit)
+        if cut < limit // 2:
+            cut = text.rfind(" ", 0, limit)
+        if cut < limit // 2:
+            cut = limit
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    return chunks
+
+
+def _code(n, width=60):
+    return "\n".join(f"{i:04d} " + "c" * (width - 5) for i in range(n))
+
+
+def _sound(pieces, text, limit=2000, kept="`\n"):
+    assert pieces and all(0 < len(p) <= limit for p in pieces)
+    strip = str.maketrans("", "", kept)
+    assert "".join(pieces).translate(strip) == text.translate(strip)
+
+
+@pytest.mark.parametrize("info, opening", [("python", "```python"), ("c++", "```c++"), ("py!", "```"), ("", "```"), ("py thon", "```py")])
+def test_a_cut_inside_a_fence_closes_it_and_opens_it_again_with_its_language(info, opening):
+    text = f"intro\n```{info}\n{_code(80)}\n```\nafter"
+    pieces = _chunk(text, 2000)
+    assert len(pieces) == 3 and all(len(p) <= 2000 for p in pieces)
+    assert pieces[0].endswith("\n```") and pieces[1].startswith(opening + "\n") and pieces[-1].endswith("\n```\nafter")
+    opened = f"intro\n```{info}\n"
+    assert pieces[0].startswith(opened)
+    inner = [pieces[0][len(opened):-4], pieces[1][len(opening) + 1:-4], pieces[2][len(opening) + 1:]]
+    assert "".join(inner).replace("\n", "") == text[len(opened):].replace("\n", "")
+
+
+def test_a_four_backtick_fence_over_four_pieces_reopens_with_four_backticks():
+    text = "````\n" + _code(150) + "\n````"
+    pieces = _chunk(text, 2000)
+    assert len(pieces) == 5 and all(len(p) <= 2000 for p in pieces)
+    assert all(p.endswith("\n````") for p in pieces[:-1]) and all(p.startswith("````\n") for p in pieces[1:])
+    assert "".join(p.removeprefix("````\n").removesuffix("\n````") for p in pieces).replace("\n", "") == _code(150).replace("\n", "")
+
+
+@pytest.mark.parametrize("text", [
+    "plain words " * 400,
+    "line of prose\n" * 400,
+    "a" * 4500,
+    "~~~python\n" + _code(80) + "\n~~~",
+    "```\nshort\n```\n" + "prose line\n" * 300 + "```sh\nls\n```",
+])
+def test_a_reply_with_no_cut_in_a_backtick_fence_is_cut_as_before(text):
+    assert _chunk(text, 2000) == _chunk_before(text, 2000)
+
+
+def test_blank_lines_inside_a_fence_survive_a_cut():
+    text = "```\n" + "a" * 1994 + "\n\n\n" + "b" * 3000 + "\n```"
+    pieces = _chunk(text, 2000)
+    assert all(0 < len(p) <= 2000 for p in pieces)
+    assert any("a\n\n\nb" in p for p in pieces)
+
+
+def test_an_unclosed_fence_ends_where_the_reply_ends():
+    text = "```py\n" + _code(80)
+    pieces = _chunk(text, 2000)
+    assert pieces[0].endswith("\n```") and pieces[1].startswith("```py\n")
+    assert pieces[-1].startswith("```py\n") and pieces[-1].endswith(text[-60:]) and not pieces[-1].endswith("```")
+
+
+def test_a_cut_before_an_opening_line_adds_nothing():
+    text = "x" * 1100 + "\n```py\n" + "z" * 3000
+    assert _chunk(text, 2000)[0] == "x" * 1100
+
+
+def test_a_closing_line_across_the_window_edge_stays_whole_in_the_next_piece():
+    text = "```\n" + "a" * 1985 + "\n`````" + " " * 20 + "\ntail " * 50
+    pieces = _chunk(text, 2000)
+    assert all(0 < len(p) <= 2000 for p in pieces)
+    assert pieces[1].startswith("```\n`````" + " " * 20 + "\n")
+
+
+def test_a_closing_line_at_the_window_edge_is_not_cut_off_alone():
+    text = "```\n" + "a" * 1995 + "\n```"
+    pieces = _chunk(text, 2000)
+    assert all(0 < len(p) <= 2000 for p in pieces) and pieces[-1] != "```\n```"
+
+
+def test_a_first_window_that_ends_inside_a_fence_opened_late_leaves_room_to_close():
+    text = "p" * 89 + "\n```python\n" + ("b" * 99 + "\n") * 40 + "```"
+    assert max(map(len, _chunk(text, 2000))) <= 2000
+
+
+def test_a_fence_line_over_a_quarter_of_the_limit_is_cut_as_before():
+    text = "a" * 100 + "\n" + "`" * 600 + "\n" + ("c" * 80 + "\n") * 60
+    assert _chunk(text, 2000) == _chunk_before(text, 2000)
+
+
+@pytest.mark.parametrize("text", [
+    "```\n" + "x" * 3000,
+    "```\n" * 750,
+    "```" + " " * 3000 + "\nabc\n```" + " " * 3000,
+])
+def test_a_reply_made_to_stall_the_cut_still_ends(text):
+    pieces = _chunk(text, 2000)
+    _sound(pieces, text)
+    assert len(pieces) <= len(text) // (2000 - 8) + 2
+
+
+async def test_a_fenced_reply_to_the_owner_arrives_in_the_cut_pieces_one_message_each(fake):
+    text = "```python\n" + _code(80) + "\n```"
+    ch = await _channel(fake)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await ch.send_message(text)
+        sent = [r[2] for r in _posts(fake, "c10042")]
+        assert sent == _chunk(text, 2000) and len(sent) == 3
     finally:
         await ch.stop()
