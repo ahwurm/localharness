@@ -71,13 +71,15 @@ class BrowserConfig(BaseModel):
     def _hosts(cls, entries: dict[str, SiteEntry]) -> dict[str, SiteEntry]:
         from localharness.tools.builtin import browser_grant as bg
 
-        for key in entries:
+        def exact(key: str) -> bool:
             try:
-                if bg.host(key) == key:
-                    continue
+                return bg.host(key) == key
             except ValueError:
-                pass
-            raise PydanticCustomError("host", "{host}: the host must be exact: lower-case ASCII letters, digits, hyphens and dots, no wildcard, port or path", {"host": key})
+                return False
+
+        for key in entries:
+            if not exact(key):
+                raise PydanticCustomError("host", "{host}: the host must be exact: lower-case ASCII letters, digits, hyphens and dots, no wildcard, port or path", {"host": key})
         return entries
 
 
@@ -225,12 +227,12 @@ def _entry_rows(ctx: PluginContext) -> list[Check]:
         detail = (f"in the config file, which a running session reads at start; lists at {' or '.join(site.lists)}; "
                   f'clicks the button named "{site.older.name}"')
         if not using:
-            row = (f"{detail}; no reader can use it", "localharness browser expand <name> lets a reader of that host use it")
+            said, hint = f"{detail}; no reader can use it", "localharness browser expand <name> lets a reader of that host use it"
         elif not any(plain_url(g.sites, a) for g in using for a in site.lists):
-            row = (f"{detail}; its lists lie outside every page a reader may read", "change the entry's lists, or the sign-in's --site")
+            said, hint = f"{detail}; its lists lie outside every page a reader may read", "change the entry's lists, or the sign-in's --site"
         else:
-            row = (f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}", "")
-        rows.append(Check(name=f"browser-entry {host}", status="warn" if row[1] else "pass", detail=row[0], hint=row[1]))
+            said, hint = f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}", ""
+        rows.append(Check(name=f"browser-entry {host}", status="warn" if hint else "pass", detail=said, hint=hint))
     return rows
 
 

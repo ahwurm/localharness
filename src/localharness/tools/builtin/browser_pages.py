@@ -53,8 +53,12 @@ def entry(sites: Mapping[str, SiteEntry], host: str) -> Site | None:
     return (Site(tuple(f"https://{host}{path.removesuffix('/')}" for path in e.lists), e.older) if (e := sites.get(host)) else None)
 
 
+def bare(url: str) -> str:
+    return url.removesuffix("/")
+
+
 def listed(site: Site, url: str) -> bool:
-    return url.removesuffix("/") in site.lists
+    return bare(url) in site.lists
 
 
 def turned(earlier: Iterable[frozenset[str]], new: frozenset[str]) -> bool:

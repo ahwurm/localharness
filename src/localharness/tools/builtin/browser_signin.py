@@ -338,7 +338,7 @@ class AccountReadTool(Tool):
             return self.err(NOT_PLAIN.format(sites=", ".join(grant.sites)), error_type="validation_error")
         if next_page is not True and next_page is not False:
             return self.err(BAD_FLAG, error_type="validation_error")
-        numbers, page, spare = self._numbers, 1, None
+        numbers, page, reserved = self._numbers, 1, (0, 0)
         numbered = grant.expand and numbers is not None
         if next_page and not numbered:
             await self._record(bg.split_site(grant.sites[0])[0], "refused-url")
@@ -348,49 +348,54 @@ class AccountReadTool(Tool):
                 if got[2]:
                     await self._record(urlsplit(url).hostname or "", "refused-url")
                 return self.err(got[0], error_type=got[1] or "execution_error")
-            page, start, spare = got, 0, partial(numbers.spare, n=got - 1, turn=True)
+            page, start, reserved = got, 0, (got - 1, 1)
         elif start and numbered:
             if (page := numbers.on(url)) > 1 and not numbers.reserve(page - 1):
                 return self.err(NO_CLICKS.format(n=bg.TURN_CLICKS))
-            spare = partial(numbers.spare, n=page - 1)
+            reserved = (page - 1, 0)
         step = numbers.step(url, page - 1) if numbered else None
         call = f"account_read start_index={{}} for the next window{f' of page {page}' if page > 1 else ''}".format
-        return await self._through(grant, url, start, size, until, call, numbered=numbered, page=page, spare=spare, step=step,
+        return await self._through(grant, url, start, size, until, call, numbered=numbered, page=page, reserved=reserved, step=step, turn=step,
                                    says=step and (lambda out: turn_line(out.why, step.site, urlsplit(url).hostname or "")),
                                    lead=f"page {page}, " if page > 1 else "", proved=partial(numbers.proved, url) if next_page else None)
 
     async def _through(self, grant: bg.Grant, url: str, start: int, size: int, until: float, call: Callable[[int], str], *,
                        step: Any = None, numbered: bool = False, says: Callable[[Outcome], str | None] | None = None, page: int = 1,
                        lead: str = "", proved: Callable[[tuple[Row, ...]], str | None] | None = None,
-                       spare: Callable[..., None] | None = None, **meta: Any) -> ToolResult:
+                       reserved: tuple[int, int] = (0, 0), turn: Any = None, **meta: Any) -> ToolResult:
         """The call path of both tools: the browser, the lock, the grant compared under the lock, the time limit, the visit, the window with its judge, the record."""
         host = urlsplit(url).hostname or ""
-        back, turn = spare or (lambda *a, **k: None), getattr(step, "turn", step)
-        if hasattr(turn, "until"):
-            turn.until = _now() + self.timeout_s - 12
+        deadline, numbers = _now() + self.timeout_s - 12, self._numbers
+
+        def give(clicks: int, turns: int) -> None:
+            if numbers is not None:
+                numbers.refund(clicks, turns)
+
+        if turn:
+            turn.until = deadline
         try:
             browser = bg.trusted_browser(grant.browser, self._config_dir)
             held = bg.lock(self._folder)
         except bg.BrowserRefused as e:
-            back(False)
+            give(*reserved)
             await self._record(host, "failed")
             return self.err(str(e))
         except LockHeld:
-            back(False)
+            give(*reserved)
             await self._record(host, "in-use")
             return self.err(IN_USE.format(name=grant.name))
         except FileNotFoundError:
-            back(False)
+            give(*reserved)
             return self.err(GONE.format(name=self.sign_in))
         with held:
             if bg.read_grant(self._folder, self._agent) != grant:
-                back(False)
+                give(*reserved)
                 return self.err(GONE.format(name=self.sign_in))
             try:
                 try:
                     async with asyncio.timeout(self.timeout_s - 2):
                         out = await read_through(dataclasses.replace(grant, browser=str(browser)), url, self._folder / "profile",
-                                                 self._sandbox, getattr(turn, "until", _now() + self.timeout_s - 12), step)
+                                                 self._sandbox, deadline, step)
                 except TimeoutError:
                     out = Outcome("failed", why="slow" if turn else "")
                 text, shown, judged = out.text or "(the page has no text)", None, None
@@ -405,21 +410,21 @@ class AccountReadTool(Tool):
                     except Unchecked as e:
                         judged = str(e)
             except bg.BrowserRefused as e:
-                back(False)
+                give(*reserved)
                 await self._record(host, "failed")
                 return self.err(str(e))
             except BaseException:
-                back(bool(getattr(step, "clicked", False)))
-                if getattr(step, "clicked", False):
+                give(0 if step and step.clicked else reserved[0], reserved[1])
+                if step and step.clicked:
                     await self._kept(self._record(host, "failed", clicked=True))
                 raise
-            clicked = bool(getattr(step, "clicked", False))
-            if getattr(turn, "worked", False):
-                self._numbers.usable.add(host)
+            clicked = bool(step and step.clicked)
+            if turn and turn.worked:
+                numbers.sight(host)
             if out.why == "slow":
-                back(clicked)
+                give(0 if clicked else reserved[0], reserved[1])
             elif not clicked:
-                back(False, False)
+                give(reserved[0], 0)
             record = self._record(host, out.kind, out.refused, judged, clicked, remember=clicked or not out.why)
             await (self._kept(record) if clicked else record)
         if not_a_page:

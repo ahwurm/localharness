@@ -74,7 +74,7 @@ def desk(monkeypatch, cfg):  # noqa: F811
         d.calls.append((url, step))
         if step is None:
             return Outcome("ok", d.text, rows=d.rows)
-        step.clicked = True
+        step.click_asked()
         if d.script:
             await d.script(step)
         return d.opened
@@ -317,7 +317,7 @@ async def test_the_lines_the_reader_gets_for_each_way_a_visit_ends(desk):
     ]
     for outcome, click, line in cases:
         async def script(step, click=click):
-            step.clicked = click
+            step.opened = click
 
         desk.script, desk.opened, desk.numbers.calls = script, outcome, 0
         desk.sent.clear()
@@ -347,11 +347,11 @@ async def test_a_visit_that_runs_out_of_time_after_the_click_says_clicked_and_on
     monkeypatch.setattr(ExpandEmailTool, "timeout_s", 2.1)
 
     async def stuck_after(step):
-        step.clicked = True
+        step.click_asked()
         await asyncio.sleep(30)
 
     async def stuck_before(step):
-        step.clicked = False
+        step.opened = False
         await asyncio.sleep(30)
 
     for script, click, line in ((stuck_before, False, "expand_email could not load the page. Do not retry in this turn."),
@@ -368,7 +368,7 @@ async def test_a_call_cancelled_after_the_click_still_publishes_its_event_also_w
     gate, begun = asyncio.Event(), asyncio.Event()
 
     async def hang(step):
-        step.clicked = True
+        step.click_asked()
         begun.set()
         await asyncio.sleep(30)
 
@@ -398,7 +398,7 @@ async def test_a_visit_that_breaks_in_any_other_way_after_the_click_still_publis
     desk.sent.clear()
 
     async def breaks(step):
-        step.clicked = True
+        step.click_asked()
         raise RuntimeError("not a browser error")
 
     desk.script = breaks
@@ -413,7 +413,7 @@ async def test_a_call_cancelled_before_the_click_publishes_nothing_and_leaves_no
     begun = asyncio.Event()
 
     async def hang(step):
-        step.clicked = False
+        step.opened = False
         begun.set()
         await asyncio.sleep(30)
 
@@ -431,7 +431,7 @@ async def test_the_last_result_is_not_written_when_the_step_ended_before_the_cli
     before = desk.last()
     for outcome in (Outcome("failed", why="moved"), Outcome("failed", why="shut")):
         async def not_yet(step):
-            step.clicked = False
+            step.opened = False
 
         desk.opened, desk.script, desk.numbers.calls = outcome, not_yet, 0
         await desk.expand.run(n=n)
@@ -922,7 +922,7 @@ def book(desk, monkeypatch):
 
     async def plain(step):
         if isinstance(step, Opening):
-            step.clicked = True
+            step.click_asked()
             return desk.opened
         return Outcome("ok", desk.text, rows=desk.rows)
 
@@ -1375,14 +1375,16 @@ def test_the_clicks_of_a_run_are_reserved_up_to_fifty_and_a_reservation_that_did
     n = Numbers(SITES)
     assert n.reserve(49) and n.reserve(1) and not n.reserve(1) and n.clicks == 50 and n.reserve(0)
     n.turns = 3
-    n.spare(False, True, n=4, turn=True)
+    n.refund(4, 1)
     assert (n.turns, n.clicks) == (2, 46)
-    n.spare(True, True, n=4, turn=True)
+    n.refund(turns=1)
     assert (n.turns, n.clicks) == (1, 46)
-    n.spare(False, False, n=6, turn=True)
+    n.refund(clicks=6)
     assert (n.turns, n.clicks) == (1, 40)
-    n.spare(False)
+    n.refund()
     assert (n.turns, n.clicks) == (1, 40)
+    n.sight("calendar.example")
+    assert n.usable == {"calendar.example"}
 
 
 async def test_the_proof_that_rows_are_another_page_is_kept(book):

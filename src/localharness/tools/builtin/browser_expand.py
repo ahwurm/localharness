@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import (
-    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, entry, find, listed, turn_line, turned, vetted)
+    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, bare, entry, find, listed, turn_line, turned, vetted)
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
@@ -39,10 +39,6 @@ MOVED_LATER = ("That row was not found on page {page}; the list has probably shi
                "reply which mail you could not open.")
 
 
-def _at(url: str) -> str:
-    return url.removesuffix("/")
-
-
 class Numbers:
     """What one run of a reader was shown: a number for each row it could open, given once, which of them work now, which page each list is on and how many pages were turned."""
 
@@ -64,7 +60,7 @@ class Numbers:
             return NO_ENTRY.format(host=host), None, True
         if not listed(site, url):
             return NO_WHERE.format(at=" or ".join(site.lists)), None, True
-        if (at := _at(url)) not in self.keys:
+        if (at := bare(url)) not in self.keys:
             return NOT_READ, "validation_error", True
         if self.turns >= bg.PAGE_CALLS:
             return NO_MORE.format(n=bg.PAGE_CALLS), None, False
@@ -80,10 +76,13 @@ class Numbers:
         self.clicks += n
         return True
 
-    def spare(self, clicked: bool, whole: bool = True, *, n: int = 0, turn: bool = False) -> None:
-        """Gives back the reserved `n` clicks unless one was made, and the counted turn when `whole`."""
-        self.turns -= turn and whole
-        self.clicks -= 0 if clicked else n
+    def refund(self, clicks: int = 0, turns: int = 0) -> None:
+        self.clicks -= clicks
+        self.turns -= turns
+
+    def sight(self, host: str) -> None:
+        """Notes that the control `host` names was seen to work in this run."""
+        self.usable.add(host)
 
     def step(self, url: str, count: int) -> Turn | None:
         """The step that turns `count` pages at `url`, or looks once for the control when `count` is 0 and none was seen on this host; None when the host has no entry for `url`."""
@@ -92,12 +91,12 @@ class Numbers:
         return Turn(site, count, float("inf"), host in self.usable) if site and listed(site, url) and (count or host not in self.usable) else None
 
     def on(self, url: str) -> int:
-        return self.page.get(_at(url), 1)
+        return self.page.get(bare(url), 1)
 
     def proved(self, url: str, rows: Sequence[Row]) -> str | None:
         """The line that says why `rows` are not a page after those read at `url`, if they are not."""
         new = frozenset(row_key(r.text) for r in rows if r.opens)
-        return NO_ROWS if not new else None if turned(self.keys[_at(url)].values(), new) else NO_NEXT
+        return NO_ROWS if not new else None if turned(self.keys[bare(url)].values(), new) else NO_NEXT
 
     def _number(self, pair: tuple[str, int, str]) -> int:
         if pair not in self.of:
@@ -111,7 +110,7 @@ class Numbers:
     def mark(self, url: str, page: int, rows: Sequence[Row], window: Window) -> str:
         """The window's text with `[n] ` in front of each row it shows that can be opened; a withheld row's number stops working."""
         keys = [row_key(r.text) for r in rows]
-        held, opening = _at(url), frozenset(k for k, r in zip(keys, rows) if r.opens)
+        held, opening = bare(url), frozenset(k for k, r in zip(keys, rows) if r.opens)
         self.page[held] = page
         self.keys[held] = {page: opening} if page == 1 and window.start == 0 else {**self.keys.get(held, {}), page: opening}
         once, text = Counter(keys), window.text
@@ -138,7 +137,7 @@ async def click_once(step, look: Callable[[], Awaitable[Any]], clean: Callable[[
         return "moved"
     if not clean():
         return "shut"
-    step.clicked = True
+    step.click_asked()
     await again.click(timeout=CLICK_S * 1000)
     return ""
 
@@ -157,6 +156,9 @@ class Turn:
     found: bool
     clicked: bool = False
     worked: bool = False
+
+    def click_asked(self) -> None:
+        self.clicked = True
 
     async def _look(self, page):
         await rest_pointer(page)
@@ -205,9 +207,8 @@ class Opening:
     def clicked(self) -> bool:
         return self.opened or bool(self.turn and self.turn.clicked)
 
-    @clicked.setter
-    def clicked(self, value: bool) -> None:
-        self.opened = value
+    def click_asked(self) -> None:
+        self.opened = True
 
     async def _link(self, page, index: int, text: str):
         if (link := await page_link(page, index, text)) is None:
@@ -298,4 +299,4 @@ class ExpandEmailTool(AccountReadTool):
         step = Opening(key, Turn(site, page - 1, until, host in numbers.usable) if page > 1 else None)
         call = f"expand_email n={n} start_index={{}} for the next window (one more call)".format
         return await self._through(grant, url, start, size, until, call, step=step, says=partial(_says, step, page, site, host), page=page,
-                                   spare=partial(numbers.spare, n=page - 1), n=n)
+                                   reserved=(page - 1, 0), turn=step.turn, n=n)

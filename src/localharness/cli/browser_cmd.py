@@ -39,6 +39,7 @@ EXPANDS = f"""  in a list of mails that opens the mail, and the mail may then be
   which rows it opens is its choice, and text on a page can ask it to
   the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
   at most {bg.EXPAND_CALLS} times each time the agent is asked to open a row, and you are not asked for each one"""
+EXPANDS_LAST = EXPANDS.splitlines()[-1]
 ALLOWS = "open rows and read further pages"
 PAGING_LINE = ('  it can also read the next pages of a list at {host} by clicking the button your config names there, "{name}", which does '
                "what that button does on the site; which pages it reads is its choice, and text on a page can ask it to")
@@ -68,28 +69,31 @@ def _valid(check, value: str) -> str:
         _fail(str(e))
 
 
-def _settings(config_dir: Path) -> Any:
-    """browser.* as a session reads it; the two keys a sign-in uses are machine-level only."""
+def _section(config_dir: Path) -> Any:
+    """The resolved `browser` section, or None when it could not be read."""
     from localharness.config.loader import ConfigLoader
     from localharness.plugins.resolve import resolve
+
+    return resolve(ConfigLoader(config_dir=config_dir)).settings.get("browser")
+
+
+def _settings(config_dir: Path) -> Any:
+    """browser.* as a session reads it; the two keys a sign-in uses are machine-level only."""
     from localharness.tools.builtin.browser_plugin import BrowserConfig
 
-    found = resolve(ConfigLoader(config_dir=config_dir)).settings.get("browser")
+    found = _section(config_dir)
     return found.config if found is not None else BrowserConfig()
 
 
 def _paging(config_dir: Path, grant: bg.Grant) -> list[str]:
     """The question's lines about further pages and its last line: a line for each host with an entry, else why there is none."""
-    from localharness.config.loader import ConfigLoader
-    from localharness.plugins.resolve import resolve
-
-    found = resolve(ConfigLoader(config_dir=config_dir)).settings.get("browser")
+    found = _section(config_dir)
     hosts = list(dict.fromkeys(bg.split_site(s)[0] for s in grant.sites))
     if found is None:
-        return [BAD_SECTION_LINE, EXPANDS.splitlines()[-1]]
+        return [BAD_SECTION_LINE, EXPANDS_LAST]
     entries = found.config.site_entries
     lines = [PAGING_LINE.format(host=h, name=entries[h].older.name) for h in hosts if h in entries]
-    return [*lines, PAGING_LAST] if lines else [NO_ENTRY_LINE.format(hosts=", ".join(hosts)), EXPANDS.splitlines()[-1]]
+    return [*lines, PAGING_LAST] if lines else [NO_ENTRY_LINE.format(hosts=", ".join(hosts)), EXPANDS_LAST]
 
 
 def _audit(config_dir: Path, name: str, agent: str | None, before: Any, after: Any) -> None:
