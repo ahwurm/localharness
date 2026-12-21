@@ -9,6 +9,7 @@ All notable changes to LocalHarness are documented here. The format follows
 ### Added
 - **A scheduled run that finds no model server tells you** — one fixed line in your direct messages when a due run first finds none, once for each outage and never on a retry; `start --channel discord --autostart on` warns when model autostart is off and no server answers.
 - **`localharness browser apparmor` prints the AppArmor profile your sign-in browser needs and two commands that install it** — one command to a line, no heredoc to paste; it installs nothing and runs no `sudo`. It says when no profile is needed or one is already installed. The `login` line that says the browser cannot start sandboxed now names it.
+- **`localharness model --status` says whether a model is served and by what** — the configured endpoint, the default ports and what autostart is doing, ending in a `served:` line, in one command that changes nothing and exits 1 when no model is served.
 
 ### Fixed
 - **A long reply keeps its code blocks whole** — when Discord's 2000-character limit cuts a reply inside a code block, the block is closed at the end of one message and opened again, with its language, at the start of the next.

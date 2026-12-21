@@ -2678,3 +2678,27 @@ def test_run_doc_bites(run_doc_home, old, new):
 def test_security_md_stays_short_enough_to_read_whole():
     """SECURITY.md stays under 60,000 bytes so it can be read whole."""
     assert len(_read("SECURITY.md").encode()) < 60_000
+
+
+MODEL_STATUS_NEEDLES = (
+    "says whether a model is served and by what, and changes nothing",
+    "a `served:` line that answers the question",
+    "The exit code follows your configured endpoint: 0 when it lists a model, 1 when it does not",
+    "It dials the default ports and your configured endpoint only, and waits up to 2 seconds for each")
+
+
+def check_model_status_doc(text: str) -> list[str]:
+    """docs/unattended-setup.md says what `localharness model --status` prints, how it exits and what it dials."""
+    body = " ".join((section(text, "## What each command prints and exits with") or "").split())
+    return [f"docs/unattended-setup.md does not say {n}" for n in MODEL_STATUS_NEEDLES if n not in body]
+
+
+def test_model_status_doc_live():
+    assert check_model_status_doc(_read("docs/unattended-setup.md")) == []
+
+
+def test_model_status_doc_bites():
+    text = _read("docs/unattended-setup.md")
+    for needle in MODEL_STATUS_NEEDLES:
+        assert check_model_status_doc(_swap(text, needle, "x")) == [f"docs/unattended-setup.md does not say {needle}"]
+    assert len(check_model_status_doc("## Nothing\n")) == len(MODEL_STATUS_NEEDLES)
