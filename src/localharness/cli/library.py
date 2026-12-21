@@ -1375,10 +1375,12 @@ def offer(config_path: Path, *, person: bool, accept: bool = False) -> InitRecor
     choice = reference_row(config_path)
     if accept:
         return _accepted(config_path, choice, person=person)
+    result, code = plan_result(choice)
+    if code:
+        err_console.print(result, markup=False, soft_wrap=True)
+        return None
     rows, memory = choice.rows, choice.memory
     sensed = row = choice.sensed
-    if row is None:
-        return None
     build = _build_for(row, choice, global_dir)
     _tell_install(row, global_dir, build)
     answer = _download_question(row, memory, global_dir, rows=True, person=person, build=build)

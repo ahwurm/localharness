@@ -18,9 +18,11 @@ from localharness.cli.workspace import shown_path
 from localharness.config import trust
 from localharness.provider import autosense
 from localharness.provider import server as managed_server
+from localharness.provider.llamacpp_runtime import NoBuild
 from localharness.provider.refarch import DGX_SPARK, MAC_MINI, RTX_4060
 from tests.unit.interview_support import CANCEL, UNREACHED, scripted
 from tests.unit.test_init_core_setup import _Asked, _detect, _exited, _flat, _hermetic, _init, _terminal  # noqa: F401
+from tests.unit.test_init_plan import MACHINES, lab, lines  # noqa: F401
 from tests.unit.test_init_discovery_records import _model, _not_found, _projector
 
 SMI = "24564, 32607\n"
@@ -32,11 +34,23 @@ def _row(hf, **over):
     return replace(RTX_4060, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), **over)
 
 
+def _reading(platform, machine, smi):
+    if platform == "darwin" and machine == "arm64":
+        return autosense.GpuReading("apple", unified=True)
+    if smi is None:
+        return autosense.GpuReading()
+    mib = autosense._memory(smi)
+    return autosense.GpuReading("nvidia", "ok", name="RTX", cuda=(12, 8), compute_cap=(8, 9),
+                                free=mib and mib[0] * 2**20, total=mib and mib[1] * 2**20)
+
+
 class Box(SimpleNamespace):
-    def at(self, *, platform="linux", machine="x86_64", smi=None, ram=(16e9, 12e9), llama=False, vllm=False, rows=None):
+    def at(self, *, platform="linux", machine="x86_64", smi=SMI, ram=(16e9, 12e9), llama=False, vllm=False, rows=None):
         self.monkeypatch.setattr(sys, "platform", platform)
         self.monkeypatch.setattr(library.platform, "machine", lambda: machine)
         self.monkeypatch.setattr(autosense, "_run_nvidia_smi", lambda: smi)
+        self.monkeypatch.setattr(autosense, "gpu_reading", lambda: _reading(platform, machine, smi))
+        self.monkeypatch.setattr(library.llamacpp_runtime, "choose_build", lambda *_: NoBuild("stubbed"))
         self.monkeypatch.setattr(autosense, "_read_meminfo",
                                  lambda: None if ram is None else {"MemTotal": int(ram[0]), "MemAvailable": int(ram[1])})
         self.monkeypatch.setattr(library, "REF_ARCHS", rows if rows is not None else (self.row,))
@@ -78,7 +92,7 @@ def test_enter_downloads_the_small_row_and_records_exactly_that_file(box, monkey
 
     [asked] = script.asked
     size = f"{box.row.bytes / 1e9:.1f} GB"
-    assert asked.question == f"Download Qwen3.8-9B-Q4_K_M.gguf ({size} of weights, 9.6 GB of free memory)?"
+    assert asked.question == f"Download Qwen3.8-9B-Q4_K_M.gguf ({size} of weights, 23.2 GB of free memory)?"
     assert [o.label for o in asked.options] == ["Download it", "Show the other rows", "Not now"]
     assert asked.options[0].hint == library.SMALL_ROW_HINT and asked.default == 0 and asked.cancel == "not-now"
     assert box.calls == [{"repo": box.row.repo, "file": box.row.file, "revision": box.row.revision}]
@@ -165,18 +179,16 @@ def test_a_linux_nvidia_box_with_vllm_is_offered_the_spark_row_sized_by_the_gpu_
     assert script.asked[0].options[0].hint == "download Qwen/Qwen3.6-27B-FP8"
 
 
-def test_a_cpu_only_linux_box_is_never_offered_the_spark_row(box, monkeypatch):
-    box.at(vllm=True, rows=(box.row, DGX_SPARK, MAC_MINI))
-    script = scripted(monkeypatch, "rows", CANCEL)
+def test_a_cpu_only_linux_box_is_offered_no_row_and_told_why(box, monkeypatch, capsys):
+    box.at(smi=None, vllm=True, rows=(box.row, DGX_SPARK, MAC_MINI))
+    script = scripted(monkeypatch)
 
-    library.offer(box.cfg, person=True)
-
-    assert _question(script).startswith("Download Qwen3.8-9B-Q4_K_M.gguf")
-    assert [o.key for o in script.asked[1].options] == [box.row.key]
+    assert library.offer(box.cfg, person=True) is None and script.asked == []
+    assert capsys.readouterr().err.startswith(library.RESULT_NO_GPU)
 
 
 def test_darwin_arm64_with_llama_server_is_offered_the_mini_row_and_no_install_line(box, monkeypatch, capsys):
-    box.at(platform="darwin", machine="arm64", llama=True, rows=(box.row, DGX_SPARK, MAC_MINI))
+    box.at(platform="darwin", machine="arm64", smi=None, llama=True, rows=(box.row, DGX_SPARK, MAC_MINI))
     monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
     script = scripted(monkeypatch, "not-now")
 
@@ -187,26 +199,33 @@ def test_darwin_arm64_with_llama_server_is_offered_the_mini_row_and_no_install_l
     assert library.INSTALL_LINES["darwin"] not in capsys.readouterr().out
 
 
-def test_memory_that_cannot_be_read_offers_the_smallest_row_and_says_what_it_needs(box, monkeypatch):
-    def no_sysconf(_name):
-        raise ValueError
+def test_a_gpu_whose_memory_cannot_be_read_is_offered_no_row(box, monkeypatch, capsys):
+    box.at(smi="[N/A], [N/A]\n", rows=(box.row, replace(DGX_SPARK, needs=None)))
+    script = scripted(monkeypatch)
 
-    box.at(ram=None, vllm=True, smi=None, rows=(box.row, replace(DGX_SPARK, needs=None)))
-    monkeypatch.setattr(os, "sysconf", no_sysconf)
+    assert library.offer(box.cfg, person=True) is None and script.asked == []
+    assert capsys.readouterr().err.startswith(library.RESULT_NO_MEMORY)
+
+
+def test_a_row_the_gpu_cannot_hold_is_offered_no_row(box, monkeypatch, capsys):
+    box.at(smi="4000, 4096\n", rows=(replace(box.row, bytes=9_000_000_000),))
+    script = scripted(monkeypatch)
+
+    assert library.offer(box.cfg, person=True) is None and script.asked == []
+    assert capsys.readouterr().err.startswith("result: does not run here — 3.8 GB of usable GPU memory is less than")
+
+
+@pytest.mark.parametrize("name", MACHINES)
+def test_the_offer_and_the_plan_pick_the_same_row(lab, box, monkeypatch, name):
+    machine, code, _ = MACHINES[name]
+    planned = next((line[5:].split(" ")[0] for line in lines(lab(machine)) if line.startswith("row: ")), None)
+    _terminal(monkeypatch)
     script = scripted(monkeypatch, "not-now")
 
-    library.offer(box.cfg, person=True)
+    library.offer(lab.cfg, person=True)
 
-    assert _question(script) == "Download Qwen/Qwen3.6-27B-FP8 (30.9 GB, needs about 30.9 GB)?"
-
-
-def test_a_row_the_memory_cannot_hold_is_not_said_to_fit(box, monkeypatch):
-    box.at(ram=(8e9, 6e9), rows=(replace(box.row, bytes=9_000_000_000),))
-    script = scripted(monkeypatch, "not-now")
-
-    library.offer(box.cfg, person=True)
-
-    assert "needs about" in _question(script) and "free memory" not in _question(script)
+    row = next((r for r in machine.rows if r.key == planned), None)
+    assert [row and (row.file or row.repo) in a.question for a in script.asked] == ([True] if row else [])
 
 
 def test_win32_has_no_row_and_nothing_is_asked(box, monkeypatch):

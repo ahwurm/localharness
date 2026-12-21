@@ -61,6 +61,7 @@ def guided(tmp_path, monkeypatch):
     for name in ("Confirm", "IntPrompt", "Prompt"):
         monkeypatch.setattr(init_cmd, name, _Asked)
     monkeypatch.setattr(autosense, "_run_nvidia_smi", lambda: "100000, 131072\n")
+    monkeypatch.setattr(autosense, "gpu_reading", lambda: autosense.GpuReading("nvidia", "ok", free=100000 * 2**20, total=131072 * 2**20))
     monkeypatch.setattr(library, "which_outside_cwd", lambda _n: None)
     monkeypatch.setattr(managed_server, "vllm_binary", lambda _d: (VLLM, "on PATH"))
     monkeypatch.setattr(managed_server, "find_vllm", lambda _d: VLLM)
