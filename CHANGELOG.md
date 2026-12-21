@@ -4,7 +4,7 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.38.0] — 2026-12-20
 
 ### Added
 - **An agent can have several schedules** — `schedule` is one mapping as before or a list of up to 6, each with its own cron, zone and task. Each entry is approved by itself: `--autostart on` shows every entry and asks once, changing one entry waits for approval of that entry alone and the others keep running, and `--autostart status` shows each with its next and last run. A missed time runs once for each entry, the oldest first, one after the other. A schedule you approved before keeps running with no new question.
@@ -15,6 +15,17 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`localharness init --no-input --accept-offer` fetches the model of your reference row, checked against its pinned size and sha256.**
 - **`localharness model --autostart on --yes` arms autostart with no terminal and asks nothing** (`--autostart off --yes` removes it the same way); it confirms nothing, so it arms only a llama.cpp record your machine already holds, on the build `runtime install` put in the config folder, in the default config folder, with a fixed `PATH` (a vLLM record is armed on a terminal); it now also checks that the binary and the model file are there before it arms anything.
 - **`docs/runtimes/llamacpp.md` no longer says there is no PATH fallback where `init` and `start` record one**, and `localharness start --help` says that `--no-input` with no config exits 78. `docs/unattended-setup.md` is the six commands that set localharness up with nobody at the terminal, what each prints and exits with, and the shape of `doctor --json`.
+
+### Changed
+- **The Mac mini reference row runs on llama.cpp** — it offers the 9B Qwen3.8 distill GGUF (`Q4_K_M`, 5.8 GB) with a pinned revision and checksum, where it offered an MLX build that needed vllm-metal. On a Mac with llama.cpp installed it is the row `init` picks.
+
+### Fixed
+- **`localharness doctor` no longer prints the user name and password of an endpoint URL in the config.**
+
+### Known limitations
+- **`runtime install llamacpp` and `init --no-input --accept-offer` were run for real only on Linux with an NVIDIA GPU** — the llama.cpp builds for macOS, AMD and arm64, and Windows, were not run, and the model download of `--accept-offer` was not run on a real machine.
+- **`model --autostart on --yes` was not armed on a real machine**, and the six commands of `docs/unattended-setup.md` were not run on a clean machine or in a container.
+- **pairing, two scheduled messages from two entries and the dispatch page's live checklist were not tried on a real Discord server.**
 
 ## [0.37.0] — 2026-12-20
 

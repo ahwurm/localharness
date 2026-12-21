@@ -827,7 +827,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]`, `## [0.38.0]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -836,7 +836,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.38.0]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1669,7 +1669,7 @@ SEVERAL_SCHEDULES_NEEDLES = {
         "It asks again only when the cron, the zone or the task of an entry has changed.",
     ),
     "CHANGELOG.md": (
-        "## [Unreleased] ### Added - **An agent can have several schedules** — `schedule` is one mapping as before or a list of up to 6",
+        "## [0.38.0] — 2026-12-20 ### Added - **An agent can have several schedules** — `schedule` is one mapping as before or a list of up to 6",
         "A missed time runs once for each entry, the oldest first, one after the other. A schedule you approved before keeps running with no new question.",
     ),
 }
@@ -1684,6 +1684,40 @@ def test_the_docs_say_an_agent_can_have_several_schedules(rel):
 
 def _flat_of(text: str) -> str:
     return " ".join(text.split())
+
+
+RELEASE_0_38_0_HEADER = "## [0.38.0] — 2026-12-20"
+RELEASE_0_38_0_NEEDLES = (
+    "### Added",
+    "**An agent can have several schedules**",
+    "`localharness plugins pair dispatch` adds your Discord account to the allow list",
+    "`localharness init --plan` prints what this machine can run and changes nothing",
+    "`localharness doctor --json` prints the same checks as JSON with the same exit code",
+    "`localharness runtime install llamacpp` fetches a pinned llama.cpp build that uses your GPU",
+    "`localharness init --no-input --accept-offer` fetches the model of your reference row",
+    "`localharness model --autostart on --yes` arms autostart with no terminal and asks nothing",
+)
+
+
+def check_0_38_0_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.38.0 entry exists and names the schedules, the pairing and the setup with nobody at the terminal."""
+    found = re.search(rf"^{re.escape(RELEASE_0_38_0_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_38_0_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.38.0 entry does not say {n}" for n in RELEASE_0_38_0_NEEDLES if n not in flat]
+
+
+def test_the_0_38_0_changelog_entry_live():
+    assert check_0_38_0_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_38_0_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_38_0_NEEDLES:
+        assert check_0_38_0_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.38.0 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_38_0_HEADER} entry"]
+    assert check_0_38_0_entry(_swap(good, RELEASE_0_38_0_HEADER, "## [0.38.0] — 2026-12-11")) == missing
 
 
 def _good_changelog() -> str:
