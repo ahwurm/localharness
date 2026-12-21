@@ -188,12 +188,11 @@ async def test_a_control_never_seen_usable_is_not_known_and_the_plain_read_of_su
     assert (lab.events[-1].outcome, lab.events[-1].clicked) == ("failed", False)
 
 
-async def test_a_site_that_adds_a_fragment_to_its_address_on_each_turn_is_stopped_at_the_second_click(lab):
+async def test_a_site_that_adds_a_fragment_to_its_address_on_each_turn_is_stopped_at_its_first_turn(lab):
     lab.config["hash"] = True
     await read(lab)
-    assert (await turn(lab)).success
     got = await turn(lab)
-    assert got.error == lab.line("stopped") and lab.events[-1].clicked
+    assert got.error == lab.line("stopped") and got.output == "" and lab.events[-1].clicked and lab.numbers.on(LIST) == 1
 
 
 @pytest.mark.parametrize("nav", ["navigate", "popup", "push"], ids=["asks for a document", "opens a window", "leaves the list's address"])
