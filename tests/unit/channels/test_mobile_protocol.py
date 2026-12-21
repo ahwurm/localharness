@@ -99,8 +99,9 @@ def test_the_fields_recorded_without_a_bump_are_optional_and_unread_by_the_page(
     assert not {"asks", "touched", "card"} & set(defs["PermissionRequest"].get("required", []))
     assert "disposable" not in schemas["TurnStarted"].get("required", [])
     assert "ending" not in schemas["TaskComplete"].get("required", [])
+    assert not {"pressed", "stopped"} & set(schemas["SignInRead"].get("required", []))
     html = (PACKAGED_UI_DIR / "index.html").read_text(encoding="utf-8")
-    assert not re.search(r"data\.staged\b|request\.(asks|touched|card)\b|data\.disposable\b|data\.ending\b", html)
+    assert not re.search(r"data\.staged\b|request\.(asks|touched|card)\b|data\.disposable\b|data\.ending\b|data\.pressed\b|data\.stopped\b", html)
 
 
 def test_every_frame_is_described():

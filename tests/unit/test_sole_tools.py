@@ -203,3 +203,41 @@ async def test_a_started_session_gives_a_sign_ins_agent_its_tool_and_loads_it_fr
     assert [t.info().name for t in runner["base_registry"].sole_tools("reader")] == ["account_read"]
     assert runner["base_registry"].sole_tools("solo") == ()
     assert runner["load_agent"]("reader").role == "machine reader"
+
+
+MOVE_ENTRY = {"mail.example": {"lists": ["/mail/inbox/"], "older": {"role": "button", "name": "Older"},
+                               "move": {"archive_key": "y", "menu_key": "m", "id_attr": "data-thread", "back_entry": "Home"}}}
+
+
+async def tools_of(tmp_path, entries, **fields):
+    from types import SimpleNamespace
+
+    from localharness.tools.builtin import browser_grant as bg
+    from localharness.tools.builtin.browser_plugin import BrowserConfig, BrowserPlugin
+
+    folder = bg.folder(tmp_path, "google")
+    bg.make_private(folder)
+    bg.write_grants(folder, (bg.Grant("google", "reader", ("mail.example/mail",), (), "", "/b/chrome", "2026-12-11T09:00:00Z", **fields),), replace=True)
+    ctx = SimpleNamespace(paths=SimpleNamespace(global_config_dir=tmp_path), tools=SimpleNamespace(), bus=None, idle_llm=None,
+                          config=BrowserConfig.model_validate({"site_entries": entries}))
+    await BrowserPlugin().start(ctx)
+    return ctx.tools.sole_tools("reader")
+
+
+@pytest.mark.parametrize("entries, fields, names", [
+    (MOVE_ENTRY, {}, ["account_read"]),
+    (MOVE_ENTRY, {"expand": True}, ["account_read", "expand_email"]),
+    (MOVE_ENTRY, {"places": ("archive",)}, ["account_read", "move_email"]),
+    (MOVE_ENTRY, {"expand": True, "places": ("archive",)}, ["account_read", "expand_email", "move_email"]),
+    ({}, {"places": ("archive",)}, ["account_read"]),
+    ({"mail.example": {k: v for k, v in MOVE_ENTRY["mail.example"].items() if k != "move"}}, {"places": ("archive",)}, ["account_read"]),
+])
+async def test_a_reader_gets_the_tools_of_what_it_was_given_and_move_email_only_where_an_entry_holds_a_move_part(tmp_path, entries, fields, names):
+    tools = await tools_of(tmp_path, entries, **fields)
+    assert [t.name for t in tools] == names
+
+
+async def test_the_tools_of_a_reader_that_moves_share_one_table_of_numbers(tmp_path):
+    tools = await tools_of(tmp_path, MOVE_ENTRY, expand=True, places=("archive",))
+    assert len({id(t._numbers) for t in tools}) == 1 and tools[0]._numbers is not None
+    assert (await tools_of(tmp_path, MOVE_ENTRY))[0]._numbers is None

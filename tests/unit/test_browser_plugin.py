@@ -2013,3 +2013,16 @@ def test_doctor_shows_an_entry_with_a_fragment_as_written_and_tests_the_path_a_r
     assert (row.status, row.hint) == ("pass", "") and "lists at https://mail.example/mail/inbox#box;" in row.detail
     (row,) = entry_rows(machine, {"mail.example": {**MAIL_ENTRY["mail.example"], "lists": ["/other/#box"]}})
     assert row.status == "warn" and row.detail.endswith("; its lists lie outside every page a reader may read")
+
+
+def test_doctor_names_the_keys_in_force_for_an_entry_with_a_move_part_and_counts_a_reader_that_only_moves(machine):
+    entry = {"mail.example": {**MAIL_ENTRY["mail.example"], "move": {"archive_key": "y", "menu_key": "m", "id_attr": "data-thread", "back_entry": "Home"}}}
+    (row,) = entry_rows(machine, entry, expand=False)
+    assert row.status == "warn" and "no reader can use it" in row.detail
+    folder = bg.folder(machine, "google")
+    bg.write_grants(folder, (make_grant(), mail(places=("archive",))), replace=True)
+    ctx = SimpleNamespace(paths=SimpleNamespace(global_config_dir=machine, workspace=None), config=BrowserConfig.model_validate({"site_entries": entry}))
+    (row,) = browser_plugin._entry_rows(ctx)
+    assert (row.status, row.hint) == ("pass", "") and row.detail.endswith(f'; moves with the keys y and m, menu word "Home"; read by {MAIL}; not yet matched on a page')
+    (plain,) = entry_rows(machine, MAIL_ENTRY)
+    assert "moves with" not in plain.detail

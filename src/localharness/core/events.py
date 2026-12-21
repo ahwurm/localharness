@@ -841,6 +841,8 @@ class SignInRead(BaseEvent):
     outcome: Literal["ok", "lapsed", "refused-url", "in-use", "failed"]
     first_lapse: bool = False
     clicked: bool = False
+    pressed: str = ""
+    stopped: str = ""
 
 
 AnyEvent = Union[

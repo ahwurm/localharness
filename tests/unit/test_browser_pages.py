@@ -264,3 +264,8 @@ def test_the_unlisted_line_names_the_host_and_says_nothing_was_clicked_and_where
     assert line == ("The page at lists.example was not at a list address your entry names, so nothing was clicked. The entry may lack the # part "
                     "the site shows. Do not retry; tell the person to check the entry's list address against the address bar.")
     assert browser_pages.turn_line("unlisted", entry(FRAGMENTED, "lists.example"), "lists.example") == line
+
+
+def test_the_click_budget_line_says_a_row_of_a_later_page_is_neither_opened_nor_moved_after_it_is_spent():
+    assert browser_pages.NO_CLICKS.format(n=50) == ("The harness has clicked a list's control 50 times in this run, the most it may. Do not read further pages "
+                                                    "or open or move rows of a later page again; say in your reply where you stopped.")

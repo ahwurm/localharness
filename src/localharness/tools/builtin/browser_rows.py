@@ -1,4 +1,4 @@
-"""A page's rows read by functions its script cannot replace, and its text placed in whole items."""
+"""A page's rows, tick boxes, focus and dialogs read by functions its script cannot replace, and its text placed in whole items."""
 from __future__ import annotations
 
 import asyncio
@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from itertools import accumulate
 from typing import NamedTuple
 
+from localharness.tools.builtin.browser_grant import IDENT
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
 ROW_MAX, ROWS_MAX, ITEMS_MAX = 2000, 2000, 500
@@ -20,6 +21,10 @@ ROWS_INIT = r"""
   const all = Document.prototype.querySelectorAll, within = Element.prototype.querySelectorAll;
   const closest = Element.prototype.closest, has = Element.prototype.hasAttribute, contains = Node.prototype.contains;
   const text = own(HTMLElement.prototype, 'innerText').get, size = own(NodeList.prototype, 'length').get;
+  const attr = Element.prototype.getAttribute, rect = Element.prototype.getBoundingClientRect;
+  const wide = own(DOMRectReadOnly.prototype, 'width').get, high = own(DOMRectReadOnly.prototype, 'height').get;
+  const styled = window.getComputedStyle, said = CSSStyleDeclaration.prototype.getPropertyValue;
+  const focused = own(Document.prototype, 'activeElement').get;
   const trim = String.prototype.trim, Held = Map, put = Map.prototype.set, holds = Map.prototype.has;
   const ROWS = 'tr,li,[role=row],[role=listitem]', LINKS = 'a[href],[role=link]';
   const CONTROLS = 'a[href],button,input,select,textarea,summary,label,[contenteditable],[role=button],[role=checkbox],' +
@@ -49,6 +54,10 @@ ROWS_INIT = r"""
     if (apply(has, one, ['href']) || (control && apply(contains, row, [control]))) return null;
     return apply(size, apply(within, one, [CONTROLS]), []) ? null : one;
   };
+  const shown = e => {
+    const r = apply(rect, e, []), s = apply(styled, window, [e]);
+    return apply(wide, r, []) > 0 && apply(high, r, []) > 0 && apply(said, s, ['visibility']) !== 'hidden' && apply(said, s, ['display']) !== 'none';
+  };
   const fixed = (name, value) => define(window, name, {value, writable: false, configurable: false, enumerable: false});
   fixed('__lh_rows', () => {
     let out = '';
@@ -68,13 +77,44 @@ ROWS_INIT = r"""
     });
     return found;
   });
+  const TICKS = '[role=checkbox]';
+  fixed('__lh_box', asked => {
+    let found = 'none', i = -1, t = null;
+    try { const pair = parse(asked); i = pair[0]; t = pair[1]; } catch (e) {}
+    if (typeof i !== 'number' || typeof t !== 'string') return found;
+    rows(ROW_MAX, (e, s, k) => {
+      if (k === i && s === t) {
+        const boxes = apply(within, e, [TICKS]), n = apply(size, boxes, []);
+        found = n > 1 ? 'several' : n < 1 ? 'none' : link(e) ? boxes[0] : 'link';
+      }
+      return k >= i || k + 1 >= ROWS_MAX;
+    });
+    return found;
+  });
+  fixed('__lh_state', () => {
+    let ticked = '', n = 0;
+    rows(ROW_MAX, (e, t, k) => {
+      const boxes = apply(within, e, [TICKS]);
+      if (apply(size, boxes, []) === 1 && apply(attr, boxes[0], ['aria-checked']) === 'true') ticked += (n++ ? ',' : '') + quote(t);
+      return k + 1 >= ROWS_MAX;
+    });
+    const on = apply(all, document, ['[role=checkbox][aria-checked=true]']), here = apply(focused, document, []);
+    const typing = !!here && !!apply(closest, here, ['input,textarea,select,[contenteditable],[role=textbox],[role=searchbox],[role=combobox]']);
+    const dialogs = apply(all, document, ['[role=dialog],[role=alertdialog],[aria-modal=true]']);
+    let dialog = false;
+    for (let i = 0, m = apply(size, dialogs, []); i < m && !dialog; i++) dialog = shown(dialogs[i]);
+    return '{"ticked":[' + ticked + '],"all":' + apply(size, on, []) + ',"typing":' + typing + ',"dialog":' + dialog + '}';
+  });
 })();
 """.replace("ROWS_MAX", str(ROWS_MAX)).replace("ROW_MAX", str(ROW_MAX))
 # Each call hands the page one string or nothing: an array or an object would be put together by the page's own code.
 _ROWS = "() => window.__lh_rows()"
 _LINK = "asked => window.__lh_link(asked)"
+_BOX = "asked => window.__lh_box(asked)"
+_STATE = "() => window.__lh_state()"
 _ROW_OF = "xpath=ancestor-or-self::*[self::tr or self::li or @role='row' or @role='listitem'][1]"
 _LINKS = "a[href], [role=link]"
+_BOXES = "[role=checkbox]"
 
 
 class Row(NamedTuple):
@@ -162,3 +202,57 @@ def spans(text: str, rows: Sequence[str], start: int, size: int) -> list[Span]:
     got = [s for s in placed(text, rows, len(text) if end < 0 else end) if s.end > start]
     return [s for n, s in enumerate(got[:ITEMS_MAX]) if not n or s.end <= got[0].start + size]
 
+
+class State(NamedTuple):
+    ticked: tuple[str, ...]
+    all: int
+    typing: bool
+    dialog: bool
+
+
+async def page_box(page, index: int, text: str):
+    """The one tick box of row `index` while that row still has `text` and opens, else `none`, `several` or `link`."""
+    try:
+        got = await asyncio.wait_for(page.evaluate_handle(_BOX, json.dumps([index, text])), 5)
+        return got.as_element() or (v if (v := await got.json_value()) in ("none", "several", "link") else "none")
+    except Exception:  # noqa: BLE001
+        return "none"
+
+
+async def _row_of(box):
+    """The row around `box`, when `box` is a checkbox and the only one in that row."""
+    row = await asyncio.wait_for(box.query_selector(_ROW_OF), 5)
+    if row is None or len(await asyncio.wait_for(row.query_selector_all(_BOXES), 5)) != 1:
+        return None
+    return row if await asyncio.wait_for(box.get_attribute("role"), 5) == "checkbox" else None
+
+
+async def box_text(box) -> str | None:
+    """The text of the row around a tick box, read by Playwright in its own world; None unless the box is the row's only one."""
+    try:
+        row = await _row_of(box)
+        return None if row is None else await asyncio.wait_for(row.inner_text(), 5)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def ident_of(box, attr: str) -> str:
+    """The value of `attr` on the one element of the box's row that has it when it is the shape of an id, else `none`, `several` or `shape`."""
+    try:
+        row = await _row_of(box)
+        named = [] if row is None else await asyncio.wait_for(row.query_selector_all(f"[{attr}]"), 5)
+        value = await asyncio.wait_for(named[0].get_attribute(attr), 5) if len(named) == 1 else None
+    except Exception:  # noqa: BLE001
+        return "none"
+    return "several" if len(named) > 1 else "none" if not named else value if value is not None and IDENT.fullmatch(value) else "shape"
+
+
+async def page_state(page) -> State | None:
+    """What is ticked, how many boxes are ticked anywhere, whether focus is in a field and whether a dialog shows; None when the page cannot say."""
+    try:
+        got = json.loads(await asyncio.wait_for(page.evaluate(_STATE), 5))
+        ok = (type(got) is dict and set(got) == {"ticked", "all", "typing", "dialog"} and type(got["ticked"]) is list
+              and all(type(t) is str for t in got["ticked"]) and type(got["all"]) is int and type(got["typing"]) is bool and type(got["dialog"]) is bool)
+        return State(tuple(got["ticked"]), got["all"], got["typing"], got["dialog"]) if ok else None
+    except Exception:  # noqa: BLE001
+        return None

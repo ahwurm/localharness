@@ -1435,10 +1435,11 @@ def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not
 
 # --- what the sign-in's modules may do ----------------------------------------------------------------
 
-MODULES = ("browser_signin", "browser_rows", "browser_withhold", "browser_expand", "browser_pages")
-BANNED_CALLS = {"type", "press", "fill", "hover", "dblclick", "tap", "dispatch_event", "check", "uncheck", "set_checked", "select_option",
-                "drag_to", "focus", "set_input_files", "press_sequentially", "clear", "drag_and_drop"}
-BANNED_SCRIPT = ("click(", "dispatchEvent", ".focus(", ".submit(")
+MODULES = tuple(sorted(f.stem for f in SRC.glob("browser_*.py") if f.stem != "browser_session"))
+BANNED_CALLS = {"type", "fill", "hover", "dblclick", "tap", "dispatch_event", "check", "uncheck", "set_checked", "focus", "select_option", "drag_to",
+                "set_input_files", "press_sequentially", "clear", "drag_and_drop", "select_text", "down", "up", "request"}
+BANNED_SCRIPT = ("click(", "dispatchEvent", ".focus(", "prototype.click", ".submit", "KeyboardEvent")
+KEYS = {"archive_key", "menu_key"}
 
 
 def trees():
@@ -1450,44 +1451,59 @@ def calls(tree, attr: str):
             for n in ast.walk(owner) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == attr]
 
 
-def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_and_the_turn_go_through_it():
+def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_the_turn_and_the_moving_go_through_it():
     found = [(name, *call) for name, tree in trees().items() for call in calls(tree, "click")]
     assert {(name, fn) for name, fn, _ in found} == {("browser_expand", "click_once")} and len({line for *_, line in found}) == 1
-    tree = trees()["browser_expand"]
-    for owner in ("Opening", "Turn"):
-        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner)
+    for module, owner in (("browser_expand", "Opening"), ("browser_expand", "Turn"), ("browser_move", "Moving")):
+        cls = next(n for n in trees()[module].body if isinstance(n, ast.ClassDef) and n.name == owner)
         assert any(isinstance(n, ast.Name) and n.id == "click_once" for n in ast.walk(cls)), owner
+    tree = trees()["browser_expand"]
     once = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "click_once")
     assert [a.attr for a in ast.walk(once) if isinstance(a, ast.Attribute) and a.attr == "click"] == ["click"]
     look = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_look")
     assert any(isinstance(n, ast.Attribute) and n.attr == "element_handle" for n in ast.walk(look))
 
 
-def test_no_string_handed_to_evaluate_clicks_and_no_module_imports_what_clicks_into_the_visit():
+def test_a_key_is_pressed_in_exactly_one_function_and_only_a_key_the_entry_names_for_the_move_or_enter_or_escape():
+    found = [(name, fn) for name, tree in trees().items() for fn, _ in calls(tree, "press")]
+    assert found == [("browser_move", "_key")]
+    tree = trees()["browser_move"]
+    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_key"):
+        arg = call.args[1]
+        chain = isinstance(arg, ast.Attribute) and arg.attr in KEYS and isinstance(arg.value, ast.Attribute) and arg.value.attr == "move"
+        assert chain or (isinstance(arg, ast.Name) and arg.id in {"CHOOSE", "CLOSE"}), ast.unparse(call)
+    fixed = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name) and t.id in {"CHOOSE", "CLOSE"}
+             and isinstance(n.value, ast.Constant)}
+    assert set(fixed.values()) <= {"Enter", "Escape"} and len(fixed) == len({t for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+                                                                           if isinstance(t, ast.Name) and t.id in {"CHOOSE", "CLOSE"}})
+    assert {fn for t in trees().values() for fn, _ in calls(t, "insert_text")} <= {"_menu"}
+
+
+def test_nothing_types_fills_hovers_taps_or_dispatches_an_event_and_the_pointer_only_moves_and_wheels_in_the_tool_and_only_the_move_module_has_a_keyboard():
     for name, tree in trees().items():
-        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("evaluate")):
-            assert not any(isinstance(a, ast.Constant) and isinstance(a.value, str) and any(w in a.value for w in BANNED_SCRIPT)
-                           for a in call.args), name
-    clicking = {f.stem for f in SRC.glob("*.py") if calls(ast.parse(f.read_text()), "click")}
+        attributes = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                      and not (isinstance(n.func.value, ast.Name) and n.func.value.id == "netguard")}
+        names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        pointer = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "mouse"}
+        assert not attributes & BANNED_CALLS, name
+        assert ("keyboard" in names) is (name == "browser_move"), name
+        assert pointer <= {"move", "wheel"} and (not pointer or name == "browser_tool"), name
+
+
+def test_no_string_in_the_sign_in_path_clicks_dispatches_focuses_submits_or_makes_a_key_event():
+    for name, tree in trees().items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert not any(w in node.value for w in BANNED_SCRIPT), (name, node.value[:40])
+
+
+def test_no_module_imports_what_clicks_or_presses_into_the_visit():
+    clicking = {f.stem for f in SRC.glob("*.py") if calls(ast.parse(f.read_text()), "click") or calls(ast.parse(f.read_text()), "press")}
     imported = {a.name.rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.Import) for a in n.names}
     imported |= {(n.module or "").rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.ImportFrom)}
     imported |= {a.name for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.ImportFrom) for a in n.names}
-    assert "browser_expand" in clicking and not clicking & imported
-
-
-def test_no_module_types_presses_fills_hovers_double_clicks_or_taps_and_none_uses_the_keyboard_or_the_mouse():
-    for name, tree in trees().items():
-        attributes = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
-        names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-        assert not attributes & BANNED_CALLS and not names & {"keyboard", "mouse"}, name
-
-
-def test_the_visit_does_not_import_the_module_that_clicks():
-    for node in ast.walk(trees()["browser_signin"]):
-        if isinstance(node, ast.Import):
-            assert not any(a.name.endswith("browser_expand") for a in node.names)
-        if isinstance(node, ast.ImportFrom):
-            assert "browser_expand" not in (node.module or "") and all(a.name != "browser_expand" for a in node.names)
+    assert {"browser_expand", "browser_move"} <= clicking and not clicking & imported
 
 
 def test_the_event_says_whether_a_click_was_asked_for_and_a_read_never_does():

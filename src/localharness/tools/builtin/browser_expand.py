@@ -6,17 +6,17 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import (
-    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, asked, bare, entry, find, listed, lists_plain, turn_line, turned,
-    vetted)
+    DAY_FULL, HALTED, MOVE_MANY, NO_CLICKS, NO_ENTRY, NO_MORE, NO_MOVE_HERE, NO_NEXT, NO_NUMBER, NO_PLACE, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, SPENT,
+    Site, asked, bare, entry, find, listed, lists_plain, turn_line, turned, vetted)
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
-from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
+from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, Reads, plain_url
 from localharness.tools.builtin.browser_tool import _LEN, _now, rest_pointer
 from localharness.tools.builtin.browser_withhold import Window
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
@@ -41,6 +41,18 @@ MOVED_LATER = ("That row was not found on page {page}; the list has probably shi
                "reply which mail you could not open.")
 
 
+class Asked(NamedTuple):
+    address: str
+    page: int
+    key: str
+
+
+class Refused(NamedTuple):
+    line: str
+    error_type: str | None
+    record: bool
+
+
 class Numbers:
     """What one run of a reader was shown: a number for each row it could open, given once, which of them work now, which page each list is on and how many pages were turned."""
 
@@ -54,6 +66,7 @@ class Numbers:
         self.keys: dict[str, dict[int, frozenset[str]]] = {}
         self.turns = self.clicks = 0
         self.usable = set[str]()
+        self._asked, self._spent, self._halt = 0, set[int](), None
 
     def turn(self, url: str) -> int | tuple[str, str | None, bool]:
         """The page to read next at `url`, counted and its clicks reserved; else a refusal as (line, error type, whether to record it)."""
@@ -91,6 +104,40 @@ class Numbers:
         host = urlsplit(url).hostname or ""
         site = entry(self.sites, host)
         return Turn(site, count, float("inf"), host in self.usable) if site and asked(site, url) and (count or host not in self.usable) else None
+
+    def ask_move(self, n: object, to: object, places: Sequence[str], day: Sequence[str]) -> Asked | Refused:
+        """The address, page and key of number `n` to move to `to`, counted as a call and its clicks reserved; else why not."""
+        known = self.row.get(n) if type(n) is int else None
+        host = urlsplit(known[0]).hostname or "" if known else ""
+        site = entry(self.sites, host)
+        try:
+            ok = type(to) is str and to in places and bg.place_refused(to, site)
+        except ValueError:
+            ok = False
+        if not ok:
+            return Refused(NO_PLACE.format(to=str(to)[:40], places=", ".join(places)), None, True)
+        if known is None or n not in self.live:
+            return Refused(NO_NUMBER.format(n=str(n)[:20]), None, True)
+        if n in self._spent:
+            return Refused(SPENT.format(n=n), None, True)
+        if not (site and site.move and listed(site, known[0])):
+            return Refused(NO_MOVE_HERE.format(host=host), None, True)
+        if self._halt is not None:
+            return Refused(HALTED.format(m=self._halt), None, False)
+        if len(day) >= bg.MOVES_DAY:
+            return Refused(DAY_FULL.format(day=bg.MOVES_DAY), None, False)
+        self._asked += 1
+        if self._asked > bg.MOVE_CALLS:
+            return Refused(MOVE_MANY.format(calls=bg.MOVE_CALLS), None, False)
+        if not self.reserve(known[1] - 1):
+            return Refused(NO_CLICKS.format(n=bg.TURN_CLICKS), None, False)
+        return Asked(*known)
+
+    def after(self, n: int, why: str) -> None:
+        """Spends `n` once its key was pressed; any key not proved ends the run's moves."""
+        self._spent.add(n)
+        if why != "done":
+            self._halt = n
 
     def on(self, url: str) -> int:
         return self.page.get(bare(url), 1)
@@ -149,7 +196,7 @@ async def _keys(page) -> frozenset[str]:
 
 
 @dataclass
-class Turn:
+class Turn(Reads):
     """The step of a visit that clicks the list's control for older items `count` times, each time waiting for rows that are a page of their own; with no count it only looks for the control."""
 
     site: Site
@@ -205,7 +252,7 @@ class Turn:
 
 
 @dataclass
-class Opening:
+class Opening(Reads):
     """The step of a visit that, after its `turn` if it has one, clicks the one link of the row with `key`; `opened` once it asked the browser to click that link."""
 
     key: str

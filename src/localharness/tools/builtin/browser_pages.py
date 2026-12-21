@@ -22,8 +22,22 @@ NO_WHERE = "Paging works only at {at}. Read the list there with account_read, th
 NOT_READ = "Read this address with account_read first, then ask for the next page."
 NO_MORE = ("account_read has read a further page {n} times in this run, the most it may. Do not use next_page again; say in "
            "your reply which page you stopped at.")
-NO_CLICKS = ("The harness has clicked a list's control {n} times in this run, the most it may. Do not read further pages or open rows "
+NO_CLICKS = ("The harness has clicked a list's control {n} times in this run, the most it may. Do not read further pages or open or move rows "
              "of a later page again; say in your reply where you stopped.")
+NO_MOVE = "Sign-in {name} does not let this agent move mails. Do not retry; tell the person."
+NO_PLACE = "{to} is not a place you may move to: {places}. Do not retry; tell the person."
+NO_NUMBER = ("move_email takes a number that account_read showed as [n] in this run; {n} is not one, or its row is withheld now. "
+             "Read the list again with account_read.")
+SPENT = "[{n}] was already asked to move in this run. Do not ask again; say in your reply that it may or may not have moved."
+NO_MOVE_HERE = ("The entry for {host} in the machine's config that this session has holds no way to move a mail on this page: it is "
+                "missing, has no move part, or does not list this page. Do not retry; tell the person.")
+HALTED = ("The key for [{m}] was not seen to move exactly that mail, so no more moves are made in this run. The site's keyboard shortcuts "
+          "may be off, or another mail may have moved: read the list again, look in the archive and the bin for what is missing, and tell the person.")
+DAY_FULL = ("move_email has moved {day} mails through this sign-in in the last 24 hours, the most it may. No more are moved now. Do not "
+            "call it again; tell the person.")
+MOVE_MANY = ("move_email has been called {calls} times in this run, the most it may. Do not call it again; say in your reply which mails "
+             "you did not move. Tell the person they can ask again for the rest.")
+RECORD_LOST = ("The record of moves, moves.jsonl in the sign-in's folder, cannot be read or written, so nothing was moved. Tell the person.")
 NO_ROWS = ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load. Say that the "
            "list may end here, that the page may not have loaded, or that the entry's control does not turn this list, and why you "
            "think so. Do not retry in this turn.")

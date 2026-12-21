@@ -8,13 +8,16 @@ import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from localharness.config.paths import discover_workspace_dir
 from localharness.core.filelock import try_lock
-from localharness.core.private_files import atomic_write_text, ensure_private_dir
+from localharness.core.private_files import atomic_write_text, ensure_private_dir, read_capped_text
+
+if TYPE_CHECKING:
+    from localharness.tools.builtin.browser_pages import Site
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*")
@@ -27,6 +30,10 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
 MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS, PAGE_CALLS, TURN_CLICKS = 8, 200, 8, 5, 5, 50
+MOVE_CALLS, MOVES_DAY, MOVES_KEPT, RECORD_MAX, LIST_MAX = 10, 50, 200, 128 << 10, 200
+IDENT = re.compile(r"[0-9a-z]{8,40}")
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+_LIST = re.compile(r"https://[a-z0-9.-]+/[A-Za-z0-9._~/-]*")
 
 
 class BrowserRefused(Exception):
@@ -46,6 +53,11 @@ class Grant:
     created: str
     withhold: str = ""
     expand: bool = False
+    places: tuple[str, ...] = ()
+
+    @property
+    def numbered(self) -> bool:
+        return self.expand or bool(self.places)
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -110,6 +122,28 @@ def withhold_ok(value: str) -> str:
     return line
 
 
+def place_ok(value: str) -> str:
+    """A place a reader may move mails to: only `archive`."""
+    if value != "archive":
+        raise ValueError("The only place is archive.")
+    return value
+
+
+def place_refused(value: str, site: Site | None) -> str:
+    """`place_ok`, and not a name the site's entry keeps for itself: its back entry or one of its `not_places`, compared without case."""
+    place_ok(value)
+    if site and site.move and value.casefold() in {w.casefold() for w in (site.move.back_entry, *site.move.not_places)}:
+        raise ValueError(f"{value} is a place the harness never moves to; choose another name.")
+    return value
+
+
+def _places(value) -> tuple[str, ...]:
+    try:
+        return tuple(dict.fromkeys(map(place_ok, value))) if isinstance(value, list) else ()
+    except ValueError:
+        return ()
+
+
 def split_site(value: str) -> tuple[str, tuple[str, ...]]:
     head, _, path = value.partition("/")
     return head, tuple(s for s in path.split("/") if s)
@@ -135,7 +169,7 @@ def read_grants(folder: Path) -> tuple[Grant, ...]:
         d = json.loads((folder / "grant.json").read_text())
         grants = tuple(Grant(name_ok(d["name"]), agent_ok(r["agent"]), tuple(map(site, r["sites"])), tuple(map(host, r["contacts"])),
                              str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")),
-                             r.get("expand") is True)
+                             r.get("expand") is True, _places(r.get("places")))
                        for r in (d["readers"] if "readers" in d else [d]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return ()
@@ -151,7 +185,7 @@ def write_grants(folder: Path, grants: Sequence[Grant], replace: bool = False) -
     """Written once by a sign-in; replaced only to add or remove a reader or to change what one withholds."""
     if not replace and (folder / "grant.json").exists():
         raise FileExistsError(folder / "grant.json")
-    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold, "expand": g.expand}
+    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold, "expand": g.expand, "places": g.places}
                for g in grants]
     atomic_write_text(folder / "grant.json", json.dumps(
         {"name": grants[0].name, "browser": grants[0].browser, "created": grants[0].created, "readers": readers}, indent=1))
@@ -181,17 +215,84 @@ def lapsed(folder: Path) -> bool:
 
 
 def record(folder: Path, agent: str, outcome: str, refused: tuple[str, ...] | None = None,
-           judged: tuple[int, int] | str | None = None) -> None:
-    """Keeps that reader's attempt, its decided outcome when it is ok or lapsed, and its last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked."""
+           judged: tuple[int, int] | str | None = None, pressed: str = "", stopped: str = "") -> None:
+    """Keeps that reader's attempt, its decided outcome when it is ok or lapsed, and its last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked; `pressed` the place a key was pressed for, `stopped` why a move stopped before its key."""
     if not folder.is_dir():
         return
-    last, stamp = read_last(folder, agent), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged})}
+    last, stamp = read_last(folder, agent), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged}),
+                                             **({"pressed": pressed} if pressed else {}), **({"stopped": stopped} if stopped else {})}
     last["attempt"] = stamp
     if outcome in ("ok", "lapsed"):
         last["decided"] = stamp
     if refused is not None:
         last["refused"] = list(refused[:MAX_REFUSED])
     atomic_write_text(folder / f"last-{agent}.json", json.dumps(last, indent=1))
+
+
+def _moves(folder: Path) -> str | None:
+    return read_capped_text(folder / "moves.jsonl", RECORD_MAX, effect=", so no move is listed or counted")
+
+
+def lost(folder: Path) -> bool:
+    """Whether the record of moves is there and cannot be read."""
+    return _moves(folder) is None and os.path.lexists(folder / "moves.jsonl")
+
+
+def _lines(folder: Path) -> list[dict]:
+    out = list[dict]()
+    for line in (_moves(folder) or "").splitlines():
+        try:
+            out.append(d) if isinstance(d := json.loads(line), dict) else None
+        except ValueError:
+            pass
+    return out
+
+
+def _write(folder: Path, lines: list[dict]) -> None:
+    if lost(folder):
+        raise OSError(f"{folder / 'moves.jsonl'} cannot be read, so the move is not recorded")
+    atomic_write_text(folder / "moves.jsonl", "".join(json.dumps(d) + "\n" for d in lines))
+
+
+def open_move(folder: Path, line: dict) -> int:
+    """Writes `line` as the next move, `pending`, and keeps the last MOVES_KEPT; the sign-in's lock is held."""
+    lines = _lines(folder)
+    seq = 1 + max((d["seq"] for d in lines if type(d.get("seq")) is int), default=0)
+    _write(folder, [*lines, {"seq": seq, "at": now(), **line, "result": "pending"}][-MOVES_KEPT:])
+    return seq
+
+
+def edit_move(folder: Path, seq: int, **fields) -> None:
+    """Sets `fields` on move `seq`; the sign-in's lock is held."""
+    _write(folder, [{**d, **fields} if d.get("seq") == seq else d for d in _lines(folder)])
+
+
+def _move_ok(d: dict) -> bool:
+    str_of = lambda k, shape: isinstance(v := d.get(k), str) and bool(shape.fullmatch(v))  # noqa: E731
+    try:
+        return (type(d.get("seq")) is int and type(d.get("page")) is int and str_of("id", IDENT) and str_of("agent", NAME) and str_of("list", _LIST)
+                and len(d["list"]) <= LIST_MAX and str_of("key", re.compile(r"[a-z0-9#!?/.,*=-]")) and bool(place_ok(d["place"])))
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def read_moves(folder: Path) -> list[dict]:
+    """The moves in the order made; a line whose id, place, agent, key or list is not as written is left out."""
+    return [d for d in _lines(folder) if _move_ok(d)]
+
+
+def moved_since(folder: Path) -> list[str]:
+    """The times of the moves the day's limit counts: every move of the last 24 hours, and all of the limit when the record cannot be read."""
+    if lost(folder):
+        return [""] * MOVES_DAY
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [at for d in read_moves(folder) if not (TIME.fullmatch(at := str(d.get("at"))) and at < cutoff)]
+
+
+def lifts(ats: Sequence[str]) -> str:
+    """When the oldest of `ats` that is a time leaves the day, as `2026-12-21 09:14 UTC`; empty when none is a time."""
+    times = [a for a in ats if TIME.fullmatch(a)]
+    return (datetime.strptime(min(times), "%Y-%m-%dT%H:%M:%SZ") + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M UTC") if times else ""
 
 
 def lock(folder: Path) -> BinaryIO:

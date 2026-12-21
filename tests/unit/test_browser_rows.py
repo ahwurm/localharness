@@ -9,7 +9,7 @@ import pytest
 
 from localharness.tools.builtin import browser_rows as br
 from localharness.tools.builtin.browser_rows import (
-    ITEMS_MAX, ROW_MAX, ROWS_MAX, Row, page_link, page_rows, placed, row_key, row_text, spans)
+    ITEMS_MAX, ROW_MAX, ROWS_MAX, Row, State, box_text, ident_of, page_box, page_link, page_rows, page_state, placed, row_key, row_text, spans)
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 from tests.unit.test_browser_withhold import NOT_BLANK, listing, mail
 
@@ -41,6 +41,9 @@ class Handle:
         self.element = element
 
     def as_element(self):
+        return None if isinstance(self.element, str) else self.element
+
+    async def json_value(self):
         return self.element
 
 
@@ -250,3 +253,96 @@ def test_the_items_of_the_longest_page_are_found_in_seconds():
         began = time.monotonic()
         items(text, rows, len(text))
         assert time.monotonic() - began < most
+
+
+# --- tick boxes, focus and dialogs ----------------------------------------------------------------------
+
+STATE = {"ticked": ["Sender A\nSubject A"], "all": 1, "typing": False, "dialog": False}
+
+
+async def test_the_page_is_asked_for_a_box_with_one_json_text_and_for_its_state_with_nothing():
+    box = object()
+    page = Page("", Handle(box))
+    assert await page_box(page, 4, 'the "row"') is box and [json.loads(a) for (a,) in page.asked] == [[4, 'the "row"']]
+    page = Page(json.dumps(STATE))
+    await page_state(page)
+    assert page.asked == [()]
+
+
+@pytest.mark.parametrize("word", ["none", "several", "link"])
+async def test_a_box_that_is_a_word_is_that_word_and_any_other_text_is_none(word):
+    assert await page_box(Page("", Handle(word)), 0, "x") == word
+    assert await page_box(Page("", Handle("<script>")), 0, "x") == "none"
+    assert await page_box(Page(RuntimeError("the page's script threw")), 0, "x") == "none"
+
+
+async def test_the_state_is_read_as_what_the_page_said_when_it_has_exactly_that_shape():
+    assert await page_state(Page(json.dumps(STATE))) == State(("Sender A\nSubject A",), 1, False, False)
+
+
+@pytest.mark.parametrize("answer", [
+    {**STATE, "all": True}, {**STATE, "all": "1"}, {**STATE, "all": 1.5}, {**STATE, "typing": 1}, {**STATE, "dialog": "no"},
+    {**STATE, "ticked": "row"}, {**STATE, "ticked": [1]}, {**STATE, "extra": 1}, {"ticked": [], "all": 0, "typing": False}, [], "x", 3, None,
+])
+async def test_a_state_of_any_other_shape_is_nothing(answer):
+    assert await page_state(Page(json.dumps(answer))) is None
+
+
+@pytest.mark.parametrize("page", [Page("not json"), Page(RuntimeError("the page's script threw")), Page(...)])
+async def test_a_page_that_raises_or_never_answers_has_no_state(page, monkeypatch):
+    real = asyncio.wait_for
+    monkeypatch.setattr(br.asyncio, "wait_for", lambda waited, timeout: real(waited, 0.01))
+    assert await page_state(page) is None
+
+
+class Row2(Around):
+    def __init__(self, text, boxes=1, named=(), **kw) -> None:
+        super().__init__(text, **kw)
+        self.boxes, self.named = boxes, named
+
+    async def query_selector_all(self, selector):
+        return [object()] * self.boxes if selector == "[role=checkbox]" else list(self.named)
+
+
+class Named:
+    def __init__(self, value) -> None:
+        self.value = value
+
+    async def get_attribute(self, name):
+        return self.value
+
+
+def boxed(row, **kw):
+    return Element(row, attrs={"role": "checkbox", **kw.pop("attrs", {})}, **kw)
+
+
+async def test_the_text_of_a_row_is_read_through_its_one_box_and_through_nothing_else():
+    assert await box_text(boxed(Row2("Sender A\nSubject A"))) == "Sender A\nSubject A"
+
+
+@pytest.mark.parametrize("box", [
+    boxed(None), boxed(Row2("x", boxes=2)), boxed(Row2("x", boxes=0)), boxed(Row2("x"), attrs={"role": "button"}), boxed(Row2("x"), attrs={"role": None}),
+    boxed(Row2("x", inner=RuntimeError("detached"))), boxed(Row2("x"), error=RuntimeError("detached")),
+])
+async def test_a_box_that_is_not_the_one_checkbox_of_a_row_or_whose_row_cannot_be_read_has_no_text(box):
+    assert await box_text(box) is None
+
+
+@pytest.mark.parametrize("value, want", [("18c2f0a1b3c4d5e6", "18c2f0a1b3c4d5e6"), ("18c2f0a1", "18c2f0a1"), ("a" * 40, "a" * 40), ("a" * 41, "shape"),
+                                         ("a" * 7, "shape"), ("18C2F0A1B3", "shape"), ("18c2f0a1'b3", "shape"), ("18c2f0a1 b3", "shape"),
+                                         ("18c2f0a1\nb3", "shape"), (None, "shape")])
+async def test_the_id_of_a_row_is_kept_only_in_the_shape_of_an_id(value, want):
+    assert await ident_of(boxed(Row2("x", named=[Named(value)])), "data-thread") == want
+
+
+async def test_a_row_with_no_element_that_names_it_has_no_id_and_two_have_several():
+    assert await ident_of(boxed(Row2("x")), "data-thread") == "none"
+    assert await ident_of(boxed(Row2("x", named=[Named("18c2f0a1b3"), Named("18c2f0a1b4")])), "data-thread") == "several"
+    assert await ident_of(boxed(Row2("x", boxes=2, named=[Named("18c2f0a1b3")])), "data-thread") == "none"
+
+
+def test_the_scripts_two_new_functions_are_defined_as_the_first_two_are_and_read_nothing_through_a_method_of_the_page():
+    for name in ("__lh_box", "__lh_state"):
+        assert f"fixed('{name}'" in br.ROWS_INIT
+    for word in (".forEach", ".map(", ".filter(", ".join(", "document.activeElement", ".querySelector(", ".matches("):
+        assert word not in br.ROWS_INIT, word

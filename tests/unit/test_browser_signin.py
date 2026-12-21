@@ -457,7 +457,7 @@ class FakePage:
 
 class FakeContext:
     def __init__(self, world):
-        self.world, self.handler, self.on_page = world, None, None
+        self.world, self.handler, self.on_page, self.scripts = world, None, None, []
         self.pages = [FakePage(world, self) for _ in range(world.restored)]
 
     async def new_page(self):
@@ -468,7 +468,7 @@ class FakeContext:
         self.handler = handler
 
     async def add_init_script(self, script):
-        pass
+        self.scripts.append(script)
 
     def on(self, event, handler):
         self.on_page = handler
@@ -1803,3 +1803,29 @@ def test_the_browser_page_says_what_the_command_prints_and_the_help_lists_it():
 def test_a_profile_file_that_cannot_be_decoded_is_skipped(apparmor, cfg):
     (apparmor.dir / "a-binary").write_bytes(b"\xff\xfe\x00")
     assert apparmor_run(cfg).output.splitlines()[-1] == THEN
+
+
+async def test_a_step_that_returns_done_ends_the_visit_ok_with_no_text_no_second_read_and_no_rows(world):
+    async def step(api, page, clean):
+        return "done"
+
+    got = await browser_signin.read_through(dataclasses.replace(make_grant(), places=("archive",)), URL, Path("/p"), step=step)
+    assert got == Outcome("ok") and world.events.count("read") == 1
+
+
+@pytest.mark.parametrize("word", ["shut", "moved", "unproved", "still", "other", "limit", "slow"])
+async def test_any_other_word_a_step_returns_ends_the_visit_failed_with_the_word_as_why(world, word):
+    async def step(api, page, clean):
+        return word
+
+    assert await browser_signin.read_through(make_grant(), URL, Path("/p"), step=step) == Outcome("failed", why=word)
+
+
+async def test_the_rows_script_is_installed_for_a_reader_with_places_and_for_one_with_expand_and_not_for_one_with_neither(world):
+    async def step(api, page, clean):
+        return ""
+
+    for fields, installed in (({"places": ("archive",)}, True), ({"expand": True}, True), ({}, False)):
+        world.contexts.clear()
+        await browser_signin.read_through(dataclasses.replace(make_grant(), **fields), URL, Path("/p"), step=step)
+        assert any(browser_signin.ROWS_INIT in s for s in world.contexts[0].scripts) is installed

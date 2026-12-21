@@ -892,3 +892,10 @@ def test_status_tick_text_round_trips():
     text = "checking 1/2 · answer · up to 4 min"
     assert StatusTick().text is None
     assert StatusTick.model_validate_json(StatusTick(text=text).model_dump_json()).text == text
+
+
+def test_a_sign_in_read_says_which_place_a_key_was_pressed_for_and_why_a_move_stopped_and_a_read_says_neither():
+    plain = SignInRead(sign_in="g", agent="a", host="h", outcome="ok")
+    assert (plain.pressed, plain.stopped) == ("", "")
+    moved = SignInRead(sign_in="g", agent="a", host="h", outcome="failed", pressed="archive", stopped="box")
+    assert deserialize_event(moved.model_dump_json()) == moved and moved.model_dump()["pressed"] == "archive"

@@ -50,7 +50,7 @@ def test_a_grant_holds_its_readers_and_one_in_todays_shape_reads_as_its_one(cfg)
     assert bg.read_grants(folder) == (make_grant(), mail(withhold="codes")) == tuple(bg.grants(cfg))
     assert bg.read_grant(folder, MAIL) == bg.for_agent(cfg, MAIL) == mail(withhold="codes") and bg.read_grant(folder, "other") is None
     assert json.loads((folder / "grant.json").read_text())["readers"][1] == {
-        "agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes", "expand": False}
+        "agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes", "expand": False, "places": []}
     with pytest.raises(FileExistsError):
         bg.write_grants(folder, (make_grant(),))
     first = make_grant()

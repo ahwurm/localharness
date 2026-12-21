@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import importlib.metadata
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -269,9 +270,10 @@ def _entry_rows(ctx: PluginContext) -> list[Check]:
     rows = []
     for host in sorted(ctx.config.site_entries):
         site, covering = entry(ctx.config.site_entries, host), [g for g in grants if host in {bg.split_site(x)[0] for x in g.sites}]
-        using = [g for g in covering if g.expand]
+        using = [g for g in covering if g.numbered]
         detail = (f"in the config file, which a running session reads at start; lists at {' or '.join(site.lists)}; "
-                  f'clicks the button named "{site.older.name}"')
+                  f'clicks the button named "{site.older.name}"'
+                  + (f'; moves with the keys {site.move.archive_key} and {site.move.menu_key}, menu word "{site.move.back_entry}"' if site.move else ""))
         if not using:
             first = covering[0] if covering else None
             said, hint = f"{detail}; no reader can use it", (
@@ -298,6 +300,36 @@ def _unreadable(folder: Path) -> Check:
                       f"to remove the sign-in: localharness browser forget {name}")
 
 
+def _stopped(ctx: PluginContext, g, word) -> str | None:
+    """The hint for a move that stopped before its key, from the table of causes; none for `view`, which only `put-back` ends on."""
+    from localharness.tools.builtin import browser_grant as bg
+    from localharness.tools.builtin.browser_move import CAUSES
+
+    if not isinstance(word, str) or word == "view" or word not in CAUSES:
+        return None
+    phrase, check = CAUSES[word]
+    move = next((m for h in dict.fromkeys(bg.split_site(x)[0] for x in g.sites) if (m := getattr(ctx.config.site_entries.get(h), "move", None))), None)
+    said = phrase.format(id_attr=move.id_attr if move else "?", menu_key=move.menu_key if move else "?", place=", ".join(g.places))
+    return f"the last move stopped before its key: {said}. {check}"
+
+
+def _bad_places(folder: Path, agent: str) -> list[str]:
+    """The places a reader's grant file holds that no longer pass, which is why it reads as having none."""
+    from localharness.tools.builtin import browser_grant as bg
+
+    try:
+        value = next(r for r in json.loads((folder / "grant.json").read_text()).get("readers", []) if r["agent"] == agent).get("places")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return []
+    bad = []
+    for p in value if isinstance(value, list) else [value] if value else []:
+        try:
+            bg.place_ok(p)
+        except (ValueError, TypeError):
+            bad.append(str(p)[:40])
+    return bad
+
+
 def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     from localharness.tools.builtin import browser_grant as bg
 
@@ -305,8 +337,15 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     decided, attempt, refused = last.get("decided") or {}, last.get("attempt") or {}, last.get("refused") or []
     machine, project = base / "agents" / f"{g.agent}.yaml", ctx.paths.workspace and ctx.paths.workspace / "agents" / f"{g.agent}.yaml"
     hints = [f"localharness browser login {g.name}"] if decided.get("outcome") == "lapsed" else []
-    if attempt.get("outcome") in ("failed", "in-use"):
+    if attempt.get("outcome") == "failed" and attempt.get("pressed") and isinstance(attempt["pressed"], str):
+        hints.append(f"the last move was not seen to finish (the site's keyboard shortcuts may be off): localharness browser moves {g.name}")
+    elif attempt.get("outcome") == "failed" and (why := _stopped(ctx, g, attempt.get("stopped"))):
+        hints.append(why)
+    elif attempt.get("outcome") in ("failed", "in-use"):
         hints.append(f"the last read {'failed' if attempt['outcome'] == 'failed' else 'found the sign-in in use'}")
+    if bad := _bad_places(folder, g.agent):
+        hints.append(f"its places hold {', '.join(bad)}, which can no longer be places, so it moves nothing: "
+                     f"localharness browser move {g.name} --agent {g.agent} --place archive")
     if refused:
         hints.append(f"the last page asked for {len(refused)} hosts not on the list (names from the page): {', '.join(refused)}")
     if not machine.exists():
@@ -327,7 +366,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" + (" and pages" if {bg.split_site(x)[0] for x in g.sites} & ctx.config.site_entries.keys() else "") if g.expand else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" + (" and pages" if {bg.split_site(x)[0] for x in g.sites} & ctx.config.site_entries.keys() else "") if g.expand else "") + (f", moves to {', '.join(g.places)}" if g.places else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 
@@ -386,11 +425,14 @@ class BrowserPlugin(Plugin):
         def sole_tools(agent: str) -> tuple:
             if not (grant := bg.for_agent(base, agent)):
                 return ()
-            if not grant.expand:
+            if not grant.numbered:
                 return (AccountReadTool(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm),)
+            from localharness.tools.builtin.browser_move import MoveEmailTool
+
+            moves = grant.places and any(getattr(ctx.config.site_entries.get(bg.split_site(s)[0]), "move", None) for s in grant.sites)
             table = Numbers(ctx.config.site_entries)
             return tuple(cls(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm, table)
-                         for cls in (AccountReadTool, ExpandEmailTool))
+                         for cls in (AccountReadTool, *([ExpandEmailTool] if grant.expand else []), *([MoveEmailTool] if moves else [])))
 
         ctx.tools.sole_tools = sole_tools
 

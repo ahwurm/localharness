@@ -23,6 +23,7 @@ from localharness.config.paths import resolve_config_dir
 from localharness.core.filelock import LockHeld
 from localharness.core.private_files import atomic_write_text
 from localharness.tools.builtin import browser_grant as bg
+from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_signin import Outcome, audit_bus, read_through, scrubbed_env
 
 app = typer.Typer(help="Sign in once, so the agents you name can each read their own pages of your account.", no_args_is_help=True)
@@ -47,6 +48,17 @@ PAGING_LAST = (f"  at most {bg.EXPAND_CALLS} times each time the agent is asked 
                f"clicking that control at most {bg.TURN_CLICKS} times in all, and you are not asked for each one")
 NO_ENTRY_LINE = "  it cannot read further pages of a list: your config has no entry for {hosts}, which would name the list's control for older items"
 BAD_SECTION_LINE = "  it cannot read further pages of a list: your config's browser section is not valid, so the browser plugin is off, paging with it; run localharness doctor"
+MOVE_LINES = f"""  a move takes the whole conversation out of the list; a reply to an archived one may bring it back
+  the harness does not know what a key does on the site: if the entry names a key that deletes, that is the key it presses; text on a page can ask it to move mails, which can take a mail out of your list without you seeing it
+  which mails it moves is its choice; at most {bg.MOVE_CALLS} times each time the agent is asked and at most {bg.MOVES_DAY} in any 24 hours through this sign-in, and you are not asked for each one""".splitlines()
+MOVE_NEEDS = "  it needs the site's keyboard shortcuts on"
+NO_MOVE_PART = ("Moving mails needs your config's entry for one of this sign-in's pages to hold a part for moving; {why}.")
+WRITE_ONE = ' Write one: docs/plugins/browser.md, "Moving one mail".'
+SEEN = {"proved": "row left the list", "unproved": "row not seen to leave", "pending": "not checked: the run ended before it was",
+        "other": "a different mail may have left: compare your list with the one the agent read"}
+NOT_SEEN = ("If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may have "
+            "left your list: compare it with the one the agent read and look in the places above, the archive and the bin for what is missing.")
+RECORD_LOST = "The record of moves, {path}, cannot be read, so no move is listed or counted, and the agent moves none until it can be read."
 PROFILE_LINES = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
 PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
 APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
@@ -118,7 +130,7 @@ def _audit(config_dir: Path, name: str, agent: str | None, before: Any, after: A
 
 def _summary(grant: bg.Grant | None) -> dict | None:
     return {"agent": grant.agent, "sites": list(grant.sites), "contacts": list(grant.contacts),
-            "withhold": grant.withhold, "expand": grant.expand} if grant else None
+            "withhold": grant.withhold, "expand": grant.expand, "places": list(grant.places)} if grant else None
 
 
 def _quoted(line: str) -> str:
@@ -137,8 +149,10 @@ def _relogin(grant: bg.Grant) -> str:
 
 
 def _then(grant: bg.Grant) -> str:
-    """The line under a printed `login` command that gives the reader its permission again, when it had it."""
-    return f"\nThen, to let it open rows again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
+    """The lines under a printed `login` command that give the reader its permissions again, when it had them."""
+    moves = " ".join(f"--place {shlex.quote(p)}" for p in grant.places)
+    return ((f"\nThen, to let it open rows again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else "")
+            + (f"\nThen, to let it move mails again: localharness browser move {grant.name} --agent {grant.agent} {moves}" if grant.places else ""))
 
 
 def _differs(old: bg.Grant, sites: tuple[str, ...], contacts: tuple[str, ...]) -> str | None:
@@ -233,6 +247,8 @@ def _grant_page(shown: Sequence[bg.Grant], already: Sequence[bg.Grant] = (), pag
                    f"<p>{e(WITHHOLDS.format(agent=g.agent, line=g.withhold))}</p>\n" if g.withhold else "") +
                 (f"<p class=label>opens rows{' and reads further list pages' if paged & {bg.split_site(x)[0] for x in g.sites} else ' of its pages'}</p><ul>{items(tuple(map(str.strip, EXPANDS.splitlines())))}</ul>\n"
                    if g.expand else "") +
+                (f"<p class=label>moves mails of its pages to</p><ul>{items((f'to these places only: {', '.join(g.places)}', *map(str.strip, MOVE_LINES), MOVE_NEEDS.strip()))}</ul>\n"
+                 if g.places else "") +
                 f'<a href="https://{e(g.sites[0])}">{"Open" if already else "Sign in at"} {e(bg.split_site(g.sites[0])[0])}</a>\n')
 
     close = (f"Sign-in {first.name} is also read by: {_readers(already)}. Closing this window ends the visit. "
@@ -586,7 +602,7 @@ def _forget_reader(base: Path, folder: Path, agent: str, gone: bg.Grant | None) 
 
 
 def _change(name: str, agent: str | None, config_dir: str | None, change: Callable[[bg.Grant], bg.Grant] | None, *,
-            same: Callable[[bg.Grant], str], terminal: str, question: Callable[[bg.Grant], list[str]],
+            same: Callable[[bg.Grant], str], terminal: str, question: Callable[[bg.Grant, bg.Grant], list[str]],
             prompt: Callable[[bg.Grant, bg.Grant], str], said: Callable[[bg.Grant, bool], list[str]],
             show: Callable[[bg.Grant], str] | None = None) -> None:
     """Changes one field of one reader's grant after the question, or shows it when `change` is None; the sign-in is read again under its lock."""
@@ -609,10 +625,10 @@ def _change(name: str, agent: str | None, config_dir: str | None, change: Callab
     if (grant := change(mine)) == mine:
         typer.echo(same(mine))
         return
-    if terminal and not local_operator(False):
+    if (p := prompt(mine, grant)) and terminal and not local_operator(False):
         _fail(terminal)
-    if p := prompt(mine, grant):
-        for line in question(grant):
+    if p:
+        for line in question(mine, grant):
             typer.echo(line)
         if not typer.confirm(p):
             _fail("Nothing changed.")
@@ -644,7 +660,7 @@ def withhold(
         name, agent, config_dir, None if line is None else lambda g: dataclasses.replace(g, withhold=_valid(bg.withhold_ok, line)),
         same=lambda g: f"Sign-in {name} already withholds that from {g.agent}.",
         terminal=f"Changing what sign-in {name} withholds needs you at a terminal, with no pipe on its input or output.",
-        question=lambda g: [],
+        question=lambda old, g: [],
         prompt=lambda old, g: f"Sign-in {name} withholds {_quoted(old.withhold)} from {old.agent}. Change that to {_quoted(g.withhold)}?",
         said=lambda g, alone: [f"Sign-in {name} now withholds {_quoted(g.withhold)} from {g.agent}.",
                                *([WITHHOLDS.format(agent=g.agent, line=g.withhold)] if g.withhold else [])],
@@ -663,7 +679,7 @@ def expand(
         name, agent, config_dir, lambda g: dataclasses.replace(g, expand=not off),
         same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} {_allows(resolve_config_dir(config_dir), g)}.",
         terminal="" if off else f"Letting an agent open rows through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
-        question=lambda g: [f"{g.agent} reads these pages through sign-in {name}: {', '.join(g.sites)}",
+        question=lambda old, g: [f"{g.agent} reads these pages through sign-in {name}: {', '.join(g.sites)}",
                             "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
                             *EXPANDS.splitlines()[:-1], *_paging(resolve_config_dir(config_dir), g)],
         prompt=lambda old, g: "" if off else (f"Let {g.agent} {ALLOWS} of a list there?" if _allows(resolve_config_dir(config_dir), g) == ALLOWS
@@ -671,3 +687,106 @@ def expand(
         said=lambda g, alone: [f"Sign-in {name} no longer lets {g.agent} open rows or read further pages." if off else
                                f"Sign-in {name} now lets {g.agent} {_allows(resolve_config_dir(config_dir), g)}, from the next time it is asked. To take it back: "
                                f"localharness browser expand {name}{'' if alone else f' --agent {g.agent}'} --off"])
+
+
+def _moving(config_dir: Path, grant: bg.Grant) -> tuple[str, Any]:
+    """The host and entry that give the grant its move part, or the line that says why none does."""
+    found = _section(config_dir)
+    hosts = list(dict.fromkeys(bg.split_site(s)[0] for s in grant.sites))
+    if found is None:
+        return "", NO_MOVE_PART.format(why="your config's browser section is not valid, so run localharness doctor")
+    entries = found.config.site_entries
+    if host := next((h for h in hosts if h in entries and entries[h].move), ""):
+        return host, entries[host]
+    have = [h for h in hosts if h in entries]
+    why = f"the entry for {', '.join(have)} has none: add a move part" if have else f"your config has no entry for {', '.join(hosts)}"
+    return "", NO_MOVE_PART.format(why=why) + WRITE_ONE
+
+
+def _config_file(config_dir: Path) -> str:
+    path = str(config_dir / "config.yaml")
+    home = str(Path.home())
+    return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+
+
+def _move_question(config_dir: Path, grant: bg.Grant) -> list[str]:
+    host, found = _moving(config_dir, grant)
+    key = found.move.archive_key
+    return [f"{grant.agent} reads these pages through sign-in {grant.name}: {', '.join(grant.sites)}",
+            "It could then also move a conversation of a list it has read there: the harness ticks its row and presses the site's own key.",
+            f"  it presses only this key, which your config's entry for {host} ({_config_file(config_dir)}) names: {key} to archive",
+            f"  to these places only: {', '.join(grant.places)}", *MOVE_LINES,
+            f"  each move is kept, without text, with the key that was pressed: localharness browser moves {grant.name} lists them",
+            f"{MOVE_NEEDS}; answer no unless {key} is what the site does on your account today"]
+
+
+@app.command()
+def move(
+    name: Annotated[str, typer.Argument(help="The sign-in.")],
+    agent: Annotated[Optional[str], typer.Option("--agent", help="Which reader, when the sign-in has several.")] = None,
+    place: Annotated[Optional[list[str]], typer.Option("--place", help="A place it may move mails to: archive (repeatable).")] = None,
+    off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
+    config_dir: ConfigDir = None,
+) -> None:
+    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive. It cannot create a label. --place replaces the list. --off takes it back."""
+    if off and place:
+        _fail("Give --place or --off, not both.")
+    base = resolve_config_dir(config_dir)
+
+    def change(g: bg.Grant) -> bg.Grant:
+        asked = tuple(dict.fromkeys(place or ()))
+        if off or set(asked) == set(g.places):
+            return dataclasses.replace(g, places=() if off else g.places)
+        grant = dataclasses.replace(g, places=asked)
+        host, found = _moving(base, grant)
+        if not host:
+            _fail(found)
+        for p in asked:
+            _valid(lambda v: bg.place_refused(v, entry(_entries(base), host)), p)
+        return grant
+
+    _change(
+        name, agent, config_dir, change if off or place else None,
+        same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} move mails{'' if off else ' to ' + ', '.join(g.places)}.",
+        terminal=f"Letting an agent move mails through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
+        question=lambda old, g: _move_question(base, g),
+        prompt=lambda old, g: f"Let {g.agent} move mails to these places?" if set(g.places) - set(old.places) else "",
+        said=lambda g, alone: [f"Sign-in {name} now lets {g.agent} move mails to {', '.join(g.places)}, from the next time it is asked. To take it back: "
+                               f"localharness browser move {name}{'' if alone else f' --agent {g.agent}'} --off" if g.places else
+                               f"Sign-in {name} no longer lets {g.agent} move mails."],
+        show=lambda g: f"Sign-in {name} lets {g.agent} move mails to {', '.join(g.places)}." if g.places else
+                       f"Sign-in {name} does not let {g.agent} move mails.")
+
+
+def _entries(config_dir: Path) -> dict:
+    return found.config.site_entries if (found := _section(config_dir)) else {}
+
+
+def _shown(at: object) -> str:
+    return f"{at[:10]} {at[11:16]}" if isinstance(at, str) and bg.TIME.fullmatch(at) else "?"
+
+
+@app.command()
+def moves(
+    name: Annotated[str, typer.Argument(help="The sign-in.")],
+    agent: Annotated[Optional[str], typer.Option("--agent", help="List only this reader's moves.")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, help="How many to list.")] = 20,
+    config_dir: ConfigDir = None,
+) -> None:
+    """List the last mails a reader moved through a sign-in, newest first: the number, when, where to, the key pressed and whether its row was seen to leave. No mail text is kept."""
+    folder = bg.folder(resolve_config_dir(config_dir), _valid(bg.name_ok, name))
+    if not folder.is_dir():
+        _fail(f"There is no sign-in named {name}.")
+    if bg.lost(folder):
+        _fail(RECORD_LOST.format(path=folder / "moves.jsonl"))
+    if not (found := [m for m in bg.read_moves(folder) if not agent or m["agent"] == agent]):
+        return typer.echo(f"Sign-in {name} has moved no mail.")
+    shown = found[::-1][:limit]
+    width = (max(len(m["agent"]) for m in shown), max(len(m["place"]) for m in shown))
+    typer.echo(f"Moves through sign-in {name}, newest first, times in UTC (no mail text is kept):")
+    for m in shown:
+        typer.echo(f"  {m['seq']:>2}  {_shown(m.get('at'))}  {m['agent']:<{width[0]}}  {m['place']:<{width[1]}}  pressed {m['key']}  {SEEN.get(m.get('result'), '?')}")
+    if any(m.get("result") != "proved" for m in shown):
+        typer.echo(NOT_SEEN)
+    if len(counted := bg.moved_since(folder)) >= bg.MOVES_DAY:
+        typer.echo(f"The limit of {bg.MOVES_DAY} moves in 24 hours is reached." + (f" The next can be moved after {when}." if (when := bg.lifts(counted)) else ""))

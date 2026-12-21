@@ -30,7 +30,7 @@ PLUGIN_FILES = frozenset({
     "tools/builtin/browser_proxy.py", "tools/builtin/browser_tool.py", "tools/builtin/browser_plugin.py",
     "tools/builtin/browser_session.py", "tools/builtin/browser_grant.py", "tools/builtin/browser_signin.py",
     "tools/builtin/browser_withhold.py", "tools/builtin/browser_rows.py", "tools/builtin/browser_expand.py",
-    "tools/builtin/browser_pages.py",
+    "tools/builtin/browser_pages.py", "tools/builtin/browser_move.py",
     "cli/memory_cmd.py", "cli/memory_cli.py", "cli/mobile_cmd.py", "cli/mobile_plugin.py", "cli/generate_image_cmd.py",
     "cli/browser_cmd.py",
     "cli/autoresearch_cmd.py", "cli/experiment_cmd.py", "cli/propose_cmd.py", "cli/report_cmd.py",

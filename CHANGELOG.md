@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Added
+- **Not usable yet: no site's keys are in this build, so `localharness browser move <name> --place archive` refuses every sign-in until your config's entry for its site holds a move part.** It lets a browser sign-in's agent move one mail at a time to the archive: after one question at a terminal that shows the key, the reader gets `move_email(n, to)`: a number from a list it read and `archive`. On a later page it first clicks the list's older-items button as many times as that page needs. The harness ticks that row, checks it alone is ticked, presses the entry's key and checks the row left the list. It does not know what a key does on the site, so write the entry from your own measurement. It needs the site's keyboard shortcuts on. A move it cannot see is reported and not repeated; at most 10 each time the agent is asked and 50 in any 24 hours through the sign-in; each is kept without text, with the key pressed, and `localharness browser moves <name>` lists them. `--off` takes it back with no terminal; `doctor` shows `moves to ...`. Tested on an invented page in a real browser. See docs/plugins/browser.md#moving-one-mail.
+
 ## [0.40.1] — 2026-12-21
 
 ### Fixed

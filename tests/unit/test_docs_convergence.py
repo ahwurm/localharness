@@ -2799,3 +2799,23 @@ def test_model_status_doc_bites():
     for needle in MODEL_STATUS_NEEDLES:
         assert check_model_status_doc(_swap(text, needle, "x")) == [f"docs/unattended-setup.md does not say {needle}"]
     assert len(check_model_status_doc("## Nothing\n")) == len(MODEL_STATUS_NEEDLES)
+
+
+def test_the_browser_page_carries_the_move_tool_its_limits_and_every_cause():
+    from localharness.tools.builtin.browser_move import CAUSES
+
+    page = " ".join(_read("docs/plugins/browser.md").split())
+    for needle in ("`account_read`", "`expand_email`", "`move_email(n, to)`", "### Moving one mail", "**The harness ships no site's entry**",
+                   "10 times each time the agent is asked", "at most 50 moves are made in any 24 hours", "**The harness does not know what a key does**",
+                   "a key that deletes is pressed as a key that archives is", "localharness browser moves", "the last move stopped before its key"):
+        assert needle in page, needle
+    assert set(CAUSES) == {"address", "state", "box", "id", "menu", "entry", "record", "view"}
+    for word, (phrase, check) in CAUSES.items():
+        assert f"`{word}`" in page and f"`{phrase}`" in page and f"`{check}`" in page, word
+
+
+def test_the_move_is_in_security_md_and_the_changelog_says_it_is_not_usable_yet():
+    security, changelog = " ".join(_read("SECURITY.md").split()), _read("CHANGELOG.md")
+    assert "`move_email` files a conversation under a place you listed" in security and "the keys to press" in security
+    assert "bar the rows it opens and the mails it files, is." in security
+    assert "**Not usable yet: no site's keys are in this build" in changelog.split("## [0.40.0]")[0]

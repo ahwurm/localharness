@@ -33,7 +33,7 @@ A project cannot set the three machine-level ones: two choose the program the ha
 
 ## Signed-in reading
 
-You sign in once, in a plain browser window on your own machine, and each agent you name can then read its own pages of that account as you, at any time and without asking, with nobody there. It reads through `account_read`, and through `expand_email` if you turn that on (see Opening one mail), in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can. `withhold`, `expand` and `forget --agent` change one.
+You sign in once, in a plain browser window on your own machine, and each agent you name can then read its own pages of that account as you, at any time and without asking, with nobody there. It reads through `account_read`, through `expand_email` if you turn that on (see Opening one mail) and through `move_email` if you turn that on (see Moving one mail), in a headless run of the same browser on a profile the harness keeps. Only the `login` command makes such a grant; no config key and no agent file can. `withhold`, `expand`, `move` and `forget --agent` change one. The agent holds no tool that sends anything bar the rows it opens and the mails it files with the keys your config names.
 
 ```bash
 localharness browser login google --site calendar.google.com/calendar --agent calendar-reader
@@ -63,6 +63,8 @@ browser:
       lists: ["/box/u/0/", "/box/u/1/"]
       older: {role: button, name: "Show earlier items"}
 ```
+
+An entry may also hold a part for moving a mail; see Moving one mail.
 
 ### Several readers on one sign-in
 
@@ -153,6 +155,86 @@ It has been tested on an invented page in a real browser. How a given site's row
 
 [SECURITY.md](../../SECURITY.md#what-a-web-fetch-may-reach) states what signed-in reading guarantees and what it does not.
 
+### Moving one mail
+
+A reader that you allow can move one conversation of a list it has read to a place you name. In this build the only place is `archive`: the entry's menu and label fields are checked when the config loads but nothing uses them yet.
+
+**The harness ships no site's entry**, so `localharness browser move` refuses every sign-in until you write one. To write the move part, in order:
+
+1. Turn the site's keyboard shortcuts on (a setting of the site).
+2. Copy each value from your own browser: the key the site's own help names for archive and for opening its move menu, the attribute that names a conversation (read in the developer tools), the menu's entry that sends a mail back, the names of the site's own entries that must never be a place, and, optionally, the view addresses. A wrong view only makes a later put-back say it did not find the mail, but a malformed one turns the whole browser plugin off until it is fixed.
+3. Put it under the site's entry in `~/.localharness/config.yaml`; quote the single-character keys. A key is one of the lower-case letters, digits and a few marks (`# ! ? / . , * = -`), never a chord, a named key or an upper-case letter, and the two keys differ.
+
+```yaml
+browser:
+  site_entries:
+    lists.example:
+      lists: ["/box/u/0/"]
+      older: {role: button, name: "Show earlier items"}
+      move:
+        archive_key: "y"
+        menu_key: "m"
+        id_attr: data-thread
+        back_entry: "Home"
+        archive_view: "#everything"
+        label_view: "#tag/{name}"
+        not_places: ["Dump", "Scrap", "Outbox", "Make one"]
+```
+
+`older` stays required, so a site that only moves also names its older-items button. Only `archive_key` is pressed in this build; `menu_key`, `back_entry`, the views and `not_places` are for labels and put-back, which a later change adds.
+
+```bash
+localharness browser move google --place archive    # asks first; at a terminal
+localharness browser move google --off              # takes it back; no terminal needed
+localharness browser moves google                   # lists what was moved, newest first
+```
+
+`move google` alone shows the places. A sign-in with several readers needs `--agent`. It refuses a sign-in none of whose pages is a host whose entry has a move part, and says which: no entry, an entry with no move part, or a browser section that is not valid (run `localharness doctor`). The question, for an invented sign-in `lists-mail`, agent `mail-reader` and the entry above:
+
+```
+mail-reader reads these pages through sign-in lists-mail: lists.example/box
+It could then also move a conversation of a list it has read there: the harness ticks its row and presses the site's own key.
+  it presses only this key, which your config's entry for lists.example (~/.localharness/config.yaml) names: y to archive
+  to these places only: archive
+  a move takes the whole conversation out of the list; a reply to an archived one may bring it back
+  the harness does not know what a key does on the site: if the entry names a key that deletes, that is the key it presses; text on a page can ask it to move mails, which can take a mail out of your list without you seeing it
+  which mails it moves is its choice; at most 10 times each time the agent is asked and at most 50 in any 24 hours through this sign-in, and you are not asked for each one
+  each move is kept, without text, with the key that was pressed: localharness browser moves lists-mail lists them
+  it needs the site's keyboard shortcuts on; answer no unless y is what the site does on your account today
+Let mail-reader move mails to these places? [y/N]
+```
+
+The key is the entry's at the time of the yes; an entry edited afterwards changes what is pressed, and the record shows it.
+
+**The tool** is `move_email(n, to)`. `n` is a number that `account_read` showed as `[n]` in this run and `to` is one of your places. The harness loads the list, clicks the older-items button as many times as the row's page needs (inside the click budget of Reading further pages of a list), ticks that row's own tick box, checks that this row and no other box on the page is ticked and that nothing is typed in or open as a dialog, writes the record, presses the entry's key, and checks that the row left the list and the rows that stayed kept their order. It clicks nothing but the older-items button and tick boxes, presses only the entry's keys, and types nothing. The agent gives no selector, key, position or address. The yes covers a mail the agent names, not each one.
+
+The agent can call it 10 times each time it is asked, and a call that reached the page counts. Through one sign-in, at most 50 moves are made in any 24 hours, counted from the record and shared by the sign-in's readers; removing the sign-in resets it. A number never works again after its key was pressed, proved or not, and any key pressed and not proved ends the run's moves. The agent is told to say in its reply which mails it moved, each with the move number the answer gives.
+
+What the harness proves: in the page it was in, the row it was told to move left the list after the key, the rows that stayed kept their order (new mail may stand at the head), and none of the page's own writes to the sign-in's hosts failed. It does not prove that the key archived and did not delete, since nothing in the harness can tell, or that the site's server kept it. **The harness does not know what a key does**: a key that deletes is pressed as a key that archives is.
+
+**The record** is `moves.jsonl` in the sign-in's folder, mode 0600: one line for each key pressed, written right before the key and closed afterwards, holding the number, time, reader, place, the key pressed, the site's id of the conversation, the list's address and page, and the result. It holds no text of a mail. The last 200 are kept. A record that is there and cannot be read stops every move and is never written over. `localharness browser moves <name>` prints the last 20 (`--limit`, `--agent`), newest first, with the key and whether its row was seen to leave, and no id or address; at 50 counted moves it says when the next can be made.
+
+When a move stops before its key, the agent is told only that the row could not be selected alone; the cause goes to the event, the audit entry and `localharness doctor`, which prints `the last move stopped before its key: ...` and what to check. The eight causes:
+
+| Cause | What it means | What to check |
+|---|---|---|
+| `address` | `the page was not one of your entry's list addresses` | `compare your entry's lists with the address bar` |
+| `state` | `the page was not clear: something was ticked, typed in or open as a dialog, or its state could not be read` | `nothing in your entry is wrong; close or untick it and try again` |
+| `box` | `no single tick box was found in the row, or its tick did not show` | `read the row's tick box in the developer tools: it needs role checkbox and an aria-checked that a click sets` |
+| `id` | `no single id was read from the row (id_attr "{id_attr}" in your entry)` | `compare id_attr with an attribute of the row in the developer tools` |
+| `menu` | `the menu's field did not take focus after the key "{menu_key}"` | `check menu_key, and that the site's keyboard shortcuts are on` |
+| `entry` | `the menu showed no one highlighted entry named {place}` | `check the label's name, and your entry's back_entry and not_places` |
+| `record` | `the record of moves could not be written` | `check that moves.jsonl in the sign-in's folder can be read and written by you` |
+| `view` | `the site did not show the view your entry names` | `compare archive_view and label_view with the address bar of the place's view` |
+
+`menu`, `entry` and `view` belong to labels and put-back, which this build does not have.
+
+If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may have left your list: compare it with the one the agent read and look in the archive and the bin. A conversation moved to the archive may come back with a reply, and it may or may not be marked read; that is measured on your account, not shown by a test.
+
+To try it, in this order, on mails you name and do not mind: read the site's own help for the keys; read the list page's tick boxes and the attribute that names a conversation in the developer tools (counts and shapes only); tick one row with the harness and look at the page's selection; read what the list does after a move on page 1 and on a later page; then archive one unread conversation of several messages, with the cursor first on another row, and see that the whole conversation left and whether it stayed unread. Only then give a reader the place.
+
+It has been tested on an invented page in a real browser, with its own tick boxes and keys. Nothing was run against a real site.
+
 ### Reading further pages of a list
 
 `account_read` takes `next_page=true` for a reader you allowed with `localharness browser expand`, on a host that has an entry in your machine-level config (see the entry paragraph above). It gives the page after the one the agent last read at that address, from its top, with its rows numbered like the first, so `expand_email` can open a row of any page it was shown. `start_index` is ignored with it. Without an entry the agent is told `There is no entry for <host> in the machine's config that this session has, so the harness does not know which control turns its pages. Entries are read when a session starts. This does not say the list ends. Do not retry; tell the person.`
@@ -188,6 +270,7 @@ Signed-in reading does not guard against these:
 - A lapse unseen on a site that serves signed-out visitors in place, its sign-in page returned as a page.
 - With `--withhold`, what its judge misses, a page's own text steering which items it names (and so what their absence tells), the model server reading the whole page, and a project's choice of model and sampling.
 - An opened mail may be marked read, text on a page can ask for rows to be opened, what a row's link does is the site's, and which rows it opens is seen by the site and, where it returns read receipts unasked, by the senders.
+- A moved mail can be hidden from the list: text on a page can ask for it, to any place you listed. The site's own limit on requests is not known. With conversation view off a row is one message. A reply may bring an archived conversation back. The harness does not know what a key does: if the entry, or a key you remapped, names a key that deletes, that is what is pressed.
 - Untested live use (`navigator.webdriver`).
 
 ## What it does not do
