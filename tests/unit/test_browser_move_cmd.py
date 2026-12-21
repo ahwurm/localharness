@@ -161,9 +161,9 @@ def test_a_place_that_is_not_archive_or_that_the_entry_refuses_is_refused_with_i
 
 def test_the_question_names_the_key_the_entry_gives_and_the_counts(desk, cfg):  # noqa: F811
     two(cfg)
-    (cfg / "config.yaml").write_text(ENTRY.replace('archive_key: "y"', 'archive_key: "e"'))
+    (cfg / "config.yaml").write_text(ENTRY.replace('archive_key: "y"', 'archive_key: "q"'))
     lines = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive").output.splitlines()
-    assert lines[2].endswith("names: e to archive") and lines[-2].endswith("answer no unless e is what the site does on your account today")
+    assert lines[2].endswith("names: q to archive") and lines[-2].endswith("answer no unless q is what the site does on your account today")
     assert not any("menu" in line or "label" in line for line in lines[:-1])
 
 
@@ -225,15 +225,21 @@ def test_the_grant_page_the_audit_summary_and_the_doctor_row_show_the_places(des
 
 # --- the list of moves -------------------------------------------------------------------------
 
+def stamp(folder, seq, **fields) -> None:
+    path = folder / "moves.jsonl"
+    path.write_text("".join(json.dumps({**d, **fields} if d.get("seq") == seq else d) + "\n" for d in map(json.loads, path.read_text().splitlines())))
+
+
 def put(folder, agent=MAIL, place="archive", key="y", result="proved", ident="18c2f0a1b3c4d5e6", ago=0, page=1) -> int:
     seq = bg.open_move(folder, {"agent": agent, "place": place, "key": key, "word": "", "id": ident, "list": LIST, "page": page})
     when = (datetime.now(timezone.utc) - timedelta(hours=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    bg.edit_move(folder, seq, result=result, at=when)
+    stamp(folder, seq, result=result, at=when)
     return seq
 
 
 def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_for_a_row_not_seen_to_leave(desk, cfg):  # noqa: F811
     folder = two(cfg)
+    (cfg / "config.yaml").write_text(LABELS)
     for result in ("proved", "unproved", "other", "pending"):
         put(folder, result=result)
     got = run(cfg, "moves", "google")
@@ -251,6 +257,7 @@ def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_
 
 def test_moves_with_every_row_proved_prints_no_footer_and_a_limit_adds_when_the_next_can_be_moved(desk, cfg):  # noqa: F811
     folder = two(cfg)
+    (cfg / "config.yaml").write_text(LABELS)
     put(folder)
     assert run(cfg, "moves", "google").output.splitlines()[1:] == [f"   1  {_shown(folder)}  mail-reader  archive  pressed y  row left the list",
                                                                     "To put one back: localharness browser put-back google 1"]
@@ -267,6 +274,7 @@ def _shown(folder) -> str:
 
 def test_moves_filters_by_reader_says_none_when_there_are_none_and_reports_an_unreadable_record(desk, cfg):  # noqa: F811
     folder = two(cfg)
+    (cfg / "config.yaml").write_text(LABELS)
     assert run(cfg, "moves", "google").output == "Sign-in google has moved no mail.\n"
     put(folder, agent=MAIL)
     put(folder, agent="calendar-reader")
@@ -319,11 +327,19 @@ def entries_with(move):
 @pytest.mark.parametrize("word", sorted(set(CAUSES) - {"view"}))
 def test_a_move_that_stopped_before_its_key_has_a_hint_from_its_cause_with_the_values_of_the_entry(rows, cfg, word):  # noqa: F811
     move = {"archive_key": "y", "menu_key": "m", "id_attr": "data-thread", "back_entry": "Home"}
-    row = moved_row(rows, cfg, {"stopped": word}, entries_with(move), places=("archive",))
+    row = moved_row(rows, cfg, {"stopped": word, "place": "Taxes"}, entries_with(move), places=("archive", "Taxes"))
     phrase, check = CAUSES[word]
-    said = phrase.format(id_attr="data-thread", menu_key="m", place="archive")
+    said = phrase.format(id_attr="data-thread", menu_key="m", place="Taxes")
     assert f"the last move stopped before its key: {said}. {check}" in row.hint and "moves google" not in row.hint
-    assert "the last read failed" not in row.hint and row.status == "warn"
+    assert "the last read failed" not in row.hint and row.status == "warn" and "archive, Taxes" not in row.hint
+
+
+def test_a_hint_for_a_reader_with_several_places_names_the_place_the_stopped_move_was_for_and_a_stamp_without_one_says_its_place(rows, cfg):  # noqa: F811
+    move = {"archive_key": "y", "menu_key": "m", "id_attr": "data-thread", "back_entry": "Home"}
+    named = moved_row(rows, cfg, {"stopped": "entry", "place": "Taxes"}, entries_with(move), places=("archive", "Taxes"))
+    assert "no one highlighted entry named Taxes" in named.hint
+    bare = moved_row(rows, cfg, {"stopped": "entry"}, entries_with(move), places=("archive", "Taxes"))
+    assert "no one highlighted entry named its place" in bare.hint
 
 
 def test_a_move_that_stopped_on_view_gets_the_plain_hint_and_an_unknown_word_too(rows, cfg):  # noqa: F811
@@ -349,7 +365,7 @@ def test_a_place_the_grant_holds_that_no_longer_passes_is_named_with_the_command
 
 # --- labels, the question for them, and put-back ---------------------------------------------------------
 
-LABELS = ENTRY.replace('back_entry: "Home"\n', 'back_entry: "Home"\n        not_places: ["Dump", "Scrap"]\n')
+LABELS = ENTRY.replace('back_entry: "Home"\n', 'back_entry: "Home"\n        not_places: ["Dump", "Scrap"]\n        archive_view: "#all"\n')
 
 
 def test_the_question_for_a_label_names_the_menu_key_and_words_the_refused_names_and_the_label_rule(desk, cfg):  # noqa: F811
@@ -383,8 +399,9 @@ def test_a_place_named_archive_in_capitals_is_read_as_a_label_and_the_question_s
 
 def test_moves_marks_a_put_back_move_and_names_the_newest_proved_one_that_is_not(desk, cfg):  # noqa: F811
     folder = two(cfg)
+    (cfg / "config.yaml").write_text(LABELS)
     first, second = put(folder), put(folder)
-    bg.edit_move(folder, second, back=bg.now(), key="m", word="Home")
+    bg.back_move(folder, second, "m", "Home")
     lines = run(cfg, "moves", "google").output.splitlines()
     assert lines[1].split("row left the list")[1].startswith("; put back ") and lines[2].endswith("row left the list")
     assert lines[3] == f"To put one back: localharness browser put-back google {first}" and len(lines) == 4
@@ -399,7 +416,8 @@ def putting(desk, cfg, monkeypatch):  # noqa: F811
     (cfg / "config.yaml").write_text(LABELS)
     seq = put(folder, page=1)
     desk.put = []
-    monkeypatch.setattr(browser_move, "put_back", lambda base, f, grant, line, sandbox=True: desk.put.append(line["seq"]) or f"Put move {line['seq']} back.",
+    desk.done = True
+    monkeypatch.setattr(browser_move, "put_back", lambda base, f, grant, line, site, sandbox=True: (desk.put.append(line["seq"]), f"Put move {line['seq']} back.", desk.done)[1:],
                         raising=False)
     desk.folder, desk.seq = folder, seq
     return desk
@@ -427,8 +445,9 @@ def test_put_back_refuses_a_number_not_in_the_record_and_a_reader_with_no_moves(
 
 
 def test_put_back_refuses_a_move_put_back_and_one_of_another_mail(putting, cfg):
-    bg.edit_move(putting.folder, putting.seq, back="2026-12-21T10:02:11Z", key="m", word="Home")
-    assert run(cfg, "put-back", "google").output == "Move 1 was already put back on 2026-12-21 10:02. To put back another: localharness browser moves google\n"
+    bg.back_move(putting.folder, putting.seq, "m", "Home")
+    when = browser_cmd._shown(bg.read_moves(putting.folder)[0]["back"])
+    assert run(cfg, "put-back", "google").output == f"Move 1 was already put back on {when}. To put back another: localharness browser moves google\n"
     other = put(putting.folder, result="other")
     assert run(cfg, "put-back", "google", str(other)).output.startswith(f"Move {other} was not the mail that was recorded: another mail may have left your list.")
     assert putting.put == []
@@ -445,3 +464,47 @@ def test_put_back_prints_the_record_line_before_anything_when_the_record_cannot_
 def test_a_model_s_shell_run_of_put_back_is_refused_in_every_mode(ws, command):  # noqa: F811
     for mode in MODES:
         assert shell(make_ctx(ws, mode=mode), command).verdict is Verdict.DENY
+
+
+def test_a_put_back_that_did_not_succeed_prints_its_line_and_exits_1_and_one_that_did_exits_0(putting, cfg):
+    putting.done = False
+    got = run(cfg, "put-back", "google")
+    assert got.exit_code == 1 and got.output.splitlines()[-1] == "Put move 1 back." and putting.put == [1]
+    putting.done = True
+    assert run(cfg, "put-back", "google").exit_code == 0
+
+
+def test_put_back_of_a_move_whose_place_has_no_view_in_the_entry_prints_the_line_and_never_putting_back(putting, cfg):
+    (cfg / "config.yaml").write_text(ENTRY)
+    got = run(cfg, "put-back", "google")
+    assert got.exit_code == 1 and "Putting back" not in got.output and putting.put == []
+    assert got.output == "Move 1: your config's entry has no view address for archive, so there is no way to put a move back from here; nothing was done.\n"
+
+
+def test_put_back_of_a_move_whose_reader_was_removed_or_no_longer_covers_its_page_does_nothing(putting, cfg):
+    bg.write_grants(putting.folder, (bg.read_grant(putting.folder, "calendar-reader"),), replace=True)
+    got = run(cfg, "put-back", "google")
+    assert got.exit_code == 1 and got.output.startswith("Move 1: its reader mail-reader was removed from sign-in google; nothing was done.") and putting.put == []
+    bg.write_grants(putting.folder, (bg.read_grant(putting.folder, "calendar-reader"), dataclasses.replace(make_grant(), agent=MAIL, sites=("other.example/x",))), replace=True)
+    got = run(cfg, "put-back", "google")
+    assert got.exit_code == 1 and got.output.startswith("Move 1: its reader mail-reader no longer reads the page it was moved from; nothing was done.") and putting.put == []
+
+
+def test_places_can_be_taken_away_while_the_entry_is_missing_or_invalid_and_adding_one_still_needs_it(desk, cfg):  # noqa: F811
+    folder = two(cfg, places=("archive", "Taxes"))
+    (cfg / "config.yaml").write_text(ENTRY.replace("role: button", "role: link"))
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive")
+    assert got.exit_code == 0 and places(folder) == ("archive",)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive", "--place", "Taxes")
+    assert got.exit_code == 1 and "not valid" in got.output and places(folder) == ("archive",)
+
+
+def test_moves_for_a_reader_with_none_names_the_reader_and_the_footer_needs_a_view_for_the_place(desk, cfg):  # noqa: F811
+    folder = two(cfg)
+    put(folder)
+    (cfg / "config.yaml").write_text(ENTRY)
+    got = run(cfg, "moves", "google", "--agent", "calendar-reader")
+    assert got.output == "Reader calendar-reader has moved no mail through sign-in google.\n"
+    assert "To put one back" not in run(cfg, "moves", "google").output
+    (cfg / "config.yaml").write_text(LABELS)
+    assert "To put one back: localharness browser put-back google 1" in run(cfg, "moves", "google").output

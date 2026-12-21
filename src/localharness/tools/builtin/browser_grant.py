@@ -34,6 +34,7 @@ MOVE_CALLS, MOVES_DAY, MOVES_KEPT, RECORD_MAX, LIST_MAX, PLACE_MAX = 10, 50, 200
 IDENT = re.compile(r"[0-9a-z]{8,40}")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _LIST = re.compile(r"https://[a-z0-9.-]+/[A-Za-z0-9._~/-]*")
+KEY = re.compile(r"[a-z0-9#!?/.,*=-]")
 
 
 class BrowserRefused(Exception):
@@ -54,6 +55,7 @@ class Grant:
     withhold: str = ""
     expand: bool = False
     places: tuple[str, ...] = ()
+    refused: tuple[str, ...] = ()
 
     @property
     def numbered(self) -> bool:
@@ -138,11 +140,20 @@ def place_refused(value: str, site: Site | None) -> str:
     return value
 
 
-def _places(value) -> tuple[str, ...]:
-    try:
-        return tuple(dict.fromkeys(map(place_ok, value))) if isinstance(value, list) else ()
-    except ValueError:
-        return ()
+def _places(value) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The places a reader's grant file holds that pass, and the names of those that do not, in which case it has none."""
+    bad = []
+    for p in value if isinstance(value, list) else [value] if value else []:
+        try:
+            place_ok(p)
+        except (ValueError, TypeError):
+            bad.append(str(p)[:PLACE_MAX])
+    return ((), tuple(bad)) if bad else (tuple(dict.fromkeys(value)) if isinstance(value, list) else (), ())
+
+
+def list_ok(url: object) -> bool:
+    """Whether a move's list address is one the record keeps and counts."""
+    return isinstance(url, str) and len(url) <= LIST_MAX and bool(_LIST.fullmatch(url))
 
 
 def split_site(value: str) -> tuple[str, tuple[str, ...]]:
@@ -170,7 +181,7 @@ def read_grants(folder: Path) -> tuple[Grant, ...]:
         d = json.loads((folder / "grant.json").read_text())
         grants = tuple(Grant(name_ok(d["name"]), agent_ok(r["agent"]), tuple(map(site, r["sites"])), tuple(map(host, r["contacts"])),
                              str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")),
-                             r.get("expand") is True, _places(r.get("places")))
+                             r.get("expand") is True, *_places(r.get("places")))
                        for r in (d["readers"] if "readers" in d else [d]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return ()
@@ -216,12 +227,12 @@ def lapsed(folder: Path) -> bool:
 
 
 def record(folder: Path, agent: str, outcome: str, refused: tuple[str, ...] | None = None,
-           judged: tuple[int, int] | str | None = None, pressed: str = "", stopped: str = "") -> None:
+           judged: tuple[int, int] | str | None = None, pressed: str = "", stopped: str = "", place: str = "") -> None:
     """Keeps that reader's attempt, its decided outcome when it is ok or lapsed, and its last read's refused hosts; nothing once the sign-in is gone. `judged` is how many of how many items that read withheld, or why its page could not be checked; `pressed` the place a key was pressed for, `stopped` why a move stopped before its key."""
     if not folder.is_dir():
         return
     last, stamp = read_last(folder, agent), {"outcome": outcome, "at": now(), **({} if judged is None else {"judged": judged}),
-                                             **({"pressed": pressed} if pressed else {}), **({"stopped": stopped} if stopped else {})}
+                                             **({"pressed": pressed} if pressed else {}), **({"stopped": stopped, "place": place} if stopped else {})}
     last["attempt"] = stamp
     if outcome in ("ok", "lapsed"):
         last["decided"] = stamp
@@ -265,17 +276,21 @@ def open_move(folder: Path, line: dict) -> int:
     return seq
 
 
-def edit_move(folder: Path, seq: int, **fields) -> None:
-    """Sets `fields` on move `seq`, or with `back` among them adds the line that says it was put back; the sign-in's lock is held."""
-    lines = _lines(folder)
-    _write(folder, [*lines, {"seq": seq, **fields}] if "back" in fields else [{**d, **fields} if d.get("seq") == seq and "place" in d else d for d in lines])
+def close_move(folder: Path, seq: int, result: str) -> None:
+    """Sets the result of move `seq`; the sign-in's lock is held."""
+    _write(folder, [{**d, "result": result} if d.get("seq") == seq and "place" in d else d for d in _lines(folder)])
+
+
+def back_move(folder: Path, seq: int, key: str, word: str) -> None:
+    """Appends the line that says move `seq` was put back with `key` and `word`; the sign-in's lock is held."""
+    _write(folder, [*_lines(folder), {"seq": seq, "back": now(), "key": key, "word": word}])
 
 
 def _move_ok(d: dict) -> bool:
     str_of = lambda k, shape: isinstance(v := d.get(k), str) and bool(shape.fullmatch(v))  # noqa: E731
     try:
-        return (type(d.get("seq")) is int and type(d.get("page")) is int and str_of("id", IDENT) and str_of("agent", NAME) and str_of("list", _LIST)
-                and len(d["list"]) <= LIST_MAX and str_of("key", re.compile(r"[a-z0-9#!?/.,*=-]")) and bool(place_ok(d["place"])))
+        return (type(d.get("seq")) is int and type(d.get("page")) is int and str_of("id", IDENT) and str_of("agent", NAME) and list_ok(d.get("list"))
+                and str_of("key", KEY) and bool(place_ok(d["place"])))
     except (KeyError, ValueError, TypeError):
         return False
 

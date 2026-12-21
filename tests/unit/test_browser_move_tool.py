@@ -214,10 +214,9 @@ async def test_a_visit_that_ends_after_the_key_is_told_as_unproved_never_as_a_sl
 
 @pytest.mark.parametrize("why, line", [
     ("moved", "That row was not found on the page. Nothing was moved."),
-    ("shut", "That row could not be selected alone. Nothing was moved. Do not retry in this turn; tell the person."),
     ("limit", DAY_FULL.format(day=50)),
 ] + [(w, "Nothing was moved. " + TURN_LINES[w].format(name="Show earlier items", host="calendar.example")) for w in sorted(TURN_LINES)])
-async def test_a_stop_before_the_key_is_told_by_its_class_and_records_no_last_result(mail, why, line):
+async def test_a_stop_before_the_key_with_no_cause_is_told_by_its_class_and_leaves_the_last_result_alone(mail, why, line):
     await mail.show("a")
     before = mail.last()
 
@@ -242,7 +241,7 @@ async def test_a_cause_word_goes_to_the_event_and_the_stamp_and_not_to_the_model
     mail.visit = visit
     got = await ask(mail)
     assert got.error == ROW_SHUT.format(menu="") and mail.sent[-1].stopped == "id"
-    assert mail.last()["attempt"]["stopped"] == "id"
+    assert mail.last()["attempt"]["stopped"] == "id" and mail.last()["attempt"]["place"] == "archive"
 
 
 async def test_a_record_that_could_not_be_written_says_so_and_a_lapsed_sign_in_is_told_by_account_reads_line(mail):
@@ -380,3 +379,27 @@ async def test_a_place_the_entry_refuses_as_a_label_is_refused_each_call(mail):
     mail.set(places=("archive", "Dump"))
     await mail.show("a")
     assert (await ask(mail, "a", "Dump")).error == NO_PLACE.format(to="Dump", places="archive, Dump") and mail.numbers._asked == 0
+
+
+async def test_a_stop_that_has_a_cause_stamps_it_for_doctor_and_a_timeout_after_the_key_with_the_page_unread_is_told_as_unproved(mail):
+    await mail.show("a", "b")
+
+    async def stopped(step):
+        step.click_asked()
+        step.stopped = "box"
+        return Outcome("failed", why="shut")
+
+    mail.visit = stopped
+    await ask(mail, "a")
+    assert mail.last()["attempt"] == {**mail.last()["attempt"], "outcome": "failed", "stopped": "box", "place": "archive"}
+
+    async def late(step):
+        step.click_asked()
+        step.pressed, step.seq = "archive", bg.open_move(step.folder, {"agent": step.agent, "place": "archive", "key": "y", "word": "", "id": ID, "list": step.url, "page": 1})
+        step.before = ["1", "2", "3"]
+        return Outcome("failed")
+
+    mail.numbers._halt = None
+    mail.visit = late
+    got = await ask(mail, "b")
+    assert "the page could not be read after the key" in got.error and "another mail may also have left" not in got.error and "Recorded as move 1" in got.error

@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import importlib.metadata
 import importlib.util
-import json
 import os
 import re
 import subprocess
@@ -300,34 +299,18 @@ def _unreadable(folder: Path) -> Check:
                       f"to remove the sign-in: localharness browser forget {name}")
 
 
-def _stopped(ctx: PluginContext, g, word) -> str | None:
+def _stopped(ctx: PluginContext, g, attempt: dict) -> str | None:
     """The hint for a move that stopped before its key, from the table of causes; none for `view`, which only `put-back` ends on."""
     from localharness.tools.builtin import browser_grant as bg
     from localharness.tools.builtin.browser_move import CAUSES
 
-    if not isinstance(word, str) or word == "view" or word not in CAUSES:
+    if not isinstance(word := attempt.get("stopped"), str) or word == "view" or word not in CAUSES:
         return None
     phrase, check = CAUSES[word]
     move = next((m for h in dict.fromkeys(bg.split_site(x)[0] for x in g.sites) if (m := getattr(ctx.config.site_entries.get(h), "move", None))), None)
-    said = phrase.format(id_attr=move.id_attr if move else "?", menu_key=move.menu_key if move else "?", place=", ".join(g.places))
+    place = attempt.get("place") if isinstance(attempt.get("place"), str) and attempt["place"] and attempt["place"].isprintable() else "its place"
+    said = phrase.format(id_attr=move.id_attr if move else "?", menu_key=move.menu_key if move else "?", place=place)
     return f"the last move stopped before its key: {said}. {check}"
-
-
-def _bad_places(folder: Path, agent: str) -> list[str]:
-    """The places a reader's grant file holds that no longer pass, which is why it reads as having none."""
-    from localharness.tools.builtin import browser_grant as bg
-
-    try:
-        value = next(r for r in json.loads((folder / "grant.json").read_text()).get("readers", []) if r["agent"] == agent).get("places")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
-        return []
-    bad = []
-    for p in value if isinstance(value, list) else [value] if value else []:
-        try:
-            bg.place_ok(p)
-        except (ValueError, TypeError):
-            bad.append(str(p)[:40])
-    return bad
 
 
 def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
@@ -339,11 +322,11 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     hints = [f"localharness browser login {g.name}"] if decided.get("outcome") == "lapsed" else []
     if attempt.get("outcome") == "failed" and attempt.get("pressed") and isinstance(attempt["pressed"], str):
         hints.append(f"the last move was not seen to finish (the site's keyboard shortcuts may be off): localharness browser moves {g.name}")
-    elif attempt.get("outcome") == "failed" and (why := _stopped(ctx, g, attempt.get("stopped"))):
+    elif attempt.get("outcome") == "failed" and (why := _stopped(ctx, g, attempt)):
         hints.append(why)
     elif attempt.get("outcome") in ("failed", "in-use"):
         hints.append(f"the last read {'failed' if attempt['outcome'] == 'failed' else 'found the sign-in in use'}")
-    if bad := _bad_places(folder, g.agent):
+    if bad := g.refused:
         hints.append(f"its places hold {', '.join(bad)}, which can no longer be places, so it moves nothing: "
                      f"localharness browser move {g.name} --agent {g.agent} --place archive")
     if refused:

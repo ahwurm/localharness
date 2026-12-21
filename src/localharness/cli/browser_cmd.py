@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, Optional
+from urllib.parse import urlsplit
 
 import typer
 
@@ -66,7 +67,7 @@ OTHER_MAIL = ("Move {seq} was not the mail that was recorded: another mail may h
               "read and look in the archive and the bin; nothing was touched. To put back another: localharness browser moves {name}")
 ALREADY = "Move {seq} was already put back on {back}. To put back another: localharness browser moves {name}"
 LABEL_LINE = f"  a place other than archive is a label of yours: up to {bg.PLACE_MAX} letters, digits, spaces and . _ - only"
-RECORD_LOST = "The record of moves, {path}, cannot be read, so no move is listed or counted, and the agent moves none until it can be read."
+RECORD_LOST_AT = "The record of moves, {path}, cannot be read, so no move is listed or counted, and the agent moves none until it can be read."
 PROFILE_LINES = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
 PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
 APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
@@ -699,11 +700,10 @@ def expand(
 
 def _moving(config_dir: Path, grant: bg.Grant) -> tuple[str, Any]:
     """The host and entry that give the grant its move part, or the line that says why none does."""
-    found = _section(config_dir)
     hosts = list(dict.fromkeys(bg.split_site(s)[0] for s in grant.sites))
-    if found is None:
+    if _section(config_dir) is None:
         return "", NO_MOVE_PART.format(why="your config's browser section is not valid, so run localharness doctor")
-    entries = found.config.site_entries
+    entries = _entries(config_dir)
     if host := next((h for h in hosts if h in entries and entries[h].move), ""):
         return host, entries[host]
     have = [h for h in hosts if h in entries]
@@ -761,11 +761,12 @@ def move(
         if off or set(asked) == set(g.places):
             return dataclasses.replace(g, places=() if off else g.places)
         grant = dataclasses.replace(g, places=asked)
-        host, found = _moving(base, grant)
-        if not host:
-            _fail(found)
-        for p in asked:
-            _valid(lambda v: bg.place_refused(v, entry(_entries(base), host)), p)
+        if added := [p for p in asked if p not in g.places]:
+            host, found = _moving(base, grant)
+            if not host:
+                _fail(found)
+            for p in added:
+                _valid(lambda v: bg.place_refused(v, entry(_entries(base), host)), p)
         return grant
 
     _change(
@@ -795,6 +796,16 @@ def _entries(config_dir: Path) -> dict:
     return found.config.site_entries if (found := _section(config_dir)) else {}
 
 
+def _found(folder: Path, agent: str | None) -> list[dict]:
+    return [m for m in bg.read_moves(folder) if not agent or m["agent"] == agent]
+
+
+def _view_of(entries: dict, line: dict) -> str | None:
+    from localharness.tools.builtin.browser_move import view_url
+
+    return view_url(entry(entries, urlsplit(line["list"]).hostname or ""), line)
+
+
 def _shown(at: object) -> str:
     return f"{at[:10]} {at[11:16]}" if isinstance(at, str) and bg.TIME.fullmatch(at) else "?"
 
@@ -811,16 +822,17 @@ def moves(
     if not folder.is_dir():
         _fail(f"There is no sign-in named {name}.")
     if bg.lost(folder):
-        _fail(RECORD_LOST.format(path=folder / "moves.jsonl"))
-    if not (found := [m for m in bg.read_moves(folder) if not agent or m["agent"] == agent]):
-        return typer.echo(f"Sign-in {name} has moved no mail.")
+        _fail(RECORD_LOST_AT.format(path=folder / "moves.jsonl"))
+    if not (found := _found(folder, agent)):
+        return typer.echo(f"Reader {agent} has moved no mail through sign-in {name}." if agent else f"Sign-in {name} has moved no mail.")
     shown = found[::-1][:limit]
     width = (max(len(m["agent"]) for m in shown), max(len(m["place"]) for m in shown))
     typer.echo(f"Moves through sign-in {name}, newest first, times in UTC (no mail text is kept):")
     for m in shown:
         back = f"; put back {_shown(m['back'])}" if "back" in m else ""
         typer.echo(f"  {m['seq']:>2}  {_shown(m.get('at'))}  {m['agent']:<{width[0]}}  {m['place']:<{width[1]}}  pressed {m['key']}  {SEEN.get(m.get('result'), '?')}{back}")
-    if (newest := next((m["seq"] for m in shown if m.get("result") == "proved" and "back" not in m), None)) is not None:
+    entries = _entries(resolve_config_dir(config_dir))
+    if (newest := next((m["seq"] for m in shown if m.get("result") == "proved" and "back" not in m and _view_of(entries, m)), None)) is not None:
         typer.echo(f"To put one back: localharness browser put-back {name} {newest}")
     if any(m.get("result") != "proved" for m in shown):
         typer.echo(NOT_SEEN)
@@ -837,6 +849,7 @@ def put_back(
 ) -> None:
     """Put one moved mail back in the list: the harness looks for it by its id on the first page of the place it was moved to, ticks it, and moves it back with the entry's own menu word. Recent mail only. With no number it takes the newest move."""
     from localharness.cli.workspace import local_operator
+    from localharness.tools.builtin.browser_move import NO_WAY, view_url
     from localharness.tools.builtin.browser_move import put_back as run
 
     base = resolve_config_dir(config_dir)
@@ -846,9 +859,8 @@ def put_back(
     if not local_operator(False):
         _fail("Putting a move back needs you at a terminal, with no pipe on its input or output.")
     if bg.lost(folder):
-        _fail(RECORD_LOST.format(path=folder / "moves.jsonl"))
-    found = [m for m in bg.read_moves(folder) if not agent or m["agent"] == agent]
-    if not (line := next((m for m in reversed(found) if number is None or m["seq"] == number), None)):
+        _fail(RECORD_LOST_AT.format(path=folder / "moves.jsonl"))
+    if not (line := next((m for m in reversed(_found(folder, agent)) if number is None or m["seq"] == number), None)):
         _fail(f"Sign-in {name} has moved no mail." if number is None else f"Sign-in {name} has no move {number}. To list them: localharness browser moves {name}")
     seq = line["seq"]
     if "back" in line:
@@ -860,9 +872,12 @@ def put_back(
         _fail(GONE_READER.format(seq=seq, agent=line["agent"], name=name))
     if not plain_url(grant.sites, line["list"]):
         _fail(NOT_COVERED.format(seq=seq, agent=grant.agent, name=name, site=where))
+    site = entry(_entries(base), urlsplit(line["list"]).hostname or "")
+    if view_url(site, line) is None:
+        _fail(NO_WAY.format(seq=seq, place=line["place"]))
     typer.echo(f"Putting back move {seq} ({_shown(line.get('at'))}, to {line['place']}).")
     try:
-        said = run(base, folder, grant, line, _settings(base).sandbox)
+        said, done = run(base, folder, grant, line, site, _settings(base).sandbox)
     except bg.BrowserRefused as e:
         _fail(str(e))
     except LockHeld:
@@ -871,3 +886,5 @@ def put_back(
         _fail(CHANGED.format(name=name, what="put back"))
     _audit(base, name, grant.agent, None, {"put_back": seq, "place": line["place"], "key": line.get("key")})
     typer.echo(said)
+    if not done:
+        raise typer.Exit(1)

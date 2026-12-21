@@ -57,16 +57,25 @@ NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor
 
 
 class Reads:
-    """What `_through` reads of a step besides `clicked`: the place whose key it pressed, the cause it stopped on, the result it gives an ok visit and what it closes."""
+    """What `_through` reads of a step, and what a step that ticks a row shares: a plain read has the defaults."""
 
     pressed = ""
     stopped = ""
+    ticked = False
+    moves = False
     finish: Callable[[Any], ToolResult] | None = None
     settle: Callable[[Any], None] | None = None
 
+    @property
+    def clicked(self) -> bool:
+        return self.ticked
 
-class Quiet(Reads):
-    clicked = False
+    def click_asked(self) -> None:
+        self.ticked = True
+
+    def _stop(self, cause: str) -> str:
+        self.stopped = cause
+        return "shut"
 
 
 class Turning(Protocol):
@@ -345,7 +354,7 @@ class AccountReadTool(Tool):
 
     async def _record(self, host: str, outcome: str, refused: tuple[str, ...] | None = None,
                       judged: tuple[int, int] | str | None = None, clicked: bool = False, remember: bool = True, pressed: str = "",
-                      stopped: str = "") -> None:
+                      stopped: str = "", place: str = "") -> None:
         from localharness.core.events import SignInRead
 
         told = bg.lapsed(self._folder)
@@ -356,7 +365,7 @@ class AccountReadTool(Tool):
                                            pressed=pressed, stopped=stopped))
         finally:
             if outcome != "refused-url" and remember:
-                bg.record(self._folder, self._agent, outcome, refused, judged, pressed, stopped)
+                bg.record(self._folder, self._agent, outcome, refused, judged, pressed, stopped, place)
 
     async def _closed(self, settle: Callable[[Outcome], None] | None, out: Outcome, record: Awaitable[None]) -> None:
         """Runs the step's `settle`, then `record`, which runs whether or not `settle` raised."""
@@ -418,7 +427,7 @@ class AccountReadTool(Tool):
                        reserved: tuple[int, int] = (0, 0), turn: Turning | None = None, **meta: Any) -> ToolResult:
         """The call path of both tools: the browser, the lock, the grant compared under the lock, the time limit, the visit, the window with its judge, the record."""
         host = urlsplit(url).hostname or ""
-        numbers, seen = self._numbers, step or Quiet()
+        numbers, seen = self._numbers, step or Reads()
 
         def give(clicked: bool = False, turn: bool = True) -> None:
             """Returns what was reserved and not used: the clicks unless one was made, the turn when `turn`."""
@@ -463,7 +472,7 @@ class AccountReadTool(Tool):
                 give(seen.clicked)
                 if seen.clicked:
                     await self._kept(self._closed(seen.settle, Outcome("failed"), self._record(
-                        host, "failed", clicked=True, remember=bool(seen.pressed) or seen.finish is None, pressed=seen.pressed, stopped=seen.stopped)))
+                        host, "failed", clicked=True, remember=bool(seen.pressed) or not seen.moves, pressed=seen.pressed, stopped=seen.stopped, place=getattr(seen, "place", ""))))
                 raise
             clicked = bool(seen.clicked)
             if turn and turn.worked:
@@ -473,8 +482,8 @@ class AccountReadTool(Tool):
             elif not clicked:
                 give(turn=False)
             record = self._closed(seen.settle, out, self._record(
-                host, out.kind, out.refused, judged, clicked, pressed=seen.pressed, stopped=seen.stopped,
-                remember=bool(seen.pressed or seen.stopped) or not out.why or (clicked and seen.finish is None)))
+                host, out.kind, out.refused, judged, clicked, pressed=seen.pressed, stopped=seen.stopped, place=getattr(seen, "place", ""),
+                remember=bool(seen.pressed or seen.stopped) or not out.why or (clicked and not seen.moves)))
             await (self._kept(record) if clicked else record)
         if out.kind == "ok" and seen.finish:
             return seen.finish(out)
