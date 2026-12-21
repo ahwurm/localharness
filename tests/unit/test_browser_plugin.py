@@ -1919,7 +1919,7 @@ def test_doctor_shows_a_valid_entry_a_reader_with_expand_can_use_as_a_pass_that_
     (row,) = entry_rows(machine, MAIL_ENTRY)
     assert (row.name, row.status, row.hint) == ("browser-entry mail.example", "pass", "")
     assert row.detail == ('in the config file, which a running session reads at start; lists at https://mail.example/mail/inbox or '
-                          'https://mail.example/mail/box/1; its control for older items is the button named "Show earlier items"; '
+                          'https://mail.example/mail/box/1; clicks the button named "Show earlier items"; '
                           f"read by {MAIL}")
 
 

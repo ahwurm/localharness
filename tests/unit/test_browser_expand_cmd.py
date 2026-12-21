@@ -17,7 +17,7 @@ from tests.unit.test_browser_readers import (  # noqa: F401  (desk, rows and cfg
 from tests.unit.test_browser_signin import make_grant, runner, saved
 from tests.unit.test_gate_own_cli import MODES, isolated, make_ctx, shell, ws  # noqa: F401  (ws and isolated are fixtures)
 
-ASK = "Let mail-reader open rows on these pages?"
+ASK = "Let mail-reader open rows and read further pages of a list on these pages?"
 QUESTION = [
     "mail-reader reads these pages through sign-in google: mail.example/mail",
     "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
@@ -27,8 +27,8 @@ QUESTION = [
     "  it cannot read further pages of a list: your config has no entry for mail.example, which would name the list's control for older items",
     "  at most 5 times each time the agent is asked to open a row, and you are not asked for each one",
 ]
-THEN = "Then, to let it open rows again: localharness browser expand google --agent mail-reader"
-GRANTED = ("Sign-in google now lets mail-reader open rows, from the next time it is asked. "
+THEN = "Then, to let it open rows and read further pages again: localharness browser expand google --agent mail-reader"
+GRANTED = ("Sign-in google now lets mail-reader open rows and read further pages of a list, from the next time it is asked. "
            "To take it back: localharness browser expand google --agent mail-reader --off")
 
 
@@ -83,10 +83,10 @@ def test_a_reader_that_is_alone_is_named_without_the_option_and_the_line_to_take
     folder = saved(cfg)
     got = run(cfg, "expand", "google")
     assert got.exit_code == 0 and got.output.splitlines()[-1] == (
-        "Sign-in google now lets calendar-reader open rows, from the next time it is asked. "
+        "Sign-in google now lets calendar-reader open rows and read further pages of a list, from the next time it is asked. "
         "To take it back: localharness browser expand google --off")
     assert got.output.splitlines()[0] == "calendar-reader reads these pages through sign-in google: calendar.example/calendar"
-    assert bg.read_grants(folder)[0].expand and desk.asked == [("Let calendar-reader open rows on these pages?", False)]
+    assert bg.read_grants(folder)[0].expand and desk.asked == [("Let calendar-reader open rows and read further pages of a list on these pages?", False)]
 
 
 def test_turning_it_on_needs_a_terminal_and_a_yes_and_a_sign_in_that_did_not_change_or_is_not_in_use(desk, cfg):  # noqa: F811
@@ -94,7 +94,7 @@ def test_turning_it_on_needs_a_terminal_and_a_yes_and_a_sign_in_that_did_not_cha
     desk.there = False
     got = run(cfg, "expand", "google", "--agent", MAIL)
     assert (got.exit_code, got.output) == (
-        1, "Letting an agent open rows through sign-in google needs you at a terminal, with no pipe on its input or output.\n")
+        1, "Letting an agent open rows and read further pages through sign-in google needs you at a terminal, with no pipe on its input or output.\n")
     assert desk.asked == [] and expands(folder) is False
     desk.there, desk.says = True, False
     got = run(cfg, "expand", "google", "--agent", MAIL)
@@ -118,7 +118,7 @@ def test_turning_it_off_needs_no_terminal_and_asks_nothing(desk, cfg):  # noqa: 
     folder = two(cfg, expand=True)
     desk.there = False
     got = run(cfg, "expand", "google", "--agent", MAIL, "--off")
-    assert (got.exit_code, got.output) == (0, "Sign-in google no longer lets mail-reader open rows.\n")
+    assert (got.exit_code, got.output) == (0, "Sign-in google no longer lets mail-reader open rows or read further pages.\n")
     assert desk.asked == [] and [g.expand for g in bg.read_grants(folder)] == [False, False]
     assert '"expand":true' in desk.audit.read_text()
 
@@ -126,20 +126,20 @@ def test_turning_it_off_needs_no_terminal_and_asks_nothing(desk, cfg):  # noqa: 
 def test_a_second_run_in_either_direction_changes_nothing_and_exits_0(desk, cfg):  # noqa: F811
     folder = two(cfg)
     off = run(cfg, "expand", "google", "--agent", MAIL, "--off")
-    assert (off.exit_code, off.output) == (0, "Sign-in google already does not let mail-reader open rows.\n")
+    assert (off.exit_code, off.output) == (0, "Sign-in google already does not let mail-reader open rows and read further pages.\n")
     assert not desk.audit.exists() and desk.asked == []
     run(cfg, "expand", "google", "--agent", MAIL)
     written, audit = (folder / "grant.json").read_text(), desk.audit.read_text()
     desk.there = False
     on = run(cfg, "expand", "google", "--agent", MAIL)
-    assert (on.exit_code, on.output) == (0, "Sign-in google already lets mail-reader open rows.\n")
+    assert (on.exit_code, on.output) == (0, "Sign-in google already lets mail-reader open rows and read further pages.\n")
     assert (folder / "grant.json").read_text() == written and desk.audit.read_text() == audit and len(desk.asked) == 1
 
 
 def test_the_help_says_what_the_command_gives():
     helps = " ".join(runner.invoke(browser_cmd.app, ["expand", "--help"], env={"COLUMNS": "400"}).output.replace("│", " ").split())
     assert ("Let a sign-in's agent open one row at a time of a page it has read, with expand_email: in a list of mails that opens "
-            "the mail, which may then be marked read. --off takes it back.") in helps
+            "the mail, which may then be marked read; with a list's next pages it can also read, by clicking the list's control for older items. --off takes it back.") in helps
     assert all(option in helps for option in ("--agent", "--off", "--config-dir"))
 
 
@@ -228,7 +228,7 @@ def test_the_line_for_a_reader_that_is_alone_on_its_sign_in_adds_the_expand_line
     saved(cfg, dataclasses.replace(make_grant(), expand=permitted))
     got = run(cfg, "login", "google", "--agent", "calendar-reader", "--site", "calendar.example/other")
     assert got.output.splitlines()[0].endswith("To change it: localharness browser forget google, then sign in again.")
-    assert got.output.splitlines()[1:] == (["Then, to let it open rows again: localharness browser expand google --agent calendar-reader"]
+    assert got.output.splitlines()[1:] == (["Then, to let it open rows and read further pages again: localharness browser expand google --agent calendar-reader"]
                                            if permitted else [])
 
 
@@ -239,14 +239,14 @@ def test_the_doctor_row_the_grant_page_and_the_audit_summary_show_it(rows, desk,
     assert rows()[0].detail.count("opens rows") == 0 and rows()[1].detail.count("opens rows") == 0
     assert run(cfg, "expand", "google", "--agent", MAIL).exit_code == 0
     first, second = rows()
-    assert "opens rows" not in first.detail and f"{MAIL} reads mail.example/mail, withholding, opens rows;" in second.detail
+    assert "opens rows" not in first.detail and f"{MAIL} reads mail.example/mail, withholding, opens rows and pages;" in second.detail
     asked = {"agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "withhold": "codes", "expand": True}
     assert browser_cmd._summary(bg.read_grant(folder, MAIL)) == asked
     shown = [line.strip() for line in browser_cmd.EXPANDS.splitlines()]
     page = browser_cmd._grant_page(bg.read_grants(folder))
-    assert all(line.replace("&", "&amp;") in page for line in shown) and page.count("opens rows of its pages") == 1
-    assert "opens rows of its pages" not in browser_cmd._grant_page((mail(),))
-    assert shown == [q.strip() for q in QUESTION[2:5] + QUESTION[-1:]]
+    assert all(line.replace("&", "&amp;") in page for line in shown) and page.count("opens rows and reads further list pages") == 1
+    assert "opens rows and reads further list pages" not in browser_cmd._grant_page((mail(),))
+    assert shown == [q.strip() for q in QUESTION[2:5] + QUESTION[-1:]] and browser_cmd.ALLOWS == "open rows and read further pages"
 
 
 def test_a_printed_login_command_still_splits_into_its_own_arguments_and_the_permission_is_on_the_line_under_it():
@@ -277,11 +277,17 @@ def test_the_question_says_the_config_has_no_entry_for_the_hosts_when_none_of_th
         "which would name the list's control for older items", QUESTION[-1]]
 
 
-def test_the_question_has_no_paging_line_for_a_host_with_an_entry_and_asks_nothing_about_it_yet(desk, cfg):  # noqa: F811
-    assert asked(cfg, ENTRY) == [*QUESTION[:-2], QUESTION[-1]]
+PAGING = ('  it can also read the next pages of a list at mail.example by clicking the button your config names there, "Older", which does '
+          "what that button does on the site; which pages it reads is its choice, and text on a page can ask it to")
+PAGING_LAST = ("  at most 5 times each time the agent is asked to open a row and 5 times to read a page, clicking that control at most 50 times "
+               "in all, and you are not asked for each one")
+
+
+def test_the_question_names_the_button_of_each_host_with_an_entry_and_the_counts_of_pages_and_clicks(desk, cfg):  # noqa: F811
+    assert asked(cfg, ENTRY) == [*QUESTION[:-2], PAGING, PAGING_LAST]
     assert asked(cfg, ENTRY.replace("mail.example", "other.example"), sites=("mail.example/mail", "other.example/x"))[-2:] == [
-        "  the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender",
-        QUESTION[-1]]
+        '  it can also read the next pages of a list at other.example by clicking the button your config names there, "Older", which does '
+        "what that button does on the site; which pages it reads is its choice, and text on a page can ask it to", PAGING_LAST]
 
 
 def test_a_browser_section_that_is_not_valid_says_so_and_never_says_there_is_no_entry(desk, cfg):  # noqa: F811

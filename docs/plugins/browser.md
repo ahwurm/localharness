@@ -54,6 +54,16 @@ What `login` does, in order:
 
 On a sign-in that exists, an option you leave out is the one it has, so `localharness browser login google` alone renews it on its own profile: this is what you do when it has lapsed. To change the sites or contact hosts of a sign-in's only reader, `forget` the sign-in and sign in again, which always starts from an empty profile.
 
+The harness ships no site's entry. To write one, open the list in your own browser, find the button that shows older items in the developer tools' accessibility view, and copy its role and name exactly as shown, in your account's language. Each address is the list's path in the address bar for one account, without any # or ? part; give one for each account. A name that does not match is not harmful: the reader is told it cannot tell whether the list ends and that the entry may not match. A typo in the entry turns the whole browser plugin off until it is fixed; localharness doctor names the field. Entries are read when a session starts: run localharness doctor to see one in force, then start a new session.
+
+```yaml
+browser:
+  site_entries:
+    lists.example:
+      lists: ["/box/u/0/", "/box/u/1/"]
+      older: {role: button, name: "Show earlier items"}
+```
+
 ### Several readers on one sign-in
 
 A sign-in can be read by up to eight agents, each held to its own pages: a reader's `account_read` takes only addresses under that reader's sites, and its browser connects only to that reader's hosts. To add one, run `login` on the sign-in with an agent it does not have yet, as in the second line above.
@@ -91,7 +101,7 @@ Before `account_read` returns a page, the model the agent runs on is shown the p
 
 This is a model's judgment, so it misses. It lets some items through and withholds some harmless ones, a page's own text can talk it into either, and lines are judged worse than rows. What keeps a code from leaving is that the agent holds no tool that sends anything bar which rows it opens (next part); this step lowers how often the agent sees one. It costs one model call a read, a fraction of a second on a local GPU, and the model server sees the whole page, as it does when the agent reads one.
 
-The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, and `, opens rows` after it when you turned that on, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
+The line is in the sign-in's `grant.json`, and `localharness browser withhold <name>` shows it. Changing it needs you at a terminal and no new sign-in. `doctor` says `withholding` on the sign-in's row, and `, opens rows and pages` after it when you turned that on, how many of how many items the last read withheld, and warns with the cause when the last read could not check its page.
 
 `localharness doctor` shows one row per reader of a sign-in: the agent, its pages, how many contact hosts, and its last result with its age (`ok 2 h ago`, `lapsed 3 d ago`). It warns when the sign-in has lapsed, when the last read failed or found it in use, when the last page asked for hosts off the list, when the agent's file is missing or shadowed by a project file, when the browser no longer passes, and when the folder is open to other accounts. The row is read from the sign-in's files; no browser is started for it.
 
@@ -103,7 +113,7 @@ What has and has not been checked. On a real Chromium the tests read a public pa
 
 ### Opening one mail
 
-A list shows who wrote, not what they want. A reader that you allow can open one row of a page it has read and get the text behind it.
+A list shows who wrote, not what they want. A reader that you allow can open one row of a page it has read, and read further pages of a list, and get the text behind it.
 
 ```bash
 localharness browser expand google                  # asks first; at a terminal
@@ -118,10 +128,12 @@ It could then also open a row of a page it has read there: the harness clicks th
   in a list of mails that opens the mail, and the mail may then be marked read; elsewhere it does what that link does on the site
   which rows it opens is its choice, and text on a page can ask it to
   the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
-  it cannot read further pages of a list: your config has no entry for mail.example, which would name the list's control for older items
-  at most 5 times each time the agent is asked to open a row, and you are not asked for each one
-Let mail-reader open rows on these pages? [y/N]
+  it can also read the next pages of a list at mail.example by clicking the button your config names there, "Show earlier items", which does what that button does on the site; which pages it reads is its choice, and text on a page can ask it to
+  at most 5 times each time the agent is asked to open a row and 5 times to read a page, clicking that control at most 50 times in all, and you are not asked for each one
+Let mail-reader open rows and read further pages of a list on these pages? [y/N]
 ```
+
+With no entry for the reader's hosts, the paging line says your config has none and the last line is `at most 5 times each time the agent is asked to open a row, and you are not asked for each one`.
 
 A sign-in with several readers needs `--agent`. `login` has no option for this: a new reader, and one you remove and add again, starts without it. It holds from the next time the agent is asked, and `--off` stops it with the agent's next call.
 
@@ -140,6 +152,18 @@ It works on any page the agent can read, not on mail alone, and what a row's lin
 It has been tested on an invented page in a real browser. How a given site's rows open is the site's.
 
 [SECURITY.md](../../SECURITY.md#what-a-web-fetch-may-reach) states what signed-in reading guarantees and what it does not.
+
+### Reading further pages of a list
+
+`account_read` takes `next_page=true` for a reader you allowed with `localharness browser expand`, on a host that has an entry in your machine-level config (see the entry paragraph above). It gives the page after the one the agent last read at that address, from its top, with its rows numbered like the first, so `expand_email` can open a row of any page it was shown. `start_index` is ignored with it. Without an entry the agent is told `There is no entry for <host> in the machine's config that this session has, so the harness does not know which control turns its pages. Entries are read when a session starts. This does not say the list ends. Do not retry; tell the person.`
+
+The harness finds the one button the entry names (its role and exact name, once, outside any row, form, link or dialog, with nothing ticked or typed in), clicks it, and proves the page by its rows. Each call starts a fresh visit, so page k is reached by k−1 clicks in that visit; the agent gives no address, key or position. The agent can ask five times each time it is asked, and the harness clicks a list's button at most 50 times in all. A call that ran out of time is given back, and its clicks stay spent; a call that found nothing to click returns its clicks.
+
+What the agent is told when there is no page to give: the button is gone or switched off after it worked earlier (`The list's control for older items, which this entry named and which worked earlier in this run, is now switched off or not there, so this is probably the last page, or the list shifted. Say that the list may end here, and why you think so. Do not retry in this turn.`), or it was never found usable (`The harness found no usable control named "<name>" on this list and has not seen it work in this run, so it cannot tell whether the list ends: the entry in the machine's config may not match this list, or the list has one page. This does not say the list ends. Do not retry; tell the person to check the entry.`); it was not found exactly once outside a row, form, link and dialog, or something is ticked or typed in (`The list's control for older items was not clicked: it was not found exactly once outside a row, a form, a link and a dialog, or something on the page is ticked or being typed in. This does not say the list ends. Do not retry in this turn; tell the person, the entry or the page may need checking.`); no different page showed in time (`Turning the page ran out of time on <host> before a different page showed. The site may be slow, or its control may add rows instead of replacing them. This does not say the list ends. Do not retry in this turn; tell the person.`); the page left the list's address or the click tried to open another document (`The page at <host> left the list's address or the click made it try to open another document, so the harness stopped and returned nothing. Do not retry in this turn; tell the person.`); the page showed no rows that can be opened, or rows already read (`That page showed no rows that can be opened, which can mean the list ends or that the page did not load; say you cannot tell which, and why. Do not retry in this turn.`, `That page showed rows you have already read, which can mean there is no further page or that the entry's control does not turn this list. Say that the list may end here, and why you think so. Do not retry in this turn.`); and when the 50 clicks are used, `The harness has clicked a list's control 50 times in this run, the most it may. Do not read further pages or open rows of a later page again; say in your reply where you stopped.`
+
+The click is the site's own control doing what it does, and a script of the page may send a request of its own with it; the harness stops a click that opens a window, posts a form or asks for another document, and does not check what the button does.
+
+Not there: reaching far back by date, a view other than the entry's list addresses, and remembering where a reader stopped.
 
 ### What a sign-in does not cover
 

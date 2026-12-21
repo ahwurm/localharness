@@ -223,7 +223,7 @@ def _entry_rows(ctx: PluginContext) -> list[Check]:
     for host in sorted(ctx.config.site_entries):
         site, using = entry(ctx.config.site_entries, host), [g for g in readers if host in {bg.split_site(x)[0] for x in g.sites}]
         detail = (f"in the config file, which a running session reads at start; lists at {' or '.join(site.lists)}; "
-                  f'its control for older items is the button named "{site.older.name}"')
+                  f'clicks the button named "{site.older.name}"')
         if not using:
             row = (f"{detail}; no reader can use it", "localharness browser expand <name> lets a reader of that host use it")
         elif not any(plain_url(g.sites, a) for g in using for a in site.lists):
@@ -276,7 +276,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" if g.expand else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows and pages" if g.expand else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 
