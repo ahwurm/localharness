@@ -240,9 +240,14 @@ def _chunk(text: str, limit: int) -> list[str]:
         cut, state, run = _land(text, win, fence, budget)
         if state:
             cut, state, _ = _land(text, win - 1 - run, fence, budget)
-        if state:
+        rest = text[_after_break(text, cut):]
+        closing = rest.split("\n", 1)[0]
+        if state and "\n" in text[cut - 1:cut + 1] and _closes(closing, state) and len(head) + cut + 1 + len(closing) <= limit:
+            chunks.append(f"{head}{text[:cut]}\n{closing}")
+            fence, text = None, rest[len(closing):].lstrip("\n")
+        elif state:
             chunks.append(f"{head}{text[:cut]}\n{state.run}")
-            fence, text = _Fence(state.run, state.language, 0), text[_after_break(text, cut):]
+            fence, text = _Fence(state.run, state.language, 0), rest
         else:
             chunks.append(head + text[:cut])
             fence, text = None, text[cut:].lstrip("\n")

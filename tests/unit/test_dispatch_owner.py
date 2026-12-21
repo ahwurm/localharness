@@ -1247,3 +1247,8 @@ def test_two_fences_with_a_cut_between_them_add_nothing():
     pieces = _chunk(text, 2000)
     assert len(pieces) == 2 and pieces == _chunk_before(text, 2000)
     assert pieces[0].endswith("prose line here") and pieces[1].startswith("prose line here") and pieces[1].endswith("```")
+
+
+def test_a_cut_before_the_fences_own_closing_line_takes_that_line_and_leaves_no_empty_fence():
+    text = "```\n" + "a" * 32 + "\n```\nzz"
+    assert _chunk(text, 40) == ["```\n" + "a" * 32 + "\n```", "zz"]
