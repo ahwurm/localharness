@@ -600,6 +600,20 @@ async def test_a_scripts_own_navigation_is_stopped_and_decides_nothing(world):
     assert (await read()).kind == "ok" and world.contexts[-1].pages[0].url == URL
 
 
+async def test_the_first_request_of_a_window_that_has_no_frame_yet_is_refused_and_counted(world):
+    nav = browser_signin._Nav()
+    class Unplaced:
+        resource_type, method, url = "document", "GET", URL
+
+        @property
+        def frame(self):
+            raise FakeError("Frame for this navigation request is not available")
+
+    route = FakeRoute(Unplaced())
+    await browser_tool.route_handler(browser_tool.RouteFlags(), browser_signin._own_navigation(object(), nav))(route)
+    assert route.aborted and nav.refused == 1 and nav.last is None
+
+
 async def test_an_address_a_script_sets_outside_the_prefix_returns_no_text(world):
     world.pushed = "https://calendar.example/elsewhere"
     assert await read() == Outcome("failed", place="calendar.example/elsewhere")

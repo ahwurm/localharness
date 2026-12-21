@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
-from localharness.tools.builtin.browser_pages import NO_LEAVE
+from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
@@ -39,6 +39,10 @@ NOT_LOADED = "account_read could not load the page. Do not retry in this turn."
 HTTP_ERROR = "The page answered HTTP {status}."
 GONE = "Sign-in {name} is not available to read. Do not retry; tell the person."
 UNCHECKED = "account_read could not check this page before you saw it, so none of it is shown. Do not retry in this turn."
+PAGING = (" To read further back in a list, call again with the same address and next_page=true: the harness clicks the list's own "
+          "control for older items and gives the page after the one you last read there, at most {n} times in a run. Paging works "
+          "only at {at}. A row of an earlier page can still be opened. A site that has no next page says so.")
+NEXT_PAGE = "true to read the page after the one you last read at this address, from its top. start_index is ignored with it."
 BAD_FLAG = "next_page is true or false."
 NUMBERED = " A row you can open with expand_email begins with its number, as [n]."
 WITHHOLDS = (" A line saying an item was withheld stands for text you may not see: do not try to get it, and say in your "
@@ -114,7 +118,11 @@ class _Nav:
 def _own_navigation(page, nav: _Nav) -> Callable[[Any], bool]:
     """Allows one main-frame document request: the first on `page`. A script's navigation or a popup's is refused."""
     def allowed(request) -> bool:
-        if nav.last is not None or request.frame.page is not page:
+        try:
+            elsewhere = request.frame.page is not page
+        except Exception:  # noqa: BLE001 — the first request of a window has no frame yet
+            elsewhere = True
+        if nav.last is not None or elsewhere:
             nav.refused += 1
             return False
         nav.last = request
@@ -278,18 +286,22 @@ class AccountReadTool(Tool):
         grant = bg.read_grant(self._folder, self._agent)
         pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
         numbered = NUMBERED if grant and grant.expand and self._numbers is not None else ""
+        paging = {" or ".join(e.lists) for h, _ in map(bg.split_site, grant.sites) if (e := entry(self._numbers.sites, h))} if numbered else set()
+        turning = PAGING.format(n=bg.PAGE_CALLS, at=", ".join(sorted(paging))) if paging else ""
         return ToolSchema(
             name="account_read", group="web", gate_family="allow", ingest="untrusted", host="safe",
             result_origin="untrusted",
             description=("Read one page of a signed-in account and return its text (slow, up to 45 s). Give a plain https "
                          "address (no ? or #) at or under a listed page; it cannot click, type or leave those pages. "
-                         f"Call again with start_index for the next window.{pages}{WITHHOLDS if grant and grant.withhold else ''}{numbered}"),
+                         f"Call again with start_index for the next window.{pages}{WITHHOLDS if grant and grant.withhold else ''}{turning}{numbered}"),
             parameters={"type": "object", "properties": {
                 "url": {"type": "string", "description": "The plain https address to read."},
                 "max_chars": {"type": "integer", "description": f"Characters to return (default {FETCH_DEFAULT_CHARS}, "
                               f"at most {FETCH_MAX_CHARS}).", "default": FETCH_DEFAULT_CHARS, "minimum": 500},
                 "start_index": {"type": "integer", "description": "Character offset to start reading from (default 0).",
-                                "default": 0, "minimum": 0}}, "required": ["url"]},
+                                "default": 0, "minimum": 0},
+                **({"next_page": {"type": "boolean", "description": NEXT_PAGE, "default": False}} if paging else {})},
+                "required": ["url"]},
             destructive=False, estimated_tokens=FETCH_DEFAULT_CHARS // 4)
 
     async def _record(self, host: str, outcome: str, refused: tuple[str, ...] | None = None,
@@ -330,45 +342,59 @@ class AccountReadTool(Tool):
             return self.err(NOT_PLAIN.format(sites=", ".join(grant.sites)), error_type="validation_error")
         if next_page is not True and next_page is not False:
             return self.err(BAD_FLAG, error_type="validation_error")
-        numbers = self._numbers
+        numbers, page, spare = self._numbers, 1, None
         numbered = grant.expand and numbers is not None
+        if next_page and not numbered:
+            await self._record(bg.split_site(grant.sites[0])[0], "refused-url")
+            return self.err(NO_LEAVE.format(name=self.sign_in))
         if next_page:
-            await self._record(urlsplit(url).hostname or "", "refused-url")
-            return self.err(numbers.turn(url) if numbered else NO_LEAVE.format(name=self.sign_in))
-        page = numbers.on(url) if start and numbered else 1
+            if isinstance(got := numbers.turn(url), tuple):
+                if got[2]:
+                    await self._record(urlsplit(url).hostname or "", "refused-url")
+                return self.err(got[0], error_type=got[1] or "execution_error")
+            page, start, spare = got, 0, partial(numbers.spare, n=got - 1, turn=True)
+        elif start and numbered:
+            if (page := numbers.on(url)) > 1 and not numbers.reserve(page - 1):
+                return self.err(NO_CLICKS.format(n=bg.TURN_CLICKS))
+            spare = partial(numbers.spare, n=page - 1)
+        step = numbers.step(url, page - 1) if numbered else None
         call = f"account_read start_index={{}} for the next window{f' of page {page}' if page > 1 else ''}".format
-        return await self._through(grant, url, start, size, until, call, numbered=numbered, page=page)
+        return await self._through(grant, url, start, size, until, call, numbered=numbered, page=page, spare=spare, step=step,
+                                   says=step and (lambda out: turn_line(out.why, step.site, urlsplit(url).hostname or "")),
+                                   lead=f"page {page}, " if page > 1 else "", proved=partial(numbers.proved, url) if next_page else None)
 
     async def _through(self, grant: bg.Grant, url: str, start: int, size: int, until: float, call: Callable[[int], str], *,
                        step: Any = None, numbered: bool = False, says: Callable[[Outcome], str | None] | None = None, page: int = 1,
                        lead: str = "", proved: Callable[[tuple[Row, ...]], str | None] | None = None,
-                       spare: Callable[[], None] | None = None, **meta: Any) -> ToolResult:
+                       spare: Callable[..., None] | None = None, **meta: Any) -> ToolResult:
         """The call path of both tools: the browser, the lock, the grant compared under the lock, the time limit, the visit, the window with its judge, the record."""
         host = urlsplit(url).hostname or ""
-        back = spare or (lambda: None)
+        back, turn = spare or (lambda *a, **k: None), getattr(step, "turn", step)
+        if hasattr(turn, "until"):
+            turn.until = _now() + self.timeout_s - 12
         try:
             browser = bg.trusted_browser(grant.browser, self._config_dir)
             held = bg.lock(self._folder)
         except bg.BrowserRefused as e:
-            back()
+            back(False)
             await self._record(host, "failed")
             return self.err(str(e))
         except LockHeld:
-            back()
+            back(False)
             await self._record(host, "in-use")
             return self.err(IN_USE.format(name=grant.name))
         except FileNotFoundError:
-            back()
+            back(False)
             return self.err(GONE.format(name=self.sign_in))
         with held:
             if bg.read_grant(self._folder, self._agent) != grant:
-                back()
+                back(False)
                 return self.err(GONE.format(name=self.sign_in))
             try:
                 try:
                     async with asyncio.timeout(self.timeout_s - 2):
                         out = await read_through(dataclasses.replace(grant, browser=str(browser)), url, self._folder / "profile",
-                                                 self._sandbox, _now() + self.timeout_s - 12, step)
+                                                 self._sandbox, getattr(turn, "until", _now() + self.timeout_s - 12), step)
                 except TimeoutError:
                     out = Outcome("failed")
                 text, shown, judged = out.text or "(the page has no text)", None, None
@@ -383,7 +409,7 @@ class AccountReadTool(Tool):
                     except Unchecked as e:
                         judged = str(e)
             except bg.BrowserRefused as e:
-                back()
+                back(False)
                 await self._record(host, "failed")
                 return self.err(str(e))
             except BaseException:
@@ -391,6 +417,12 @@ class AccountReadTool(Tool):
                     await self._kept(self._record(host, "failed", clicked=True))
                 raise
             clicked = bool(getattr(step, "clicked", False))
+            if getattr(turn, "found", False):
+                self._numbers.usable.add(host)
+            if out.why == "slow":
+                back(clicked)
+            elif not clicked:
+                back(False, False)
             record = self._record(host, out.kind, out.refused, judged, clicked, remember=clicked or not out.why)
             await (self._kept(record) if clicked else record)
         if not_a_page:
@@ -398,6 +430,8 @@ class AccountReadTool(Tool):
         if out.kind == "ok":
             return self.err(UNCHECKED.replace("account_read", self.name)) if isinstance(judged, str) else _window(
                 text, url, start, end, call, shown, lead, page=page, **meta)
-        line = (says and says(out)) or {"lapsed": LAPSED, "in-use": IN_USE}.get(out.kind) or (
+        if line := says and says(out):
+            return self.err(line)
+        line = {"lapsed": LAPSED, "in-use": IN_USE}.get(out.kind) or (
             HTTP_ERROR if out.status else LEFT if out.place else NOT_LOADED).replace("account_read", self.name)
         return self.err(line.format(name=grant.name, status=out.status))

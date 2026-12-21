@@ -3,26 +3,27 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
-from localharness.tools.builtin.browser_pages import NO_ENTRY, NO_NEXT, NO_ROWS, NO_TURN, NO_WHERE, entry, listed, turned
+from localharness.tools.builtin.browser_pages import (
+    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, entry, find, listed, turn_line, turned)
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
-from localharness.tools.builtin.browser_tool import _LEN, _now
+from localharness.tools.builtin.browser_tool import _LEN, _now, rest_pointer
 from localharness.tools.builtin.browser_withhold import Window
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
 if TYPE_CHECKING:
     from localharness.tools.builtin.browser_plugin import SiteEntry
 
-VIEW_S, CLICK_S, OPEN_S, STILL_S, POLL_MS = 5, 5, 10, 5, 250
+VIEW_S, CLICK_S, OPEN_S, STILL_S, TURN_S = 5, 5, 10, 5, 8
 _SAME = "(a, b) => a === b"
 NOT_ALLOWED = "Sign-in {name} does not let this agent open rows. Do not retry; tell the person."
 NOT_SHOWN = ("expand_email takes a number that account_read showed as [n] in this run; {n} is not one, or its row is withheld "
@@ -53,17 +54,42 @@ class Numbers:
         self.calls = 0
         self.page: dict[str, int] = {}
         self.keys: dict[str, dict[int, frozenset[str]]] = {}
-        self.turns = 0
+        self.turns = self.clicks = 0
+        self.usable = set[str]()
 
-    def turn(self, url: str) -> str:
-        """The line that says why `url` cannot be turned to its next page."""
+    def turn(self, url: str) -> int | tuple[str, str | None, bool]:
+        """The page to read next at `url`, counted and its clicks reserved; else a refusal as (line, error type, whether to record it)."""
         host = urlsplit(url).hostname or ""
         if (site := entry(self.sites, host)) is None:
-            return NO_ENTRY.format(host=host)
-        return NO_TURN if listed(site, url) else NO_WHERE.format(at=" or ".join(site.lists))
+            return NO_ENTRY.format(host=host), None, True
+        if not listed(site, url):
+            return NO_WHERE.format(at=" or ".join(site.lists)), None, True
+        if (at := _at(url)) not in self.keys:
+            return NOT_READ, "validation_error", True
+        if self.turns >= bg.PAGE_CALLS:
+            return NO_MORE.format(n=bg.PAGE_CALLS), None, False
+        if not self.reserve(self.page[at]):
+            return NO_CLICKS.format(n=bg.TURN_CLICKS), None, False
+        self.turns += 1
+        return self.page[at] + 1
 
-    def spare(self) -> None:
-        self.turns -= 1
+    def reserve(self, n: int) -> bool:
+        """Sets aside `n` clicks of the run's `TURN_CLICKS`; false when they do not fit."""
+        if self.clicks + n > bg.TURN_CLICKS:
+            return False
+        self.clicks += n
+        return True
+
+    def spare(self, clicked: bool, whole: bool = True, *, n: int = 0, turn: bool = False) -> None:
+        """Gives back the reserved `n` clicks unless one was made, and the counted turn when `whole`."""
+        self.turns -= turn and whole
+        self.clicks -= 0 if clicked else n
+
+    def step(self, url: str, count: int) -> Turn | None:
+        """The step that turns `count` pages at `url`, or looks once for the control when `count` is 0 and none was seen on this host; None when the host has no entry for `url`."""
+        host = urlsplit(url).hostname or ""
+        site = entry(self.sites, host)
+        return Turn(site, count, float("inf"), host in self.usable) if site and listed(site, url) and (count or host not in self.usable) else None
 
     def on(self, url: str) -> int:
         return self.page.get(_at(url), 1)
@@ -99,32 +125,106 @@ class Numbers:
         return text
 
 
-@dataclass
-class Opening:
-    """The step of a visit that clicks the one link of the row with `key`; `clicked` once it asked the browser to."""
+async def click_once(step, look: Callable[[], Awaitable[Any]], clean: Callable[[], bool]) -> str:
+    """The one click in the code: `look` looks the element up twice, the two looks must be one element, and it is clicked only while the page is clean."""
+    if isinstance(first := await look(), str):
+        return first
+    if isinstance(again := await look(), str):
+        return again
+    if await first.evaluate(_SAME, again) is not True:
+        return "moved"
+    if not clean():
+        return "shut"
+    step.clicked = True
+    await again.click(timeout=CLICK_S * 1000)
+    return ""
 
-    key: str
+
+async def _keys(page) -> frozenset[str]:
+    return frozenset(row_key(r.text) for r in await page_rows(page) if r.opens)
+
+
+@dataclass
+class Turn:
+    """The step of a visit that clicks the list's control for older items `count` times, each time waiting for rows that are a page of their own; with no count it only looks for the control."""
+
+    site: Site
+    count: int
+    until: float
+    found: bool
     clicked: bool = False
+
+    async def _look(self, page):
+        await rest_pointer(page)
+        polls = int(max(0.0, min(TURN_S, self.until - _now())) * 1000 / POLL_MS) if self.count else 0
+        if isinstance(got := await find(page, self.site, self.found, polls), str):
+            return got
+        self.found = True
+        return await got.element_handle(timeout=CLICK_S * 1000)
+
+    async def _proof(self, page, clean: Callable[[], bool], shown: list[frozenset[str]]) -> str:
+        until, last = min(_now() + TURN_S, self.until), None
+        while _now() < until:
+            await page.wait_for_timeout(2 * POLL_MS)
+            if not clean():
+                return "stopped"
+            if (keys := await _keys(page)) == last and turned(shown, keys):
+                shown.append(keys)
+                return ""
+            last = keys
+        return "slow"
 
     async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
         try:
+            if not self.count:
+                await self._look(page)
+                return ""
+            shown = [await _keys(page)]
+            for _ in range(self.count):
+                if not listed(self.site, page.url):
+                    return "stopped"
+                if why := await click_once(self, partial(self._look, page), clean) or await self._proof(page, clean, shown):
+                    return {"moved": "not-one", "shut": "stopped"}.get(why, why)
+        except api.Error:
+            return "slow" if self.count else ""
+        return ""
+
+
+@dataclass
+class Opening:
+    """The step of a visit that, after its `turn` if it has one, clicks the one link of the row with `key`; `opened` once it asked the browser to click that link."""
+
+    key: str
+    turn: Turn | None = None
+    opened: bool = False
+
+    @property
+    def clicked(self) -> bool:
+        return self.opened or bool(self.turn and self.turn.clicked)
+
+    @clicked.setter
+    def clicked(self, value: bool) -> None:
+        self.opened = value
+
+    async def _link(self, page, index: int, text: str):
+        if (link := await page_link(page, index, text)) is None:
+            return "moved"
+        await link.scroll_into_view_if_needed(timeout=VIEW_S * 1000)
+        return link if row_key(await row_text(link) or "") == self.key else "moved"
+
+    async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
+        try:
+            if self.turn and (why := await self.turn(api, page, clean)):
+                return why
             size, rows = await page.evaluate(_LEN), await page_rows(page)
             at = [n for n, row in enumerate(rows) if row_key(row.text) == self.key]
             if len(at) != 1:
                 return "moved"
-            index, text = at[0], rows[at[0]].text
-            if not rows[index].opens:
+            if not rows[at[0]].opens:
                 return "shut"
-            if (link := await page_link(page, index, text)) is None:
-                return "moved"
-            await link.scroll_into_view_if_needed(timeout=VIEW_S * 1000)
-            again = await page_link(page, index, text)
-            if again is None or await link.evaluate(_SAME, again) is not True or row_key(await row_text(link) or "") != self.key:
-                return "moved"
-            if not clean():
-                return "shut"
-            before, self.clicked = page.url, True
-            await link.click(timeout=CLICK_S * 1000)
+            before = page.url
+            if why := await click_once(self, partial(self._link, page, at[0], rows[at[0]].text), clean):
+                return why
             until = _now() + OPEN_S
             while page.url == before and clean() and _now() < until:
                 await page.wait_for_timeout(POLL_MS)
@@ -142,10 +242,13 @@ class Opening:
             return "shut"
 
 
-def _says(step: Opening, page: int, out: Outcome) -> str | None:
-    if out.kind != "ok" and step.clicked:
+def _says(step: Opening, page: int, site: Site | None, host: str, out: Outcome) -> str | None:
+    if out.kind != "ok" and step.opened:
         return CLICKED
-    return {"moved": MOVED_LATER.format(page=page) if page > 1 else MOVED, "shut": SHUT}.get(out.why)
+    if out.why in ("last", "unknown"):
+        return MOVED_LATER.format(page=page)
+    return {"moved": MOVED_LATER.format(page=page) if page > 1 else MOVED, "shut": SHUT}.get(out.why) or (
+        turn_line(out.why, site, host) if site else None)
 
 
 class ExpandEmailTool(AccountReadTool):
@@ -184,8 +287,12 @@ class ExpandEmailTool(AccountReadTool):
             await self._record(host, "refused-url")
             return self.err(NOT_SHOWN.format(n=str(n)[:20]))
         url, page, key = known
-        if page > 1 and not ((site := entry(numbers.sites, host)) and listed(site, url)):
+        site = entry(numbers.sites, host)
+        if page > 1 and not (site and listed(site, url)):
             return self.err(MOVED)
-        step = Opening(key)
+        if not numbers.reserve(page - 1):
+            return self.err(NO_CLICKS.format(n=bg.TURN_CLICKS))
+        step = Opening(key, Turn(site, page - 1, until, host in numbers.usable) if page > 1 else None)
         call = f"expand_email n={n} start_index={{}} for the next window (one more call)".format
-        return await self._through(grant, url, start, size, until, call, step=step, says=partial(_says, step, page), page=page, n=n)
+        return await self._through(grant, url, start, size, until, call, step=step, says=partial(_says, step, page, site, host), page=page,
+                                   spare=partial(numbers.spare, n=page - 1), n=n)

@@ -20,8 +20,9 @@ from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_expand, browser_plugin, browser_signin
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import (
-    CLICKED, MOVED, NOT_ALLOWED, NOT_SHOWN, SHUT, TOO_MANY, ExpandEmailTool, Numbers, Opening)
-from localharness.tools.builtin.browser_pages import NO_ENTRY, NO_LEAVE, NO_NEXT, NO_ROWS, NO_TURN, NO_WHERE
+    CLICKED, MOVED, MOVED_LATER, NOT_ALLOWED, NOT_SHOWN, SHUT, TOO_MANY, ExpandEmailTool, Numbers, Opening, Turn)
+from localharness.tools.builtin.browser_pages import (
+    NO_CLICKS, NO_ENTRY, NO_LEAVE, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, TURN_LINES, entry, turn_line)
 from localharness.tools.builtin.browser_plugin import Control, SiteEntry
 from localharness.tools.builtin.browser_rows import Row, row_key
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome
@@ -628,8 +629,8 @@ async def test_the_page_is_read_first_and_dropped_then_the_link_is_clicked_once_
     stage.click, stage.sizes = fragment, [3, 5, 5]
     got = await visit(step)
     assert got == Outcome("ok", "the opened mail", rows=ROWS) and step.clicked
-    assert stage.log == ["read", "rest", "rows", "link", "scroll", "link", "row", "role", "href", "click", "wait", "wait", "read", "rest", "rows"]
-    assert stage.scrolls == [5000] and stage.clicks == [5000] and stage.asked == [(0, ROW)] * 2 and stage.sized == 3
+    assert stage.log == ["read", "rest", "rows", *["link", "scroll", "row", "role", "href"] * 2, "click", "wait", "wait", "read", "rest", "rows"]
+    assert stage.scrolls == [5000] * 2 and stage.clicks == [5000] and stage.asked == [(0, ROW)] * 2 and stage.sized == 3
     assert "the list" not in got.text
 
 
@@ -656,7 +657,7 @@ async def test_a_row_that_no_longer_opens_is_shut_and_nothing_is_clicked(stage):
 @pytest.mark.parametrize("links, scrolls", [
     ([None], []),
     ([Link(None), None], [5000]),
-    ([Link(None), Link(None)], [5000]),
+    ([Link(None), Link(None)], [5000, 5000]),
 ])
 async def test_a_row_whose_text_changes_between_the_two_looks_or_whose_link_is_another_element_is_moved_with_no_click(stage, links, scrolls):
     stage.links, step = links, Opening(row_key(ROW))
@@ -673,7 +674,7 @@ async def test_a_page_that_tries_something_between_the_steps_start_and_the_click
     setattr(stage, where, effect)
     step = Opening(row_key(ROW))
     got = await visit(step)
-    assert (got.kind, got.why, got.text) == ("failed", "shut", "") and not step.clicked and stage.scrolls == [5000]
+    assert (got.kind, got.why, got.text) == ("failed", "shut", "") and not step.clicked and stage.scrolls == [5000, 5000]
     assert stage.clicks == []
 
 
@@ -782,7 +783,7 @@ async def test_an_address_that_changes_while_the_texts_length_never_differs_from
     stage.click, stage.sizes, step = fragment, [4], Opening(row_key(ROW))
     got = await visit(step)
     assert (got.kind, got.why, got.text, got.rows) == ("failed", "shut", "", ()) and step.clicked and stage.clock >= browser_expand.STILL_S
-    assert browser_expand._says(step, 1, Outcome("failed", why="shut")) == CLICKED
+    assert browser_expand._says(step, 1, None, "", Outcome("failed", why="shut")) == CLICKED
 
 
 async def test_a_text_whose_length_differs_and_holds_still_goes_on_at_once_and_one_that_never_holds_still_goes_on_after_the_limit(stage):
@@ -891,17 +892,49 @@ def test_the_questions_last_line_the_tools_description_and_the_too_many_line_all
     assert f"called {bg.EXPAND_CALLS} times in this run" in TOO_MANY
 
 
-# --- the pages of a list: an entry and what it does not yet give -----------------------------------
+# --- the pages of a list: the click that turns one --------------------------------------------------------
 
 LIST = "https://calendar.example/calendar/a/0/day"
-SITES = {"calendar.example": SiteEntry(lists=["/calendar/a/0/day"], older=Control(role="button", name="Show earlier items"))}
+OLDER = Control(role="button", name="Show earlier items")
+SITES = {"calendar.example": SiteEntry(lists=["/calendar/a/0/day"], older=OLDER)}
+SITE = entry(SITES, "calendar.example")
+API = SimpleNamespace(Error=FakeError)
+
+
+def named(*names: str) -> tuple[Row, ...]:
+    return tuple(Row(f"{n}\nsubject {n}", True) for n in names)
+
+
+def keys(*names: str) -> frozenset[str]:
+    return frozenset(row_key(r.text) for r in named(*names))
 
 
 @pytest.fixture
-def book(desk):
-    """A reader whose table holds an entry for its host."""
+def book(desk, monkeypatch):
+    """A reader whose table holds an entry for its host, over a visit that shows what `book.visit` is told to."""
     desk.numbers = Numbers(SITES)
     desk.read, desk.expand = desk.make(AccountReadTool, desk.numbers), desk.make(ExpandEmailTool, desk.numbers)
+    desk.deadlines = []
+
+    async def show(*names: str) -> dict[int, int]:
+        desk.text, desk.rows = "\n".join(r.text for r in named(*names)), named(*names)
+        return await shown(desk, LIST)
+
+    async def plain(step):
+        if isinstance(step, Opening):
+            step.clicked = True
+            return desk.opened
+        return Outcome("ok", desk.text, rows=desk.rows)
+
+    async def fake(grant, url, profile, sandbox=True, deadline=float("inf"), step=None):
+        with pytest.raises(LockHeld):
+            bg.lock(desk.folder)
+        desk.calls.append((url, step))
+        desk.deadlines.append(deadline)
+        return await desk.visit(step)
+
+    monkeypatch.setattr(browser_signin, "read_through", fake)
+    desk.show, desk.visit = show, plain
     return desk
 
 
@@ -909,28 +942,36 @@ def event_rows(d) -> list[tuple[str, bool]]:
     return [(e.outcome, e.clicked) for e in d.sent]
 
 
+async def next_page(d, *names: str):
+    """Asks for the next page, whose visit clicks and shows `names`."""
+    async def clicking(step):
+        step.clicked = step.found = True
+        return Outcome("ok", "\n".join(r.text for r in named(*names)), rows=named(*names))
+
+    d.visit = clicking
+    return await d.read.run(url=LIST, next_page=True, max_chars=20000)
+
+
 @pytest.mark.parametrize("table", [{}, SITES])
-async def test_the_schema_has_no_next_page_and_no_paging_sentence_whatever_the_table_holds(desk, table):
+async def test_the_schema_offers_next_page_only_to_a_reader_with_a_table_and_an_entry_for_a_granted_host(desk, table):
     desk.read = desk.make(AccountReadTool, Numbers(table))
-    info = desk.read.info()
-    assert tuple(info.parameters["properties"]) == ("url", "max_chars", "start_index") and "next_page" not in info.description
-    assert info.description == desk.make(AccountReadTool, None).info().description + browser_signin.NUMBERED
+    info, plain = desk.read.info(), desk.make(AccountReadTool, None).info()
+    if not table:
+        assert info.parameters == plain.parameters and info.description == plain.description + browser_signin.NUMBERED
+        return
+    assert tuple(info.parameters["properties"]) == ("url", "max_chars", "start_index", "next_page")
+    assert info.parameters["properties"]["next_page"] == {"type": "boolean", "description": browser_signin.NEXT_PAGE, "default": False}
+    assert info.parameters["required"] == ["url"]
+    assert info.description == plain.description + browser_signin.PAGING.format(n=5, at=LIST) + browser_signin.NUMBERED
+    desk.set(expand=False)
+    assert desk.read.info() == desk.make(AccountReadTool, None).info()
 
 
 async def test_a_reader_whose_host_has_no_entry_that_sends_next_page_anyway_is_told_so_with_one_event_and_nothing_counted(desk):
     await shown(desk)
     got = await desk.read.run(url=URL, next_page=True)
     assert (got.success, got.error) == (False, NO_ENTRY.format(host="calendar.example")) and [u for u, _ in desk.calls] == [URL]
-    assert desk.numbers.turns == 0 and event_rows(desk)[-1] == ("refused-url", False) and len(desk.sent) == 2
-
-
-async def test_with_an_entry_an_address_that_is_not_a_list_is_told_where_and_a_list_is_told_it_cannot_turn_yet(book):
-    await shown(book)
-    other = await book.read.run(url=LIST.replace("/day", "/week"), next_page=True)
-    assert other.error == NO_WHERE.format(at="https://calendar.example/calendar/a/0/day")
-    listed = await book.read.run(url=LIST, next_page=True)
-    assert (listed.success, listed.error) == (False, NO_TURN) and book.numbers.turns == 0
-    assert [u for u, _ in book.calls] == [URL] and [e for e in event_rows(book)[1:]] == [("refused-url", False)] * 2
+    assert desk.numbers.turns == desk.numbers.clicks == 0 and event_rows(desk)[-1] == ("refused-url", False) and len(desk.sent) == 2
 
 
 async def test_a_reader_with_no_table_that_sends_next_page_is_told_it_may_not(desk):
@@ -938,51 +979,407 @@ async def test_a_reader_with_no_table_that_sends_next_page_is_told_it_may_not(de
     assert got.error == NO_LEAVE.format(name="google") and event_rows(desk) == [("refused-url", False)] and desk.calls == []
 
 
+async def test_the_refusals_come_in_order_not_listed_then_not_read_then_the_five_then_the_fifty_and_only_the_first_two_are_recorded(book):
+    other = LIST.replace("/day", "/week")
+    assert (await book.read.run(url=other, next_page=True)).error == NO_WHERE.format(at=LIST)
+    got = await book.read.run(url=LIST, next_page=True)
+    assert (got.error, got.error_type) == (NOT_READ, "validation_error") and book.calls == []
+    assert event_rows(book) == [("refused-url", False)] * 2
+    await book.show("a", "b")
+    book.numbers.turns = 5
+    assert (await book.read.run(url=LIST, next_page=True)).error == NO_MORE.format(n=5)
+    book.numbers.turns, book.numbers.clicks = 0, 50
+    assert (await book.read.run(url=LIST, next_page=True)).error == NO_CLICKS.format(n=50)
+    assert book.numbers.turns == 0 and book.numbers.clicks == 50 and len(book.calls) == 1 and len(book.sent) == 3
+
+
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, "", [], 2])
 async def test_next_page_that_is_not_a_boolean_is_a_validation_error_and_counts_nothing(book, value):
-    await shown(book)
+    await book.show("a")
     got = await book.read.run(url=LIST, next_page=value)
-    assert (got.success, got.error_type) == (False, "validation_error") and book.numbers.turns == 0 and len(book.calls) == 1
+    assert (got.success, got.error_type) == (False, "validation_error") and book.numbers.turns == book.numbers.clicks == 0 and len(book.calls) == 1
 
 
-async def test_a_number_of_a_later_page_whose_list_has_no_entry_or_is_not_listed_is_moved_with_no_visit(book):
-    await shown(book)
+async def test_next_page_clicks_once_for_the_second_page_and_gives_its_rows_numbers_and_each_page_back_costs_one_more_click(book):
+    await book.show("a", "b")
+    got = await next_page(book, "c", "d")
+    assert got.success and "page 2, chars" in got.output and set(numbered_names(got.output)) == {"c", "d"}
+    _, step = book.calls[-1]
+    assert isinstance(step, Turn) and step.count == 1 and step.site == SITE and book.calls[-1][0] == LIST
+    assert (book.numbers.turns, book.numbers.clicks, book.numbers.on(LIST)) == (1, 1, 2) and event_rows(book)[-1] == ("ok", True)
+    got = await next_page(book, "e", "f")
+    assert got.success and book.calls[-1][1].count == 2 and (book.numbers.turns, book.numbers.clicks, book.numbers.on(LIST)) == (2, 3, 3)
+    assert book.deadlines[-1] == book.calls[-1][1].until < float("inf")
+
+
+def numbered_names(output: str) -> list[str]:
+    return re.findall(r"\[\d{4}\] (\w+)\nsubject", output)
+
+
+async def test_a_page_whose_rows_are_ones_already_read_or_none_that_open_is_refused_after_its_clicks_were_made(book):
+    await book.show("a", "b")
+    assert (await next_page(book, "a", "b")).error == NO_NEXT
+    assert (await next_page(book)).error == NO_ROWS
+    assert (book.numbers.turns, book.numbers.clicks, book.numbers.on(LIST)) == (2, 2, 1)
+
+
+async def test_the_sixth_next_page_is_refused_and_five_of_them_cost_fifteen_clicks(book):
+    await book.show("a")
+    for n in range(5):
+        assert (await next_page(book, f"p{n}")).success
+    assert (book.numbers.turns, book.numbers.clicks) == (5, 15)
+    got = await next_page(book, "z")
+    assert got.error == NO_MORE.format(n=5) and len(book.calls) == 6 and len(book.sent) == 6
+
+
+async def test_a_window_of_page_k_reserves_its_clicks_and_is_refused_when_they_do_not_fit_and_the_run_holds_fifty(book):
+    await book.show("a")
+    await next_page(book, "b")
+    await next_page(book, "c")
+    before = (book.numbers.turns, book.numbers.clicks)
+    async def turning(step):
+        step.clicked = True
+        return Outcome("ok", "\n".join(r.text for r in named("c")) + "\n" + "x" * 900, rows=named("c"))
+
+    book.visit = turning
+    got = await book.read.run(url=LIST, start_index=5, max_chars=500)
+    assert got.success and (book.numbers.turns, book.numbers.clicks) == (before[0], before[1] + 2) and book.calls[-1][1].count == 2
+    book.numbers.clicks = 49
+    got = await book.read.run(url=LIST, start_index=5, max_chars=500)
+    assert got.error == NO_CLICKS.format(n=50) and book.numbers.clicks == 49 and len(book.calls) == 4
+
+
+@pytest.mark.parametrize("why", sorted(TURN_LINES))
+async def test_each_reason_a_turn_fails_for_gives_the_reader_its_own_line_and_names_the_button_and_the_site(book, why):
+    await book.show("a")
+
+    async def failing(step):
+        step.clicked = False
+        return Outcome("failed", why=why)
+
+    book.visit = failing
+    got = await book.read.run(url=LIST, next_page=True)
+    assert got.error == TURN_LINES[why].format(name="Show earlier items", host="calendar.example") and "{" not in got.error
+    assert (book.numbers.turns, book.numbers.clicks) == (0, 0) if why == "slow" else (1, 0)
+
+
+async def test_a_control_whose_name_holds_braces_is_told_as_it_is_written(book):
+    await book.show("a")
+    book.numbers.sites = {"calendar.example": SiteEntry(lists=["/calendar/a/0/day"], older=Control(role="button", name="{host} {0}"))}
+    book.visit = lambda step: asyncio.sleep(0, Outcome("failed", why="unknown"))
+    assert '"{host} {0}"' in (await book.read.run(url=LIST, next_page=True)).error
+
+
+async def test_a_call_gives_back_what_it_did_not_use_a_slow_one_keeps_its_clicks_and_one_that_clicked_keeps_everything(book, monkeypatch):
+    await book.show("a")
+    count = lambda: (book.numbers.turns, book.numbers.clicks)  # noqa: E731
+
+    async def outcome(clicked, why):
+        async def visit(step):
+            step.clicked = clicked
+            return Outcome("failed", why=why)
+
+        book.visit = visit
+        await book.read.run(url=LIST, next_page=True)
+
+    await outcome(False, "not-one")
+    assert count() == (1, 0)
+    book.numbers.turns = 0
+    await outcome(True, "slow")
+    assert count() == (0, 1)
+    await outcome(True, "stopped")
+    assert count() == (1, 2)
+    book.numbers.turns = book.numbers.clicks = 0
+    with bg.lock(book.folder):
+        await book.read.run(url=LIST, next_page=True)
+    assert count() == (0, 0)
+    monkeypatch.setattr(bg, "trusted_browser", lambda *a: (_ for _ in ()).throw(bg.BrowserRefused("not a browser")))
+    await book.read.run(url=LIST, next_page=True)
+    assert count() == (0, 0)
+
+
+async def test_a_read_from_page_one_looks_once_for_the_control_and_only_a_usable_one_makes_the_host_usable(book):
+    async def sees(found):
+        async def visit(step):
+            step.found = found
+            return Outcome("ok", book.text, rows=book.rows)
+
+        book.visit = visit
+
+    book.text, book.rows = "a\nsubject a", named("a")
+    await sees(False)
+    assert (await book.read.run(url=LIST)).success
+    step = book.calls[-1][1]
+    assert (step.count, step.found, step.site) == (0, False, SITE) and book.numbers.usable == set()
+    await sees(True)
+    await book.read.run(url=LIST)
+    assert book.numbers.usable == {"calendar.example"}
+    await book.read.run(url=LIST)
+    assert book.calls[-1][1] is None
+    other = LIST.replace("/day", "/week")
+    await book.read.run(url=other)
+    assert book.calls[-1][1] is None
+    assert book.numbers.step(LIST, 1).found is True and book.numbers.step(other, 1) is None and Numbers({}).step(LIST, 1) is None
+
+
+async def test_a_visit_is_handed_the_step_s_own_deadline_also_when_the_turn_is_inside_an_opening(book):
+    await book.show("a")
+    n, key = next(iter(book.numbers.row)), None
+    url, _, key = book.numbers.row[n]
+    book.numbers.row[n] = (url, 3, key)
+    got = await book.expand.run(n=n)
+    step = book.calls[-1][1]
+    assert got.success and isinstance(step.turn, Turn) and step.turn.count == 2 and step.turn.until == book.deadlines[-1] < float("inf")
+    assert (book.numbers.clicks, step.turn.found) == (2, False)
+
+
+async def test_a_row_of_a_later_page_is_refused_when_its_list_has_no_entry_is_not_listed_or_its_clicks_do_not_fit(book):
+    await book.show("a")
     n = next(iter(book.numbers.row))
     url, _, key = book.numbers.row[n]
     book.numbers.row[n] = (LIST.replace("/day", "/week"), 2, key)
     assert (await book.expand.run(n=n)).error == MOVED and len(book.calls) == 1
-    book.numbers.row[n] = (url, 2, key)
+    book.numbers.row[n] = (url, 3, key)
+    book.numbers.clicks = 49
+    assert (await book.expand.run(n=n)).error == NO_CLICKS.format(n=50) and book.numbers.clicks == 49 and len(book.calls) == 1
+    book.numbers.clicks = 0
     book.numbers.sites = {}
     assert (await book.expand.run(n=n)).error == MOVED and len(book.calls) == 1
 
 
+async def test_a_row_of_a_later_page_returns_its_unused_clicks_and_tells_a_moved_list_from_a_click_that_was_made(book):
+    await book.show("a")
+    n = next(iter(book.numbers.row))
+    url, _, key = book.numbers.row[n]
+    book.numbers.row[n] = (url, 3, key)
+    later = MOVED_LATER.format(page=3)
+    for why, opened, turned_, line, held in [("moved", False, False, later, 0), ("last", False, False, later, 0), ("unknown", False, False, later, 0),
+                                             ("shut", False, True, SHUT, 2), ("shut", True, True, CLICKED, 2),
+                                             ("not-one", False, False, TURN_LINES["not-one"].format(name=OLDER.name, host="calendar.example"), 0)]:
+        async def visit(step, why=why, opened=opened, turned_=turned_):
+            step.turn.clicked, step.opened = turned_, opened
+            return Outcome("failed", why=why)
+
+        book.visit, book.numbers.calls, book.numbers.clicks = visit, 0, 0
+        assert (await book.expand.run(n=n)).error == line, why
+        assert book.numbers.clicks == held and book.numbers.calls == 1
+
+
+# --- the click and the turn on a stub page ------------------------------------------------------------------
+
+class Button:
+    def __init__(self, shelf):
+        self.shelf = shelf
+
+    async def evaluate(self, script, other):
+        return other is self
+
+    async def click(self, timeout=None):
+        self.shelf.clicks.append((timeout, self.shelf.step.clicked))
+        if self.shelf.on_click:
+            self.shelf.on_click(self.shelf)
+
+
+class Spot:
+    def __init__(self, button):
+        self.button = button
+
+    async def element_handle(self, timeout=None):
+        return self.button
+
+
+class Shelf:
+    """A list over a stub page: each click moves to the next entry of `pages`, each of which is the reads the page gives while it settles."""
+
+    def __init__(self, monkeypatch, *pages, finds=None):
+        self.clock, self.pages, self.clicks, self.seen, self.on_click, self.step = 0.0, [list(p) for p in pages], [], [], None, None
+        self.button = Button(self)
+        self.finds = finds or [Spot(self.button)]
+        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait)
+        monkeypatch.setattr(browser_expand, "_now", lambda: self.clock)
+        monkeypatch.setattr(browser_expand, "page_rows", self.rows)
+        monkeypatch.setattr(browser_expand, "find", self.find)
+        monkeypatch.setattr(browser_expand, "rest_pointer", self.rest)
+
+    async def wait(self, ms):
+        self.clock += ms / 1000
+
+    async def rest(self, page):
+        pass
+
+    async def rows(self, page):
+        reads = self.pages[min(len(self.clicks), len(self.pages) - 1)]
+        return reads.pop(0) if len(reads) > 1 else reads[0]
+
+    async def find(self, page, site, found, polls=0):
+        self.seen.append((found, polls))
+        return self.finds.pop(0) if len(self.finds) > 1 else self.finds[0]
+
+    async def run(self, count, found=False, until=float("inf"), clean=lambda: True):
+        self.step = Turn(SITE, count, until, found)
+        return await self.step(API, self.page, clean)
+
+
+@pytest.fixture
+def shelf(monkeypatch):
+    return lambda *pages, **k: Shelf(monkeypatch, *pages, **k)
+
+
+async def test_a_turn_clicks_once_for_each_page_with_clicked_set_before_the_click_and_ends_when_the_rows_are_a_page_of_their_own(shelf):
+    s = shelf([named("a", "b")], [named("c", "d")], [named("e", "f")])
+    assert await s.run(2) == "" and s.step.clicked and s.step.found
+    assert s.clicks == [(5000, True), (5000, True)] and len(s.seen) == 4 and {f for f, _ in s.seen[1:]} == {True}
+
+
+async def test_the_looks_for_a_control_wait_for_the_time_a_turn_has_and_never_past_the_visits_deadline_and_a_sighting_looks_once(shelf):
+    s = shelf([named("a")], [named("b")])
+    await s.run(1)
+    assert s.seen[0] == (False, int(browser_expand.TURN_S * 1000 / browser_expand.POLL_MS))
+    s = shelf([named("a")], [named("b")])
+    await s.run(1, until=2.0)
+    assert s.seen[0][1] == 8
+    s = shelf([named("a")])
+    await s.run(0)
+    assert s.seen == [(False, 0)]
+
+
+async def test_a_turn_with_no_count_returns_nothing_whatever_it_found_and_marks_the_host_seen_only_for_a_usable_control(shelf):
+    for got in ("last", "unknown", "not-one"):
+        s = shelf([named("a")], finds=[got])
+        assert await s.run(0) == "" and not s.step.found and not s.step.clicked and s.clicks == []
+    s = shelf([named("a")])
+    assert await s.run(0) == "" and s.step.found and s.clicks == []
+
+
+async def test_a_turn_for_a_host_seen_before_starts_found_so_a_control_gone_at_its_first_look_is_the_last_page_and_otherwise_it_is_not_known(shelf):
+    s = shelf([named("a")], finds=["last"])
+    assert await s.run(1, found=True) == "last" and s.seen == [(True, 32)]
+    assert await shelf([named("a")], finds=["unknown"]).run(1) == "unknown"
+    assert await shelf([named("a")], finds=["not-one"]).run(1) == "not-one"
+
+
+async def test_a_control_that_is_another_element_at_the_second_look_is_not_clicked_and_nor_is_one_that_is_gone_or_a_page_that_is_not_clean(shelf):
+    s = shelf([named("a")], [named("b")])
+    s.finds = [Spot(Button(s)), Spot(Button(s))]
+    assert await s.run(1) == "not-one" and s.clicks == [] and not s.step.clicked
+    s = shelf([named("a")], [named("b")], finds=[Spot(Button(None)), "last"])
+    assert await s.run(1) == "last" and s.clicks == []
+    s = shelf([named("a")], [named("b")])
+    assert await s.run(1, clean=lambda: False) == "stopped" and s.clicks == [] and not s.step.clicked
+
+
+async def test_a_page_that_has_left_the_lists_address_before_a_click_is_stopped_and_so_is_one_that_leaves_while_the_proof_waits(shelf):
+    s = shelf([named("a")], [named("b")], [named("c")])
+    s.on_click = lambda shelf: setattr(shelf.page, "url", LIST + "#older")
+    assert await s.run(2) == "stopped" and len(s.clicks) == 1
+    s = shelf([named("a")], [named("b")])
+    state = iter([True, True, False])
+    assert await s.run(1, clean=lambda: next(state, False)) == "stopped" and len(s.clicks) == 1
+
+
+async def test_the_proof_waits_for_two_equal_reads_that_are_not_the_page_before_and_is_slow_when_none_comes(shelf):
+    s = shelf([named("a", "b")], [named("a", "b"), named("c"), named("c", "d"), named("c", "d")])
+    assert await s.run(1) == "" and s.clock == 2.0
+    s = shelf([named("a", "b")], [named("a", "b")])
+    assert await s.run(1) == "slow" and s.clock == browser_expand.TURN_S + 0.0 and len(s.clicks) == 1
+    s = shelf([named("a", "b")], [named("c")])
+    assert await s.run(1, until=0.5) == "slow"
+    s = shelf([named("a", "b")], [()])
+    assert await s.run(1) == "slow"
+
+
+async def test_a_page_that_shows_a_page_it_showed_before_is_not_a_page(shelf):
+    s = shelf([named("a", "b")], [named("c", "d")], [named("a", "b")])
+    assert await s.run(2) == "slow" and len(s.clicks) == 2
+
+
+async def test_an_error_of_the_browser_while_turning_is_slow_and_while_looking_once_is_nothing(shelf):
+    s = shelf([named("a")], [named("b")])
+    s.on_click = lambda shelf: (_ for _ in ()).throw(FakeError("detached"))
+    assert await s.run(1) == "slow" and s.step.clicked
+    s = shelf([named("a")])
+    s.finds = [Spot(None)]
+
+    async def broken(timeout=None):
+        raise FakeError("detached")
+
+    s.finds[0].element_handle = broken
+    assert await s.run(0) == ""
+
+
+# --- numbers ---------------------------------------------------------------------------------------------------
+
+def test_the_clicks_of_a_run_are_reserved_up_to_fifty_and_a_reservation_that_did_not_click_goes_back():
+    n = Numbers(SITES)
+    assert n.reserve(49) and n.reserve(1) and not n.reserve(1) and n.clicks == 50 and n.reserve(0)
+    n.turns = 3
+    n.spare(False, True, n=4, turn=True)
+    assert (n.turns, n.clicks) == (2, 46)
+    n.spare(True, True, n=4, turn=True)
+    assert (n.turns, n.clicks) == (1, 46)
+    n.spare(False, False, n=6, turn=True)
+    assert (n.turns, n.clicks) == (1, 40)
+    n.spare(False)
+    assert (n.turns, n.clicks) == (1, 40)
+
+
 async def test_the_proof_that_rows_are_another_page_is_kept(book):
-    await shown(book)
-    rows = lambda *names: tuple(Row(f"{n}\nsubject {n}", True) for n in names)  # noqa: E731
-    assert book.numbers.proved(LIST, rows()) == NO_ROWS
+    await book.show("a", "b")
+    assert book.numbers.proved(LIST, ()) == NO_ROWS
     assert book.numbers.proved(LIST, book.rows) == NO_NEXT
-    assert book.numbers.proved(LIST, rows("x", "y")) is None
+    assert book.numbers.proved(LIST, named("x", "y")) is None
+
+
+def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not_to_retry():
+    assert NO_NEXT == ("That page showed rows you have already read, which can mean there is no further page or that the entry's control "
+                       "does not turn this list. Say that the list may end here, and why you think so. Do not retry in this turn.")
+    assert NO_ROWS == ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load; say you "
+                       "cannot tell which, and why. Do not retry in this turn.")
+    assert NO_CLICKS.format(n=50) == ("The harness has clicked a list's control 50 times in this run, the most it may. Do not read further "
+                                      "pages or open rows of a later page again; say in your reply where you stopped.")
+    assert turn_line("last", SITE, "h").startswith("The list's control for older items, which this entry named and which worked earlier")
+    assert turn_line("last", SITE, "h").count("probably") == 1 and turn_line("nothing", SITE, "h") is None
+    assert 'named "Show earlier items"' in turn_line("unknown", SITE, "h") and "calendar.example" in turn_line("slow", SITE, "calendar.example")
 
 
 # --- what the sign-in's modules may do ----------------------------------------------------------------
 
 MODULES = ("browser_signin", "browser_rows", "browser_withhold", "browser_expand", "browser_pages")
-BANNED_CALLS = {"type", "press", "fill", "hover", "dblclick", "tap"}
+BANNED_CALLS = {"type", "press", "fill", "hover", "dblclick", "tap", "dispatch_event", "check", "uncheck", "set_checked", "select_option",
+                "drag_to", "focus", "set_input_files"}
 
 
 def trees():
     return {name: ast.parse((SRC / f"{name}.py").read_text()) for name in MODULES}
 
 
-def test_the_only_call_of_click_is_the_one_in_the_openings_one_function():
-    found = []
+def calls(tree, attr: str):
+    return [(owner.name, n.lineno) for owner in ast.walk(tree) if isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef)
+            for n in ast.walk(owner) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == attr]
+
+
+def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_and_the_turn_go_through_it():
+    found = [(name, *call) for name, tree in trees().items() for call in calls(tree, "click")]
+    assert {(name, fn) for name, fn, _ in found} == {("browser_expand", "click_once")} and len({line for *_, line in found}) == 1
+    tree = trees()["browser_expand"]
+    for owner in ("Opening", "Turn"):
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner)
+        assert any(isinstance(n, ast.Name) and n.id == "click_once" for n in ast.walk(cls)), owner
+    once = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "click_once")
+    assert [a.attr for a in ast.walk(once) if isinstance(a, ast.Attribute) and a.attr == "click"] == ["click"]
+    look = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_look")
+    assert any(isinstance(n, ast.Attribute) and n.attr == "element_handle" for n in ast.walk(look))
+
+
+def test_no_string_handed_to_evaluate_clicks_and_no_module_imports_what_clicks_into_the_visit():
     for name, tree in trees().items():
-        for owner in ast.walk(tree):
-            if isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef):
-                found += [(name, owner.name, n.lineno) for n in ast.walk(owner) if isinstance(n, ast.Call)
-                          and isinstance(n.func, ast.Attribute) and n.func.attr == "click"]
-    assert sorted({(name, fn) for name, fn, _ in found}) == [("browser_expand", "__call__")]
-    assert len({line for _, _, line in found}) == 1
+        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("evaluate")):
+            assert not any(isinstance(a, ast.Constant) and isinstance(a.value, str) and "click(" in a.value for a in call.args), name
+    clicking = {f.stem for f in SRC.glob("*.py") if calls(ast.parse(f.read_text()), "click")}
+    imported = {a.name.rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {(n.module or "").rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.ImportFrom)}
+    imported |= {a.name for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.ImportFrom) for a in n.names}
+    assert "browser_expand" in clicking and not clicking & imported
 
 
 def test_no_module_types_presses_fills_hovers_double_clicks_or_taps_and_none_uses_the_keyboard_or_the_mouse():
