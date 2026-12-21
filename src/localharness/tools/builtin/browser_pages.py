@@ -24,7 +24,8 @@ NO_MORE = ("account_read has read a further page {n} times in this run, the most
 NO_CLICKS = ("The harness has clicked a list's control {n} times in this run, the most it may. Do not read further pages or open rows "
              "of a later page again; say in your reply where you stopped.")
 NO_ROWS = ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load. Say that the "
-           "list may end here or that the entry's control does not turn this list, and why you think so. Do not retry in this turn.")
+           "list may end here, that the page may not have loaded, or that the entry's control does not turn this list, and why you "
+           "think so. Do not retry in this turn.")
 NO_NEXT = ("That page showed rows you have already read, which can mean there is no further page or that the entry's control does not "
            "turn this list. Say that the list may end here or that the entry's control does not turn this list, and why you think so. "
            "Do not retry in this turn.")
@@ -71,11 +72,15 @@ def turn_line(why: str, site: Site, host: str) -> str | None:
     return line.format(name=site.older.name, host=host) if (line := TURN_LINES.get(why)) else None
 
 
+async def _shown(page, site: Site) -> list:
+    spot = page.get_by_role(site.older.role, name=site.older.name, exact=True)
+    return [m for m in await spot.all() if await m.is_visible()]
+
+
 async def find(page, site: Site, found: bool, polls: int = 0):
     """The one usable control `site` names, as a locator, or why none is: `last`, `unknown` or `not-one`. Looks again `polls` times when there is none."""
-    spot = page.get_by_role(site.older.role, name=site.older.name, exact=True)
     for left in range(polls, -1, -1):
-        shown = [m for m in await spot.all() if await m.is_visible()]
+        shown = await _shown(page, site)
         if len(shown) > 1:
             return "not-one"
         if shown and await shown[0].is_enabled():
@@ -87,6 +92,7 @@ async def find(page, site: Site, found: bool, polls: int = 0):
     return "not-one" if await shown[0].locator(INSIDE).count() or await page.locator(BUSY).count() else shown[0]
 
 
-async def vetted(page, handle) -> bool:
-    """Whether `handle`, the element about to be clicked, is outside every row, form, link, dialog and menu and nothing on `page` is ticked or typed in."""
-    return await handle.query_selector(INSIDE) is None and not await page.locator(BUSY).count()
+async def vetted(page, site: Site, handle) -> bool:
+    """Whether `handle`, the element about to be clicked, is still the only match, outside every row, form, link, dialog and menu, with nothing on `page` ticked or typed in."""
+    return (len(await _shown(page, site)) == 1 and await handle.query_selector(INSIDE) is None
+            and not await page.locator(BUSY).count())

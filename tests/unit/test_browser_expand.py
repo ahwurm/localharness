@@ -1131,6 +1131,19 @@ async def test_every_exit_gives_back_what_it_reserved_and_did_not_use_and_a_time
     assert (book.numbers.turns, book.numbers.clicks) == (0, 1 if clicked else 0)
 
 
+async def test_a_plain_read_that_times_out_on_a_host_not_yet_seen_is_the_ordinary_not_loaded_line_with_no_turn_line(book):
+    await book.show("a")
+    book.numbers.usable.clear()
+
+    async def sleeping(step):
+        assert step.count == 0
+        await asyncio.sleep(5)
+
+    book.visit, book.read.timeout_s = sleeping, 2.5
+    got = await book.read.run(url=LIST)
+    assert got.error == browser_signin.NOT_LOADED.replace("account_read", "account_read") and (book.numbers.turns, book.numbers.clicks) == (0, 0)
+
+
 async def test_a_read_from_page_one_looks_once_for_the_control_and_only_a_usable_one_makes_the_host_usable(book):
     async def sees(found):
         async def visit(step):
@@ -1232,9 +1245,10 @@ class Shelf:
     def __init__(self, monkeypatch, *pages, finds=None):
         self.clock, self.pages, self.clicks, self.seen, self.on_click, self.step = 0.0, [list(p) for p in pages], [], [], None, None
         self.inside = self.busy = False
+        self.matches = 1
         self.button = Button(self)
         self.finds = finds or [Spot(self.button)]
-        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, locator=self.locator)
+        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, locator=self.locator, get_by_role=self.role)
         monkeypatch.setattr(browser_expand, "_now", lambda: self.clock)
         monkeypatch.setattr(browser_expand, "page_rows", self.rows)
         monkeypatch.setattr(browser_expand, "find", self.find)
@@ -1242,6 +1256,15 @@ class Shelf:
 
     async def wait(self, ms):
         self.clock += ms / 1000
+
+    def role(self, role, name, exact):
+        async def visible():
+            return True
+
+        async def every():
+            return [SimpleNamespace(is_visible=visible)] * self.matches
+
+        return SimpleNamespace(all=every)
 
     def locator(self, selector):
         assert selector == BUSY
@@ -1343,6 +1366,12 @@ async def test_a_page_that_pushes_a_route_that_is_not_a_list_with_the_click_or_d
         assert await s.run(1) == "stopped" and s.clicks and not s.step.worked
 
 
+async def test_a_second_control_that_drew_after_the_first_look_is_counted_before_the_click_and_nothing_is_clicked(shelf):
+    s = shelf([named("a")], [named("b")])
+    s.matches = 2
+    assert await s.run(1) == "not-one" and s.clicks == [] and not s.step.clicked
+
+
 @pytest.mark.parametrize("fault", ["inside", "busy"])
 async def test_the_element_about_to_be_clicked_is_checked_again_just_before_the_click_and_not_clicked_when_it_is_inside_or_something_is_ticked(shelf, fault):
     s = shelf([named("a")], [named("b")])
@@ -1398,7 +1427,7 @@ async def test_the_proof_that_rows_are_another_page_is_kept(book):
 
 
 def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not_to_retry():
-    assert all(line.endswith("Do not retry in this turn.") and "may end here or that the entry's control does not turn this list" in line for line in (NO_NEXT, NO_ROWS))
+    assert all(line.endswith("Do not retry in this turn.") and "may end here" in line and "does not turn this list, and why you think so" in line for line in (NO_NEXT, NO_ROWS))
     assert "{n}" in NO_CLICKS and "50 times" in NO_CLICKS.format(n=50)
     assert turn_line("last", SITE, "h").count("probably") == 1 and turn_line("nothing", SITE, "h") is None
     assert 'named "Show earlier items"' in turn_line("unknown", SITE, "h") and "calendar.example" in turn_line("slow", SITE, "calendar.example")

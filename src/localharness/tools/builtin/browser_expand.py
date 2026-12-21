@@ -187,7 +187,7 @@ class Turn:
                 return ""
             shown, here = [await _keys(page)], lambda: clean() and listed(self.site, page.url)  # noqa: E731
             for _ in range(self.count):
-                if why := await click_once(self, partial(self._look, page), here, partial(vetted, page)) or await self._proof(page, here, shown):
+                if why := await click_once(self, partial(self._look, page), here, partial(vetted, page, self.site)) or await self._proof(page, here, shown):
                     return {"moved": "not-one", "shut": "stopped"}.get(why, why)
         except api.Error:
             return "slow" if self.count else ""

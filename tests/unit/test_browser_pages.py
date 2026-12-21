@@ -173,6 +173,8 @@ def test_the_control_is_found_by_the_browsers_own_role_lookup_with_an_exact_name
     tree = ast.parse(Path(browser_pages.__file__).read_text())
     body = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "find")
     calls = [n for n in ast.walk(body) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+    body = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_shown")
+    calls = [n for n in ast.walk(body) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)] + calls
     role = next(c for c in calls if c.func.attr == "get_by_role")
     assert [k.arg for k in role.keywords] == ["name", "exact"] and role.keywords[1].value.value is True
     assert [ast.unparse(a) for c in calls if c.func.attr == "locator" for a in c.args] == ["INSIDE", "BUSY"]
@@ -208,4 +210,9 @@ class Handle:
 
 @pytest.mark.parametrize("inside, busy, want", [(False, 0, True), (True, 0, False), (False, 1, False), (True, 1, False)])
 async def test_the_element_about_to_be_clicked_is_vetted_for_its_place_and_for_anything_ticked_or_typed_in(inside, busy, want):
-    assert await vetted(Page(busy=busy), Handle(inside)) is want
+    assert await vetted(Page([Node()], busy=busy), SITE, Handle(inside)) is want
+
+
+async def test_a_second_control_that_drew_after_the_first_look_is_counted_again_before_the_click_and_not_one():
+    assert await vetted(Page([Node(), Node()]), SITE, Handle(False)) is False
+    assert await vetted(Page([Node(), Node(visible=False)]), SITE, Handle(False)) is True

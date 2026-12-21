@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 from urllib.parse import urlsplit
 
 from localharness.core.filelock import LockHeld
@@ -23,7 +23,7 @@ from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry,
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
-    assert_flags, browser_argv, canary, frame_of, read_page, rest_pointer, route_handler)
+    assert_flags, browser_argv, canary, frame_of, in_main_frame, read_page, rest_pointer, route_handler)
 from localharness.tools.builtin.browser_rows import ROWS_INIT, Row, page_rows
 from localharness.tools.builtin.browser_withhold import Unchecked, withhold
 from localharness.tools.builtin.web_tool import FETCH_DEFAULT_CHARS, FETCH_MAX_CHARS, UNTRUSTED_BANNER
@@ -52,6 +52,14 @@ NO_LIBS = " On Debian or Ubuntu: sudo {python} -m playwright install-deps chromi
 NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor profile for it (Ubuntu 23.10 and later "
               "restrict unprivileged user namespaces): run localharness browser apparmor {name} and follow what it prints. "
               "Or run the browser without its sandbox with browser.sandbox: false in the machine-level config.")
+
+
+class Turning(Protocol):
+    """What a visit needs of the step that turns pages."""
+
+    count: int
+    until: float
+    worked: bool
 
 
 @dataclass(frozen=True)
@@ -145,7 +153,7 @@ def _follow(sites: tuple[str, ...], nav: _Nav) -> Callable[[Any], None]:
 
 def _note_refused(hosts: frozenset[str], out: list[str], request) -> None:
     """Keeps the host of a sub-request the page made to a plain host that is not listed."""
-    if request.resource_type in _SKIPPED_TYPES or (request.resource_type == "document" and ((frame := frame_of(request)) is None or frame.parent_frame is None)):
+    if request.resource_type in _SKIPPED_TYPES or (request.resource_type == "document" and in_main_frame(request)):
         return
     with contextlib.suppress(ValueError):
         h = bg.host(urlsplit(request.url).hostname or "")
@@ -364,14 +372,15 @@ class AccountReadTool(Tool):
     async def _through(self, grant: bg.Grant, url: str, start: int, size: int, until: float, call: Callable[[int], str], *,
                        step: Any = None, numbered: bool = False, says: Callable[[Outcome], str | None] | None = None, page: int = 1,
                        lead: str = "", proved: Callable[[tuple[Row, ...]], str | None] | None = None,
-                       reserved: tuple[int, int] = (0, 0), turn: Any = None, **meta: Any) -> ToolResult:
+                       reserved: tuple[int, int] = (0, 0), turn: Turning | None = None, **meta: Any) -> ToolResult:
         """The call path of both tools: the browser, the lock, the grant compared under the lock, the time limit, the visit, the window with its judge, the record."""
         host = urlsplit(url).hostname or ""
         deadline, numbers = _now() + self.timeout_s - 12, self._numbers
 
-        def give(clicks: int, turns: int) -> None:
+        def give(clicked: bool = False, turn: bool = True) -> None:
+            """Returns what was reserved and not used: the clicks unless one was made, the turn when `turn`."""
             if numbers is not None:
-                numbers.refund(clicks, turns)
+                numbers.refund(0 if clicked else reserved[0], reserved[1] if turn else 0)
 
         if turn:
             turn.until = deadline
@@ -379,19 +388,19 @@ class AccountReadTool(Tool):
             browser = bg.trusted_browser(grant.browser, self._config_dir)
             held = bg.lock(self._folder)
         except bg.BrowserRefused as e:
-            give(*reserved)
+            give()
             await self._record(host, "failed")
             return self.err(str(e))
         except LockHeld:
-            give(*reserved)
+            give()
             await self._record(host, "in-use")
             return self.err(IN_USE.format(name=grant.name))
         except FileNotFoundError:
-            give(*reserved)
+            give()
             return self.err(GONE.format(name=self.sign_in))
         with held:
             if bg.read_grant(self._folder, self._agent) != grant:
-                give(*reserved)
+                give()
                 return self.err(GONE.format(name=self.sign_in))
             try:
                 try:
@@ -399,7 +408,7 @@ class AccountReadTool(Tool):
                         out = await read_through(dataclasses.replace(grant, browser=str(browser)), url, self._folder / "profile",
                                                  self._sandbox, deadline, step)
                 except TimeoutError:
-                    out = Outcome("failed", why="slow" if turn else "")
+                    out = Outcome("failed", why="slow" if turn and turn.count else "")
                 text, shown, judged = out.text or "(the page has no text)", None, None
                 end = min(len(text), start + size)
                 not_a_page = proved(out.rows) if out.kind == "ok" and proved else None
@@ -412,11 +421,11 @@ class AccountReadTool(Tool):
                     except Unchecked as e:
                         judged = str(e)
             except bg.BrowserRefused as e:
-                give(*reserved)
+                give()
                 await self._record(host, "failed")
                 return self.err(str(e))
             except BaseException:
-                give(0 if step and step.clicked else reserved[0], reserved[1])
+                give(bool(step and step.clicked))
                 if step and step.clicked:
                     await self._kept(self._record(host, "failed", clicked=True))
                 raise
@@ -424,9 +433,9 @@ class AccountReadTool(Tool):
             if turn and turn.worked:
                 numbers.sight(host)
             if out.why == "slow":
-                give(0 if clicked else reserved[0], reserved[1])
+                give(clicked)
             elif not clicked:
-                give(reserved[0], 0)
+                give(turn=False)
             record = self._record(host, out.kind, out.refused, judged, clicked, remember=clicked or not out.why)
             await (self._kept(record) if clicked else record)
         if not_a_page:

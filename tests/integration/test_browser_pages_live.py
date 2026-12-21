@@ -64,6 +64,7 @@ if (older) older.onclick = () => {
 };
 </script></body></html>"""
 MOVES = {
+    "a second control": "const b = document.getElementById('older'); b.after(b.cloneNode(true))",
     "into a form": "const b = document.getElementById('older'), f = document.createElement('form'); b.replaceWith(f); f.append(b)",
     "for another node": ("const b = document.getElementById('older'), c = b.cloneNode(true); c.id = 'again'; c.onclick = b.onclick; "
                          "b.style.display = 'none'; b.after(c)"),

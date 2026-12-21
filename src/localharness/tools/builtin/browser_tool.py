@@ -233,6 +233,10 @@ def frame_of(request):
         return None
 
 
+def in_main_frame(request) -> bool:
+    return (frame := frame_of(request)) is None or frame.parent_frame is None
+
+
 def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | None = None):
     """The route for a browser context: a non-GET document request is aborted, as is a main-frame one `document_allowed` refuses."""
     async def handler(route) -> None:
@@ -240,7 +244,7 @@ def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | N
         if request.resource_type == "document" and request.method != "GET":
             flags.post_refused = True
             await route.abort("aborted")  # the default code commits Chromium's error page over the document
-        elif document_allowed and request.resource_type == "document" and ((frame := frame_of(request)) is None or frame.parent_frame is None) and not document_allowed(request):
+        elif document_allowed and request.resource_type == "document" and in_main_frame(request) and not document_allowed(request):
             await route.abort("aborted")
         else:
             await _cost_route(route)
