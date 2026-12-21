@@ -43,6 +43,7 @@ STILL_FIRES_LINE = "the running session still fires what was approved when it st
 BAD_NAME_LINE = "the agent's name is not a plain file name; its schedule is not kept"
 LATE_AFTER = timedelta(minutes=5)
 LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
+DOWN_LINE = "The model server is not answering, so your scheduled run is waiting. It starts when the server is back."
 DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _RECORDS = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
@@ -405,10 +406,11 @@ class Keeper:
             return None
         try:
             if not await self._reachable():
+                self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
                 if not self._down:
                     self._down = True
                     log.warning(DOWN_LOG)
-                self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
+                    await self._tell(DOWN_LINE)
                 return None
             self._down = False
             slot = next((s for d, s in self._pending() if d == due), None)

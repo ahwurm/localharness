@@ -1067,3 +1067,42 @@ async def test_a_childs_failure_in_a_scheduled_turn_spends_none_of_the_owners_me
         assert _unprompted(fake) == [("send", "c10042", "x")] * 4
     finally:
         await ch.stop()
+
+
+async def test_the_down_line_reaches_the_owners_conversation_only(fake):
+    from localharness.cli.schedule import DOWN_LINE
+
+    ch = await _channel(fake)
+    ch.background = True
+    try:
+        await ch.send_to_owner(DOWN_LINE)
+        assert [r for r in fake.log if r[0] == "send"] == [("send", "c10042", DOWN_LINE)]
+    finally:
+        await ch.stop()
+
+
+async def test_the_down_line_is_not_sent_when_no_owner_is_resolved(fake):
+    from localharness.cli.schedule import DOWN_LINE
+
+    ch = await _channel(fake, owner="")
+    ch.background = True
+    try:
+        await ch.send_to_owner(DOWN_LINE)
+        assert [r for r in fake.log if r[0] == "send"] == []
+    finally:
+        await ch.stop()
+
+
+async def test_a_full_owner_budget_drops_the_down_line_after_one_cut_line(fake):
+    from localharness.cli.schedule import DOWN_LINE
+    from localharness.dispatch.channel import OWNER_CUT_LINE, OWNER_MESSAGES
+
+    ch = await _channel(fake)
+    ch.background = True
+    ch._owner_sent = OWNER_MESSAGES
+    try:
+        await ch.send_to_owner(DOWN_LINE)
+        sent = [r[2] for r in fake.log if r[0] == "send"]
+        assert sent == [OWNER_CUT_LINE.format(n=0)] and DOWN_LINE not in sent
+    finally:
+        await ch.stop()

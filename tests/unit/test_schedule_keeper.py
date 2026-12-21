@@ -22,6 +22,7 @@ from localharness.cli.schedule import (
     CHANGED_LINE,
     SKIPPED_LINE,
     UNAPPROVED_LINE,
+    DOWN_LINE,
     DOWN_LOG,
     Keeper,
     Record,
@@ -649,6 +650,41 @@ async def test_down_server_leaves_record(tmp_path: Path, caplog: pytest.LogCaptu
     probe.up = False
     assert await keeper.fire(due + timedelta(days=1)) is None
     assert _warnings(caplog) == [DOWN_LOG, DOWN_LOG]
+    keeper._lock.close()
+
+
+async def test_the_owner_is_told_once_for_each_outage_and_the_line_holds_no_task(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, said, probe = await _armed(cfg, clock)
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    said.clear()
+    probe.up = False
+    await keeper.fire(due)
+    await keeper.fire(due)
+    assert said == [DOWN_LINE] and TASK not in DOWN_LINE
+    probe.up = True
+    assert await keeper.fire(due) == TASK
+    probe.up = False
+    await keeper.fire(due + timedelta(days=1))
+    assert said == [DOWN_LINE, DOWN_LINE]
+    keeper._lock.close()
+
+
+async def test_a_say_that_raises_leaves_the_outage_open_and_the_retry_set(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+
+    async def broken(line: str) -> None:
+        raise OSError("gateway down")
+
+    keeper, _, probe = await _armed(cfg, clock, say=broken)
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    probe.up = False
+    assert await keeper.fire(due) is None
+    assert keeper._down and keeper._retry_at == clock.t + timedelta(seconds=60)
     keeper._lock.close()
 
 
