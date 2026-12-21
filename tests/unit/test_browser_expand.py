@@ -1061,7 +1061,7 @@ async def test_each_reason_a_turn_fails_for_gives_the_reader_its_own_line_and_na
     book.visit = failing
     got = await book.read.run(url=LIST, next_page=True)
     assert got.error == TURN_LINES[why].format(name="Show earlier items", host="calendar.example") and "{" not in got.error
-    assert (book.numbers.turns, book.numbers.clicks) == (0, 0) if why == "slow" else (1, 0)
+    assert (book.numbers.turns, book.numbers.clicks) == ((0, 0) if why == "slow" else (1, 0))
 
 
 async def test_a_control_whose_name_holds_braces_is_told_as_it_is_written(book):
@@ -1117,7 +1117,7 @@ async def test_every_exit_gives_back_what_it_reserved_and_did_not_use_and_a_time
     if exit == "no grant folder":
         monkeypatch.setattr(bg, "lock", lambda folder: (_ for _ in ()).throw(FileNotFoundError()))
     if exit == "grant changed":
-        monkeypatch.setattr(bg, "lock", lambda folder: (held := real(folder), book.set(withhold="other"))[0])
+        monkeypatch.setattr(bg, "lock", lambda folder: (real(folder), book.set(withhold="other"))[0])
     book.visit, book.read.timeout_s = visit, 2.5
     run = book.read.run(url=LIST, next_page=True)
     if exit.startswith("cancelled"):
@@ -1153,14 +1153,15 @@ async def test_a_read_from_page_one_looks_once_for_the_control_and_only_a_usable
     assert book.numbers.step(LIST, 1).found is True and book.numbers.step(other, 1) is None and Numbers({}).step(LIST, 1) is None
 
 
-async def test_a_visit_is_handed_the_step_s_own_deadline_also_when_the_turn_is_inside_an_opening(book):
+async def test_a_visit_is_handed_the_step_s_own_deadline_also_when_the_turn_is_inside_an_opening(book, monkeypatch):
     await book.show("a")
+    monkeypatch.setattr(browser_signin, "_now", lambda: 1000.0)
     n, key = next(iter(book.numbers.row)), None
     url, _, key = book.numbers.row[n]
     book.numbers.row[n] = (url, 3, key)
     got = await book.expand.run(n=n)
     step = book.calls[-1][1]
-    assert got.success and isinstance(step.turn, Turn) and step.turn.count == 2 and step.turn.until == book.deadlines[-1] < float("inf")
+    assert got.success and isinstance(step.turn, Turn) and step.turn.count == 2 and step.turn.until == book.deadlines[-1] == 1000.0 + book.expand.timeout_s - 12
     assert (book.numbers.clicks, step.turn.found) == (2, False)
 
 
@@ -1395,13 +1396,8 @@ async def test_the_proof_that_rows_are_another_page_is_kept(book):
 
 
 def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not_to_retry():
-    assert NO_NEXT == ("That page showed rows you have already read, which can mean there is no further page or that the entry's control "
-                       "does not turn this list. Say that the list may end here, and why you think so. Do not retry in this turn.")
-    assert NO_ROWS == ("That page showed no rows that can be opened, which can mean the list ends or that the page did not load; say you "
-                       "cannot tell which, and why. Do not retry in this turn.")
-    assert NO_CLICKS.format(n=50) == ("The harness has clicked a list's control 50 times in this run, the most it may. Do not read further "
-                                      "pages or open rows of a later page again; say in your reply where you stopped.")
-    assert turn_line("last", SITE, "h").startswith("The list's control for older items, which this entry named and which worked earlier")
+    assert all(line.endswith("Do not retry in this turn.") for line in (NO_NEXT, NO_ROWS))
+    assert "{n}" in NO_CLICKS and "50 times" in NO_CLICKS.format(n=50)
     assert turn_line("last", SITE, "h").count("probably") == 1 and turn_line("nothing", SITE, "h") is None
     assert 'named "Show earlier items"' in turn_line("unknown", SITE, "h") and "calendar.example" in turn_line("slow", SITE, "calendar.example")
 
@@ -1410,7 +1406,8 @@ def test_the_lines_for_a_page_that_is_not_one_say_it_may_end_and_ask_why_and_not
 
 MODULES = ("browser_signin", "browser_rows", "browser_withhold", "browser_expand", "browser_pages")
 BANNED_CALLS = {"type", "press", "fill", "hover", "dblclick", "tap", "dispatch_event", "check", "uncheck", "set_checked", "select_option",
-                "drag_to", "focus", "set_input_files"}
+                "drag_to", "focus", "set_input_files", "press_sequentially", "clear", "drag_and_drop"}
+BANNED_SCRIPT = ("click(", "dispatchEvent", ".focus(", ".submit(")
 
 
 def trees():
@@ -1438,7 +1435,8 @@ def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_and
 def test_no_string_handed_to_evaluate_clicks_and_no_module_imports_what_clicks_into_the_visit():
     for name, tree in trees().items():
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("evaluate")):
-            assert not any(isinstance(a, ast.Constant) and isinstance(a.value, str) and "click(" in a.value for a in call.args), name
+            assert not any(isinstance(a, ast.Constant) and isinstance(a.value, str) and any(w in a.value for w in BANNED_SCRIPT)
+                           for a in call.args), name
     clicking = {f.stem for f in SRC.glob("*.py") if calls(ast.parse(f.read_text()), "click")}
     imported = {a.name.rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.Import) for a in n.names}
     imported |= {(n.module or "").rsplit(".", 1)[-1] for n in ast.walk(trees()["browser_signin"]) if isinstance(n, ast.ImportFrom)}

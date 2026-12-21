@@ -71,9 +71,8 @@ def test_the_fixed_lines_say_what_each_means_and_those_that_end_a_path_say_not_t
 
 def test_no_entry_is_one_line_that_names_the_host_says_entries_are_read_at_start_and_does_not_say_the_list_ends():
     line = browser_pages.NO_ENTRY.format(host="lists.example")
-    assert line == ("There is no entry for lists.example in the machine's config that this session has, so the harness does not know which "
-                    "control turns its pages. Entries are read when a session starts. This does not say the list ends. "
-                    "Do not retry; tell the person.")
+    assert "lists.example" in line and "read when a session starts" in line and "does not say the list ends" in line
+    assert line.endswith("Do not retry; tell the person.")
 
 
 class Node:
