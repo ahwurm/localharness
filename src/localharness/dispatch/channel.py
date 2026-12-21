@@ -225,6 +225,12 @@ def _land(text: str, win: int, fence: _Fence | None, budget: int) -> tuple[int, 
     return cut, None if run > budget or state and not text[state.content_at:cut].strip() else state, run
 
 
+def _own_closing(text: str, cut: int, fence: _Fence, room: int) -> str | None:
+    """The fence's closing line when the cut falls just before it and it fits in room."""
+    closing = text[_after_break(text, cut):].split("\n", 1)[0]
+    return closing if "\n" in text[cut - 1:cut + 1] and _closes(closing, fence) and len(closing) <= room else None
+
+
 def _chunk(text: str, limit: int) -> list[str]:
     """Split text into <=limit pieces at a newline, else a space, closing and reopening a code fence a cut falls in."""
     text = text or ""
@@ -241,8 +247,7 @@ def _chunk(text: str, limit: int) -> list[str]:
         if state:
             cut, state, _ = _land(text, win - 1 - run, fence, budget)
         rest = text[_after_break(text, cut):]
-        closing = rest.split("\n", 1)[0]
-        if state and "\n" in text[cut - 1:cut + 1] and _closes(closing, state) and len(head) + cut + 1 + len(closing) <= limit:
+        if state and (closing := _own_closing(text, cut, state, limit - len(head) - cut - 1)):
             chunks.append(f"{head}{text[:cut]}\n{closing}")
             fence, text = None, rest[len(closing):].lstrip("\n")
         elif state:
@@ -252,7 +257,6 @@ def _chunk(text: str, limit: int) -> list[str]:
             chunks.append(head + text[:cut])
             fence, text = None, text[cut:].lstrip("\n")
     return chunks
-
 
 
 EXPAND_REACTION = "🔎"
