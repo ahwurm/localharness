@@ -427,7 +427,7 @@ def apparmor(name: Annotated[Optional[str], typer.Argument(help="A sign-in; its 
               "Use a browser at another path, or run the browser without its sandbox with browser.sandbox: false in the machine-level config.")
     if file := _installed(path):
         typer.echo(f"A profile for {path} is already in {visible_text(str(file))}. If login still cannot start it sandboxed, "
-                   f"load it with: sudo apparmor_parser -r {shlex.quote(str(file))}")
+                   f"check that the profile allows userns and is not in complain mode, then load it with: sudo apparmor_parser -r {shlex.quote(str(file))}")
         raise typer.Exit(0)
     lines = [line.format(path=path) for line in PROFILE_LINES]
     typer.echo(f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "

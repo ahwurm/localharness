@@ -1668,7 +1668,7 @@ def test_a_profile_that_starts_for_exactly_the_path_is_found_and_the_line_says_h
                  f"{path}{{\n}}\n", f"abi <abi/4.0>,\nprofile example {path} {{\n}}\n"):
         assert with_profile(apparmor, cfg, text) == (
             f"A profile for {path} is already in {file}. If login still cannot start it sandboxed, "
-            f"load it with: sudo apparmor_parser -r {file}\n")
+            f"check that the profile allows userns and is not in complain mode, then load it with: sudo apparmor_parser -r {file}\n")
 
 
 @pytest.mark.parametrize("name", ["browser.dpkg-old", "browser.orig", "browser.rpmsave", "browser~", ".browser", "README"])
@@ -1745,3 +1745,8 @@ def test_the_browser_page_says_what_the_command_prints_and_the_help_lists_it():
     assert "as the headless shell does. `localharness browser apparmor [name]` prints the profile for the browser that sign-in would open" in docs
     helps = " ".join(runner.invoke(browser_cmd.app, ["--help"], env={"COLUMNS": "400"}).output.replace("│", " ").split())
     assert "apparmor Print the AppArmor profile the sign-in browser needs and the commands that install it. Installs nothing." in helps
+
+
+def test_a_profile_file_that_cannot_be_decoded_is_skipped(apparmor, cfg):
+    (apparmor.dir / "a-binary").write_bytes(b"\xff\xfe\x00")
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
