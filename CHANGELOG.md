@@ -4,16 +4,21 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.39.0] — 2026-12-20
 
 ### Added
-- **A scheduled run that finds no model server tells you** — one fixed line in your direct messages when a due run first finds none, once for each outage and never on a retry; `start --channel discord --autostart on` warns when model autostart is off and no server answers.
+- **A scheduled run that finds no model server tells you** — one fixed line in your direct messages when a due run first finds none, once for each outage and never on a retry; `start --channel discord --autostart on` warns, when an agent's schedule is approved, the model server is on this machine, model autostart is off and nothing answers.
 - **`localharness browser apparmor` prints the AppArmor profile your sign-in browser needs and two commands that install it** — one command to a line, no heredoc to paste; it installs nothing and runs no `sudo`. It says when no profile is needed or a profile for that browser is already in /etc/apparmor.d/, and never offers to replace one. The `login` line that says the browser cannot start sandboxed now names it, also on a first sign-in.
 - **`localharness model --status` says whether a model is served and by what** — the configured endpoint, the default ports and what autostart is doing, ending in a `served:` line, in one command that changes nothing and exits 1 when no model is served.
 
 ### Fixed
 - **Start-up no longer warns that the `agent` tool is unknown** — an agent whose file lists `agent` or `task` in `tools.add` got `contains unknown tool` while the window was counted, before those tools were registered; a tool that does not exist still warns.
 - **A long reply keeps its code blocks whole** — when Discord's 2000-character limit cuts a reply inside a code block, the block is closed at the end of one message and opened again, with its language, at the start of the next.
+
+### Known limitations
+- **Nothing was run on a real Discord server** — the owner line for a missing model server and the cut of a long code block were tested against the stand-in for the Discord library only.
+- **The profile `browser apparmor` prints was not installed or loaded by any test**, and the command was not run on a machine that needs a profile and has none, on a machine without AppArmor, or outside Linux.
+- **`model --status` was not run against a configured endpoint that answers, an endpoint that needs a key, or a machine with an autostart unit**, and the warning at `--autostart on` was not run against a real model server or a real unit.
 
 ## [0.38.0] — 2026-12-20
 
