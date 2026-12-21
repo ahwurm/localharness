@@ -217,6 +217,14 @@ def _cut(text: str, win: int, marks: list[tuple[int, _Fence | None]], fence: _Fe
     return win
 
 
+def _land(text: str, win: int, fence: _Fence | None, budget: int) -> tuple[int, _Fence | None, int]:
+    """The cut in the window, the fence open there (None when its run is over the budget), and the longest run."""
+    marks, run = _scan(text, win, fence)
+    cut = _cut(text, win, marks, fence)
+    state = _state_at(marks, fence, cut)
+    return cut, None if run > budget else state, run
+
+
 def _chunk(text: str, limit: int) -> list[str]:
     """Split text into <=limit pieces at a newline, else a space, closing and reopening a code fence a cut falls in."""
     text = text or ""
@@ -228,16 +236,10 @@ def _chunk(text: str, limit: int) -> list[str]:
         if len(text) <= win:
             chunks.append(head + text)
             break
-        marks, run = _scan(text, win, fence)
-        cut = _cut(text, win, marks, fence)
-        state = _state_at(marks, fence, cut)
-        if state and len(head) + run > limit // _REOPEN_SHARE:
-            state = None
+        budget = limit // _REOPEN_SHARE - len(head)
+        cut, state, run = _land(text, win, fence, budget)
         if state:
-            win -= 1 + run
-            marks, _ = _scan(text, win, fence)
-            cut = _cut(text, win, marks, fence)
-            state = _state_at(marks, fence, cut)
+            cut, state, _ = _land(text, win - 1 - run, fence, budget)
         if state:
             chunks.append(f"{head}{text[:cut]}\n{state.run}")
             fence, text = _Fence(state.run, state.language, 0), text[_after_break(text, cut):]
