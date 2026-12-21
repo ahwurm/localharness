@@ -2684,7 +2684,7 @@ MODEL_STATUS_NEEDLES = (
     "says whether a model is served and by what, and changes nothing",
     "a `served:` line that answers the question",
     "The exit code follows your configured endpoint: 0 when it lists a model, 1 when it does not",
-    "It dials the default ports and your configured endpoint only, and waits up to 2 seconds for each")
+    "It dials this machine's default ports and your configured endpoint only, and waits up to 2 seconds for each")
 
 
 def check_model_status_doc(text: str) -> list[str]:
