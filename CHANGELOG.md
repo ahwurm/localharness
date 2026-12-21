@@ -12,6 +12,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **`localharness model --status` says whether a model is served and by what** — the configured endpoint, the default ports and what autostart is doing, ending in a `served:` line, in one command that changes nothing and exits 1 when no model is served.
 
 ### Fixed
+- **Start-up no longer warns that the `agent` tool is unknown** — an agent whose file lists `agent` or `task` in `tools.add` got `contains unknown tool` while the window was counted, before those tools were registered; a tool that does not exist still warns.
 - **A long reply keeps its code blocks whole** — when Discord's 2000-character limit cuts a reply inside a code block, the block is closed at the end of one message and opened again, with its language, at the start of the next.
 
 ## [0.38.0] — 2026-12-20

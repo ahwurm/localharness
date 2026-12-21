@@ -255,6 +255,9 @@ def foreign_incumbent_line(
         holder, port=port, form="imperative", served=incumbent.served, target=target.name)
 
 
+LATE_TOOLS = frozenset({"agent", "task"})
+
+
 async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | None = None,
                        machine_dir: Path | None = None, config_dir_flag: bool = False) -> int | None:
     """The root's window floor before the registry exists: base prompt with the skills listing and the index plus the built-in and skill tool schemas, counted offline."""
@@ -267,7 +270,7 @@ async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | No
     registry = ToolRegistry()
     await register_builtin_tools(registry, workspace_root=agent_config.permissions.workspace_root)
     tools = agent_config.tools.model_copy(deep=True)
-    tools.add[:] = [e for e in tools.add if registry.mcp_server_of(e) is None]
+    tools.add[:] = [e for e in tools.add if registry.mcp_server_of(e) is None and e not in LATE_TOOLS]
     apply_root_capability_floor(tools, registry.global_schemas())
     try:
         schemas = floor_schemas(registry, agent_config.name, agent_config.division or "", tools)
@@ -276,7 +279,7 @@ async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | No
     except Exception:  # noqa: BLE001 — the loop's own count degrades the same way: no schemas
         schemas = []
     # agent and task register after this count and the slash form is the longer one: over-prices, never under
-    held = {s.name for s in schemas} | {"agent", "task"} | ({"skill"} if skills else set())
+    held = {s.name for s in schemas} | LATE_TOOLS | ({"skill"} if skills else set())
     index = render_index(root, machine_dir, held, config_dir_flag, slash=True,
                          scratch=RunFolder(machine_dir / "run" / ("0" * 12)).scratch) if machine_dir is not None else ""
     prompt = base_system_prompt(agent_config, tool_call_mode="native", guardrails="", skills=render_listing(skills),
