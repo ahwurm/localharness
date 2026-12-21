@@ -7,6 +7,7 @@ import html
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -38,6 +39,13 @@ EXPANDS = f"""  in a list of mails that opens the mail, and the mail may then be
   which rows it opens is its choice, and text on a page can ask it to
   the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
   at most {bg.EXPAND_CALLS} times each time the agent is asked, and you are not asked for each one"""
+PROFILE_LINES = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
+PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
+APPARMOR_ENABLED = Path("/sys/module/apparmor/parameters/enabled")
+USERNS_SYSCTL = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+APPARMOR_DIR = Path("/etc/apparmor.d")
+PROFILE_PATH = re.compile(r"[A-Za-z0-9._/+-]+")
+NO_PROFILE = "No AppArmor profile is needed: {why}."
 PREFERENCES = {"credentials_enable_service": False, "profile": {"password_manager_enabled": False},
                "autofill": {"profile_enabled": False, "credit_card_enabled": False}}
 
@@ -359,6 +367,66 @@ def _add_reader(base: Path, folder: Path, readers: tuple[bg.Grant, ...], new: bg
         (folder / f"last-{new.agent}.json").unlink(missing_ok=True)
         _granted(base, folder, new, None, results, layer,
                  f"{new.agent} can now read {', '.join(new.sites)} through sign-in {name}.", alone=False)
+
+
+def _stops(path: Path, says: Callable[[str], bool]) -> bool:
+    """A file that is absent stops; one that cannot be read does not."""
+    try:
+        return says(path.read_text().strip())
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _installed(path: str) -> Path | None:
+    """The file in the AppArmor folder with a line that starts a profile for exactly `path`."""
+    starts = re.compile(rf"^ *(?:profile +(?:\S+ +)?)?{re.escape(path)}(?=[ {{])[^{{#]*\{{")
+    try:
+        files = sorted(f for f in APPARMOR_DIR.iterdir() if f.is_file())
+    except OSError:
+        return None
+    for f in files:
+        try:
+            if any(starts.match(line) for line in f.read_text().splitlines()):
+                return f
+        except (OSError, UnicodeDecodeError):
+            pass
+    return None
+
+
+@app.command()
+def apparmor(name: Annotated[Optional[str], typer.Argument(help="A sign-in; its recorded browser is the one profiled.")] = None,
+             config_dir: ConfigDir = None) -> None:
+    """Print the AppArmor profile the sign-in browser needs and the commands that install it. Installs nothing."""
+    from localharness.cli.workspace import visible_text
+
+    if name:
+        _valid(bg.name_ok, name)
+    if _stops(APPARMOR_ENABLED, lambda v: v != "Y"):
+        _fail(NO_PROFILE.format(why="AppArmor is not enabled on this machine"), 0)
+    if _stops(USERNS_SYSCTL, lambda v: v == "0"):
+        _fail(NO_PROFILE.format(why="this machine does not restrict unprivileged user namespaces"), 0)
+    base = resolve_config_dir(config_dir)
+    old = bg.read_grants(bg.folder(base, name)) if name else []
+    try:
+        path = str(bg.trusted_browser(old[0].browser if old else _settings(base).executable_path or None, base))
+    except bg.BrowserRefused as e:
+        _fail(str(e))
+    if not PROFILE_PATH.fullmatch(path):
+        _fail(f"{visible_text(path)} has a character a profile path may not hold (letters, digits and . _ / + - are allowed). "
+              "Use a browser at another path, or run the browser without its sandbox with browser.sandbox: false in the machine-level config.")
+    if file := _installed(path):
+        _fail(f"A profile for {path} is already installed in {file}. If login still cannot start it sandboxed, "
+              f"load it again with: sudo apparmor_parser -r {file}", 0)
+    lines = [line.format(path=path) for line in PROFILE_LINES]
+    typer.echo(f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
+               "unprivileged user namespaces), it needs this profile.\n")
+    typer.echo("\n".join(lines) + "\n")
+    typer.echo("To install it, run these two commands, one line each. They need sudo, and this command ran neither:")
+    typer.echo(f"printf '%s\\n' {' '.join(map(shlex.quote, lines))} | sudo tee {PROFILE_FILE} >/dev/null")
+    typer.echo(f"sudo apparmor_parser -r {PROFILE_FILE}\n")
+    typer.echo("Then run localharness browser login again.")
 
 
 @app.command()

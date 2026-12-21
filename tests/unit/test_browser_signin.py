@@ -1547,6 +1547,153 @@ def test_a_stamp_edited_into_something_else_shows_neither_a_count_nor_a_cause(ro
     assert (row.status, row.hint) == ("pass", "") and row.detail.endswith("withholding; ok just now")
 
 
+# --- browser apparmor -----------------------------------------------------------------------
+
+PROFILE = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
+INSTALL_LEAD = "To install it, run these two commands, one line each. They need sudo, and this command ran neither:"
+THEN = "Then run localharness browser login again."
+OFF = "No AppArmor profile is needed: AppArmor is not enabled on this machine."
+UNRESTRICTED = "No AppArmor profile is needed: this machine does not restrict unprivileged user namespaces."
+
+
+@pytest.fixture
+def apparmor(monkeypatch, tmp_path, cfg):
+    """AppArmor on, namespaces restricted, no profile installed, and a browser at an invented path."""
+    where = SimpleNamespace(enabled=tmp_path / "sys" / "enabled", sysctl=tmp_path / "proc" / "restrict", dir=tmp_path / "etc-apparmor.d",
+                            chrome=browser_file(tmp_path, "opt", "example-browser", "chrome"))
+    where.settings = SimpleNamespace(executable_path=str(where.chrome))
+    where.enabled.parent.mkdir()
+    where.sysctl.parent.mkdir()
+    where.dir.mkdir()
+    where.enabled.write_text("Y\n")
+    where.sysctl.write_text("1\n")
+    monkeypatch.setattr(browser_cmd, "APPARMOR_ENABLED", where.enabled)
+    monkeypatch.setattr(browser_cmd, "USERNS_SYSCTL", where.sysctl)
+    monkeypatch.setattr(browser_cmd, "APPARMOR_DIR", where.dir)
+    monkeypatch.setattr(browser_cmd, "_settings", lambda config_dir: where.settings)
+    return where
+
+
+def apparmor_run(cfg, *extra):
+    return runner.invoke(browser_cmd.app, ["apparmor", *extra, "--config-dir", str(cfg)])
+
+
+async def test_the_profile_is_for_the_browser_login_would_open_and_for_a_named_sign_in_the_one_it_recorded(apparmor, cfg, world, tmp_path):
+    other = browser_file(tmp_path, "opt", "example-other", "chrome")
+    path = str(apparmor.chrome.resolve())
+    got = apparmor_run(cfg)
+    assert got.exit_code == 0
+    await read(make_grant(browser=str(bg.trusted_browser(apparmor.settings.executable_path, cfg))))
+    assert world.launches[0]["executable_path"] == path
+    assert got.output.splitlines()[2:5] == [ln.format(path=path) for ln in PROFILE]
+    saved(cfg, make_grant(browser=str(other)))
+    assert str(other.resolve()) in apparmor_run(cfg, "google").output and path in apparmor_run(cfg).output
+
+
+def test_the_printf_line_writes_the_profile_back_through_a_shell_into_a_temp_file(apparmor, cfg, tmp_path):
+    printf = next(ln for ln in apparmor_run(cfg).output.splitlines() if ln.startswith("printf"))
+    target = tmp_path / "written"
+    assert printf.endswith(f" | sudo tee {browser_cmd.PROFILE_FILE} >/dev/null")
+    swapped = printf.replace(f"sudo tee {browser_cmd.PROFILE_FILE}", f"tee {target}")
+    subprocess.run(["/bin/sh", "-c", swapped], check=True)
+    assert target.read_text().splitlines() == [ln.format(path=str(apparmor.chrome.resolve())) for ln in PROFILE]
+
+
+def test_the_output_is_the_header_the_profile_two_commands_and_what_to_do_next(apparmor, cfg):
+    lines = apparmor_run(cfg).output.splitlines()
+    path = str(apparmor.chrome.resolve())
+    assert lines[0] == (f"AppArmor profile for {path}. If this browser cannot start sandboxed (Ubuntu 23.10 and later restrict "
+                        "unprivileged user namespaces), it needs this profile.")
+    assert lines[1] == lines[5] == lines[9] == "" and lines[6] == INSTALL_LEAD and lines[-1] == THEN
+    assert [ln.split()[0] for ln in lines[7:9]] == ["printf", "sudo"] and len(lines) == 11
+    assert not any("<<" in ln for ln in lines)
+
+
+def test_the_command_starts_no_process_writes_nothing_and_says_nothing_on_stderr(apparmor, cfg, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("started a process")
+
+    for target in ("run", "Popen", "check_call", "check_output"):
+        monkeypatch.setattr(subprocess, target, boom)
+    monkeypatch.setattr(os, "system", boom)
+    before = sorted(cfg.parent.rglob("*"))
+    got = apparmor_run(cfg)
+    assert got.exit_code == 0 and sorted(cfg.parent.rglob("*")) == before and got.stderr == ""
+
+
+@pytest.mark.parametrize("enabled", [None, "N\n", "\n"])
+def test_apparmor_that_is_absent_or_not_on_needs_no_profile(apparmor, cfg, enabled):
+    apparmor.enabled.unlink() if enabled is None else apparmor.enabled.write_text(enabled)
+    got = apparmor_run(cfg)
+    assert (got.exit_code, got.output) == (0, OFF + "\n")
+
+
+@pytest.mark.parametrize("sysctl", [None, "0\n"])
+def test_a_machine_that_does_not_restrict_namespaces_needs_no_profile(apparmor, cfg, sysctl):
+    apparmor.sysctl.unlink() if sysctl is None else apparmor.sysctl.write_text(sysctl)
+    got = apparmor_run(cfg)
+    assert (got.exit_code, got.output) == (0, UNRESTRICTED + "\n")
+
+
+def test_a_reading_that_is_unexpected_or_unreadable_goes_on_to_print(apparmor, cfg, monkeypatch):
+    apparmor.sysctl.write_text("2\n")
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
+    read_text = Path.read_text
+
+    def denied(self, *a, **k):
+        if self in (apparmor.enabled, apparmor.sysctl):
+            raise PermissionError(13, "denied")
+        return read_text(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
+
+
+def with_profile(apparmor, cfg, text) -> str:
+    (apparmor.dir / "browser-profile").write_text(text)
+    return apparmor_run(cfg).output
+
+
+def test_a_profile_that_starts_for_exactly_the_path_is_found_and_says_how_to_load_it_again(apparmor, cfg):
+    path, file = str(apparmor.chrome.resolve()), apparmor.dir / "browser-profile"
+    for text in (f"profile example {path} flags=(unconfined) {{\n  userns,\n}}\n", f"  {path} {{\n  userns,\n}}\n",
+                 f"{path}{{\n}}\n", f"abi <abi/4.0>,\nprofile example {path} {{\n}}\n"):
+        assert with_profile(apparmor, cfg, text) == (
+            f"A profile for {path} is already installed in {file}. If login still cannot start it sandboxed, "
+            f"load it again with: sudo apparmor_parser -r {file}\n")
+
+
+def test_a_comment_a_rule_in_another_profile_a_longer_path_a_glob_and_an_unreadable_folder_do_not_count(apparmor, cfg, monkeypatch):
+    path = str(apparmor.chrome.resolve())
+    for text in (f"# profile example {path} {{\n", f"profile other /usr/bin/other {{\n  {path} mr,\n}}\n",
+                 f"profile example {path}-sandbox {{\n}}\n", f"profile example {path[:-2]}* {{\n}}\n"):
+        assert with_profile(apparmor, cfg, text).splitlines()[-1] == THEN
+    (apparmor.dir / "browser-profile").write_text(f"profile example {path} {{\n}}\n")
+    iterdir = Path.iterdir
+
+    def denied(self):
+        if self == apparmor.dir:
+            raise PermissionError(13, "denied")
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert apparmor_run(cfg).output.splitlines()[-1] == THEN
+
+
+def test_a_browser_that_fails_its_checks_a_bad_name_and_a_path_a_profile_cannot_hold_exit_1_with_a_line(apparmor, cfg, tmp_path):
+    apparmor.settings.executable_path = str(tmp_path / "gone")
+    got = apparmor_run(cfg)
+    assert (got.exit_code, got.output) == (1, f"{tmp_path / 'gone'} is not a file.\n")
+    assert apparmor_run(cfg, "Bad Name").exit_code == 1
+    for odd in ("with space", "star*"):
+        apparmor.settings.executable_path = str(browser_file(tmp_path, "opt", odd, "chrome"))
+        got = apparmor_run(cfg)
+        assert got.exit_code == 1 and got.output == (
+            f"{Path(apparmor.settings.executable_path).resolve()} has a character a profile path may not hold (letters, digits "
+            "and . _ / + - are allowed). Use a browser at another path, or run the browser without its sandbox with "
+            "browser.sandbox: false in the machine-level config.\n")
+
+
 async def test_the_sandbox_failure_line_names_the_command_with_the_sign_ins_name(world):
     world.launch_error = "BrowserType.launch_persistent_context: Target closed\nBrowser logs:\nChromium sandboxing failed!"
     with pytest.raises(bg.BrowserRefused) as e:
