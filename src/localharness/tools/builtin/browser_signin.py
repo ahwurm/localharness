@@ -59,6 +59,7 @@ NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor
 class Reads:
     """What `_through` reads of a step, and what a step that ticks a row shares: a plain read has the defaults."""
 
+    place = ""
     pressed = ""
     stopped = ""
     ticked = False
@@ -472,7 +473,7 @@ class AccountReadTool(Tool):
                 give(seen.clicked)
                 if seen.clicked:
                     await self._kept(self._closed(seen.settle, Outcome("failed"), self._record(
-                        host, "failed", clicked=True, remember=bool(seen.pressed) or not seen.moves, pressed=seen.pressed, stopped=seen.stopped, place=getattr(seen, "place", ""))))
+                        host, "failed", clicked=True, remember=bool(seen.pressed) or not seen.moves, pressed=seen.pressed, stopped=seen.stopped, place=seen.place)))
                 raise
             clicked = bool(seen.clicked)
             if turn and turn.worked:
@@ -482,7 +483,7 @@ class AccountReadTool(Tool):
             elif not clicked:
                 give(turn=False)
             record = self._closed(seen.settle, out, self._record(
-                host, out.kind, out.refused, judged, clicked, pressed=seen.pressed, stopped=seen.stopped, place=getattr(seen, "place", ""),
+                host, out.kind, out.refused, judged, clicked, pressed=seen.pressed, stopped=seen.stopped, place=seen.place,
                 remember=bool(seen.pressed or seen.stopped) or not out.why or (clicked and not seen.moves)))
             await (self._kept(record) if clicked else record)
         if out.kind == "ok" and seen.finish:
