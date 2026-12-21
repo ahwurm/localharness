@@ -143,9 +143,10 @@ ELSEWHERE = "Serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE
 RESULT_NO_GPU = "result: does not run here — " + llamacpp_runtime.NO_GPU
 RESULT_NO_SMI = ("result: does not run here — an NVIDIA GPU is present but nvidia-smi {why}. "
                  "Install or repair the NVIDIA driver, then run this again.")
-RESULT_NO_MEMORY = "result: does not run here — the GPU's memory could not be read. " + ELSEWHERE
-RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory is less than the smallest reference "
-                    "model ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE)
+RESULT_NO_MEMORY = ("result: does not run here — the GPU's memory could not be read. Check the GPU driver. "
+                    + ELSEWHERE)
+RESULT_TOO_SMALL = ("result: does not run here — {usable} of usable GPU memory is less than the reference "
+                    "model for this machine ({size}). Free the GPU or use a bigger one, or serve a model elsewhere: " + llamacpp_runtime.ELSEWHERE)
 RESULT_NO_ROW = "result: does not run here — no reference row for {os} {arch}. " + ELSEWHERE
 NEEDS_VLLM_LINE = "{name} needs vLLM, which init installs with questions: run localharness init on a terminal."
 NO_LLAMACPP_LINE = "llama.cpp is not installed: localharness runtime install llamacpp, then run this again"
@@ -1063,14 +1064,6 @@ def _on_path(runtime: str, *, global_dir: Path) -> bool:
     return found is not None
 
 
-def _sense(auto: AutosenseConfig) -> tuple[bool, float | None]:
-    """Whether nvidia-smi answers, and the memory a model may use."""
-    free = autosense.free_memory(auto)
-    if free is None:
-        return False, _ram(auto)
-    return True, free.free_bytes * (1 - auto.compute_margin_ratio if free.source == "nvidia-smi" else 1)
-
-
 def _gb(n: float) -> str:
     return f"{n / 1e9:.1f} GB"
 
@@ -1171,7 +1164,7 @@ def _fetch(config_path: Path, row: RefArch, *, person: bool, accept: bool = Fals
 
 @dataclass(frozen=True)
 class NoFit:
-    """The offer was answered yes ahead of time and this machine cannot serve a row: the plan's `result:` line."""
+    """This machine cannot serve a row: the plan's `result:` line."""
     line: str
 
 
@@ -1223,24 +1216,24 @@ class Choice:
 
 def reference_row(config_path: Path) -> Choice:
     auto = _machine_autosense(config_path)
-    has_nvidia, memory = _sense(auto)
+    reading = autosense.gpu_reading()
+    has_nvidia, memory = reading.kind == "nvidia" and reading.smi == "ok", _usable(reading, auto)
     plat, machine = sys.platform, platform.machine()
     rows = tuple(r for r in REF_ARCHS if any(plat.startswith(p) for p in r.platforms)
                  and needs_met(r, platform=plat, machine=machine, has_nvidia=has_nvidia))
     sensed = default_row(rows, platform=plat, machine=machine, has_nvidia=has_nvidia,
                          on_path=partial(_on_path, global_dir=global_config_dir(config_path)), memory=memory)
-    return Choice(autosense.gpu_reading(), rows, sensed, memory, auto, plat, machine)
+    return Choice(reading, rows, sensed, memory, auto, plat, machine)
 
 
-def _usable(choice: Choice) -> float | None:
-    r = choice.reading
+def _usable(r: autosense.GpuReading, auto: AutosenseConfig) -> float | None:
     if r.unified:
-        return _ram(choice.auto)
-    return None if r.free is None else r.free * (1 - choice.auto.compute_margin_ratio)
+        return _ram(auto)
+    return None if r.free is None else r.free * (1 - auto.compute_margin_ratio)
 
 
 def plan_result(choice: Choice) -> tuple[str, int]:
-    r, usable = choice.reading, _usable(choice)
+    r, usable = choice.reading, choice.memory
     if not choice.rows or choice.sensed is None or (choice.plat.startswith("darwin") and r.kind != "apple"):
         return RESULT_NO_ROW.format(os=choice.plat, arch=choice.machine), 1
     if r.kind is None:
@@ -1249,8 +1242,8 @@ def plan_result(choice: Choice) -> tuple[str, int]:
         return RESULT_NO_SMI.format(why=autosense.smi_phrase(r)), 1
     if usable is None:
         return RESULT_NO_MEMORY, 1
-    if usable < (smallest := min(row.bytes for row in choice.rows)):
-        return RESULT_TOO_SMALL.format(usable=_gb(usable), size=_gb(smallest)), 1
+    if usable < choice.sensed.bytes:
+        return RESULT_TOO_SMALL.format(usable=_gb(usable), size=_gb(choice.sensed.bytes)), 1
     return "", 0
 
 
@@ -1268,7 +1261,7 @@ def _gpu_line(r: autosense.GpuReading) -> str:
 
 
 def _memory_line(choice: Choice) -> str | None:
-    r, usable = choice.reading, _usable(choice)
+    r, usable = choice.reading, choice.memory
     if r.kind is None or (r.kind == "nvidia" and r.smi != "ok"):
         return None
     if usable is None:
@@ -1377,8 +1370,7 @@ def offer(config_path: Path, *, person: bool, accept: bool = False) -> InitRecor
         return _accepted(config_path, choice, person=person)
     result, code = plan_result(choice)
     if code:
-        err_console.print(result, markup=False, soft_wrap=True)
-        return None
+        return NoFit(result)
     rows, memory = choice.rows, choice.memory
     sensed = row = choice.sensed
     build = _build_for(row, choice, global_dir)

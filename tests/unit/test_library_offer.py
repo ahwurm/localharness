@@ -183,8 +183,7 @@ def test_a_cpu_only_linux_box_is_offered_no_row_and_told_why(box, monkeypatch, c
     box.at(smi=None, vllm=True, rows=(box.row, DGX_SPARK, MAC_MINI))
     script = scripted(monkeypatch)
 
-    assert library.offer(box.cfg, person=True) is None and script.asked == []
-    assert capsys.readouterr().err.startswith(library.RESULT_NO_GPU)
+    assert library.offer(box.cfg, person=True) == library.NoFit(library.RESULT_NO_GPU) and script.asked == []
 
 
 def test_darwin_arm64_with_llama_server_is_offered_the_mini_row_and_no_install_line(box, monkeypatch, capsys):
@@ -203,16 +202,26 @@ def test_a_gpu_whose_memory_cannot_be_read_is_offered_no_row(box, monkeypatch, c
     box.at(smi="[N/A], [N/A]\n", rows=(box.row, replace(DGX_SPARK, needs=None)))
     script = scripted(monkeypatch)
 
-    assert library.offer(box.cfg, person=True) is None and script.asked == []
-    assert capsys.readouterr().err.startswith(library.RESULT_NO_MEMORY)
+    assert library.offer(box.cfg, person=True) == library.NoFit(library.RESULT_NO_MEMORY) and script.asked == []
 
 
 def test_a_row_the_gpu_cannot_hold_is_offered_no_row(box, monkeypatch, capsys):
     box.at(smi="4000, 4096\n", rows=(replace(box.row, bytes=9_000_000_000),))
     script = scripted(monkeypatch)
 
-    assert library.offer(box.cfg, person=True) is None and script.asked == []
-    assert capsys.readouterr().err.startswith("result: does not run here — 3.8 GB of usable GPU memory is less than")
+    offered = library.offer(box.cfg, person=True)
+    assert isinstance(offered, library.NoFit) and script.asked == []
+    assert offered.line.startswith("result: does not run here — 3.8 GB of usable GPU memory is less than")
+
+
+def test_a_gpu_too_small_for_the_row_that_would_be_offered_is_offered_nothing_though_a_smaller_row_exists(box, monkeypatch):
+    box.at(smi="7000, 8192\n", vllm=True, rows=(box.row, DGX_SPARK))
+    script = scripted(monkeypatch)
+
+    offered = library.offer(box.cfg, person=True)
+
+    assert isinstance(offered, library.NoFit) and script.asked == []
+    assert offered.line.startswith("result: does not run here — 6.6 GB of usable GPU memory is less than the reference model")
 
 
 @pytest.mark.parametrize("name", MACHINES)
@@ -232,7 +241,7 @@ def test_win32_has_no_row_and_nothing_is_asked(box, monkeypatch):
     box.at(platform="win32")
     script = scripted(monkeypatch)
 
-    assert library.offer(box.cfg, person=True) is None and script.asked == []
+    assert isinstance(library.offer(box.cfg, person=True), library.NoFit) and script.asked == []
 
 
 # ------------------------------------------------------------------ the other rows, and the way back
@@ -451,5 +460,6 @@ def test_win32_with_a_person_reaches_skip_for_now_and_without_one_says_so_and_ex
     result = _init(box.cfg)
 
     _exited(result, 0)
-    assert "Skip for now" in _flat(result) and "No local LLM detected" in _flat(result)
+    flat = _flat(result)
+    assert "Skip for now" in flat and flat.index("No local LLM detected") < flat.index("no reference row for win32")
     assert _init(box.cfg, "--no-input").exit_code == 1

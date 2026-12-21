@@ -844,6 +844,8 @@ def _pick_server(
         if isinstance(offered, library.NoFit):
             _say_not_detected()
             err_console.print(offered.line, markup=False, soft_wrap=True)
+            if interactive and not accept:
+                return _skip_for_now(config_path, model, force=force)
             raise typer.Exit(1)
         if isinstance(offered, library.NotNow):
             return SetupResult(None, False)

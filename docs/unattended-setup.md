@@ -49,7 +49,7 @@ result: runs here — 2 steps missing
 | `result:` | Exit |
 |---|---|
 | `runs here — nothing missing`, `runs here — N step(s) missing`, or `runs here — a server already answers; localharness init uses it` | 0 |
-| `does not run here — …`: no GPU localharness has a build for, an NVIDIA GPU with no working `nvidia-smi`, memory that could not be read, less usable GPU memory than the smallest reference model, no reference row for this OS, or a server that answers and lists no model | 1 |
+| `does not run here — …`: no GPU localharness has a build for, an NVIDIA GPU with no working `nvidia-smi`, memory that could not be read, less usable GPU memory than the reference model for this machine, no reference row for this OS, or a server that answers and lists no model | 1 |
 | a flag that writes (`--endpoint`, `--model`, `--force`, `--accept-offer`, `--workspace`) | 2 |
 
 Each `missing:` line carries its command. localharness runs models on the GPU and offers no CPU build, so a machine with no usable GPU gets a line that says to use another machine or serve a model elsewhere: `localharness init --endpoint http://host:port/v1 --model <name>`.

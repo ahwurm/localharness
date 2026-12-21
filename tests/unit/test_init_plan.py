@@ -33,6 +33,8 @@ AMD_16 = GpuReading("amd", total=16 * 2**30, free=15 * 2**30)
 AMD_2 = GpuReading("amd", total=2 * 2**30, free=2**30)
 NVIDIA_4 = GpuReading("nvidia", "ok", name="NVIDIA GeForce GTX 1050", driver="535.1", cuda=(12, 2), compute_cap=(6, 1),
                       total=4096 * MIB, free=4000 * MIB)
+NVIDIA_8 = GpuReading("nvidia", "ok", name="NVIDIA GeForce RTX 4060", driver="570.1", cuda=(12, 8), compute_cap=(8, 9),
+                      total=8192 * MIB, free=7000 * MIB)
 PORTS = "8081, 8000, 11434, 1234, 8080"
 SERVER_NONE = f"server: none answering on the ports localharness probes ({PORTS})"
 ROW_4060 = "row: rtx-4060 — 8 GB consumer GPU — RTX 4060 class, 16 GB RAM (proposed: docs/reference-architectures/rtx-4060.md)"
@@ -161,12 +163,17 @@ MACHINES = {
     "a card whose memory cannot be read": (Machine(reading=replace(RTX_5090, free=None, total=None)), 1, [
         "os: linux x86_64", "gpu: NVIDIA GeForce RTX 5090 · driver 570.10.01 · CUDA 13.2 · compute 12.0",
         "memory: could not be read", SERVER_NONE, OFF,
-        "result: does not run here — the GPU's memory could not be read. Serve a model elsewhere: "
+        "result: does not run here — the GPU's memory could not be read. Check the GPU driver. Serve a model elsewhere: "
         "localharness init --endpoint http://host:port/v1 --model <name>"]),
+    "an 8 GB card with only vllm installed": (Machine(reading=NVIDIA_8, vllm=True), 1, [
+        "os: linux x86_64", "gpu: NVIDIA GeForce RTX 4060 · driver 570.1 · CUDA 12.8 · compute 8.9 · 8.6 GB",
+        "memory: 7.3 GB free of 8.6 GB, read from nvidia-smi · 6.6 GB usable after a 10% margin", SERVER_NONE, OFF,
+        "result: does not run here — 6.6 GB of usable GPU memory is less than the reference model for this machine (30.9 GB). "
+        "Free the GPU or use a bigger one, or " + ELSEWHERE]),
     "a card smaller than every row": (Machine(reading=NVIDIA_4), 1, [
         "os: linux x86_64", "gpu: NVIDIA GeForce GTX 1050 · driver 535.1 · CUDA 12.2 · compute 6.1 · 4.3 GB",
         "memory: 4.2 GB free of 4.3 GB, read from nvidia-smi · 3.8 GB usable after a 10% margin", SERVER_NONE, OFF,
-        "result: does not run here — 3.8 GB of usable GPU memory is less than the smallest reference model (5.8 GB). "
+        "result: does not run here — 3.8 GB of usable GPU memory is less than the reference model for this machine (5.8 GB). "
         "Free the GPU or use a bigger one, or " + ELSEWHERE]),
     "windows": (Machine(platform="win32", arch="AMD64"), 1, [
         "os: win32 AMD64", GPU_5090, MEMORY_5090, SERVER_NONE, OFF,
@@ -199,7 +206,7 @@ MACHINES = {
     "amd without enough vram, plenty of ram": (Machine(reading=AMD_2), 1, [
         "os: linux x86_64", "gpu: AMD GPU · 2.1 GB",
         "memory: 1.1 GB free of 2.1 GB, read from /sys/class/drm · 1.0 GB usable after a 10% margin", SERVER_NONE, OFF,
-        "result: does not run here — 1.0 GB of usable GPU memory is less than the smallest reference model (5.8 GB). "
+        "result: does not run here — 1.0 GB of usable GPU memory is less than the reference model for this machine (5.8 GB). "
         "Free the GPU or use a bigger one, or " + ELSEWHERE]),
     "an intel gpu": (Machine(reading=GpuReading()), 1, [
         "os: linux x86_64", "gpu: none", SERVER_NONE, OFF,
@@ -209,7 +216,7 @@ MACHINES = {
         "os: linux x86_64", GPU_5090,
         "memory: 4.2 GB free of 34.2 GB, read from nvidia-smi · 3.8 GB usable after a 10% margin · "
         "something else holds the GPU", SERVER_NONE, OFF,
-        "result: does not run here — 3.8 GB of usable GPU memory is less than the smallest reference model (5.8 GB). "
+        "result: does not run here — 3.8 GB of usable GPU memory is less than the reference model for this machine (5.8 GB). "
         "Free the GPU or use a bigger one, or " + ELSEWHERE]),
 }
 
