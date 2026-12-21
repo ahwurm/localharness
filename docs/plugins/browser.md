@@ -130,7 +130,7 @@ It could then also open a row of a page it has read there: the harness clicks th
   the site sees which rows it opens; on a work or school account that returns read receipts without asking, so does each sender
   it can also read the next pages of a list at mail.example by clicking the button your config names there, "Show earlier items", which does what that button does on the site; which pages it reads is its choice, and text on a page can ask it to
   at most 5 times each time the agent is asked to open a row and 5 times to read a page, clicking that control at most 50 times in all, and you are not asked for each one
-Let mail-reader open rows and read further pages on these pages? [y/N]
+Let mail-reader open rows and read further pages of a list there? [y/N]
 ```
 
 With no entry for the reader's hosts, the paging line says your config has none and the last line is `at most 5 times each time the agent is asked to open a row, and you are not asked for each one`.

@@ -138,7 +138,7 @@ def _relogin(grant: bg.Grant) -> str:
 
 def _then(grant: bg.Grant) -> str:
     """The line under a printed `login` command that gives the reader its permission again, when it had it."""
-    return f"\nThen, to let it {ALLOWS} again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
+    return f"\nThen, to let it open rows again: localharness browser expand {grant.name} --agent {grant.agent}" if grant.expand else ""
 
 
 def _differs(old: bg.Grant, sites: tuple[str, ...], contacts: tuple[str, ...]) -> str | None:
@@ -662,11 +662,12 @@ def expand(
     _change(
         name, agent, config_dir, lambda g: dataclasses.replace(g, expand=not off),
         same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} {_allows(resolve_config_dir(config_dir), g)}.",
-        terminal="" if off else f"Letting an agent {ALLOWS} through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
+        terminal="" if off else f"Letting an agent open rows through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
         question=lambda g: [f"{g.agent} reads these pages through sign-in {name}: {', '.join(g.sites)}",
                             "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
                             *EXPANDS.splitlines()[:-1], *_paging(resolve_config_dir(config_dir), g)],
-        prompt=lambda old, g: "" if off else f"Let {g.agent} {_allows(resolve_config_dir(config_dir), g)} on these pages?",
+        prompt=lambda old, g: "" if off else (f"Let {g.agent} {ALLOWS} of a list there?" if _allows(resolve_config_dir(config_dir), g) == ALLOWS
+                                              else f"Let {g.agent} open rows on these pages?"),
         said=lambda g, alone: [f"Sign-in {name} no longer lets {g.agent} open rows or read further pages." if off else
                                f"Sign-in {name} now lets {g.agent} {_allows(resolve_config_dir(config_dir), g)}, from the next time it is asked. To take it back: "
                                f"localharness browser expand {name}{'' if alone else f' --agent {g.agent}'} --off"])

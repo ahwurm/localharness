@@ -18,7 +18,7 @@ from tests.unit.test_browser_signin import make_grant, runner, saved
 from tests.unit.test_gate_own_cli import MODES, isolated, make_ctx, shell, ws  # noqa: F401  (ws and isolated are fixtures)
 
 ASK = "Let mail-reader open rows on these pages?"
-ASK_PAGED = "Let mail-reader open rows and read further pages on these pages?"
+ASK_PAGED = "Let mail-reader open rows and read further pages of a list there?"
 QUESTION = [
     "mail-reader reads these pages through sign-in google: mail.example/mail",
     "It could then also open a row of a page it has read there: the harness clicks the row's one link.",
@@ -28,7 +28,7 @@ QUESTION = [
     "  it cannot read further pages of a list: your config has no entry for mail.example, which would name the list's control for older items",
     "  at most 5 times each time the agent is asked to open a row, and you are not asked for each one",
 ]
-THEN = "Then, to let it open rows and read further pages again: localharness browser expand google --agent mail-reader"
+THEN = "Then, to let it open rows again: localharness browser expand google --agent mail-reader"
 GRANTED = ("Sign-in google now lets mail-reader open rows, from the next time it is asked. "
            "To take it back: localharness browser expand google --agent mail-reader --off")
 GRANTED_PAGED = GRANTED.replace("open rows,", "open rows and read further pages,")
@@ -96,7 +96,7 @@ def test_turning_it_on_needs_a_terminal_and_a_yes_and_a_sign_in_that_did_not_cha
     desk.there = False
     got = run(cfg, "expand", "google", "--agent", MAIL)
     assert (got.exit_code, got.output) == (
-        1, "Letting an agent open rows and read further pages through sign-in google needs you at a terminal, with no pipe on its input or output.\n")
+        1, "Letting an agent open rows through sign-in google needs you at a terminal, with no pipe on its input or output.\n")
     assert desk.asked == [] and expands(folder) is False
     desk.there, desk.says = True, False
     got = run(cfg, "expand", "google", "--agent", MAIL)
@@ -230,7 +230,7 @@ def test_the_line_for_a_reader_that_is_alone_on_its_sign_in_adds_the_expand_line
     saved(cfg, dataclasses.replace(make_grant(), expand=permitted))
     got = run(cfg, "login", "google", "--agent", "calendar-reader", "--site", "calendar.example/other")
     assert got.output.splitlines()[0].endswith("To change it: localharness browser forget google, then sign in again.")
-    assert got.output.splitlines()[1:] == (["Then, to let it open rows and read further pages again: localharness browser expand google --agent calendar-reader"]
+    assert got.output.splitlines()[1:] == (["Then, to let it open rows again: localharness browser expand google --agent calendar-reader"]
                                            if permitted else [])
 
 
