@@ -33,9 +33,9 @@ from tests.unit.test_browser_withhold import CODE, Judge, listing, mail
 from tests.unit.test_web_fetch_guard import public_web
 
 ELF = b"\x7fELF" + bytes(60)
-SITES = ("calendar.google.com/calendar",)
-SIGNED_OUT = "accounts.google.com/ServiceLogin"
-URL = "https://calendar.google.com/calendar/u/0/r/day"
+SITES = ("calendar.example/calendar",)
+SIGNED_OUT = "login.example/signin"
+URL = "https://calendar.example/calendar/a/0/day"
 COOKIE = "COOKIE-VALUE-9f3a"
 
 
@@ -55,7 +55,7 @@ def cfg(monkeypatch, tmp_path):
     return tmp_path / "cfg"
 
 
-def make_grant(name="google", agent="calendar-reader", sites=SITES, contacts=("ssl.gstatic.com",), browser="/b/chrome"):
+def make_grant(name="google", agent="calendar-reader", sites=SITES, contacts=("static.example",), browser="/b/chrome"):
     return bg.Grant(name, agent, tuple(sites), tuple(contacts), SIGNED_OUT, browser, "2026-12-11T09:00:00Z")
 
 
@@ -79,42 +79,42 @@ def browser_file(*parts, content=ELF, mode=0o755):
 # --- the address rule -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("url", [
-    "https://calendar.google.com/calendar", "https://calendar.google.com/calendar/",
-    "https://calendar.google.com/calendar/u/0/r/day",
+    "https://calendar.example/calendar", "https://calendar.example/calendar/",
+    "https://calendar.example/calendar/a/0/day",
 ])
 def test_a_plain_address_at_or_under_the_prefix_passes(url):
     assert plain_url(SITES, url)
 
 
 @pytest.mark.parametrize("url", [
-    "https://user@calendar.google.com/calendar", "https://user:pw@calendar.google.com/calendar",
-    "https://calendar.google.com:443/calendar", "https://calendar.google.com/calendar?x=1",
-    "https://calendar.google.com/calendar#x", "https://mail.google.com/calendar", "https://calendar.google.com/",
-    "https://calendar.google.com/calendar-evil", "https://calendar.google.com/calendar/../x",
-    "https://calendar.google.com/calendar/%2e/x", "https://calendar.google.com/calendar/%2E%2E/x",
-    "https://calendar.google.com/calendar/%252e", "https://calendar.google.com/calendar;x",
-    "https://calendar.google.com//calendar", "https://calendar.google.com/calendar//x",
-    "https://calendar.google.com\\calendar", "https://calendar.google.com/calendar\\x",
-    "http://calendar.google.com/calendar", "https://calendar．google.com/calendar",
-    "https://calendar.google.com.evil.com/calendar", "https://calendar-google.com/calendar",
-    "https://Calendar.Google.com/calendar", "https://calendar.google.com./calendar",
-    "https://calendar.google.com", "https://calendar.google.com/calendar\n", "https://calendar.google.com/calendar/ x",
+    "https://user@calendar.example/calendar", "https://user:pw@calendar.example/calendar",
+    "https://calendar.example:443/calendar", "https://calendar.example/calendar?x=1",
+    "https://calendar.example/calendar#x", "https://mail.example/calendar", "https://calendar.example/",
+    "https://calendar.example/calendar-evil", "https://calendar.example/calendar/../x",
+    "https://calendar.example/calendar/%2e/x", "https://calendar.example/calendar/%2E%2E/x",
+    "https://calendar.example/calendar/%252e", "https://calendar.example/calendar;x",
+    "https://calendar.example//calendar", "https://calendar.example/calendar//x",
+    "https://calendar.example\\calendar", "https://calendar.example/calendar\\x",
+    "http://calendar.example/calendar", "https://calendar．example/calendar",
+    "https://calendar.example.evil.com/calendar", "https://calendar-example.com/calendar",
+    "https://Calendar.Example/calendar", "https://calendar.example./calendar",
+    "https://calendar.example", "https://calendar.example/calendar\n", "https://calendar.example/calendar/ x",
 ])
 def test_every_other_spelling_is_refused(url):
     assert not plain_url(SITES, url)
 
 
 def test_an_address_the_browser_reports_is_judged_by_scheme_host_port_and_prefix():
-    assert in_prefix(SITES, "https://calendar.google.com/calendar/u/0/r?authuser=1")
-    assert in_prefix(SITES, "https://calendar.google.com:443/calendar")
-    for url in ("https://calendar.google.com:8443/calendar", "https://u@calendar.google.com/calendar",
-                "http://calendar.google.com/calendar", "https://calendar.google.com/other", "https://[bad/calendar",
+    assert in_prefix(SITES, "https://calendar.example/calendar/a/0?x=1")
+    assert in_prefix(SITES, "https://calendar.example:443/calendar")
+    for url in ("https://calendar.example:8443/calendar", "https://u@calendar.example/calendar",
+                "http://calendar.example/calendar", "https://calendar.example/other", "https://[bad/calendar",
                 "chrome-error://chromewebdata/", "about:blank"):
         assert not in_prefix(SITES, url)
 
 
 def test_a_place_is_the_host_and_first_segment_of_an_https_address_and_nothing_for_any_other():
-    assert place("https://accounts.google.com/ServiceLogin?continue=x") == SIGNED_OUT
+    assert place("https://login.example/signin?continue=x") == SIGNED_OUT
     assert place("https://github.com/") == "github.com"
     assert place("chrome-error://chromewebdata/") == place("about:blank") == place("http://a.com/x") == ""
 
@@ -138,18 +138,18 @@ def test_a_name_the_harness_uses_itself_is_no_agent_for_a_sign_in(cfg, agent):
 
 
 def test_hosts_are_exact_ascii_lower_cased_and_lose_a_trailing_dot():
-    assert bg.host("Calendar.Google.com.") == "calendar.google.com"
-    for bad in ("*.google.com", "a..b", "", "go ogle.com", "K.com", "ｇoogle.com", "a/b", "a:443"):
+    assert bg.host("Calendar.Example.") == "calendar.example"
+    for bad in ("*.example", "a..b", "", "ex ample.com", "K.com", "ｅxample.com", "a/b", "a:443"):
         with pytest.raises(ValueError):
             bg.host(bad)
 
 
 def test_a_site_is_a_host_and_a_path_prefix():
-    assert bg.site("Calendar.Google.com/calendar/") == "calendar.google.com/calendar"
+    assert bg.site("Calendar.Example/calendar/") == "calendar.example/calendar"
     assert bg.site("example.com/") == "example.com/" and bg.split_site("example.com/") == ("example.com", ())
-    assert bg.split_site("calendar.google.com/calendar/u") == ("calendar.google.com", ("calendar", "u"))
-    for bad in ("calendar.google.com", "calendar.google.com/a/../b", "calendar.google.com//a", "calendar.google.com/a//",
-                "calendar.google.com/a?b", "*.google.com/a"):
+    assert bg.split_site("calendar.example/calendar/u") == ("calendar.example", ("calendar", "u"))
+    for bad in ("calendar.example", "calendar.example/a/../b", "calendar.example//a", "calendar.example/a//",
+                "calendar.example/a?b", "*.example/a"):
         with pytest.raises(ValueError):
             bg.site(bad)
 
@@ -162,11 +162,11 @@ def test_a_grant_is_written_once_private_and_read_back_checked(cfg):
         stat.S_IMODE(d.stat().st_mode) == 0o700 for d in (folder, folder.parent, folder.parent.parent))
     assert bg.read_grant(folder, "calendar-reader") == grant and bg.for_agent(cfg, "calendar-reader") == grant and bg.grants(cfg) == [grant]
     with pytest.raises(FileExistsError):
-        bg.write_grants(folder, (make_grant(sites=("mail.google.com/mail",)),))
+        bg.write_grants(folder, (make_grant(sites=("mail.example/mail",)),))
 
 
-@pytest.mark.parametrize("change", [{"sites": ["*.google.com/x"]}, {"sites": []}, {"sites": [1]}, {"sites": "x"},
-                                    {"contacts": None}, {"contacts": ["*.gstatic.com"]}, {"name": "other"}, {"agent": 5}])
+@pytest.mark.parametrize("change", [{"sites": ["*.example/x"]}, {"sites": []}, {"sites": [1]}, {"sites": "x"},
+                                    {"contacts": None}, {"contacts": ["*.static.example"]}, {"name": "other"}, {"agent": 5}])
 def test_a_grant_changed_by_hand_into_something_login_would_refuse_is_no_grant(cfg, change):
     folder = saved(cfg)
     kept = json.loads((folder / "grant.json").read_text())
@@ -299,7 +299,7 @@ async def listed(monkeypatch, dialled):  # noqa: F811
         return await real(url, **kw)
 
     monkeypatch.setattr(netguard, "check", spy)
-    p = await browser_proxy.serve(None, frozenset({"calendar.google.com"}))
+    p = await browser_proxy.serve(None, frozenset({"calendar.example"}))
     yield p, calls, dialled
     await asyncio.wait_for(p.close(), 5)
 
@@ -314,14 +314,14 @@ async def status(p, authority: str) -> str:
 
 
 @pytest.mark.parametrize("authority", ["evil.example.com:443", "EVIL.example.com:443", "evil.example.com.:443",
-                                        "calendar.google.com:80", "calendar.google.com.evil.com:443", "127.0.0.1:443"])
+                                        "calendar.example:80", "calendar.example.evil.com:443", "127.0.0.1:443"])
 async def test_an_unlisted_host_or_port_is_refused_before_any_name_is_looked_up(listed, authority):
     p, calls, dials = listed
     assert (await status(p, authority)).startswith("HTTP/1.1 403")
     assert calls == [] and dials == []
 
 
-@pytest.mark.parametrize("authority", ["calendar.google.com:443", "Calendar.Google.com.:443"])
+@pytest.mark.parametrize("authority", ["calendar.example:443", "Calendar.Example.:443"])
 async def test_a_listed_host_still_goes_through_the_public_address_check(listed, authority):
     p, calls, dials = listed
     assert (await status(p, authority)).startswith("HTTP/1.1 200")
@@ -356,7 +356,7 @@ class FakeError(Exception):
 
 async def test_the_canary_passes_a_page_the_listing_proxy_refuses_and_fails_one_it_does_not(monkeypatch):
     monkeypatch.setattr(netguard, "_ALLOW_PRIVATE", ())
-    p = await browser_proxy.serve(None, frozenset({"calendar.google.com"}))
+    p = await browser_proxy.serve(None, frozenset({"calendar.example"}))
 
     class Page:
         def __init__(self, dial):
@@ -481,7 +481,7 @@ class World:
     Error = FakeError
 
     def __init__(self):
-        self.redirects, self.listed, self.unreachable, self.failed = {}, {"calendar.google.com", "ssl.gstatic.com"}, set(), []
+        self.redirects, self.listed, self.unreachable, self.failed = {}, {"calendar.example", "static.example"}, set(), []
         self.text, self.status, self.capped, self.growing, self.restored = "the day's events", 200, False, False, 1
         self.popup = self.script_navigation = self.pushed = self.launch_error = None
         self.launches, self.contexts, self.requested, self.closed, self.stopped = [], [], [], 0, 0
@@ -562,7 +562,7 @@ async def test_a_capped_or_still_growing_page_says_so_after_its_text(world):
 
 
 async def test_pages_the_profile_restored_are_closed_and_a_popup_is_closed_and_goes_nowhere(world):
-    world.restored, world.popup = 3, "https://accounts.google.com/ServiceLogin"
+    world.restored, world.popup = 3, "https://login.example/signin"
     assert (await read()).kind == "ok"
     first, *others = world.contexts[0].pages
     assert not first.closed and len(others) == 3 and all(p.closed for p in others)
@@ -570,15 +570,15 @@ async def test_pages_the_profile_restored_are_closed_and_a_popup_is_closed_and_g
 
 
 async def test_a_redirect_that_stays_under_the_prefix_is_followed_whatever_its_query(world):
-    world.redirects[URL] = ["https://calendar.google.com/calendar/u/0/r/day?authuser=0", "https://calendar.google.com/calendar/u/1/r"]
+    world.redirects[URL] = ["https://calendar.example/calendar/a/0/day?x=0", "https://calendar.example/calendar/a/1"]
     assert (await read()).kind == "ok"
 
 
 @pytest.mark.parametrize("hops, where", [
-    (["https://calendar.google.com/other/x"], "calendar.google.com/other"),
-    (["https://calendar.google.com/calendar/u/1", "https://calendar.google.com/settings"], "calendar.google.com/settings"),
-    (["https://ssl.gstatic.com/elsewhere"], "ssl.gstatic.com/elsewhere"),
-    (["https://evil.example.com/x?stolen=1", "https://calendar.google.com/calendar"], "evil.example.com/x"),
+    (["https://calendar.example/other/x"], "calendar.example/other"),
+    (["https://calendar.example/calendar/a/1", "https://calendar.example/settings"], "calendar.example/settings"),
+    (["https://static.example/elsewhere"], "static.example/elsewhere"),
+    (["https://evil.example.com/x?stolen=1", "https://calendar.example/calendar"], "evil.example.com/x"),
 ])
 async def test_a_redirect_that_leaves_the_listed_pages_returns_no_text_and_only_its_place(world, hops, where):
     world.redirects[URL] = hops
@@ -586,23 +586,23 @@ async def test_a_redirect_that_leaves_the_listed_pages_returns_no_text_and_only_
 
 
 async def test_the_recorded_signed_out_place_is_a_lapse_whether_or_not_its_host_is_listed(world):
-    world.redirects[URL] = ["https://accounts.google.com/ServiceLogin?continue=x", "https://accounts.google.com/v3/signin"]
+    world.redirects[URL] = ["https://login.example/signin?continue=x", "https://login.example/v3/signin"]
     assert await read() == Outcome("lapsed", place=SIGNED_OUT)
-    world.listed.add("accounts.google.com")
+    world.listed.add("login.example")
     assert await read() == Outcome("lapsed", place=SIGNED_OUT)
     assert (await read(dataclasses.replace(make_grant(), signed_out=""))).kind == "failed"
 
 
 async def test_a_scripts_own_navigation_is_stopped_and_decides_nothing(world):
-    world.script_navigation = "https://accounts.google.com/ServiceLogin"
+    world.script_navigation = "https://login.example/signin"
     assert await read() == Outcome("ok", "the day's events")
-    world.script_navigation = "https://calendar.google.com/calendar/u/0/r/settings?x=1"
+    world.script_navigation = "https://calendar.example/calendar/a/0/settings?x=1"
     assert (await read()).kind == "ok" and world.contexts[-1].pages[0].url == URL
 
 
 async def test_an_address_a_script_sets_outside_the_prefix_returns_no_text(world):
-    world.pushed = "https://calendar.google.com/elsewhere"
-    assert await read() == Outcome("failed", place="calendar.google.com/elsewhere")
+    world.pushed = "https://calendar.example/elsewhere"
+    assert await read() == Outcome("failed", place="calendar.example/elsewhere")
 
 
 async def test_an_http_error_on_a_listed_page_is_a_failure_with_its_status_and_no_place(world):
@@ -616,11 +616,11 @@ async def test_a_page_that_cannot_be_loaded_is_a_failure_with_no_place(world):
 
 
 async def test_the_hosts_the_page_asked_for_and_was_refused_are_named_at_most_eight_and_only_plain_ones(world):
-    world.failed = ["https://ssl.gstatic.com/a", "https://ogs.google.com/a", "https://ogs.google.com/b",
+    world.failed = ["https://static.example/a", "https://ogs.example/a", "https://ogs.example/b",
                     "https://xn--bad_host.example/c", *(f"https://h{i}.example.com/" for i in range(12))]
     got = await read()
-    assert got.kind == "ok" and got.refused[0] == "ogs.google.com" and len(got.refused) == len(set(got.refused)) == 8
-    assert "ssl.gstatic.com" not in got.refused
+    assert got.kind == "ok" and got.refused[0] == "ogs.example" and len(got.refused) == len(set(got.refused)) == 8
+    assert "static.example" not in got.refused
 
 
 async def test_a_profile_in_use_is_in_use_and_a_browser_that_cannot_start_says_why_in_fixed_words(world):
@@ -680,7 +680,7 @@ async def test_an_ok_read_returns_a_window_under_the_banner_that_names_only_this
     assert got.success and got.output.startswith("UNTRUSTED WEB CONTENT")
     assert got.output.endswith("[chars 0-5000 of 6000 | account_read start_index=5000 for the next window]")
     assert "web_page_query" not in got.output and got.truncated
-    assert [(e.outcome, e.host, e.agent, e.first_lapse) for e in reader.sent] == [("ok", "calendar.google.com", "calendar-reader", False)]
+    assert [(e.outcome, e.host, e.agent, e.first_lapse) for e in reader.sent] == [("ok", "calendar.example", "calendar-reader", False)]
     assert bg.read_last(reader.folder, "calendar-reader")["decided"]["outcome"] == "ok"
     assert reader.calls == [("/b/chrome", URL, reader.folder / "profile", True)]
     rest = await reader.tool.run(url=URL, start_index=5000, max_chars=20000)
@@ -693,12 +693,12 @@ def test_the_tool_declares_a_read_only_untrusted_web_tool_that_never_asks(reader
     assert (info.name, info.group, info.ingest, info.host, info.result_origin, info.gate_family, info.destructive) == (
         "account_read", "web", "untrusted", "safe", "untrusted", "allow", False)
     assert set(info.parameters["properties"]) == {"url", "max_chars", "start_index"}
-    assert "It reads: calendar.google.com/calendar." in info.description and reader.tool.timeout_s == 60
+    assert "It reads: calendar.example/calendar." in info.description and reader.tool.timeout_s == 60
 
 
 async def test_a_refused_address_gets_the_fixed_line_and_is_audited_without_it(reader):
-    got = await reader.tool.run(url="https://calendar.google.com/calendar?x=secret")
-    assert got.error == "account_read reads only: calendar.google.com/calendar (a plain address, no ? or #)."
+    got = await reader.tool.run(url="https://calendar.example/calendar?x=secret")
+    assert got.error == "account_read reads only: calendar.example/calendar (a plain address, no ? or #)."
     assert [e.outcome for e in reader.sent] == ["refused-url"] and "secret" not in reader.sent[0].model_dump_json()
     assert reader.calls == [] and bg.read_last(reader.folder, "calendar-reader") == {}
 
@@ -777,10 +777,10 @@ async def test_a_read_that_cannot_be_audited_fails_and_returns_no_page(reader):
 
 async def test_the_event_names_the_site_host_that_was_read(reader, cfg):
     shutil.rmtree(reader.folder)
-    saved(cfg, make_grant(sites=("calendar.google.com/calendar", "mail.google.com/mail")))
-    await reader.tool.run(url="https://mail.google.com/mail/u/0")
+    saved(cfg, make_grant(sites=("calendar.example/calendar", "mail.example/mail")))
+    await reader.tool.run(url="https://mail.example/mail/a/0")
     await reader.tool.run(url="https://evil.example.com/mail")
-    assert [(e.outcome, e.host) for e in reader.sent] == [("ok", "mail.google.com"), ("refused-url", "calendar.google.com")]
+    assert [(e.outcome, e.host) for e in reader.sent] == [("ok", "mail.example"), ("refused-url", "calendar.example")]
 
 
 async def test_a_grant_that_changed_while_the_read_waited_for_the_lock_is_not_read_through(reader, monkeypatch, cfg):
@@ -789,7 +789,7 @@ async def test_a_grant_that_changed_while_the_read_waited_for_the_lock_is_not_re
     def swapped(folder):
         held = real(folder)
         (folder / "grant.json").unlink()
-        bg.write_grants(folder, (make_grant(sites=("mail.google.com/mail",)),))
+        bg.write_grants(folder, (make_grant(sites=("mail.example/mail",)),))
         return held
 
     monkeypatch.setattr(bg, "lock", swapped)
@@ -813,7 +813,7 @@ async def test_a_planted_cookie_value_reaches_no_result_log_event_audit_line_or_
     cookies.parent.mkdir(parents=True)
     cookies.write_text(COOKIE)
     monkeypatch.setattr(bg, "trusted_browser", lambda path, config_dir: Path(path))
-    world.launch_error = f"Failed to launch with {COOKIE} at https://calendar.google.com/calendar?c={COOKIE}\nsecond line {COOKIE}"
+    world.launch_error = f"Failed to launch with {COOKIE} at https://calendar.example/calendar?c={COOKIE}\nsecond line {COOKIE}"
     audit = EventBus(persist_path=tmp_path / "audit.jsonl")
     sent = []
 
@@ -984,7 +984,7 @@ def signing(monkeypatch, tmp_path, cfg):
     return seen
 
 
-def login(cfg, *extra, name="google", agent="calendar-reader", sites=SITES, contacts=("ssl.gstatic.com", "www.gstatic.com")):
+def login(cfg, *extra, name="google", agent="calendar-reader", sites=SITES, contacts=("static.example", "cdn.example")):
     args = ["login", name, "--agent", agent, "--config-dir", str(cfg)]
     for s in sites:
         args += ["--site", s]
@@ -1011,16 +1011,16 @@ def test_a_login_signs_in_on_an_empty_profile_checks_it_and_grants(signing, cfg,
     assert start.preferences == {"credentials_enable_service": False, "profile": {"password_manager_enabled": False},
                                  "autofill": {"profile_enabled": False, "credit_card_enabled": False}}
     probe, check = signing.reads
-    assert probe[0] == check[0] == "https://calendar.google.com/calendar" and check[1] == profile
+    assert probe[0] == check[0] == "https://calendar.example/calendar" and check[1] == profile
     assert probe[1] != profile and not probe[1].exists()
     assert got.output.splitlines() == [
-        "Waiting for you to sign in to calendar.google.com in the window that opened. Closing it without signing in cancels.",
-        "Signed in. calendar-reader can now read calendar.google.com/calendar. "
+        "Waiting for you to sign in to calendar.example in the window that opened. Closing it without signing in cancels.",
+        "Signed in. calendar-reader can now read calendar.example/calendar. "
         "What it reads goes to the agent that asked, which can use the web.",
         f"There is no agent calendar-reader yet. Write {cfg / 'agents' / 'calendar-reader.yaml'}; the sign-in works once it exists.",
     ]
     grant = bg.read_grant(signing.folder, "calendar-reader")
-    assert (grant.signed_out, grant.browser, grant.contacts) == (SIGNED_OUT, str(signing.chrome), ("ssl.gstatic.com", "www.gstatic.com"))
+    assert (grant.signed_out, grant.browser, grant.contacts) == (SIGNED_OUT, str(signing.chrome), ("static.example", "cdn.example"))
     assert bg.read_last(signing.folder, "calendar-reader")["decided"]["outcome"] == "ok"
     assert '"ComponentMutated"' in signing.audit.read_text() and "browser.sign-ins.google" in signing.audit.read_text()
     assert not (tmp_path / "from-env").exists()
@@ -1037,8 +1037,8 @@ def test_the_grant_page_is_escaped_names_the_grant_and_links_the_first_site(sign
     login(cfg, agent="a-b")
     page = signing.starts[0].page
     assert "The agent a-b will be able to read these pages as you, at any time, without asking." in page
-    assert "<li>calendar.google.com/calendar</li>" in page and "<li>ssl.gstatic.com</li>" in page
-    assert 'href="https://calendar.google.com/calendar"' in page and f"Browser: {signing.chrome}" in page
+    assert "<li>calendar.example/calendar</li>" in page and "<li>static.example</li>" in page
+    assert 'href="https://calendar.example/calendar"' in page and f"Browser: {signing.chrome}" in page
     assert page.count("://") == 1 and "url(" not in page and "@import" not in page
     hostile =browser_cmd._grant_page((bg.Grant("x", "a", ("h.com/<script>",), (), "", '/b/"><img src=x>', "now"),))
     assert "<script>" not in hostile and "&lt;img" in hostile and "<li>none</li>" in hostile
@@ -1058,7 +1058,7 @@ def test_a_profile_that_cannot_be_emptied_ends_the_login_before_any_window(signi
 def test_a_renewal_runs_the_browser_the_check_resolved(signing, cfg, monkeypatch, tmp_path):
     link = tmp_path / "link-to-chrome"
     link.symlink_to(signing.chrome)
-    folder = saved(cfg, make_grant(browser=str(link), contacts=("ssl.gstatic.com", "www.gstatic.com")))
+    folder = saved(cfg, make_grant(browser=str(link), contacts=("static.example", "cdn.example")))
     (folder / "profile" / "Default").mkdir(parents=True)
     (folder / "profile" / "Default" / "Preferences").write_text("{}")
     monkeypatch.setattr(bg, "trusted_browser", lambda path, config_dir: Path(path).resolve())
@@ -1085,12 +1085,12 @@ def test_a_site_that_keeps_a_signed_out_visitor_where_they_were_is_said_before_g
     signing.signed_out = probe
     got = login(cfg)
     assert got.exit_code == 0 and got.output.splitlines()[0] == (
-        "calendar.google.com does not send a signed-out visitor elsewhere, so a lapsed sign-in will not be noticed.")
+        "calendar.example does not send a signed-out visitor elsewhere, so a lapsed sign-in will not be noticed.")
     assert bg.read_grant(signing.folder, "calendar-reader").signed_out == ""
 
 
 @pytest.mark.parametrize("probe, line", [
-    (Outcome("failed"), "Could not load calendar.google.com to see where it sends a signed-out visitor. "
+    (Outcome("failed"), "Could not load calendar.example to see where it sends a signed-out visitor. "
                         "Check the network, then run the same command again."),
     (bg.BrowserRefused("/b/chrome cannot start sandboxed on this machine."), "/b/chrome cannot start sandboxed on this machine."),
 ])
@@ -1102,12 +1102,12 @@ def test_a_probe_that_cannot_run_ends_the_login_in_one_line_before_any_window(si
 
 
 def test_hosts_the_page_was_refused_are_named_as_information(signing, cfg):
-    signing.signed_in = Outcome("ok", "t", refused=("ogs.google.com", "play.google.com"))
+    signing.signed_in = Outcome("ok", "t", refused=("ogs.example", "play.example"))
     got = login(cfg)
     assert got.output.splitlines()[-1] == (
-        "The page asked for 2 hosts not on the list: ogs.google.com, play.google.com. These names come from the page. "
+        "The page asked for 2 hosts not on the list: ogs.example, play.example. These names come from the page. "
         "If it was incomplete, forget this sign-in and sign in again with the ones you recognise as --contact.")
-    assert bg.read_last(signing.folder, "calendar-reader")["refused"] == ["ogs.google.com", "play.google.com"]
+    assert bg.read_last(signing.folder, "calendar-reader")["refused"] == ["ogs.example", "play.example"]
 
 
 def test_the_agent_file_lines_follow_what_is_on_disk(signing, cfg, monkeypatch, tmp_path):
@@ -1126,9 +1126,9 @@ def test_the_agent_file_lines_follow_what_is_on_disk(signing, cfg, monkeypatch, 
     ({"agent": "orchestrator"}, "a name the harness uses itself"),
     ({"agent": "explore"}, "a name the harness uses itself"),
     ({"agent": "mcp-files"}, "a name the harness uses itself"),
-    ({"sites": ("calendar.google.com",)}, "is not a site"),
-    ({"sites": ("*.google.com/x",)}, "is not a host"),
-    ({"contacts": ("*.gstatic.com",)}, "is not a host"),
+    ({"sites": ("calendar.example",)}, "is not a site"),
+    ({"sites": ("*.example/x",)}, "is not a host"),
+    ({"contacts": ("*.static.example",)}, "is not a host"),
 ])
 def test_each_refusal_is_one_line_exit_1_and_leaves_nothing(signing, cfg, kw, text):
     got = login(cfg, **kw)
@@ -1150,7 +1150,7 @@ def test_an_agent_another_sign_in_names_is_refused(signing, cfg):
     assert got.exit_code == 1 and got.output.strip() == (
         "Agent calendar-reader already reads through sign-in other; one agent has one sign-in. To move it here: "
         "localharness browser forget other, then: localharness browser login google --agent calendar-reader "
-        "--site calendar.google.com/calendar --contact ssl.gstatic.com --contact www.gstatic.com")
+        "--site calendar.example/calendar --contact static.example --contact cdn.example")
     assert not signing.folder.exists() and bg.read_grant(bg.folder(cfg, "other"), "calendar-reader")
 
 
@@ -1173,22 +1173,22 @@ def test_no_screen_and_no_usable_browser_are_refused(signing, cfg, monkeypatch):
 
 
 def test_a_sign_in_in_use_is_refused(signing, cfg):
-    with bg.lock(saved(cfg, make_grant(contacts=("ssl.gstatic.com", "www.gstatic.com")))):
+    with bg.lock(saved(cfg, make_grant(contacts=("static.example", "cdn.example")))):
         got = login(cfg)
     assert got.exit_code == 1 and "in use" in got.output and signing.starts == []
 
 
 def test_a_changed_grant_is_refused_and_names_the_difference(signing, cfg):
     saved(cfg)
-    got = login(cfg, sites=("mail.google.com/mail",))
+    got = login(cfg, sites=("mail.example/mail",))
     assert got.exit_code == 1 and got.output.strip() == (
-        "sign-in google reads calendar.google.com/calendar; you asked for mail.google.com/mail. "
+        "sign-in google reads calendar.example/calendar; you asked for mail.example/mail. "
         "To change it: localharness browser forget google, then sign in again.")
     got = login(cfg, agent="someone-else")
     assert got.exit_code == 1 and got.output == "Letting another agent read through sign-in google needs you at a terminal, with no pipe on its input or output.\n"
     assert bg.read_grant(bg.folder(cfg, "google"), "calendar-reader") == make_grant() and bg.read_grant(bg.folder(cfg, "google"), "someone-else") is None
-    contacts = login(cfg, contacts=("ogs.google.com",)).output
-    assert "may contact ssl.gstatic.com" in contacts and "you asked for ogs.google.com" in contacts
+    contacts = login(cfg, contacts=("ogs.example",)).output
+    assert "may contact static.example" in contacts and "you asked for ogs.example" in contacts
     assert signing.starts == [] and bg.read_grant(signing.folder, "calendar-reader") == make_grant()
 
 
@@ -1205,18 +1205,18 @@ def test_the_same_grant_renews_on_its_own_profile_with_no_probe_and_no_new_grant
     (folder / "profile" / "Default").mkdir(parents=True)
     (folder / "profile" / "Default" / "Cookies").write_text("kept")
     (folder / "profile" / "Default" / "Preferences").write_text("{}")
-    got = login(cfg, contacts=("ssl.gstatic.com",))
+    got = login(cfg, contacts=("static.example",))
     assert got.exit_code == 0, got.output
     assert signing.starts[0].files == ["Cookies", "Preferences"] and [r[1] for r in signing.reads] == [folder / "profile"]
     assert bg.read_grant(folder, "calendar-reader").created == "2026-12-11T09:00:00Z"
     signing.signed_in = Outcome("lapsed", place=SIGNED_OUT)
-    again = login(cfg, contacts=("ssl.gstatic.com",))
+    again = login(cfg, contacts=("static.example",))
     assert again.exit_code == 2 and again.output.splitlines()[-1] == "Sign-in not renewed. Run the same command again to retry."
     assert bg.read_grant(folder, "calendar-reader") and (folder / "profile" / "Default" / "Cookies").exists()
 
 
 def test_the_same_sites_and_contacts_in_another_order_or_named_twice_are_the_same_grant(signing, cfg):
-    two = ("calendar.google.com/calendar", "mail.google.com/mail")
+    two = ("calendar.example/calendar", "mail.example/mail")
     folder = saved(cfg, make_grant(sites=two, contacts=("a.example.com", "b.example.com"), browser=str(signing.chrome)))
     (folder / "profile" / "Default").mkdir(parents=True)
     (folder / "profile" / "Default" / "Preferences").write_text("{}")
@@ -1231,7 +1231,7 @@ def test_forget_removes_the_folder_audits_it_and_says_what_the_site_still_thinks
     got = runner.invoke(browser_cmd.app, ["forget", "google", "--config-dir", str(cfg)])
     assert got.exit_code == 0 and not folder.exists()
     assert got.output.strip() == "Removed sign-in google. The site still counts this browser as signed in until you sign it out there.\n" \
-        "To make this sign-in again: localharness browser login google --agent calendar-reader --site calendar.google.com/calendar --contact ssl.gstatic.com"
+        "To make this sign-in again: localharness browser login google --agent calendar-reader --site calendar.example/calendar --contact static.example"
     assert "browser.sign-ins.google" in signing.audit.read_text()
     again = runner.invoke(browser_cmd.app, ["forget", "google", "--config-dir", str(cfg)])
     assert again.exit_code == 1 and again.output.strip() == "There is no sign-in named google." and not folder.exists()
@@ -1252,7 +1252,7 @@ SAID = ('Before calendar-reader sees a page, the model it runs on reads it and t
 
 def renewable(cfg, **fields):
     """A sign-in as the `login` helper's own arguments would have made it, with a profile to renew on."""
-    folder = saved(cfg, dataclasses.replace(make_grant(contacts=("ssl.gstatic.com", "www.gstatic.com")), **fields))
+    folder = saved(cfg, dataclasses.replace(make_grant(contacts=("static.example", "cdn.example")), **fields))
     (folder / "profile" / "Default").mkdir(parents=True)
     (folder / "profile" / "Default" / "Preferences").write_text("{}")
     return folder
@@ -1298,9 +1298,9 @@ def test_the_name_alone_renews_a_sign_in_with_everything_its_grant_holds(signing
     before = bg.read_grant(folder, "calendar-reader")
     got = runner.invoke(browser_cmd.app, ["login", "google", "--config-dir", str(cfg)])
     assert got.exit_code == 0, got.output
-    assert [r[0] for r in signing.reads] == ["https://calendar.google.com/calendar"] and len(signing.starts) == 1
+    assert [r[0] for r in signing.reads] == ["https://calendar.example/calendar"] and len(signing.starts) == 1
     assert bg.read_grant(folder, "calendar-reader") == before and SAID.format(line="codes") in got.output
-    assert "Signed in. calendar-reader can now read calendar.google.com/calendar." in got.output
+    assert "Signed in. calendar-reader can now read calendar.example/calendar." in got.output
     assert login(cfg, "--withhold", "codes").exit_code == 0
 
 
@@ -1442,7 +1442,7 @@ async def test_start_gives_a_sign_ins_agent_its_tool_from_the_sessions_config_di
         heard.append(event.outcome)
 
     session.subscribe(SignInRead, hear)
-    assert not (await tool.run(url="https://calendar.google.com/elsewhere")).success
+    assert not (await tool.run(url="https://calendar.example/elsewhere")).success
     assert heard == ["refused-url"] and "refused-url" in (tmp_path / "audit.jsonl").read_text()
     shutil.rmtree(folder)
     assert ctx.tools.sole_tools("calendar-reader") == ()
@@ -1462,7 +1462,7 @@ def test_a_good_sign_in_is_one_passing_row_with_what_it_grants_and_its_age(rows)
     bg.record(rows.folder, "calendar-reader", "ok")
     (row,) = rows.run()
     assert (row.name, row.status, row.hint) == ("sign-in google", "pass", "")
-    assert row.detail == "calendar-reader reads calendar.google.com/calendar (+2 hosts); ok just now"
+    assert row.detail == "calendar-reader reads calendar.example/calendar (+2 hosts); ok just now"
     last = json.loads((rows.folder / "last-calendar-reader.json").read_text())
     for secs, text in ((300, "ok 5 min ago"), (7200, "ok 2 h ago"), (3 * 86400, "ok 3 d ago")):
         last["decided"]["at"] = (datetime.now(timezone.utc) - timedelta(seconds=secs)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1524,7 +1524,7 @@ def withholds(rows, judged=None, outcome="ok"):
 def test_a_sign_in_that_withholds_says_so_with_the_last_reads_count_and_never_the_line(rows):
     row = withholds(rows, (3, 52))
     assert row.status == "pass" and "what I wrote" not in row.detail + row.hint
-    assert row.detail == "calendar-reader reads calendar.google.com/calendar (+2 hosts), withholding; ok just now, last read withheld 3 of 52 items"
+    assert row.detail == "calendar-reader reads calendar.example/calendar (+2 hosts), withholding; ok just now, last read withheld 3 of 52 items"
     assert withholds(rows).detail.endswith("withholding; ok just now")
     assert withholds(rows, (3, 52)) and withholds(rows, outcome="lapsed").detail.endswith("withholding; lapsed just now")
 

@@ -1,51 +1,47 @@
-"""The address of a list's later pages, from a per-site constant, and the proof that a page is another page."""
+"""A site's entry as the machine's config gives it, which addresses are a list, and the proof that a page is another page."""
 from __future__ import annotations
 
 import re
-import string
+from pathlib import Path
 
 import pytest
 
 from localharness.tools.builtin import browser_pages
-from localharness.tools.builtin.browser_pages import SITES, Site, page_address, turned
+from localharness.tools.builtin.browser_pages import Site, entry, listed, turned
+from localharness.tools.builtin.browser_plugin import Control, SiteEntry
 
-HOST = "https://lists.example/"
-PAGED = Site(re.compile(r"https://lists\.example/box/u/[0-9]+/?"), "#box/p{n}", "https://lists.example/box/u/<n>/")
-
-
-@pytest.fixture
-def paged(monkeypatch):
-    monkeypatch.setitem(SITES, "lists.example", PAGED)
+OLDER = Control(role="button", name="Show earlier items")
+SITES = {"lists.example": SiteEntry(lists=["/box/u/0/", "/box/u/1"], older=OLDER)}
+LIST = "https://lists.example/box/u/0"
 
 
-def test_a_host_with_no_entry_has_no_later_page_and_page_one_is_the_address_as_it_is():
-    assert SITES.get("calendar.google.com") is None and SITES.get("example.org") is None
-    assert page_address("https://example.org/a/b", 2) is None and page_address("https://example.org/a/b", 1) == "https://example.org/a/b"
+def test_a_host_with_no_entry_has_none_and_an_entry_builds_each_address_without_its_closing_slash():
+    assert entry(SITES, "other.example") is None and entry({}, "lists.example") is None and entry(SITES, "") is None
+    site = entry(SITES, "lists.example")
+    assert site == Site(("https://lists.example/box/u/0", "https://lists.example/box/u/1"), OLDER) and set(Site._fields) == {"lists", "older"}
+    assert " or ".join(site.lists) == "https://lists.example/box/u/0 or https://lists.example/box/u/1"
 
 
-def test_an_entry_holds_a_pattern_a_fragment_with_one_hole_and_no_code():
-    for site in SITES.values():
-        assert isinstance(site.lists, re.Pattern) and [f for _, f, *_ in string.Formatter().parse(site.fragment) if f is not None] == ["n"]
-        assert "{" not in site.at and site.fragment.format(n=2).count("{") == 0
-    assert all(isinstance(v, Site) for v in SITES.values()) and set(Site._fields) == {"lists", "fragment", "at"}
+@pytest.mark.parametrize("url", [LIST, LIST + "/", "https://lists.example/box/u/1", "https://lists.example/box/u/1/"])
+def test_an_address_is_listed_with_or_without_one_closing_slash(url):
+    assert listed(entry(SITES, "lists.example"), url)
 
 
-@pytest.mark.parametrize("url", ["https://lists.example/box/u/0", "https://lists.example/box/u/0/", "https://lists.example/box/u/12"])
-def test_the_address_of_pages_two_to_six_is_the_address_with_the_one_fragment_with_or_without_its_closing_slash(paged, url):
-    assert [page_address(url, n) for n in range(2, 7)] == [f"{url}#box/p{n}" for n in range(2, 7)]
-    assert page_address(url, 1) == url and page_address(url, 9999) == f"{url}#box/p9999"
+@pytest.mark.parametrize("url", [
+    "https://other.example/box/u/0", "http://lists.example/box/u/0", "https://lists.example:8443/box/u/0", "https://lists.example:443/box/u/0",
+    "https://user@lists.example/box/u/0", "https://lists.example/box/u/0?a=1", "https://lists.example/box/u/0#inbox",
+    "https://lists.example/box/u/0/x", "https://lists.example/box/u/0//", "https://lists.example/box/u/", "https://lists.example/box/u/2",
+    "https://lists.example/", "https://lists.example", "HTTPS://lists.example/box/u/0", "https://Lists.example/box/u/0",
+    "https://lists.example/box/u/0%2F", "https://lists.example/box/u/%30"])
+def test_an_address_that_is_not_one_of_the_entrys_is_not_listed(url):
+    assert not listed(entry(SITES, "lists.example"), url)
 
 
-@pytest.mark.parametrize("url", ["https://lists.example/box/", "https://lists.example/box/u/0/x", "https://lists.example/box/u/0?a=1",
-                                 "https://lists.example:8443/box/u/0", "https://lists.example/box/u/x", "https://lists.example/",
-                                 "https://other.example/box/u/0"])
-def test_an_address_the_entry_does_not_admit_has_no_later_page_but_is_its_own_page_one(paged, url):
-    assert page_address(url, 2) is None and page_address(url, 6) is None and page_address(url, 1) == url
-
-
-@pytest.mark.parametrize("page", [True, False, "2", 2.0, 0, -1, None])
-def test_a_page_that_is_not_an_int_of_one_or_more_is_no_address(paged, page):
-    assert page_address("https://lists.example/box/u/0", page) is None
+def test_no_pattern_is_built_from_an_entry_and_no_file_of_the_browser_code_names_a_site():
+    assert not any(isinstance(v, re.Pattern) for v in entry(SITES, "lists.example"))
+    src = Path(browser_pages.__file__).parent
+    named = {f.name: re.findall(r"[a-z0-9-]+\.(?:com|org|net|io|dev)\b", f.read_text()) for f in map(src.joinpath, ("browser_pages.py", "browser_expand.py", "browser_signin.py", "browser_plugin.py", "browser_grant.py"))}
+    assert {name: hosts for name, hosts in named.items() if hosts} == {}
 
 
 def k(*names: str) -> frozenset[str]:
@@ -65,18 +61,12 @@ def test_no_rows_is_no_page_and_an_earlier_page_with_no_rows_says_nothing():
 
 
 def test_the_fixed_lines_say_what_each_means_and_those_that_end_a_path_say_not_to_retry():
-    assert "{n}" in browser_pages.NO_MORE and "{at}" in browser_pages.NO_WHERE and "{name}" in browser_pages.NO_LEAVE
-    assert "This does not say the list ends" in browser_pages.NO_PAGING
+    assert "{at}" in browser_pages.NO_WHERE and "{name}" in browser_pages.NO_LEAVE
     assert all(line.endswith("Do not retry in this turn.") for line in (browser_pages.NO_ROWS, browser_pages.NO_NEXT))
 
 
-def test_the_gmail_entry_pages_only_the_inbox_address_with_or_without_its_closing_slash():
-    site = SITES["mail.google.com"]
-    assert site.fragment == "#inbox/p{n}" and site.at == "https://mail.google.com/mail/u/<n>/"
-    assert page_address("https://mail.google.com/mail/u/0", 3) == "https://mail.google.com/mail/u/0#inbox/p3"
-    assert page_address("https://mail.google.com/mail/u/1/", 2) == "https://mail.google.com/mail/u/1/#inbox/p2"
-    assert page_address("https://mail.google.com/mail/u/0/", 1) == "https://mail.google.com/mail/u/0/"
-    for url in ("https://mail.google.com/mail/", "https://mail.google.com/mail/u/0/x", "https://mail.google.com/mail/u/0?a=1",
-                "https://mail.google.com:8443/mail/u/0", "https://mail.google.com/mail/u/0/#inbox"):
-        assert page_address(url, 2) is None
-    assert page_address("https://calendar.google.com/calendar/u/0/r/day", 2) is None
+def test_no_entry_is_one_line_that_names_the_host_says_entries_are_read_at_start_and_does_not_say_the_list_ends():
+    line = browser_pages.NO_ENTRY.format(host="lists.example")
+    assert line == ("There is no entry for lists.example in the machine's config that this session has, so the harness does not know which "
+                    "control turns its pages. Entries are read when a session starts. This does not say the list ends. "
+                    "Do not retry; tell the person.")

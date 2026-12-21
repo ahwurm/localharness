@@ -154,7 +154,7 @@ def test_the_browser_folder_is_write_protected():
 
 
 def test_sign_in_read_serialises():
-    event = SignInRead(sign_in="google", agent="reader", host="calendar.google.com", outcome="lapsed", first_lapse=True)
+    event = SignInRead(sign_in="google", agent="reader", host="calendar.example", outcome="lapsed", first_lapse=True)
     assert EVENT_TYPE_MAP["SignInRead"] is SignInRead
     assert deserialize_event(event.model_dump_json()) == event
 
@@ -172,13 +172,13 @@ async def test_the_owner_hears_of_a_first_lapse_once(fake, first_lapse, backgrou
     ch.background = background
     await ch.start()
     try:
-        event = SignInRead(sign_in="google", agent="reader", host="calendar.google.com", outcome="lapsed",
+        event = SignInRead(sign_in="google", agent="reader", host="calendar.example", outcome="lapsed",
                            first_lapse=first_lapse)
         await bus.publish(event)
         dms = [r for r in fake.log if r[0] == "send" and r[1] == "c10042"]
-        assert [r[2] for r in dms] == [SIGN_IN_LAPSED_LINE.format(sign_in="google", agent="reader", host="calendar.google.com")] * sent
-        assert SIGN_IN_LAPSED_LINE.format(sign_in="google", agent="reader", host="calendar.google.com") == (
-            "Your google sign-in has lapsed, so reader could not read calendar.google.com. "
+        assert [r[2] for r in dms] == [SIGN_IN_LAPSED_LINE.format(sign_in="google", agent="reader", host="calendar.example")] * sent
+        assert SIGN_IN_LAPSED_LINE.format(sign_in="google", agent="reader", host="calendar.example") == (
+            "Your google sign-in has lapsed, so reader could not read calendar.example. "
             "Sign in again on the machine: localharness browser login google")
     finally:
         await ch.stop()
@@ -196,7 +196,7 @@ async def test_a_started_session_gives_a_sign_ins_agent_its_tool_and_loads_it_fr
     _seed(project, "agents", "reader", role="project reader")
     folder = bg.folder(machine, "google")
     bg.make_private(folder)
-    bg.write_grants(folder, (bg.Grant("google", "reader", ("calendar.google.com/calendar",), (), "", "/b/chrome", "2026-12-11T09:00:00Z"),))
+    bg.write_grants(folder, (bg.Grant("google", "reader", ("calendar.example/calendar",), (), "", "/b/chrome", "2026-12-11T09:00:00Z"),))
     rec = _install_recorders(monkeypatch)
     await _drive()
     runner = _one(rec, "runner")

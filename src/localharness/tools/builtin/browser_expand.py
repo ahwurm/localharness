@@ -3,20 +3,24 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
-from localharness.tools.builtin.browser_pages import NO_MORE, NO_PAGING, NO_ROWS, NO_NEXT, NO_WHERE, NOT_READ, SITES, page_address, turned
+from localharness.tools.builtin.browser_pages import NO_ENTRY, NO_NEXT, NO_ROWS, NO_TURN, NO_WHERE, entry, listed, turned
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
 from localharness.tools.builtin.browser_tool import _LEN, _now
 from localharness.tools.builtin.browser_withhold import Window
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
+
+if TYPE_CHECKING:
+    from localharness.tools.builtin.browser_plugin import SiteEntry
 
 VIEW_S, CLICK_S, OPEN_S, STILL_S, POLL_MS = 5, 5, 10, 5, 250
 _SAME = "(a, b) => a === b"
@@ -41,7 +45,8 @@ def _at(url: str) -> str:
 class Numbers:
     """What one run of a reader was shown: a number for each row it could open, given once, which of them work now, which page each list is on and how many pages were turned."""
 
-    def __init__(self) -> None:
+    def __init__(self, sites: Mapping[str, SiteEntry]) -> None:
+        self.sites = sites
         self.of: dict[tuple[str, int, str], int] = {}
         self.row: dict[int, tuple[str, int, str]] = {}
         self.live: set[int] = set()
@@ -50,17 +55,12 @@ class Numbers:
         self.keys: dict[str, dict[int, frozenset[str]]] = {}
         self.turns = 0
 
-    def turn(self, url: str) -> int | tuple[str, str | None, bool]:
-        """The page to read next at `url`, counted; else a refusal as (line, error type, whether to record it)."""
-        if page_address(url, 2) is None:
-            site = SITES.get(urlsplit(url).hostname or "")
-            return (NO_WHERE.format(at=site.at) if site else NO_PAGING, None, True)
-        if (at := _at(url)) not in self.keys:
-            return NOT_READ, "validation_error", True
-        if self.turns >= bg.PAGE_CALLS:
-            return NO_MORE.format(n=bg.PAGE_CALLS), None, False
-        self.turns += 1
-        return self.page[at] + 1
+    def turn(self, url: str) -> str:
+        """The line that says why `url` cannot be turned to its next page."""
+        host = urlsplit(url).hostname or ""
+        if (site := entry(self.sites, host)) is None:
+            return NO_ENTRY.format(host=host)
+        return NO_TURN if listed(site, url) else NO_WHERE.format(at=" or ".join(site.lists))
 
     def spare(self) -> None:
         self.turns -= 1
@@ -184,7 +184,7 @@ class ExpandEmailTool(AccountReadTool):
             await self._record(host, "refused-url")
             return self.err(NOT_SHOWN.format(n=str(n)[:20]))
         url, page, key = known
-        if page_address(url, page) is None:
+        if page > 1 and not ((site := entry(numbers.sites, host)) and listed(site, url)):
             return self.err(MOVED)
         step = Opening(key)
         call = f"expand_email n={n} start_index={{}} for the next window (one more call)".format

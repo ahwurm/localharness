@@ -7,10 +7,7 @@ All notable changes to LocalHarness are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **`account_read` takes `next_page` for a reader you let open rows** — the harness builds the address of the list's next page from a per-site constant (Gmail's inbox only) and loads it, with no click, returning that page's rows numbered; at most five times each time the agent is asked; a site not in the table, or one that ignores the address, says there is no further page. A row of any page it was shown can still be opened.
-
-### Changed
-- **A reader you already let open rows (`localharness browser expand`) can now also read later pages of a list** — `--off` takes both away.
+- **`browser.site_entries`** — machine-level only: which addresses are a list and the name of the button the site gives its older items, for each site host; an entry is checked each time the config is read, `localharness doctor` shows one row for each, and `browser expand` says when your config has no entry for a reader's hosts.
 
 ## [0.39.0] — 2026-12-20
 

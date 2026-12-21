@@ -12,9 +12,10 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from localharness.plugins.api import (
     GLOBAL_ONLY, Availability, Check, CliDescriptor, Plugin, PluginContext, PluginManifest)
@@ -23,9 +24,37 @@ if TYPE_CHECKING:
     from localharness.tools.base import ToolProtocol
 
 
+def _address(value: str) -> str:
+    from localharness.tools.builtin import browser_grant as bg
+
+    try:
+        bg.plain_path(value)
+    except ValueError:
+        raise PydanticCustomError("address", "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part") from None
+    return value
+
+
+def _name(value: str) -> str:
+    if not value.isprintable() or value != value.strip():
+        raise PydanticCustomError("name", "must have no control character and no space at either end")
+    return value
+
+
+class Control(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["button"]
+    name: Annotated[str, Field(min_length=1, max_length=40), AfterValidator(_name)]
+
+
+class SiteEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lists: list[Annotated[str, Field(max_length=80), AfterValidator(_address)]] = Field(min_length=1, max_length=4)
+    older: Control
+
+
 class BrowserConfig(BaseModel):
-    """The `browser:` section. executable_path and sandbox are machine-level only: they choose the program
-    the harness starts and whether it is sandboxed, so a project folder must never set them."""
+    """The `browser:` section. executable_path, sandbox and site_entries are machine-level only: they choose the
+    program the harness starts, whether it is sandboxed and which buttons a visit may click, so a project folder must never set them."""
 
     model_config = ConfigDict(extra="forbid")
     idle_close_s: int = Field(120, ge=1, le=3600,
@@ -34,6 +63,22 @@ class BrowserConfig(BaseModel):
                                  description="Your own Chromium; empty uses the one Playwright installed.")
     sandbox: bool = Field(True, json_schema_extra=GLOBAL_ONLY,
                           description="Launch Chromium sandboxed; false accepts an unsandboxed browser.")
+    site_entries: dict[str, SiteEntry] = Field(default_factory=dict, json_schema_extra=GLOBAL_ONLY,
+                                               description="Machine-level only. For each site host, which addresses are a list and the button that shows its older items.")
+
+    @field_validator("site_entries")
+    @classmethod
+    def _hosts(cls, entries: dict[str, SiteEntry]) -> dict[str, SiteEntry]:
+        from localharness.tools.builtin import browser_grant as bg
+
+        for key in entries:
+            try:
+                if bg.host(key) == key:
+                    continue
+            except ValueError:
+                pass
+            raise PydanticCustomError("host", "{host}: the host must be exact: lower-case ASCII letters, digits, hyphens and dots, no wildcard, port or path", {"host": key})
+        return entries
 
 
 BROWSER_AGENT_PROMPT = (
@@ -167,6 +212,28 @@ def _sign_in_rows(ctx: PluginContext) -> list[Check]:
     return rows
 
 
+def _entry_rows(ctx: PluginContext) -> list[Check]:
+    """One row per entry of `browser.site_entries`: valid and in the file, not that its name ever matched a page."""
+    from localharness.tools.builtin import browser_grant as bg
+    from localharness.tools.builtin.browser_pages import entry
+    from localharness.tools.builtin.browser_signin import plain_url
+
+    readers = [g for f in bg.root(ctx.paths.global_config_dir).glob("*") for g in bg.read_grants(f) if g.expand]
+    rows = []
+    for host in sorted(ctx.config.site_entries):
+        site, using = entry(ctx.config.site_entries, host), [g for g in readers if host in {bg.split_site(x)[0] for x in g.sites}]
+        detail = (f"in the config file, which a running session reads at start; lists at {' or '.join(site.lists)}; "
+                  f'its control for older items is the button named "{site.older.name}"')
+        if not using:
+            row = (f"{detail}; no reader can use it", "localharness browser expand <name> lets a reader of that host use it")
+        elif not any(plain_url(g.sites, a) for g in using for a in site.lists):
+            row = (f"{detail}; its lists lie outside every page a reader may read", "change the entry's lists, or the sign-in's --site")
+        else:
+            row = (f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}", "")
+        rows.append(Check(name=f"browser-entry {host}", status="warn" if row[1] else "pass", detail=row[0], hint=row[1]))
+    return rows
+
+
 def _unreadable(folder: Path) -> Check:
     """The row of a sign-in none of whose readers shows; a folder name nothing has checked is shown quoted, with no command."""
     from localharness.tools.builtin import browser_grant as bg
@@ -209,7 +276,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     counted = isinstance(judged, list) and len(judged) == 2 and all(type(n) is int for n in judged) and 0 <= judged[0] <= judged[1]
     state = f"{decided['outcome']} {_age(decided.get('at', ''))}" if decided else "not read yet"
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
-    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows and pages" if g.expand else "")
+    extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" if g.expand else "")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 
@@ -270,7 +337,7 @@ class BrowserPlugin(Plugin):
                 return ()
             if not grant.expand:
                 return (AccountReadTool(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm),)
-            table = Numbers()
+            table = Numbers(ctx.config.site_entries)
             return tuple(cls(base, grant.name, agent, publish, ctx.config.sandbox, ctx.idle_llm, table)
                          for cls in (AccountReadTool, ExpandEmailTool))
 
@@ -284,12 +351,12 @@ class BrowserPlugin(Plugin):
         rows = [_package_row()]
         if (label := _binary(ctx.config)) is not None:
             return [*rows, Check(name="browser-binary", status="pass", detail=label), *await _launch_rows(ctx.config),
-                    *_sign_in_rows(ctx)]
+                    *_sign_in_rows(ctx), *_entry_rows(ctx)]
         return [*rows,
                 Check(name="browser-binary", status="fail", detail=_missing(ctx.config), hint=_DOWNLOAD_HINT),
                 Check(name="browser-launch", status="skip", detail="needs the binary"),
                 Check(name="browser-sandbox", status="skip", detail="needs the binary"),
-                *_sign_in_rows(ctx)]
+                *_sign_in_rows(ctx), *_entry_rows(ctx)]
 
     def setup_action(self, ctx: PluginContext) -> list[Check]:
         """Playwright's own installer, inheriting this terminal so its progress shows."""

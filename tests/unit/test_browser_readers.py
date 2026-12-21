@@ -18,7 +18,7 @@ from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome
 from tests.unit.test_browser_signin import (  # noqa: F401  (cfg and world are fixtures)
     COOKIE, SIGNED_OUT, URL, browser_file, cfg, make_grant, playwright_there, read, runner, saved, world)
 
-MAIL, INBOX = "mail-reader", "https://mail.google.com/mail"
+MAIL, INBOX = "mail-reader", "https://mail.example/mail"
 LAPSED = Outcome("lapsed", place=SIGNED_OUT)
 SAID = ('Before mail-reader sees a page, the model it runs on reads it and the harness withholds the lines or rows that hold: '
         '"{line}". A model\'s judgment misses sometimes.')
@@ -26,7 +26,7 @@ NO_FILE = f"There is no agent {MAIL} yet. Write {{path}}; the sign-in works once
 
 
 def mail(**fields) -> bg.Grant:
-    return dataclasses.replace(make_grant(), **{"agent": MAIL, "sites": ("mail.google.com/mail",), "contacts": (), **fields})
+    return dataclasses.replace(make_grant(), **{"agent": MAIL, "sites": ("mail.example/mail",), "contacts": (), **fields})
 
 
 def two(cfg, **fields):  # noqa: F811
@@ -50,7 +50,7 @@ def test_a_grant_holds_its_readers_and_one_in_todays_shape_reads_as_its_one(cfg)
     assert bg.read_grants(folder) == (make_grant(), mail(withhold="codes")) == tuple(bg.grants(cfg))
     assert bg.read_grant(folder, MAIL) == bg.for_agent(cfg, MAIL) == mail(withhold="codes") and bg.read_grant(folder, "other") is None
     assert json.loads((folder / "grant.json").read_text())["readers"][1] == {
-        "agent": MAIL, "sites": ["mail.google.com/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes", "expand": False}
+        "agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "signed_out": SIGNED_OUT, "withhold": "codes", "expand": False}
     with pytest.raises(FileExistsError):
         bg.write_grants(folder, (make_grant(),))
     first = make_grant()
@@ -106,21 +106,21 @@ def pair(monkeypatch, cfg):  # noqa: F811
 
 async def test_each_reader_reads_its_own_pages_through_its_own_hosts_and_is_refused_the_others(pair):
     assert "calendar-reader's page" in (await pair.calendar.run(url=URL)).output
-    assert pair.seen == [("calendar-reader", ["calendar.google.com", "ssl.gstatic.com"], URL)]
-    assert (await pair.calendar.run(url=INBOX)).error == "account_read reads only: calendar.google.com/calendar (a plain address, no ? or #)."
-    assert (await pair.mail.run(url=URL)).error == "account_read reads only: mail.google.com/mail (a plain address, no ? or #)."
+    assert pair.seen == [("calendar-reader", ["calendar.example", "static.example"], URL)]
+    assert (await pair.calendar.run(url=INBOX)).error == "account_read reads only: calendar.example/calendar (a plain address, no ? or #)."
+    assert (await pair.mail.run(url=URL)).error == "account_read reads only: mail.example/mail (a plain address, no ? or #)."
     assert len(pair.seen) == 1 and [e.agent for e in pair.sent] == ["calendar-reader", "calendar-reader", MAIL]
     theirs, mine = pair.calendar.info().description, pair.mail.info().description
-    assert "calendar.google.com/calendar" in theirs and "mail.google.com" not in theirs and "withheld" not in theirs
-    assert "mail.google.com/mail" in mine and "calendar" not in mine and "say in your reply how many were withheld" in mine
+    assert "calendar.example/calendar" in theirs and "mail.example" not in theirs and "withheld" not in theirs
+    assert "mail.example/mail" in mine and "calendar" not in mine and "say in your reply how many were withheld" in mine
 
 
 async def test_a_redirect_to_another_readers_pages_returns_nothing(world):  # noqa: F811
-    world.listed.add("mail.google.com")
-    world.redirects[URL] = ["https://mail.google.com/mail/u/0"]
-    assert await read(make_grant()) == Outcome("failed", place="mail.google.com/mail")
-    world.redirects["https://mail.google.com/mail"] = ["https://mail.google.com/mail/u/0"]
-    assert (await read(mail(), "https://mail.google.com/mail")).kind == "ok"
+    world.listed.add("mail.example")
+    world.redirects[URL] = ["https://mail.example/mail/a/0"]
+    assert await read(make_grant()) == Outcome("failed", place="mail.example/mail")
+    world.redirects["https://mail.example/mail"] = ["https://mail.example/mail/a/0"]
+    assert (await read(mail(), "https://mail.example/mail")).kind == "ok"
 
 
 async def test_a_reader_that_was_removed_and_one_whose_grant_no_longer_reads_get_the_same_line(pair, cfg):  # noqa: F811
@@ -177,9 +177,9 @@ def test_doctor_shows_each_reader_with_its_own_last_result_and_the_sign_ins_own_
     folder.chmod(0o755)
     first, second = rows()
     assert first.name == second.name == "sign-in google" and (first.status, second.status) == ("warn", "pass")
-    assert first.detail == "calendar-reader reads calendar.google.com/calendar (+1 hosts); lapsed just now"
+    assert first.detail == "calendar-reader reads calendar.example/calendar (+1 hosts); lapsed just now"
     assert first.hint == f"localharness browser login google; open to other accounts; run chmod -R go-rwx {folder}"
-    assert second.detail == f"{MAIL} reads mail.google.com/mail, withholding; ok just now, last read withheld 3 of 52 items" and second.hint == ""
+    assert second.detail == f"{MAIL} reads mail.example/mail, withholding; ok just now, last read withheld 3 of 52 items" and second.hint == ""
 
 
 def test_doctor_shows_a_sign_in_whose_grant_cannot_be_read_and_quotes_a_folder_whose_name_is_not_one(rows, cfg):  # noqa: F811
@@ -253,7 +253,7 @@ def run(cfg, *args):  # noqa: F811
     return runner.invoke(browser_cmd.app, [*args, "--config-dir", str(cfg)])
 
 
-def add(cfg, *extra, site="mail.google.com/mail"):  # noqa: F811
+def add(cfg, *extra, site="mail.example/mail"):  # noqa: F811
     return run(cfg, "login", "google", "--agent", MAIL, *(("--site", site) if site else ()), *extra)
 
 
@@ -265,11 +265,11 @@ def test_a_reader_whose_pages_read_at_once_is_added_after_one_question_with_no_w
     got = add(cfg, "--withhold", "sign-in codes")
     assert got.exit_code == 0, got.output
     assert got.output.splitlines() == [
-        "Sign-in google is read by: calendar-reader (calendar.google.com/calendar).",
-        "mail-reader would read as you, at any time, without asking: mail.google.com/mail",
+        "Sign-in google is read by: calendar-reader (calendar.example/calendar).",
+        "mail-reader would read as you, at any time, without asking: mail.example/mail",
         "  hosts those pages may contact: none",
         '  withheld before it sees a page: "sign-in codes"',
-        "mail-reader can now read mail.google.com/mail through sign-in google. What it reads goes to the agent that asked, which can use the web.",
+        "mail-reader can now read mail.example/mail through sign-in google. What it reads goes to the agent that asked, which can use the web.",
         SAID.format(line="sign-in codes"), NO_FILE.format(path=cfg / "agents" / "mail-reader.yaml")]
     assert desk.asked == [("Let mail-reader read these pages through sign-in google?", False)]
     assert desk.reads == [(MAIL, INBOX, False, False), (MAIL, INBOX, True, True)] and desk.windows == []
@@ -291,18 +291,18 @@ def test_a_sign_in_in_todays_shape_gains_a_reader_and_reads_as_both(desk, cfg): 
 
 def test_a_site_the_profile_has_not_opened_gets_the_window_and_is_added_when_it_then_reads(desk, cfg):  # noqa: F811
     folder = saved(cfg)
-    desk.answers[INBOX] = [LAPSED, Outcome("ok", "t", refused=("play.google.com",))]
+    desk.answers[INBOX] = [LAPSED, Outcome("ok", "t", refused=("play.example",))]
     got = add(cfg)
     assert got.exit_code == 0, got.output
-    assert ("Sign-in google has not opened mail.google.com yet. Open it in the window, then close the window. "
+    assert ("Sign-in google has not opened mail.example yet. Open it in the window, then close the window. "
             "If it asks you to sign in, do.") in got.output.splitlines()
     assert ("If it was incomplete, remove this reader (localharness browser forget google --agent mail-reader) and add it again "
             "with the ones you recognise as --contact.") in got.output
     (window,) = desk.windows
     assert window.held and f"--user-data-dir={folder / 'profile'}" in window.argv and not (folder / "grant.html").exists()
-    assert ("Sign-in google is also read by: calendar-reader (calendar.google.com/calendar). Closing this window ends the visit. "
+    assert ("Sign-in google is also read by: calendar-reader (calendar.example/calendar). Closing this window ends the visit. "
             "mail-reader is added only if its pages then read.") in window.page
-    assert '<a href="https://mail.google.com/mail">Open mail.google.com</a>' in window.page and window.page.count("<a ") == 1
+    assert '<a href="https://mail.example/mail">Open mail.example</a>' in window.page and window.page.count("<a ") == 1
     assert "The agent mail-reader will be able to read these pages" in window.page and "The agent calendar-reader" not in window.page
     assert [r[2:] for r in desk.reads] == [(False, False), (True, True), (True, True)] and len(bg.read_grants(folder)) == 2
 
@@ -334,7 +334,7 @@ def test_with_no_screen_a_reader_that_reads_at_once_is_added_and_one_that_needs_
     desk.answers[INBOX] = [LAPSED]
     got = add(cfg)
     assert (got.exit_code, got.output.splitlines()[-1]) == (
-        2, "Sign-in google has not opened mail.google.com yet, and opening it needs a screen on this machine; there is none. "
+        2, "Sign-in google has not opened mail.example yet, and opening it needs a screen on this machine; there is none. "
            "Nothing was granted.")
     assert desk.windows == [] and len(bg.read_grants(folder)) == 1
     desk.answers.clear()
@@ -342,7 +342,7 @@ def test_with_no_screen_a_reader_that_reads_at_once_is_added_and_one_that_needs_
     assert run(cfg, "login", "google").output == "Signing in needs a screen on this machine; there is none.\n"
 
 
-def refused(desk, cfg, *extra, site="mail.google.com/mail"):  # noqa: F811
+def refused(desk, cfg, *extra, site="mail.example/mail"):  # noqa: F811
     folder = bg.folder(cfg, "google")
     before = (folder / "grant.json").read_text()
     got = add(cfg, *extra, site=site)
@@ -370,7 +370,7 @@ def test_an_add_stops_before_its_question_for_a_browser_that_does_not_pass_or_a_
     assert refused(desk, cfg) == (1, "/b/chrome is not a browser binary.") and desk.reads == desk.asked == []
     desk.trusted = None
     desk.signed_out = Outcome("failed")
-    assert refused(desk, cfg) == (1, "Could not load mail.google.com to see where it sends a signed-out visitor. Check the network, "
+    assert refused(desk, cfg) == (1, "Could not load mail.example to see where it sends a signed-out visitor. Check the network, "
                                      "then run the same command again.") and desk.asked == []
     desk.signed_out = bg.BrowserRefused("/b/chrome could not start.")
     assert refused(desk, cfg) == (1, "/b/chrome could not start.") and desk.asked == []
@@ -394,16 +394,16 @@ def test_a_no_a_grant_that_changed_meanwhile_and_a_ninth_reader_add_nothing(desk
 def test_an_agent_that_reads_another_sign_in_is_refused_with_the_two_commands_that_move_it(desk, cfg):  # noqa: F811
     saved(cfg)
     line = "a 'b' $c"
-    saved(cfg, dataclasses.replace(mail(withhold=line), name="mailbox", contacts=("play.google.com",)))
+    saved(cfg, dataclasses.replace(mail(withhold=line), name="mailbox", contacts=("play.example",)))
     got = add(cfg, site=None)
     head, command = got.output.strip().split(", then: ")
     assert got.exit_code == 1 and head == ("Agent mail-reader already reads through sign-in mailbox; one agent has one sign-in. "
                                            "To move it here: localharness browser forget mailbox")
-    assert shlex.split(command) == ["localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.google.com/mail",
-                                    "--contact", "play.google.com", "--withhold", line]
-    typed = add(cfg, "--withhold", "", site="mail.google.com/mail/u").output.strip().split(", then: ")[1]
-    assert shlex.split(typed) == ["localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.google.com/mail/u",
-                                  "--contact", "play.google.com"]
+    assert shlex.split(command) == ["localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.example/mail",
+                                    "--contact", "play.example", "--withhold", line]
+    typed = add(cfg, "--withhold", "", site="mail.example/mail/a").output.strip().split(", then: ")[1]
+    assert shlex.split(typed) == ["localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.example/mail/a",
+                                  "--contact", "play.example"]
     bg.write_grants(bg.folder(cfg, "mailbox"), (make_grant(name="mailbox", agent="other"), dataclasses.replace(mail(), name="mailbox")),
                     replace=True)
     assert "localharness browser forget mailbox --agent mail-reader, then: " in add(cfg).output
@@ -429,10 +429,10 @@ def test_the_question_says_the_strongest_true_thing_about_a_reader_on_the_same_h
 def test_the_question_names_a_contact_host_another_reader_reads_and_shows_hosts_and_no_line(desk, cfg):  # noqa: F811
     saved(cfg)
     desk.says = False
-    got = add(cfg, "--contact", "calendar.google.com", "--contact", "play.google.com")
-    assert got.output.splitlines()[2:5] == ["  hosts those pages may contact: calendar.google.com, play.google.com",
+    got = add(cfg, "--contact", "calendar.example", "--contact", "play.example")
+    assert got.output.splitlines()[2:5] == ["  hosts those pages may contact: calendar.example, play.example",
                                             "  withheld before it sees a page: nothing",
-                                            "Its pages can connect to calendar.google.com, where calendar-reader reads."]
+                                            "Its pages can connect to calendar.example, where calendar-reader reads."]
 
 
 # --- login: a sign-in with several readers ---------------------------------------------------
@@ -443,15 +443,15 @@ def test_the_name_alone_renews_every_reader_with_a_link_each(desk, cfg):  # noqa
     got = run(cfg, "login", "google")
     assert got.exit_code == 0, got.output
     assert got.output.splitlines() == [
-        "Waiting for you to sign in to calendar.google.com in the window that opened. Closing it without signing in cancels.",
-        "Signed in. calendar-reader can now read calendar.google.com/calendar. What it reads goes to the agent that asked, which can use the web.",
+        "Waiting for you to sign in to calendar.example in the window that opened. Closing it without signing in cancels.",
+        "Signed in. calendar-reader can now read calendar.example/calendar. What it reads goes to the agent that asked, which can use the web.",
         f"There is no agent calendar-reader yet. Write {cfg / 'agents' / 'calendar-reader.yaml'}; the sign-in works once it exists.",
-        "Signed in. mail-reader can now read mail.google.com/mail. What it reads goes to the agent that asked, which can use the web.",
+        "Signed in. mail-reader can now read mail.example/mail. What it reads goes to the agent that asked, which can use the web.",
         SAID.format(line="codes"), NO_FILE.format(path=cfg / "agents" / "mail-reader.yaml")]
     (window,) = desk.windows
-    assert window.held and window.page.count("<a ") == 2 and 'href="https://mail.google.com/mail">Sign in at mail.google.com</a>' in window.page
+    assert window.held and window.page.count("<a ") == 2 and 'href="https://mail.example/mail">Sign in at mail.example</a>' in window.page
     assert "Closing it without signing in cancels. Open each link once.</p>" in window.page
-    assert [r[:2] for r in desk.reads] == [("calendar-reader", "https://calendar.google.com/calendar"), (MAIL, INBOX)]
+    assert [r[:2] for r in desk.reads] == [("calendar-reader", "https://calendar.example/calendar"), (MAIL, INBOX)]
     assert [bg.read_last(folder, a)["decided"]["outcome"] for a in ("calendar-reader", MAIL)] == ["ok", "ok"] and not bg.lapsed(folder)
     audit = desk.audit.read_text()
     assert '"path":"browser.sign-ins.google.calendar-reader"' in audit and '"path":"browser.sign-ins.google.mail-reader"' in audit
@@ -464,13 +464,13 @@ def test_a_renewal_renews_the_readers_that_read_and_names_the_one_that_does_not(
     desk.answers[INBOX] = Outcome("failed", status=503)
     got = run(cfg, "login", "google")
     assert got.exit_code == 0, got.output
-    assert got.output.splitlines()[-1] == ("mail-reader could not read mail.google.com/mail. Run the same command again, or to drop it: "
+    assert got.output.splitlines()[-1] == ("mail-reader could not read mail.example/mail. Run the same command again, or to drop it: "
                                            "localharness browser forget google --agent mail-reader")
-    assert "Signed in. calendar-reader can now read calendar.google.com/calendar." in got.output and "Signed in. mail-reader" not in got.output
+    assert "Signed in. calendar-reader can now read calendar.example/calendar." in got.output and "Signed in. mail-reader" not in got.output
     assert bg.read_last(folder, "calendar-reader")["decided"]["outcome"] == "ok"
     assert list(bg.read_last(folder, MAIL)) == ["attempt"] and bg.read_last(folder, MAIL)["attempt"]["outcome"] == "failed"
     assert not bg.lapsed(folder) and "browser.sign-ins.google.mail-reader" not in desk.audit.read_text()
-    desk.answers["https://calendar.google.com/calendar"] = LAPSED
+    desk.answers["https://calendar.example/calendar"] = LAPSED
     before = (folder / "last-calendar-reader.json").read_text()
     none = run(cfg, "login", "google")
     assert (none.exit_code, none.output.splitlines()[-1]) == (2, "Sign-in not renewed. Run the same command again to retry.")
@@ -480,17 +480,17 @@ def test_a_renewal_renews_the_readers_that_read_and_names_the_one_that_does_not(
 def test_a_refusal_says_the_fact_and_then_the_commands_that_do_what_was_asked(desk, cfg):  # noqa: F811
     folder = two(cfg, withhold="codes")
     several = "Sign-in google has 2 readers: calendar-reader, mail-reader. Say which with --agent, or name a new agent to add one.\n"
-    assert run(cfg, "login", "google", "--site", "mail.google.com/other").output == several
+    assert run(cfg, "login", "google", "--site", "mail.example/other").output == several
     assert run(cfg, "login", "google", "--withhold", "x").output == several
-    assert run(cfg, "login", "google", "--agent", MAIL, "--site", "mail.google.com/other").output == (
-        "sign-in google reads mail.google.com/mail; you asked for mail.google.com/other. To change it: localharness browser forget google "
-        "--agent mail-reader, then: localharness browser login google --agent mail-reader --site mail.google.com/other --withhold codes\n")
+    assert run(cfg, "login", "google", "--agent", MAIL, "--site", "mail.example/other").output == (
+        "sign-in google reads mail.example/mail; you asked for mail.example/other. To change it: localharness browser forget google "
+        "--agent mail-reader, then: localharness browser login google --agent mail-reader --site mail.example/other --withhold codes\n")
     assert run(cfg, "login", "google", "--agent", MAIL, "--withhold", "a b").output == (
         "sign-in google withholds \"codes\"; you asked for \"a b\". To change it: localharness browser withhold google --agent mail-reader 'a b'\n")
     bg.write_grants(folder, (make_grant(),), replace=True)
-    assert run(cfg, "login", "google", "--site", "mail.google.com/mail").output == (
-        "sign-in google reads calendar.google.com/calendar; you asked for mail.google.com/mail. To let another agent read these pages: "
-        "localharness browser login google --agent <name> --site mail.google.com/mail. To change it: localharness browser forget google, "
+    assert run(cfg, "login", "google", "--site", "mail.example/mail").output == (
+        "sign-in google reads calendar.example/calendar; you asked for mail.example/mail. To let another agent read these pages: "
+        "localharness browser login google --agent <name> --site mail.example/mail. To change it: localharness browser forget google, "
         "then sign in again.\n")
     assert desk.reads == desk.windows == [] and bg.read_grants(folder) == (make_grant(),)
 
@@ -506,7 +506,7 @@ def test_forget_with_an_agent_removes_that_reader_and_prints_the_command_that_pu
     said, command = got.output.splitlines()
     assert got.exit_code == 0 and said == "mail-reader no longer reads through sign-in google." and command.startswith("To put it back: ")
     assert shlex.split(command.removeprefix("To put it back: ")) == [
-        "localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.google.com/mail", "--withhold", "it's $mine"]
+        "localharness", "browser", "login", "google", "--agent", MAIL, "--site", "mail.example/mail", "--withhold", "it's $mine"]
     assert bg.read_grants(folder) == (make_grant(),) and (folder / "profile").is_dir()
     assert sorted(p.name for p in folder.glob("last-*.json")) == ["last-calendar-reader.json", "last-mail-reader.json"]
     audit = desk.audit.read_text()
@@ -543,9 +543,9 @@ def test_forgetting_a_sign_in_prints_the_command_that_makes_each_reader_again(de
     got = run(cfg, "forget", "google")
     assert got.output.splitlines() == [
         "Removed sign-in google. The site still counts this browser as signed in until you sign it out there.",
-        "To make this sign-in again: localharness browser login google --agent calendar-reader --site calendar.google.com/calendar "
-        "--contact ssl.gstatic.com",
-        "To make this sign-in again: localharness browser login google --agent mail-reader --site mail.google.com/mail --withhold codes"]
+        "To make this sign-in again: localharness browser login google --agent calendar-reader --site calendar.example/calendar "
+        "--contact static.example",
+        "To make this sign-in again: localharness browser login google --agent mail-reader --site mail.example/mail --withhold codes"]
     assert not folder.exists() and desk.audit.read_text().count('"path":"browser.sign-ins.google.') == 2
 
 

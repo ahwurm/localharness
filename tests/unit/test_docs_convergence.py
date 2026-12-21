@@ -182,6 +182,10 @@ def test_machine_only_list_live():
     assert check_machine_only_list(_read("SECURITY.md")) == []
 
 
+def test_machine_only_list_holds_the_browser_entries_in_code_and_in_security_md():
+    assert "browser.site_entries" in machine_only_code_set() and "`browser.site_entries`" in _read("SECURITY.md")
+
+
 def test_machine_only_list_bites():
     code = machine_only_code_set()
     good = f"{MACHINE_ONLY_HEADING}\n\nA project cannot set these.\n\n" + "".join(

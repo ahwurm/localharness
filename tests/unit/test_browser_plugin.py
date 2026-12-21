@@ -1206,8 +1206,8 @@ def test_the_module_imports_and_the_help_prints_with_no_home_directory(monkeypat
     assert "into Playwright's cache)" in fresh.setup_help()
 
 
-def test_the_program_and_the_sandbox_are_machine_level_only():
-    assert global_only_paths(BrowserConfig) == {"executable_path", "sandbox"}
+def test_the_program_the_sandbox_and_the_entries_are_machine_level_only():
+    assert global_only_paths(BrowserConfig) == {"executable_path", "sandbox", "site_entries"}
 
 
 def test_settings_defaults_and_bounds():
@@ -1796,3 +1796,141 @@ async def test_after_the_session_ends_the_label_falls_back_to_the_name_set(cache
     assert channel._ask_frame("r1", request).untrusted_ingest is True
     channel.reset_session()
     assert channel._ask_frame("r1", request).untrusted_ingest is False
+
+
+# --- a site's entry: the key, its validation, and doctor's rows -------------------------------------------
+
+from localharness.config.loader import ConfigLoader  # noqa: E402
+from localharness.tools.builtin.browser_plugin import Control, SiteEntry  # noqa: E402
+
+ENTRY = {"lists.example": {"lists": ["/box/u/0/", "/box/u/1/"], "older": {"role": "button", "name": "Show earlier items"}}}
+
+
+def entry_errors(entries) -> list[tuple[tuple, str]]:
+    with pytest.raises(ValidationError) as caught:
+        BrowserConfig.model_validate({"site_entries": entries})
+    return [(e["loc"], e["msg"]) for e in caught.value.errors()]
+
+
+def entry_with(**change):
+    return {"lists.example": {**ENTRY["lists.example"], **change}}
+
+
+def test_the_key_is_machine_level_only_and_the_example_entry_loads():
+    assert "site_entries" in global_only_paths(BrowserConfig)
+    loaded = BrowserConfig.model_validate({"site_entries": ENTRY}).site_entries["lists.example"]
+    assert loaded == SiteEntry(lists=["/box/u/0/", "/box/u/1/"], older=Control(role="button", name="Show earlier items"))
+    assert BrowserConfig().site_entries == {}
+
+
+HOST_LINE = "{}: the host must be exact: lower-case ASCII letters, digits, hyphens and dots, no wildcard, port or path"
+ADDRESS_LINE = "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part"
+NAME_LINE = "must have no control character and no space at either end"
+AT = ("site_entries", "lists.example")
+
+
+@pytest.mark.parametrize("entries, loc, line", [
+    ({host: ENTRY["lists.example"]}, ("site_entries",), HOST_LINE.format(host))
+    for host in ("Lists.example", "lists.example.", "*.example", "lists.example:8443", "lists.example/box", "liſts.example")
+] + [
+    (entry_with(lists=[path]), (*AT, "lists", 0), ADDRESS_LINE)
+    for path in ("box/u/0/", "/box//u/", "/box/./u/", "/box/../u/", "/box/u/0?x=1", "/box/u/0#p", "/box/%20", "/box/u/0//")
+] + [
+    (entry_with(older={"role": "button", "name": name}), (*AT, "older", "name"), NAME_LINE)
+    for name in (" Older", "Older ", "Old\ner", "Old\x1ber")
+] + [
+    (entry_with(lists=[]), (*AT, "lists"), "List should have at least 1 item after validation, not 0"),
+    (entry_with(lists=["/a/"] * 5), (*AT, "lists"), "List should have at most 4 items after validation, not 5"),
+    (entry_with(lists=["/" + "a" * 80]), (*AT, "lists", 0), "String should have at most 80 characters"),
+    (entry_with(lists=[3]), (*AT, "lists", 0), "Input should be a valid string"),
+    (entry_with(older={"role": "button", "name": ""}), (*AT, "older", "name"), "String should have at least 1 character"),
+    (entry_with(older={"role": "button", "name": "a" * 41}), (*AT, "older", "name"), "String should have at most 40 characters"),
+    (entry_with(older={"role": "button", "name": 7}), (*AT, "older", "name"), "Input should be a valid string"),
+    (entry_with(older={"role": "link", "name": "Older"}), (*AT, "older", "role"), "Input should be 'button'"),
+    (entry_with(older={"name": "Older"}), (*AT, "older", "role"), "Field required"),
+    ({"lists.example": {"lists": ["/box/"]}}, (*AT, "older"), "Field required"),
+    (entry_with(extra=1), (*AT, "extra"), "Extra inputs are not permitted"),
+    (entry_with(older={"role": "button", "name": "Older", "selector": "#x"}), (*AT, "older", "selector"), "Extra inputs are not permitted"),
+])
+def test_each_refusal_of_an_entry_has_its_line_at_the_field_that_has_it(entries, loc, line):
+    assert entry_errors(entries)[0] == (loc, line)
+
+
+def test_an_address_may_end_in_one_slash_and_a_dotted_name_is_a_name():
+    entry = entry_with(lists=["/a/b", "/a/b/", "/a.b_c~d-e/"], older={"role": "button", "name": "Show 2 more… (older)"})
+    assert BrowserConfig.model_validate({"site_entries": entry}).site_entries["lists.example"].lists == ["/a/b", "/a/b/", "/a.b_c~d-e/"]
+
+
+def test_a_typo_in_an_entry_turns_the_browser_plugin_off_with_one_line_that_names_the_field(home):
+    (home / "config.yaml").write_text(yaml.safe_dump({"version": "1", "browser": {"site_entries": entry_with(older={"role": "link", "name": "x"})}}))
+    resolution = resolve_mod.resolve(ConfigLoader(config_dir=home))
+    assert "browser" not in resolution.settings
+    assert ("plugin browser: invalid settings — browser.site_entries.lists.example.older.role: Input should be 'button'",) == resolution.warnings
+
+
+def test_a_projects_own_browser_section_cannot_set_it_and_an_agent_file_cannot_either():
+    from localharness.config.plugin_sections import merge_plugin_layers
+
+    mine = {"site_entries": ENTRY}
+    merged, dropped = merge_plugin_layers("browser", (None, None, mine, None), global_only=global_only_paths(BrowserConfig),
+                                          layer_files=("g", "go", "w/config.yaml", "wo"))
+    assert merged == {} and dropped == ["ignoring browser.site_entries in w/config.yaml: only the global config may set it"]
+    assert merge_plugin_layers("browser", (mine, None, mine, None), global_only=global_only_paths(BrowserConfig),
+                               layer_files=("g", "go", "w", "wo"))[0] == mine
+    assert BrowserPlugin.AgentConfigModel is None
+    with pytest.raises(resolve_mod._Unusable, match="it takes no settings, but `agent.browser:` sets site_entries"):
+        resolve_mod._validate(BrowserPlugin.AgentConfigModel, {"site_entries": ENTRY}, "agent.browser")
+
+
+def test_the_plugins_models_import_only_pydantic_and_the_plugin_api():
+    import ast
+
+    tree = ast.parse(Path(browser_plugin.__file__).read_text())
+    top = {n.module for n in tree.body if isinstance(n, ast.ImportFrom)} | {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+    assert not {m for m in top if m and m.startswith("localharness.tools")}
+
+
+from localharness.tools.builtin import browser_grant as bg  # noqa: E402
+from tests.unit.test_browser_readers import MAIL, mail  # noqa: E402
+from tests.unit.test_browser_signin import make_grant  # noqa: E402
+
+
+@pytest.fixture
+def machine(tmp_path):
+    return tmp_path / "cfg"
+
+
+def entry_rows(cfg, entries, *, expand=True, sites=("mail.example/mail",)):
+    folder = bg.folder(cfg, "google")
+    bg.make_private(folder)
+    bg.write_grants(folder, (make_grant(), mail(expand=expand, sites=sites)), replace=True)
+    (cfg / "agents").mkdir(parents=True, exist_ok=True)
+    for agent in ("calendar-reader", MAIL):
+        (cfg / "agents" / f"{agent}.yaml").write_text(f"name: {agent}\n")
+    ctx = SimpleNamespace(paths=SimpleNamespace(global_config_dir=cfg, workspace=None),
+                          config=BrowserConfig.model_validate({"site_entries": entries}))
+    return browser_plugin._entry_rows(ctx)
+
+
+MAIL_ENTRY = {"mail.example": {"lists": ["/mail/inbox/", "/mail/box/1"], "older": {"role": "button", "name": "Show earlier items"}}}
+
+
+def test_doctor_shows_a_valid_entry_a_reader_with_expand_can_use_as_a_pass_that_says_when_it_is_read(machine):
+    (row,) = entry_rows(machine, MAIL_ENTRY)
+    assert (row.name, row.status, row.hint) == ("browser-entry mail.example", "pass", "")
+    assert row.detail == ('in the config file, which a running session reads at start; lists at https://mail.example/mail/inbox or '
+                          'https://mail.example/mail/box/1; its control for older items is the button named "Show earlier items"; '
+                          f"read by {MAIL}")
+
+
+def test_doctor_warns_when_no_reader_with_expand_has_the_host_and_when_its_lists_lie_outside_every_page_one_may_read(machine):
+    (row,) = entry_rows(machine, MAIL_ENTRY, expand=False)
+    assert row.status == "warn" and row.detail.endswith("; no reader can use it") and "read by" not in row.detail
+    assert row.hint == "localharness browser expand <name> lets a reader of that host use it"
+    (row,) = entry_rows(machine, {"other.example": MAIL_ENTRY["mail.example"]})
+    assert row.status == "warn" and row.detail.endswith("; no reader can use it")
+    outside = {"mail.example": {**MAIL_ENTRY["mail.example"], "lists": ["/elsewhere/"]}}
+    (row,) = entry_rows(machine, outside)
+    assert row.status == "warn" and row.detail.endswith("; its lists lie outside every page a reader may read")
+    assert row.hint == "change the entry's lists, or the sign-in's --site"
+    assert entry_rows(machine, {}) == []
