@@ -1454,9 +1454,12 @@ def calls(tree, attr: str):
 def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_the_turn_and_the_moving_go_through_it():
     found = [(name, *call) for name, tree in trees().items() for call in calls(tree, "click")]
     assert {(name, fn) for name, fn, _ in found} == {("browser_expand", "click_once")} and len({line for *_, line in found}) == 1
-    for module, owner in (("browser_expand", "Opening"), ("browser_expand", "Turn"), ("browser_move", "Moving")):
+    for module, owner, through in (("browser_expand", "Opening", "click_once"), ("browser_expand", "Turn", "click_once"),
+                                   ("browser_move", "Moving", "_select"), ("browser_move", "PuttingBack", "_select")):
         cls = next(n for n in trees()[module].body if isinstance(n, ast.ClassDef) and n.name == owner)
-        assert any(isinstance(n, ast.Name) and n.id == "click_once" for n in ast.walk(cls)), owner
+        assert any(isinstance(n, ast.Name) and n.id == through for n in ast.walk(cls)), owner
+    select = next(n for n in trees()["browser_move"].body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_select")
+    assert any(isinstance(n, ast.Name) and n.id == "click_once" for n in ast.walk(select))
     tree = trees()["browser_expand"]
     once = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "click_once")
     assert [a.attr for a in ast.walk(once) if isinstance(a, ast.Attribute) and a.attr == "click"] == ["click"]
@@ -1476,7 +1479,10 @@ def test_a_key_is_pressed_in_exactly_one_function_and_only_a_key_the_entry_names
              and isinstance(n.value, ast.Constant)}
     assert set(fixed.values()) <= {"Enter", "Escape"} and len(fixed) == len({t for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
                                                                            if isinstance(t, ast.Name) and t.id in {"CHOOSE", "CLOSE"}})
-    assert {fn for t in trees().values() for fn, _ in calls(t, "insert_text")} <= {"_menu"}
+    assert [fn for t in trees().values() for fn, _ in calls(t, "insert_text")] == ["_menu"]
+    menu = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_menu")
+    texts = [n for n in ast.walk(menu) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "insert_text"]
+    assert [[a.id for a in n.args] for n in texts] == [["place"]]
 
 
 def test_nothing_types_fills_hovers_taps_or_dispatches_an_event_and_the_pointer_only_moves_and_wheels_in_the_tool_and_only_the_move_module_has_a_keyboard():

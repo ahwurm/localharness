@@ -241,7 +241,7 @@ async def test_a_cause_word_goes_to_the_event_and_the_stamp_and_not_to_the_model
 
     mail.visit = visit
     got = await ask(mail)
-    assert got.error == ROW_SHUT and mail.sent[-1].stopped == "id"
+    assert got.error == ROW_SHUT.format(menu="") and mail.sent[-1].stopped == "id"
     assert mail.last()["attempt"]["stopped"] == "id"
 
 
@@ -358,3 +358,25 @@ async def test_a_settle_that_raises_still_lets_the_visit_be_recorded(mail):
     mail.visit = visit
     got = await mail.move._through(bg.read_grant(mail.folder, AGENT), LIST, 0, 20000, 1e9, str, step=spy)
     assert got.success and len(mail.sent) == 1
+
+
+async def test_a_label_move_tells_where_to_look_and_a_menu_that_showed_no_one_entry_says_so(mail):
+    mail.set(places=("archive", "Taxes"))
+    await mail.show("a", "b")
+    mail.visit = pressing("unproved", place="Taxes")
+    assert "look in Taxes, the archive and the bin and in the list" in (await ask(mail, "a", "Taxes")).error
+    mail.numbers._halt = None
+
+    async def visit(step):
+        step.click_asked()
+        step.stopped = "entry"
+        return Outcome("failed", why="shut")
+
+    mail.visit = visit
+    assert (await ask(mail, "b", "Taxes")).error == ROW_SHUT.format(menu=", or the menu showed no one entry named Taxes")
+
+
+async def test_a_place_the_entry_refuses_as_a_label_is_refused_each_call(mail):
+    mail.set(places=("archive", "Dump"))
+    await mail.show("a")
+    assert (await ask(mail, "a", "Dump")).error == NO_PLACE.format(to="Dump", places="archive, Dump") and mail.numbers._asked == 0

@@ -30,7 +30,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
 NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the plugin's own download is a headless shell). "
               "Install Chrome, set browser.executable_path, or run: {python} -m playwright install chromium")
 MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS, PAGE_CALLS, TURN_CLICKS = 8, 200, 8, 5, 5, 50
-MOVE_CALLS, MOVES_DAY, MOVES_KEPT, RECORD_MAX, LIST_MAX = 10, 50, 200, 128 << 10, 200
+MOVE_CALLS, MOVES_DAY, MOVES_KEPT, RECORD_MAX, LIST_MAX, PLACE_MAX = 10, 50, 200, 128 << 10, 200, 40
 IDENT = re.compile(r"[0-9a-z]{8,40}")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _LIST = re.compile(r"https://[a-z0-9.-]+/[A-Za-z0-9._~/-]*")
@@ -123,9 +123,10 @@ def withhold_ok(value: str) -> str:
 
 
 def place_ok(value: str) -> str:
-    """A place a reader may move mails to: only `archive`."""
-    if value != "archive":
-        raise ValueError("The only place is archive.")
+    """A place a reader may move mails to: `archive`, or a label's name of letters, digits, spaces and . _ -."""
+    if not (isinstance(value, str) and 0 < len(value) <= PLACE_MAX and value[0].isalnum() and value[-1] != " "
+            and all(c.isalnum() or c in " ._-" for c in value)):
+        raise ValueError(f"A place is up to {PLACE_MAX} letters, digits, spaces and . _ - ; a label with / & ( ) : ' ? or another mark cannot be a place.")
     return value
 
 
@@ -258,13 +259,16 @@ def open_move(folder: Path, line: dict) -> int:
     """Writes `line` as the next move, `pending`, and keeps the last MOVES_KEPT; the sign-in's lock is held."""
     lines = _lines(folder)
     seq = 1 + max((d["seq"] for d in lines if type(d.get("seq")) is int), default=0)
-    _write(folder, [*lines, {"seq": seq, "at": now(), **line, "result": "pending"}][-MOVES_KEPT:])
+    lines.append({"seq": seq, "at": now(), **line, "result": "pending"})
+    kept = {d["seq"] for d in [d for d in lines if "place" in d][-MOVES_KEPT:] if type(d.get("seq")) is int}
+    _write(folder, [d for d in lines if d.get("seq") in kept or "place" not in d and "seq" not in d])
     return seq
 
 
 def edit_move(folder: Path, seq: int, **fields) -> None:
-    """Sets `fields` on move `seq`; the sign-in's lock is held."""
-    _write(folder, [{**d, **fields} if d.get("seq") == seq else d for d in _lines(folder)])
+    """Sets `fields` on move `seq`, or with `back` among them adds the line that says it was put back; the sign-in's lock is held."""
+    lines = _lines(folder)
+    _write(folder, [*lines, {"seq": seq, **fields}] if "back" in fields else [{**d, **fields} if d.get("seq") == seq and "place" in d else d for d in lines])
 
 
 def _move_ok(d: dict) -> bool:
@@ -278,7 +282,9 @@ def _move_ok(d: dict) -> bool:
 
 def read_moves(folder: Path) -> list[dict]:
     """The moves in the order made; a line whose id, place, agent, key or list is not as written is left out."""
-    return [d for d in _lines(folder) if _move_ok(d)]
+    lines = _lines(folder)
+    back = {d["seq"]: d["back"] for d in lines if "back" in d and "place" not in d and type(d.get("seq")) is int}
+    return [{**d, **({"back": back[d["seq"]]} if d["seq"] in back else {})} for d in lines if _move_ok(d)]
 
 
 def moved_since(folder: Path) -> list[str]:

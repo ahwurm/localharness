@@ -1,25 +1,30 @@
 """Moving one mail by its number: the tick of one row, the site's own key, the proof by the order of the rows, and the lines that say how it ended."""
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urldefrag, urlsplit
 
+from localharness.core.filelock import LockHeld
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import _SAME, VIEW_S, Refused, Turn, click_once
 from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, entry, listed, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
-from localharness.tools.builtin.browser_rows import box_text, ident_of, page_box, page_rows, page_state, row_key
-from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, Reads, plain_url
+from localharness.tools.builtin.browser_rows import (
+    box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key)
+from localharness.tools.builtin.browser_signin import LAPSED, WITHHOLDS, AccountReadTool, Outcome, Reads, guarded_visit, plain_url
 from localharness.tools.builtin.browser_tool import _now, rest_pointer
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
-STATE_S, MOVE_S, SETTLE_S, TAIL_S = 3, 10, 3, 55
+CHOOSE, CLOSE = "Enter", "Escape"
+STATE_S, MENU_S, MOVE_S, SETTLE_S, TAIL_S = 3, 3, 10, 3, 55
+PUT_S = NAV_TIMEOUT_S + 60
 CAUSES: dict[str, tuple[str, str]] = {
     "address": ("the page was not one of your entry's list addresses", "compare your entry's lists with the address bar"),
     "state": ("the page was not clear: something was ticked, typed in or open as a dialog, or its state could not be read",
@@ -35,18 +40,39 @@ CAUSES: dict[str, tuple[str, str]] = {
 }
 ROW_NOT_FOUND = ("That row was not found on the page. Nothing was moved. Read the list again with account_read once; if it is not found "
                  "again, say so in your reply.")
-ROW_SHUT = "That row could not be selected alone. Nothing was moved. Do not retry in this turn; tell the person."
+ROW_SHUT = "That row could not be selected alone{menu}. Nothing was moved. Do not retry in this turn; tell the person."
+MENU_SHUT = ", or the menu showed no one entry named {to}"
+PUT_BACK = "Put move {seq} back: the site was asked to move it back to the list and its row changed. Look in the list."
+UNPROVED_BACK = ("Move {seq} was not proved to have moved. Its keys were sent and its row changed or left the view; nothing is recorded as "
+                 "put back. Look in the list.")
+UNCHANGED = "Move {seq}: the keys were sent and its row did not change; nothing is recorded as put back. Look in the list."
+NOT_NOTED = "Move {seq} was put back, but the record of moves cannot be read, so it is not marked as put back there. Look in the list."
+NO_VIEW = ("Move {seq} could not be put back: the site did not open {place}'s view from your entry's view address, so nothing was touched. "
+           "The mail should still be in {place}.")
+NOT_FOUND = ("Move {seq} was not found on the first page of {place}'s view. It may be older than that page, the label may be gone or renamed, "
+             "or the mail may have been moved since. Nothing was touched.")
+NO_WAY = ("Move {seq}: your config's entry has no view address for {place}, so there is no way to put a move back from here; nothing was done.")
+COULD_NOT = "Move {seq} could not be put back: {why}. Nothing was moved."
+CHANGED = "Sign-in {name} changed while you were reading; nothing was put back. Run the command again."
+WHY = {"twice": "its row was found twice", "moved": "its row changed while it was being ticked", "menu": "the menu showed no one entry named {entry}",
+       "entry": "the menu showed no one entry named {entry}", "state": "its row could not be ticked alone", "box": "its row could not be ticked alone"}
 ROW_LEFT = ("The row [{n}] left the list after the key for {to} was pressed, and the other rows stayed. It is recorded as move {seq}, so "
             "the person can find it; give that number in your reply. Read the list again to see whether the site kept it.")
 ROW_STILL = ("The key for [{n}] had no effect that was seen: its row is still in the list. The site's keyboard shortcuts may be off, the "
              "page may not have had focus, or the site may have refused it. Do not ask again; no more moves are made in this run. "
              "Recorded as move {seq}.")
 ROW_OTHER = ("After the key for [{n}] a different row left the list, so a different mail may have left it. Do not ask again; no more "
-             "moves are made in this run. Read the list again, tell the person which rows are gone and to look in the archive and the "
-             "bin for them. Recorded as move {seq}.")
+             "moves are made in this run. Read the list again, tell the person which rows are gone and to look in {where} for them."
+             " Recorded as move {seq}.")
 ROW_UNPROVED = ("move_email pressed the key for [{n}] and could not see its row leave the list. It may or may not have moved{also}; do "
-                "not ask again, and no more moves are made in this run. Read the list again and look in the archive and the bin and in "
+                "not ask again, and no more moves are made in this run. Read the list again and look in {where} and in "
                 "the list for it. If nothing moved, the site's keyboard shortcuts may be off. Tell the person. Recorded as move {seq}.")
+
+
+def the_places(place: str) -> str:
+    return "the archive and the bin" if place == "archive" else f"{place}, the archive and the bin"
+
+
 ENDINGS = {"still": ROW_STILL, "other": ROW_OTHER}
 
 
@@ -87,6 +113,63 @@ async def _within(seconds: float, look: Callable[[], Awaitable[bool]], page) -> 
     return True
 
 
+async def _ticked(page, key: str, quiet: bool = True) -> str:
+    """Empty when exactly the row with `key` is ticked (and, when `quiet`, nothing takes keys or shows a dialog); else `box` when nothing is ticked and `state` otherwise."""
+    got = await page_state(page)
+    if got and got.all == 1 and [row_key(t) for t in got.ticked] == [key] and not (quiet and (got.typing or got.dialog)):
+        return ""
+    return "box" if got and not got.all and not got.ticked and not (got.typing or got.dialog) else "state"
+
+
+async def _select(step, page, find, key: str, attr: str, ident: str, clean: Callable[[], bool]) -> str:
+    """Ticks the row with `key` through the one click function; empty when it was clicked, else `moved` or `shut`."""
+    async def look():
+        if isinstance(box := await find(), str):
+            return "moved"
+        await box.scroll_into_view_if_needed(timeout=VIEW_S * 1000)
+        if isinstance(again := await find(), str) or await box.evaluate(_SAME, again) is not True:
+            return "moved"
+        return again if row_key(await box_text(again) or "") == key else "moved"
+
+    async def vet(handle) -> bool:
+        got = await page_state(page)
+        return bool(got) and not (got.all or got.typing or got.dialog) and await ident_of(handle, attr) == ident
+
+    why = await click_once(step, look, clean, vet)
+    await rest_pointer(page)
+    return why
+
+
+async def _menu(page, site: Site, place: str, key: str, go: Callable[[], Awaitable[str]]) -> str:
+    """Opens the menu, types `place` into its field and presses `Enter` only while exactly one entry equals `place` and is the highlighted one; empty once pressed, else the cause."""
+    async def close(cause: str) -> str:
+        await _key(page, CLOSE)
+        return cause
+
+    async def chosen() -> bool:
+        return bool((now := await page_menu(page)) and now.field and now.entries.count(place) == 1 and now.active == place)
+
+    async def fielded() -> bool:
+        return bool((now := await page_menu(page)) and now.field)
+
+    async def ready() -> str:
+        return "" if await chosen() else "entry"
+
+    await _key(page, site.move.menu_key)
+    if not await _within(MENU_S, fielded, page):
+        return await close("menu")
+    await page.keyboard.insert_text(place)
+    if not await _within(MENU_S, chosen, page):
+        return await close("entry")
+    for _ in range(2):
+        if cause := await ready() or await _ticked(page, key, False):
+            return await close(cause)
+    if cause := await go():
+        return await close(cause)
+    await _key(page, CHOOSE)
+    return ""
+
+
 @dataclass
 class Moving(Reads):
     """The step of a visit that, after its `turn` if it has one, ticks the row with `key` and presses the site's archive key; `pressed` is the place once the move's line was written, `stopped` the cause of a stop before that."""
@@ -125,29 +208,16 @@ class Moving(Reads):
     async def _keys(self, page) -> list[str]:
         return [row_key(r.text) for r in await page_rows(page)]
 
-    async def _ticked(self, page) -> str:
-        """Empty when exactly this row is ticked and nothing takes keys or shows a dialog; else `box` when nothing is ticked and `state` otherwise."""
-        got = await page_state(page)
-        if got and got.all == 1 and [row_key(t) for t in got.ticked] == [self.key] and not (got.typing or got.dialog):
-            return ""
-        return "box" if got and not got.all and not got.ticked and not (got.typing or got.dialog) else "state"
-
-    async def _select(self, page, find, ident: str, clean: Callable[[], bool]) -> str:
-        async def look():
-            if isinstance(box := await find(), str):
-                return "moved"
-            await box.scroll_into_view_if_needed(timeout=VIEW_S * 1000)
-            if isinstance(again := await find(), str) or await box.evaluate(_SAME, again) is not True:
-                return "moved"
-            return again if row_key(await box_text(again) or "") == self.key else "moved"
-
-        async def vet(handle) -> bool:
-            got = await page_state(page)
-            return bool(got) and not (got.all or got.typing or got.dialog) and await ident_of(handle, self.site.move.id_attr) == ident
-
-        why = await click_once(self, look, clean, vet)
-        await rest_pointer(page)
-        return why
+    async def _go(self, page, ident: str, key: str, word: str) -> str:
+        """Writes the move's line and starts counting the page's writes; the cause `record` when the line cannot be written."""
+        try:
+            self.seq = bg.open_move(self.folder, {"agent": self.agent, "place": self.place, "key": key, "word": word, "id": ident,
+                                                  "list": self.url, "page": self.page})
+        except OSError:
+            return "record"
+        self.pressed = self.place
+        self._watch(page)
+        return ""
 
     def _watch(self, page) -> None:
         def started(request) -> None:
@@ -188,34 +258,31 @@ class Moving(Reads):
             return self._stop("box")
         if not bg.IDENT.fullmatch(ident := await ident_of(box, self.site.move.id_attr)):
             return self._stop("id")
-        if why := await self._select(page, find, ident, clean):
+        if why := await _select(self, page, find, self.key, self.site.move.id_attr, ident, clean):
             return why if why == "moved" else self._stop("address")
         cause = "state"
 
         async def shown() -> bool:
             nonlocal cause
-            cause = await self._ticked(page)
+            cause = await _ticked(page, self.key)
             return not cause
 
         if not await _within(STATE_S, shown, page):
             return self._stop(cause)
         if not clean():
             return self._stop("address")
-        if cause := await self._ticked(page):
-            return self._stop(cause)
         self.before = await self._keys(page)
         if self.before.count(self.key) != 1:
             return "moved"
-        if cause := await self._ticked(page):
+        if cause := await _ticked(page, self.key):
             return self._stop(cause)
-        try:
-            self.seq = bg.open_move(self.folder, {"agent": self.agent, "place": self.place, "key": self.site.move.archive_key, "word": "",
-                                                  "id": ident, "list": self.url, "page": self.page})
-        except OSError:
-            return self._stop("record")
-        self.pressed = self.place
-        self._watch(page)
-        await _key(page, self.site.move.archive_key)
+        move = self.site.move
+        if self.place == "archive":
+            if cause := await self._go(page, ident, move.archive_key, ""):
+                return self._stop(cause)
+            await _key(page, self.site.move.archive_key)
+        elif cause := await _menu(page, self.site, self.place, self.key, partial(self._go, page, ident, move.menu_key, self.place)):
+            return self._stop(cause)
         least = _now() + SETTLE_S
 
         async def settled() -> bool:
@@ -249,7 +316,7 @@ class Moving(Reads):
 def _says(step: Moving, host: str, out: Outcome) -> str | None:
     if step.pressed:
         return ENDINGS.get(step.why, ROW_UNPROVED).format(
-            n=step.n, seq=step.seq, also=", and another mail may also have left" if sum((Counter(step.before) - Counter(step.after)).values()) > 1 else "")
+            n=step.n, seq=step.seq, where=the_places(step.place), also=", and another mail may also have left" if sum((Counter(step.before) - Counter(step.after)).values()) > 1 else "")
     if step.stopped == "record":
         return RECORD_LOST
     if out.why == "limit":
@@ -257,7 +324,7 @@ def _says(step: Moving, host: str, out: Outcome) -> str | None:
     if out.why == "moved":
         return ROW_NOT_FOUND
     if out.why == "shut":
-        return ROW_SHUT
+        return ROW_SHUT.format(menu="" if step.place == "archive" else MENU_SHUT.format(to=step.place))
     return "Nothing was moved. " + line if (line := turn_line(out.why, step.site, host)) else None
 
 
@@ -304,3 +371,124 @@ class MoveEmailTool(AccountReadTool):
         finally:
             if step.pressed:
                 numbers.after(n, step.why)
+
+
+def view_url(site: Site, line: dict) -> str | None:
+    """The address of the view a moved mail was put in: the list's address and the entry's fragment for the archive or for the label; None when the line or the entry does not give one."""
+    try:
+        if not (site.move and listed(site, line["list"]) and bg.IDENT.fullmatch(line["id"]) and bg.place_ok(line["place"])):
+            return None
+        place = line["place"]
+        view = site.move.archive_view if place == "archive" else site.move.label_view and site.move.label_view.format(name=place.replace(" ", "+"))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return line["list"] + view if view else None
+
+
+@dataclass
+class PuttingBack(Reads):
+    """The step of a visit that finds the row of conversation `ident` on the view `expect`, ticks it and moves it back with the entry's own menu word; `changed` says whether its row then changed or left the view."""
+
+    ident: str
+    place: str
+    site: Site
+    expect: str
+    ticked: bool = False
+    stopped: str = ""
+    changed: bool = False
+
+    @property
+    def clicked(self) -> bool:
+        return self.ticked
+
+    def click_asked(self) -> None:
+        self.ticked = True
+
+    def _stop(self, cause: str) -> str:
+        self.stopped = cause
+        return "shut"
+
+    async def _run(self, page, clean: Callable[[], bool]) -> str:
+        move = self.site.move
+        base, fragment = urldefrag(page.url)
+        if not (clean() and listed(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)):
+            self.stopped = "view"
+            return "view"
+        found, box = await box_by_ident(page, move.id_attr, self.ident)
+        if found != 1:
+            return "missing" if not found else "twice"
+        if box is None or (text := await box_text(box)) is None:
+            return self._stop("box")
+        key = row_key(text)
+
+        async def find():
+            return box if (now := (await box_by_ident(page, move.id_attr, self.ident))) and now[0] == 1 and now[1] else "moved"
+
+        if (got := await page_state(page)) is None or got.typing or got.dialog or got.all:
+            return self._stop("state")
+        if why := await _select(self, page, find, key, move.id_attr, self.ident, clean):
+            return why if why == "moved" else self._stop("address")
+        cause = "state"
+
+        async def shown() -> bool:
+            nonlocal cause
+            cause = await _ticked(page, key)
+            return not cause
+
+        async def nothing() -> str:
+            return ""
+
+        if not await _within(STATE_S, shown, page):
+            return self._stop(cause)
+        if cause := await _menu(page, self.site, move.back_entry, key, nothing):
+            return self._stop(cause)
+
+        async def changed() -> bool:
+            await rest_pointer(page)
+            count, now = await box_by_ident(page, move.id_attr, self.ident)
+            after = None if now is None else await box_text(now)
+            return clean() and (count == 0 or (after is not None and row_key(after) != key))
+
+        self.changed = await _within(MOVE_S, changed, page)
+        return "done"
+
+    async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
+        try:
+            return await self._run(page, clean)
+        except api.Error:
+            return "done" if self.ticked and self.stopped == "" and self.changed else self._stop(self.stopped or "state")
+
+
+def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, sandbox: bool = True) -> str:
+    """Puts move `line` back under the sign-in's lock and returns what to tell the person; BrowserRefused, LockHeld and FileNotFoundError as `bg.trusted_browser` and `bg.lock` raise them."""
+    from localharness.cli.browser_cmd import _section
+
+    seq, place = line["seq"], line["place"]
+    site = entry(found.config.site_entries if (found := _section(config_dir)) else {}, urlsplit(line["list"]).hostname or "")
+    if site is None or (url := view_url(site, line)) is None:
+        return NO_WAY.format(seq=seq, place=place)
+    browser, held = bg.trusted_browser(grant.browser, config_dir), bg.lock(folder)
+    step = PuttingBack(line["id"], place, site, urldefrag(url)[1])
+    with held:
+        out = asyncio.run(guarded_visit(folder, grant, browser, url, sandbox, PUT_S, step, (place,)))
+        if out is None:
+            return CHANGED.format(name=grant.name)
+        if out.kind == "in-use":
+            raise LockHeld("")
+        if out.kind == "lapsed":
+            return LAPSED.format(name=grant.name) + " Nothing was done."
+        if out.kind == "ok":
+            if not step.changed:
+                return UNCHANGED.format(seq=seq)
+            if line.get("result") != "proved":
+                return UNPROVED_BACK.format(seq=seq)
+            try:
+                bg.edit_move(folder, seq, back=bg.now(), key=site.move.menu_key, word=site.move.back_entry)
+            except OSError:
+                return NOT_NOTED.format(seq=seq)
+            return PUT_BACK.format(seq=seq)
+    if out.why == "view":
+        return NO_VIEW.format(seq=seq, place=place)
+    if out.why == "missing":
+        return NOT_FOUND.format(seq=seq, place=place)
+    return COULD_NOT.format(seq=seq, why=WHY.get(out.why if out.why in WHY else step.stopped, "its row could not be ticked alone").format(entry=site.move.back_entry))

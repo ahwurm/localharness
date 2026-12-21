@@ -24,7 +24,7 @@ from localharness.core.filelock import LockHeld
 from localharness.core.private_files import atomic_write_text
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import entry
-from localharness.tools.builtin.browser_signin import Outcome, audit_bus, read_through, scrubbed_env
+from localharness.tools.builtin.browser_signin import Outcome, audit_bus, place, plain_url, read_through, scrubbed_env
 
 app = typer.Typer(help="Sign in once, so the agents you name can each read their own pages of your account.", no_args_is_help=True)
 ConfigDir = Annotated[Optional[str], typer.Option(
@@ -58,6 +58,14 @@ SEEN = {"proved": "row left the list", "unproved": "row not seen to leave", "pen
         "other": "a different mail may have left: compare your list with the one the agent read"}
 NOT_SEEN = ("If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may have "
             "left your list: compare it with the one the agent read and look in the places above, the archive and the bin for what is missing.")
+GONE_READER = ("Move {seq}: its reader {agent} was removed from sign-in {name}; nothing was done. To add it again, run the login command "
+               "that `forget --agent` printed for it, then run put-back again.")
+NOT_COVERED = ("Move {seq}: its reader {agent} no longer reads the page it was moved from; nothing was done. To read it again: "
+               "localharness browser forget {name} --agent {agent}, then localharness browser login {name} --agent {agent} --site {site}")
+OTHER_MAIL = ("Move {seq} was not the mail that was recorded: another mail may have left your list. Compare your list with the one the agent "
+              "read and look in the archive and the bin; nothing was touched. To put back another: localharness browser moves {name}")
+ALREADY = "Move {seq} was already put back on {back}. To put back another: localharness browser moves {name}"
+LABEL_LINE = f"  a place other than archive is a label of yours: up to {bg.PLACE_MAX} letters, digits, spaces and . _ - only"
 RECORD_LOST = "The record of moves, {path}, cannot be read, so no move is listed or counted, and the agent moves none until it can be read."
 PROFILE_LINES = ("profile localharness-browser {path} flags=(unconfined) {{", "  userns,", "}}")
 PROFILE_FILE = "/etc/apparmor.d/localharness-browser"
@@ -247,7 +255,7 @@ def _grant_page(shown: Sequence[bg.Grant], already: Sequence[bg.Grant] = (), pag
                    f"<p>{e(WITHHOLDS.format(agent=g.agent, line=g.withhold))}</p>\n" if g.withhold else "") +
                 (f"<p class=label>opens rows{' and reads further list pages' if paged & {bg.split_site(x)[0] for x in g.sites} else ' of its pages'}</p><ul>{items(tuple(map(str.strip, EXPANDS.splitlines())))}</ul>\n"
                    if g.expand else "") +
-                (f"<p class=label>moves mails of its pages to</p><ul>{items((f'to these places only: {', '.join(g.places)}', *map(str.strip, MOVE_LINES), MOVE_NEEDS.strip()))}</ul>\n"
+                (f"<p class=label>moves mails of its pages to</p><ul>{items((f'to these places only: {', '.join(g.places)}', *([LABEL_LINE.strip()] if any(p != 'archive' for p in g.places) else []), *map(str.strip, MOVE_LINES), MOVE_NEEDS.strip()))}</ul>\n"
                  if g.places else "") +
                 f'<a href="https://{e(g.sites[0])}">{"Open" if already else "Sign in at"} {e(bg.split_site(g.sites[0])[0])}</a>\n')
 
@@ -709,26 +717,41 @@ def _config_file(config_dir: Path) -> str:
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
 
 
-def _move_question(config_dir: Path, grant: bg.Grant) -> list[str]:
+def _places_line(grant: bg.Grant, labels: bool, move) -> str:
+    refused = ", ".join((move.back_entry, *move.not_places))
+    return f"  to these places only: {', '.join(grant.places)}" + (f"; never list a place the entry refuses ({refused})" if labels else "")
+
+
+def _move_question(config_dir: Path, old: bg.Grant, grant: bg.Grant) -> list[str]:
     host, found = _moving(config_dir, grant)
-    key = found.move.archive_key
-    return [f"{grant.agent} reads these pages through sign-in {grant.name}: {', '.join(grant.sites)}",
-            "It could then also move a conversation of a list it has read there: the harness ticks its row and presses the site's own key.",
-            f"  it presses only this key, which your config's entry for {host} ({_config_file(config_dir)}) names: {key} to archive",
-            f"  to these places only: {', '.join(grant.places)}", *MOVE_LINES,
-            f"  each move is kept, without text, with the key that was pressed: localharness browser moves {grant.name} lists them",
-            f"{MOVE_NEEDS}; answer no unless {key} is what the site does on your account today"]
+    move, added = found.move, [p for p in grant.places if p not in old.places]
+    note = ["Archive is read as a label of yours; for the site's archive write archive."] if any(p.casefold() == "archive" and p != "archive" for p in added) else []
+    if old.places:
+        return [*note, _places_line(grant, any(p != "archive" for p in added), move)]
+    labels = any(p != "archive" for p in grant.places)
+    keys = (f", which your config's entry for {host} ({_config_file(config_dir)}) names: {move.archive_key} to archive, {move.menu_key} to open the menu "
+            "of places, and Enter and Escape inside that menu") if labels else (
+        f", which your config's entry for {host} ({_config_file(config_dir)}) names: {move.archive_key} to archive")
+    return [*note, f"{grant.agent} reads these pages through sign-in {grant.name}: {', '.join(grant.sites)}",
+            "It could then also move a conversation of a list it has read there: the harness ticks its row and presses the site's own key"
+            + ("s." if labels else "."),
+            f"  it presses only {'these keys' if labels else 'this key'}{keys}",
+            *([f'  it uses these words of that entry\'s menu: "{move.back_entry}" is the entry that puts a mail back; a label\'s name is typed into the menu\'s own field'] if labels else []),
+            _places_line(grant, labels, move), *([LABEL_LINE] if labels else []), *MOVE_LINES,
+            f"  each move is kept, without text, with the key that was pressed: localharness browser moves {grant.name} lists them, "
+            "and put-back puts one back if it is recent",
+            f"{MOVE_NEEDS}; answer no unless {move.archive_key}{f' and {move.menu_key}' if labels else ''} {'are' if labels else 'is'} what the site does on your account today"]
 
 
 @app.command()
 def move(
     name: Annotated[str, typer.Argument(help="The sign-in.")],
     agent: Annotated[Optional[str], typer.Option("--agent", help="Which reader, when the sign-in has several.")] = None,
-    place: Annotated[Optional[list[str]], typer.Option("--place", help="A place it may move mails to: archive (repeatable).")] = None,
+    place: Annotated[Optional[list[str]], typer.Option("--place", help="A place it may move mails to: archive, or a label of yours (repeatable).")] = None,
     off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
-    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive. It cannot create a label. --place replaces the list. --off takes it back."""
+    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. It cannot create a label. --place replaces the list. --off takes it back."""
     if off and place:
         _fail("Give --place or --off, not both.")
     base = resolve_config_dir(config_dir)
@@ -749,13 +772,23 @@ def move(
         name, agent, config_dir, change if off or place else None,
         same=lambda g: f"Sign-in {name} already {'does not let' if off else 'lets'} {g.agent} move mails{'' if off else ' to ' + ', '.join(g.places)}.",
         terminal=f"Letting an agent move mails through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
-        question=lambda old, g: _move_question(base, g),
-        prompt=lambda old, g: f"Let {g.agent} move mails to these places?" if set(g.places) - set(old.places) else "",
+        question=lambda old, g: _move_question(base, old, g),
+        prompt=lambda old, g: _move_prompt(old, g),
         said=lambda g, alone: [f"Sign-in {name} now lets {g.agent} move mails to {', '.join(g.places)}, from the next time it is asked. To take it back: "
                                f"localharness browser move {name}{'' if alone else f' --agent {g.agent}'} --off" if g.places else
                                f"Sign-in {name} no longer lets {g.agent} move mails."],
         show=lambda g: f"Sign-in {name} lets {g.agent} move mails to {', '.join(g.places)}." if g.places else
                        f"Sign-in {name} does not let {g.agent} move mails.")
+
+
+def _move_prompt(old: bg.Grant, g: bg.Grant) -> str:
+    if not (added := [p for p in g.places if p not in old.places]):
+        return ""
+    if not old.places:
+        return f"Let {g.agent} move mails to these places?"
+    if set(old.places) <= set(g.places):
+        return f"Let {g.agent} also move mails to {', '.join(added)}?"
+    return f"Change {g.agent}'s places from {', '.join(old.places)} to {', '.join(g.places)}?"
 
 
 def _entries(config_dir: Path) -> dict:
@@ -785,8 +818,56 @@ def moves(
     width = (max(len(m["agent"]) for m in shown), max(len(m["place"]) for m in shown))
     typer.echo(f"Moves through sign-in {name}, newest first, times in UTC (no mail text is kept):")
     for m in shown:
-        typer.echo(f"  {m['seq']:>2}  {_shown(m.get('at'))}  {m['agent']:<{width[0]}}  {m['place']:<{width[1]}}  pressed {m['key']}  {SEEN.get(m.get('result'), '?')}")
+        back = f"; put back {_shown(m['back'])}" if "back" in m else ""
+        typer.echo(f"  {m['seq']:>2}  {_shown(m.get('at'))}  {m['agent']:<{width[0]}}  {m['place']:<{width[1]}}  pressed {m['key']}  {SEEN.get(m.get('result'), '?')}{back}")
+    if (newest := next((m["seq"] for m in shown if m.get("result") == "proved" and "back" not in m), None)) is not None:
+        typer.echo(f"To put one back: localharness browser put-back {name} {newest}")
     if any(m.get("result") != "proved" for m in shown):
         typer.echo(NOT_SEEN)
     if len(counted := bg.moved_since(folder)) >= bg.MOVES_DAY:
         typer.echo(f"The limit of {bg.MOVES_DAY} moves in 24 hours is reached." + (f" The next can be moved after {when}." if (when := bg.lifts(counted)) else ""))
+
+
+@app.command("put-back")
+def put_back(
+    name: Annotated[str, typer.Argument(help="The sign-in.")],
+    number: Annotated[Optional[int], typer.Argument(help="The number `moves` shows; the newest move when left out.")] = None,
+    agent: Annotated[Optional[str], typer.Option("--agent", help="Take the newest move of this reader.")] = None,
+    config_dir: ConfigDir = None,
+) -> None:
+    """Put one moved mail back in the list: the harness looks for it by its id on the first page of the place it was moved to, ticks it, and moves it back with the entry's own menu word. Recent mail only. With no number it takes the newest move."""
+    from localharness.cli.workspace import local_operator
+    from localharness.tools.builtin.browser_move import put_back as run
+
+    base = resolve_config_dir(config_dir)
+    folder = bg.folder(base, _valid(bg.name_ok, name))
+    if not folder.is_dir():
+        _fail(f"There is no sign-in named {name}.")
+    if not local_operator(False):
+        _fail("Putting a move back needs you at a terminal, with no pipe on its input or output.")
+    if bg.lost(folder):
+        _fail(RECORD_LOST.format(path=folder / "moves.jsonl"))
+    found = [m for m in bg.read_moves(folder) if not agent or m["agent"] == agent]
+    if not (line := next((m for m in reversed(found) if number is None or m["seq"] == number), None)):
+        _fail(f"Sign-in {name} has moved no mail." if number is None else f"Sign-in {name} has no move {number}. To list them: localharness browser moves {name}")
+    seq = line["seq"]
+    if "back" in line:
+        _fail(ALREADY.format(seq=seq, back=_shown(line["back"]), name=name))
+    if line.get("result") == "other":
+        _fail(OTHER_MAIL.format(seq=seq, name=name))
+    where = shlex.quote(place(line["list"]))
+    if (grant := bg.read_grant(folder, line["agent"])) is None:
+        _fail(GONE_READER.format(seq=seq, agent=line["agent"], name=name))
+    if not plain_url(grant.sites, line["list"]):
+        _fail(NOT_COVERED.format(seq=seq, agent=grant.agent, name=name, site=where))
+    typer.echo(f"Putting back move {seq} ({_shown(line.get('at'))}, to {line['place']}).")
+    try:
+        said = run(base, folder, grant, line, _settings(base).sandbox)
+    except bg.BrowserRefused as e:
+        _fail(str(e))
+    except LockHeld:
+        _fail(BUSY.format(name=name))
+    except FileNotFoundError:
+        _fail(CHANGED.format(name=name, what="put back"))
+    _audit(base, name, grant.agent, None, {"put_back": seq, "place": line["place"], "key": line.get("key")})
+    typer.echo(said)

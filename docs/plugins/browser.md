@@ -157,7 +157,7 @@ It has been tested on an invented page in a real browser. How a given site's row
 
 ### Moving one mail
 
-A reader that you allow can move one conversation of a list it has read to a place you name. In this build the only place is `archive`: the entry's menu and label fields are checked when the config loads but nothing uses them yet.
+A reader that you allow can move one conversation of a list it has read to a place you name: `archive`, or a label of yours that already exists. It cannot create a label.
 
 **The harness ships no site's entry**, so `localharness browser move` refuses every sign-in until you write one. To write the move part, in order:
 
@@ -181,7 +181,7 @@ browser:
         not_places: ["Dump", "Scrap", "Outbox", "Make one"]
 ```
 
-`older` stays required, so a site that only moves also names its older-items button. Only `archive_key` is pressed in this build; `menu_key`, `back_entry`, the views and `not_places` are for labels and put-back, which a later change adds.
+`older` stays required, so a site that only moves also names its older-items button. `archive_key` archives. `menu_key` opens the site's menu of places, for a label and for put-back. `back_entry` is the menu's entry that sends a mail back to the list; it can never be a place, and nor can any name in `not_places` (the site's own system and action entries, written as your account shows them, compared without case). `archive_view` and `label_view` are optional fragments of the address of the archive's and a label's view (`{name}` once in the label's, spaces as `+`); put-back uses them, and a malformed one turns the whole browser plugin off until it is fixed.
 
 ```bash
 localharness browser move google --place archive    # asks first; at a terminal
@@ -189,7 +189,7 @@ localharness browser move google --off              # takes it back; no terminal
 localharness browser moves google                   # lists what was moved, newest first
 ```
 
-`move google` alone shows the places. A sign-in with several readers needs `--agent`. It refuses a sign-in none of whose pages is a host whose entry has a move part, and says which: no entry, an entry with no move part, or a browser section that is not valid (run `localharness doctor`). The question, for an invented sign-in `lists-mail`, agent `mail-reader` and the entry above:
+`move google --place archive --place Taxes` lets the reader move to both; `--place` replaces the list, and adding a place asks only about the places added. `--place Archive` is read as a label named Archive; for the site's archive write `archive`. `move google` alone shows the places. A sign-in with several readers needs `--agent`. It refuses a sign-in none of whose pages is a host whose entry has a move part, and says which: no entry, an entry with no move part, or a browser section that is not valid (run `localharness doctor`). The question, for an invented sign-in `lists-mail`, agent `mail-reader` and the entry above:
 
 ```
 mail-reader reads these pages through sign-in lists-mail: lists.example/box
@@ -204,9 +204,9 @@ It could then also move a conversation of a list it has read there: the harness 
 Let mail-reader move mails to these places? [y/N]
 ```
 
-The key is the entry's at the time of the yes; an entry edited afterwards changes what is pressed, and the record shows it.
+When a place other than `archive` is listed the question also names the menu key, `Enter` and `Escape` inside the menu, the entry's menu word that puts a mail back, the names the entry refuses, and that a label is up to 40 letters, digits, spaces and `. _ -`. The keys are the entry's at the time of the yes; an entry edited afterwards changes what is pressed, and the record shows it.
 
-**The tool** is `move_email(n, to)`. `n` is a number that `account_read` showed as `[n]` in this run and `to` is one of your places. The harness loads the list, clicks the older-items button as many times as the row's page needs (inside the click budget of Reading further pages of a list), ticks that row's own tick box, checks that this row and no other box on the page is ticked and that nothing is typed in or open as a dialog, writes the record, presses the entry's key, and checks that the row left the list and the rows that stayed kept their order. It clicks nothing but the older-items button and tick boxes, presses only the entry's keys, and types nothing. The agent gives no selector, key, position or address. The yes covers a mail the agent names, not each one.
+**The tool** is `move_email(n, to)`. `n` is a number that `account_read` showed as `[n]` in this run and `to` is one of your places. The harness loads the list, clicks the older-items button as many times as the row's page needs (inside the click budget of Reading further pages of a list), ticks that row's own tick box, checks that this row and no other box on the page is ticked and that nothing is typed in or open as a dialog, writes the record, presses the entry's key, and checks that the row left the list and the rows that stayed kept their order. It clicks nothing but the older-items button and tick boxes and presses only the entry's two keys and `Enter` and `Escape` inside the menu. The one text it ever types is a label's name, into the menu's own field. The agent gives no selector, key, position or address. The yes covers a mail the agent names, not each one.
 
 The agent can call it 10 times each time it is asked, and a call that reached the page counts. Through one sign-in, at most 50 moves are made in any 24 hours, counted from the record and shared by the sign-in's readers; removing the sign-in resets it. A number never works again after its key was pressed, proved or not, and any key pressed and not proved ends the run's moves. The agent is told to say in its reply which mails it moved, each with the move number the answer gives.
 
@@ -309,3 +309,11 @@ See [SECURITY.md, What a web fetch may reach](../../SECURITY.md#what-a-web-fetch
 - [SECURITY.md, What a web fetch may reach](../../SECURITY.md#what-a-web-fetch-may-reach)
 - [README, the bundled plugins](../../README.md#plugins)
 - [Write your own plugin](../../examples/plugin-template/README.md)
+
+**A label.** The harness ticks the row, presses `menu_key`, waits until the menu's own field has focus, and inserts the place's name there as text (no key event carries a letter of it). It presses `Enter` only when exactly one entry of the menu equals the place's name and that entry is the highlighted one, and the selection is still that row alone; otherwise it presses `Escape` and nothing is moved. When the menu's field names an `aria-activedescendant`, that entry is the highlighted one and an entry merely marked applied does not count. No entry is ever created: with `Tax` and `Tax 2019` it moves to `Tax` only when the menu highlights `Tax`. A name with any mark but `. _ -` and a space (`Taxes/2019`, `R&D`, `Kids (school)`, `Bills: 2019`, `Scrap?`) cannot be a place: rename the label on the site.
+
+**Put back.** `localharness browser moves <name>` marks a move that was put back and names the newest proved one that was not. `localharness browser put-back <name> [<number>] [--agent <agent>]` needs a terminal and asks nothing more. It loads the first page of the view your entry names for the place the mail was moved to, checks the address's fragment is the one it built (a veto only: the id is the bound), finds the row whose `id_attr` holds the recorded id exactly once, ticks it, and moves it back with the entry's `back_entry`. It reaches recent mail only, one that is still on the first page of that view. A second put-back of the same move is refused, since the mail may have been moved again by hand. It records that a move was put back only when the move was proved. With no view for the place in your entry it says so and does nothing. `move --off` does not stop it. The model cannot run it.
+
+If a cause stops a move before its key, the table above says what to check; `view` is put-back's alone.
+
+**Measure before you rely on it.** On a mailbox you name and put back afterwards: M-R4, press the menu key after a tick and read the menu: its role, its entries' role, whether its field is focused at once, which attribute marks the highlighted entry and which marker (`aria-selected`, `aria-current` or `aria-activedescendant`) follows the keyboard when an entry is marked applied, the texts of the entries that create or manage labels and of the system entries, then `Escape`. M-R5, the view addresses: do they list, show the row's id exactly once, and what address and fragment each shows after the load. M-W2, put an archived mail back from the archive's view: the row's text before and after, and whether the mail is in the list afterwards. M-W3, move a conversation to one label and see whether it left the list and has the label. M-W4, put it back from the label's view and see whether the label stayed. If put-back of a label move leaves the label, or the menu has no one-equal-highlighted-entry rule that holds on your labels, do not list labels.

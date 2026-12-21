@@ -12,11 +12,12 @@ from types import SimpleNamespace
 import pytest
 
 from localharness.tools.builtin import browser_grant as bg
+from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_move
 from localharness.tools.builtin.browser_move import CAUSES, SETTLE_S, TAIL_S, Moving, held, verdict
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
-from localharness.tools.builtin.browser_rows import Row, State, row_key
+from localharness.tools.builtin.browser_rows import MenuState, Row, State, row_key
 from localharness.tools.builtin.browser_signin import Outcome
 from tests.unit.test_browser_signin import FakeError
 
@@ -35,9 +36,11 @@ class Stage:
         self.rows, self.opens, self.ticks, self.extra, self.typing, self.dialog = list(ROWS), True, True, 0, False, False
         self.ticked, self.same, self.word, self.ident, self.states = False, True, None, ID, []
         self.works, self.after_key = True, None
-        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, on=self.on, keyboard=SimpleNamespace(press=self.press))
+        self.menu, self.field, self.entries, self.active, self.typed, self.opened = False, True, ["Inbox", "Taxes"], "Taxes", [], False
+        self.after_text, self.after_enter, self.row_text, self.at_menu, self.found = None, None, ROWS[0], [], (1, None)
+        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, on=self.on, keyboard=SimpleNamespace(press=self.press, insert_text=self.insert))
         self.box = SimpleNamespace(scroll_into_view_if_needed=self.scroll, evaluate=self.compare, click=self.click)
-        for name, fn in (("page_state", self.state), ("page_rows", self.read), ("page_box", self.find), ("ident_of", self.id), ("box_text", self.text),
+        for name, fn in (("page_state", self.state), ("page_menu", self.show), ("box_by_ident", self.byid), ("page_rows", self.read), ("page_box", self.find), ("ident_of", self.id), ("box_text", self.text),
                          ("rest_pointer", self.rest), ("_now", lambda: self.clock)):
             monkeypatch.setattr(browser_move, name, fn)
         real = bg.open_move
@@ -79,11 +82,33 @@ class Stage:
         return self.ident if type(self.ident) is str else self.ident.pop(0)
 
     async def text(self, box):
-        return ROWS[0]
+        return self.row_text
+
+    async def show(self, page):
+        return MenuState(self.field, tuple(self.entries), self.active if self.typed else None) if self.opened else MenuState(False, (), None)
+
+    async def byid(self, page, attr, ident):
+        return (self.found[0], self.box if self.found[0] == 1 else None)
+
+    async def insert(self, text):
+        self.log.append(("type", text))
+        self.typed.append(text)
+        if self.after_text:
+            self.after_text(self)
 
     async def press(self, key):
         self.log.append(("key", key))
         self.at_key = bg.read_moves(self.folder)
+        if key == "m" and self.menu:
+            self.opened, self.at_menu = True, bg.read_moves(self.folder)
+        if key == "Escape":
+            self.opened = False
+        if key == "Enter" and self.opened:
+            self.opened = False
+            if self.works and self.rows and self.row_text == ROWS[0] and not self.after_enter:
+                self.rows.remove(ROWS[0])
+            if self.after_enter:
+                self.after_enter(self)
         if self.works and key == "y":
             self.rows.remove(ROWS[0])
         if self.after_key:
@@ -191,7 +216,7 @@ async def test_a_row_that_stops_being_the_only_one_ticked_before_the_key_presses
 
     async def late(page):
         got = await real(page)
-        return got._replace(all=2) if stage.ticked and next(calls) >= 2 else got
+        return got._replace(all=2) if stage.ticked and next(calls) >= 1 else got
 
     monkeypatch.setattr(browser_move, "page_state", late)
     step, got = await run(stage)
@@ -369,19 +394,28 @@ def line(**fields):
     return {"agent": "mail-reader", "place": "archive", "key": "y", "word": "", "id": ID, "list": LIST, "page": 1, **fields}
 
 
-def test_a_place_is_archive_and_a_grant_with_any_other_place_reads_as_having_none(tmp_path):
-    assert bg.place_ok("archive") == "archive"
-    for bad in ("Archive", "", "Taxes", "a" * 41):
-        with pytest.raises(ValueError):
-            bg.place_ok(bad)
-    assert bg._places(["archive", "archive"]) == ("archive",) and bg._places(["archive", "Taxes"]) == () and bg._places("archive") == () and bg._places(None) == ()
+@pytest.mark.parametrize("value", ["archive", "Taxes", "Büro", "Scrap-mail", "a" * 40, "Kids 2019", "R.2_b", "7"])
+def test_a_place_is_archive_or_a_label_of_letters_digits_spaces_and_three_marks(value):
+    assert bg.place_ok(value) == value
+
+
+@pytest.mark.parametrize("value", ["", "a" * 41, "Taxes/2019", "R&D", "Kids (school)", "Bills: 2019", "Scrap?", " x", "x ", "\u200bx", "-x", "it's", None, 7])
+def test_a_place_with_another_mark_or_edge_is_refused_with_the_line_that_names_the_marks(value):
+    with pytest.raises(ValueError, match=r"A place is up to 40 letters, digits, spaces and \. _ - ; a label with / & \( \) : ' \? or another mark cannot be a place\."):
+        bg.place_ok(value)
+
+
+def test_a_grant_with_one_bad_place_reads_as_having_none_and_places_keep_their_order_without_repeats():
+    assert bg._places(["archive", "Taxes", "archive"]) == ("archive", "Taxes") and bg._places(["archive", "Bad/x"]) == () and bg._places("archive") == ()
 
 
 def test_a_place_the_entry_keeps_for_itself_is_refused_without_case():
-    assert bg.place_refused("archive", SITE) == "archive" and bg.place_refused("archive", None) == "archive"
-    keeps = SITE._replace(move=MOVE.model_copy(update={"not_places": ["ARCHIVE"]}))
-    with pytest.raises(ValueError, match="archive is a place the harness never moves to; choose another name."):
-        bg.place_refused("archive", keeps)
+    assert bg.place_refused("Taxes", SITE) == "Taxes" and bg.place_refused("Scrap-mail", SITE) == "Scrap-mail"
+    for name in ("Scrap", "scrap", "DUMP", "Home", "home"):
+        with pytest.raises(ValueError, match=f"{name} is a place the harness never moves to; choose another name."):
+            bg.place_refused(name, SITE)
+    with pytest.raises(ValueError, match="cannot be a place"):
+        bg.place_refused("Taxes/2019", SITE)
 
 
 def test_numbered_is_true_for_expand_or_places_and_a_reader_keeps_its_places_through_every_change(tmp_path):
@@ -425,7 +459,7 @@ def test_a_move_older_than_a_day_does_not_count_and_one_younger_does(tmp_path):
     assert len(bg.moved_since(tmp_path)) == 1 and bg.moved_since(tmp_path / "none") == []
 
 
-@pytest.mark.parametrize("change", [{"id": "BAD"}, {"place": "Taxes"}, {"agent": "Bad Agent"}, {"key": "Y"}, {"list": "http://x/"}, {"list": "https://x.example/" + "a" * 300}, {"page": "1"}])
+@pytest.mark.parametrize("change", [{"id": "BAD"}, {"place": "Taxes/2019"}, {"agent": "Bad Agent"}, {"key": "Y"}, {"list": "http://x/"}, {"list": "https://x.example/" + "a" * 300}, {"page": "1"}])
 def test_a_line_whose_shape_is_wrong_is_skipped(tmp_path, change):
     bg.open_move(tmp_path, line())
     with (tmp_path / "moves.jsonl").open("a") as f:
@@ -472,3 +506,212 @@ def test_a_stamp_keeps_the_place_pressed_and_the_cause_a_move_stopped_on(tmp_pat
 
 def test_no_line_of_the_record_holds_text_of_a_mail():
     assert re.fullmatch(r"[0-9a-z]{8,40}", ID) and set(line()) == {"agent", "place", "key", "word", "id", "list", "page"}
+
+
+def test_a_put_back_is_a_line_of_its_own_that_read_moves_joins_to_its_move_and_a_second_move_is_not_touched(tmp_path):
+    bg.open_move(tmp_path, line())
+    bg.open_move(tmp_path, line(place="Taxes", key="m", word="Taxes"))
+    bg.edit_move(tmp_path, 2, back="2026-12-21T10:02:11Z", key="m", word="Home")
+    got = bg.read_moves(tmp_path)
+    assert [(m["seq"], m.get("back"), m["key"], m["word"]) for m in got] == [(1, None, "y", ""), (2, "2026-12-21T10:02:11Z", "m", "Taxes")]
+    assert len(bg.moved_since(tmp_path)) == 2
+
+
+def test_the_two_hundred_and_first_move_drops_its_back_line_with_it(tmp_path):
+    for _ in range(bg.MOVES_KEPT + 1):
+        bg.open_move(tmp_path, line())
+    bg.edit_move(tmp_path, 1, back=bg.now(), key="m", word="Home")
+    bg.open_move(tmp_path, line())
+    assert all(d.get("seq") != 1 for d in map(json.loads, (tmp_path / "moves.jsonl").read_text().splitlines())) and len(bg.read_moves(tmp_path)) == bg.MOVES_KEPT
+
+
+# --- the menu --------------------------------------------------------------------------------------
+
+def label(stage, **fields):
+    stage.menu = True
+    for k, v in fields.items():
+        setattr(stage, k, v)
+    return moving(stage, place="Taxes")
+
+
+async def test_a_label_is_moved_with_the_menu_key_the_name_as_input_only_and_enter_and_the_line_is_written_just_before_enter(stage):
+    step = label(stage)
+    got = (await run(stage, step))[1]
+    assert got == "done" and stage.keys == ["m", "Enter"] and stage.typed == ["Taxes"] and step.pressed == "Taxes"
+    assert stage.at_menu == [] and [(m["place"], m["key"], m["word"], m["result"]) for m in stage.at_key] == [("Taxes", "m", "Taxes", "pending")]
+
+
+@pytest.mark.parametrize("what, change", [
+    ("two entries of the name", dict(entries=["Taxes", "Taxes"])),
+    ("a create entry highlighted", dict(entries=["Make one"], active="Make one")),
+    ("a longer name highlighted", dict(entries=["Taxes 2019"], active="Taxes 2019")),
+    ("an equal entry that is not highlighted", dict(active="Inbox")),
+    ("no highlighted entry", dict(active=None)),
+    ("no entry", dict(entries=[])),
+])
+async def test_a_menu_without_exactly_one_highlighted_entry_equal_to_the_name_is_closed_and_enter_is_never_pressed(stage, what, change):
+    step = label(stage, **change)
+    got = (await run(stage, step))[1]
+    assert (got, step.stopped, step.pressed) == ("shut", "entry", "") and stage.keys == ["m", "Escape"] and not (stage.folder / "moves.jsonl").exists()
+
+
+async def test_a_menu_whose_field_does_not_take_focus_is_closed_and_nothing_is_typed(stage):
+    step = label(stage, field=False)
+    assert (await run(stage, step))[1] == "shut" and step.stopped == "menu" and stage.keys == ["m", "Escape"] and stage.typed == []
+
+
+async def test_a_selection_that_changes_after_the_menu_opened_closes_it_and_presses_no_enter(stage):
+    step = label(stage, after_text=lambda s: setattr(s, "extra", 1))
+    assert (await run(stage, step))[1] == "shut" and step.stopped == "state" and stage.keys == ["m", "Escape"] and not (stage.folder / "moves.jsonl").exists()
+
+
+async def test_a_record_that_cannot_be_written_closes_the_menu_and_presses_no_enter(stage, monkeypatch):
+    monkeypatch.setattr(bg, "open_move", lambda f, line: (_ for _ in ()).throw(OSError("read-only")))
+    step = label(stage)
+    assert (await run(stage, step))[1] == "shut" and step.stopped == "record" and stage.keys == ["m", "Escape"]
+
+
+async def test_a_typing_focus_or_dialog_in_the_menu_is_not_read_because_an_open_menu_may_set_them(stage):
+    step = label(stage, after_text=lambda s: (setattr(s, "typing", True), setattr(s, "dialog", True)))
+    assert (await run(stage, step))[1] == "done" and stage.keys == ["m", "Enter"]
+
+
+async def test_a_label_that_is_not_proved_ends_the_runs_moves_like_any_key_and_records_the_menu_key_and_word(stage):
+    stage.works = False
+    step = label(stage)
+    assert (await run(stage, step))[1] == "still" and step.pressed == "Taxes"
+
+
+# --- the view and put-back ---------------------------------------------------------------------------
+
+def view(stage, fragment="everything"):
+    stage.page.url = LIST + "#" + fragment
+    stage.found = (1, stage.box)
+
+
+def putting(place="archive"):
+    return browser_move.PuttingBack(ID, place, SITE, "everything")
+
+
+async def test_a_view_that_is_not_the_one_built_is_a_veto_and_nothing_is_ticked_or_pressed(stage):
+    view(stage, "inbox")
+    step = putting()
+    assert await step(API, stage.page, lambda: True) == "view" and stage.keys == [] and "click" not in stage.log
+    stage.page.url = "https://lists.example/other/#everything"
+    assert await putting()(API, stage.page, lambda: True) == "view"
+
+
+async def test_a_view_is_read_without_percent_encoding_and_spaces_as_plus(stage):
+    stage.page.url = LIST + "#tag/Tax%202019"
+    stage.found = (1, stage.box)
+    stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
+    step = browser_move.PuttingBack(ID, "Tax 2019", SITE, "tag/Tax+2019")
+    assert await step(API, stage.page, lambda: True) == "done"
+
+
+@pytest.mark.parametrize("found, want", [((0, None), "missing"), ((2, None), "twice")])
+async def test_a_conversation_that_is_not_on_the_page_or_is_on_it_twice_is_not_touched(stage, found, want):
+    view(stage)
+    stage.found = found
+    assert await putting()(API, stage.page, lambda: True) == want and stage.keys == [] and "click" not in stage.log
+
+
+async def test_a_row_found_by_its_id_is_ticked_and_moved_back_with_the_menu_key_the_back_entry_as_input_and_enter(stage):
+    view(stage)
+    stage.menu, stage.entries, stage.active = True, ["Home", "Taxes"], "Home"
+    stage.after_enter = lambda s: setattr(s, "row_text", "Sender A\nSubject A\nHome")
+    step = putting()
+    assert await step(API, stage.page, lambda: True) == "done" and step.changed
+    assert stage.keys == ["m", "Enter"] and stage.typed == ["Home"] and stage.log.count("click") == 1 and not (stage.folder / "moves.jsonl").exists()
+
+
+async def test_a_put_back_whose_row_does_not_change_is_not_changed(stage):
+    view(stage)
+    stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
+    step = putting()
+    assert await step(API, stage.page, lambda: True) == "done" and not step.changed
+
+
+async def test_a_put_back_menu_with_no_back_entry_is_closed_with_no_enter(stage):
+    view(stage)
+    stage.menu, stage.entries, stage.active = True, ["Taxes"], "Taxes"
+    step = putting()
+    assert await step(API, stage.page, lambda: True) == "shut" and step.stopped == "entry" and stage.keys == ["m", "Escape"]
+
+
+def test_a_view_is_the_lists_address_and_the_entrys_fragment_with_spaces_as_plus_and_none_without_one():
+    full = SITE._replace(move=MOVE.model_copy(update={"archive_view": "#everything", "label_view": "#tag/{name}"}))
+    assert browser_move.view_url(full, line()) == LIST + "#everything"
+    assert browser_move.view_url(full, line(place="Tax 2019")) == LIST + "#tag/Tax+2019"
+    assert browser_move.view_url(SITE, line()) is None and browser_move.view_url(SITE, line(place="Taxes")) is None
+    for bad in ({"list": "https://lists.example/box/u/9/"}, {"id": "ABC"}, {"place": "Tax/es"}, {"list": None}):
+        assert browser_move.view_url(full, line(**bad)) is None
+    assert browser_move.view_url(SITE._replace(move=None), line()) is None
+
+
+@pytest.fixture
+def putback(monkeypatch, tmp_path):
+    from localharness.cli import browser_cmd
+
+    full = SITE._replace(move=MOVE.model_copy(update={"archive_view": "#everything", "label_view": "#tag/{name}"}))
+    folder = tmp_path / "sign-in"
+    folder.mkdir()
+    seq = bg.open_move(folder, line())
+    bg.edit_move(folder, seq, result="proved")
+    grant = bg.Grant("g", "mail-reader", ("lists.example/box",), (), "x/y", "/b", "2026-01-01T00:00:00Z")
+    state = SimpleNamespace(out=Outcome("ok"), changed=True, urls=[], site=full)
+    monkeypatch.setattr(browser_cmd, "_section", lambda base: SimpleNamespace(config=SimpleNamespace(site_entries={"lists.example": SiteEntry(
+        lists=["/box/u/0/"], older=Control(role="button", name="Show earlier items"), move=state.site.move)} if state.site else {})))
+    monkeypatch.setattr(bg, "trusted_browser", lambda path, base: Path("/b"))
+
+    async def visit(folder, grant, browser, url, sandbox, seconds, step, places=()):
+        state.urls.append((url, places))
+        step.changed = state.changed
+        return state.out
+
+    monkeypatch.setattr(browser_move, "guarded_visit", visit)
+    return SimpleNamespace(folder=folder, grant=grant, state=state, run=lambda: browser_move.put_back(tmp_path, folder, grant, bg.read_moves(folder)[0]))
+
+
+def test_a_proved_move_whose_row_changed_is_put_back_and_the_back_line_is_written_with_the_menu_key_and_word(putback):
+    assert putback.run() == browser_move.PUT_BACK.format(seq=1)
+    assert putback.state.urls == [(LIST + "#everything", ("archive",))]
+    assert bg.read_moves(putback.folder)[0]["back"] and [json.loads(x)["word"] for x in (putback.folder / "moves.jsonl").read_text().splitlines()][-1] == "Home"
+
+
+def test_a_move_not_proved_is_not_marked_put_back_and_a_row_that_did_not_change_says_so(putback):
+    bg.edit_move(putback.folder, 1, result="unproved")
+    assert putback.run() == browser_move.UNPROVED_BACK.format(seq=1) and "back" not in bg.read_moves(putback.folder)[0]
+    bg.edit_move(putback.folder, 1, result="proved")
+    putback.state.changed = False
+    assert putback.run() == browser_move.UNCHANGED.format(seq=1) and "back" not in bg.read_moves(putback.folder)[0]
+
+
+@pytest.mark.parametrize("why, line_", [
+    ("view", browser_move.NO_VIEW.format(seq=1, place="archive")),
+    ("missing", browser_move.NOT_FOUND.format(seq=1, place="archive")),
+    ("twice", "Move 1 could not be put back: its row was found twice. Nothing was moved."),
+    ("moved", "Move 1 could not be put back: its row changed while it was being ticked. Nothing was moved."),
+    ("entry", "Move 1 could not be put back: the menu showed no one entry named Home. Nothing was moved."),
+    ("shut", "Move 1 could not be put back: its row could not be ticked alone. Nothing was moved."),
+])
+def test_each_way_a_put_back_stops_has_its_line_and_writes_no_back_line(putback, why, line_):
+    putback.state.out = Outcome("failed", why=why)
+    assert putback.run() == line_ and "back" not in bg.read_moves(putback.folder)[0]
+
+
+def test_a_lapsed_sign_in_a_grant_that_changed_and_an_entry_with_no_view_are_told_and_a_busy_sign_in_raises(putback):
+    putback.state.out = Outcome("lapsed")
+    assert putback.run().endswith("Nothing was done.") and "lapsed" in putback.run()
+    putback.state.out = Outcome("in-use")
+    with pytest.raises(LockHeld):
+        putback.run()
+    putback.state.out = None
+    assert "changed while you were reading" in putback.run()
+    putback.state.site = None
+    assert putback.run() == browser_move.NO_WAY.format(seq=1, place="archive")
+
+
+def test_a_back_line_that_cannot_be_written_is_told_and_the_put_back_stays_done(putback, monkeypatch):
+    monkeypatch.setattr(bg, "edit_move", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    assert putback.run() == browser_move.NOT_NOTED.format(seq=1)

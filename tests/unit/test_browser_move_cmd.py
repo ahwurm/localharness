@@ -37,7 +37,7 @@ def question(cfg) -> list[str]:  # noqa: F811
         "text on a page can ask it to move mails, which can take a mail out of your list without you seeing it",
         "  which mails it moves is its choice; at most 10 times each time the agent is asked and at most 50 in any 24 hours through "
         "this sign-in, and you are not asked for each one",
-        "  each move is kept, without text, with the key that was pressed: localharness browser moves google lists them",
+        "  each move is kept, without text, with the key that was pressed: localharness browser moves google lists them, and put-back puts one back if it is recent",
         "  it needs the site's keyboard shortcuts on; answer no unless y is what the site does on your account today",
     ]
 
@@ -52,7 +52,7 @@ def test_the_places_are_read_only_as_a_list_of_places_and_every_reader_is_writte
     folder = two(cfg, places=("archive",))
     assert [g.places for g in bg.read_grants(folder)] == [(), ("archive",)]
     assert [r["places"] for r in json.loads((folder / "grant.json").read_text())["readers"]] == [[], ["archive"]]
-    for value in ("archive", 1, None, {}, ["Taxes"], ["archive", "x" * 50], [["archive"]]):
+    for value in ("archive", 1, None, {}, ["Taxes/2019"], ["archive", "x" * 50], [["archive"]]):
         raw(folder, lambda d: d["readers"][1].update(places=value))
         assert places(folder) == ()
     raw(folder, lambda d: d["readers"][1].update(places=["archive", "archive"]))
@@ -147,7 +147,13 @@ def test_a_sign_in_none_of_whose_pages_has_an_entry_with_a_move_part_is_refused_
 def test_a_place_that_is_not_archive_or_that_the_entry_refuses_is_refused_with_its_line(desk, cfg):  # noqa: F811
     two(cfg)
     (cfg / "config.yaml").write_text(ENTRY)
-    assert run(cfg, "move", "google", "--agent", MAIL, "--place", "Taxes").output == "The only place is archive.\n"
+    bad = "A place is up to 40 letters, digits, spaces and . _ - ; a label with / & ( ) : ' ? or another mark cannot be a place.\n"
+    for name in ("Taxes/2019", "R&D", "Kids (school)", "Bills: 2019", "Scrap?", "a" * 41):
+        assert run(cfg, "move", "google", "--agent", MAIL, "--place", name).output == bad
+    (cfg / "config.yaml").write_text(ENTRY.replace('back_entry: "Home"\n', 'back_entry: "Home"\n        not_places: ["Dump"]\n'))
+    for name in ("dump", "HOME"):
+        assert run(cfg, "move", "google", "--agent", MAIL, "--place", name).output == f"{name} is a place the harness never moves to; choose another name.\n"
+    (cfg / "config.yaml").write_text(ENTRY)
     (cfg / "config.yaml").write_text(ENTRY.replace('back_entry: "Home"', 'back_entry: "Archive"'))
     got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive")
     assert got.output == "archive is a place the harness never moves to; choose another name.\n" and desk.asked == []
@@ -163,7 +169,7 @@ def test_the_question_names_the_key_the_entry_gives_and_the_counts(desk, cfg):  
 
 def test_the_help_says_what_the_command_gives():
     helps = " ".join(runner.invoke(browser_cmd.app, ["move", "--help"], env={"COLUMNS": "400"}).output.replace("│", " ").split())
-    assert ("Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive. "
+    assert ("Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. "
             "It cannot create a label. --place replaces the list. --off takes it back.") in helps
     assert all(option in helps for option in ("--agent", "--place", "--off", "--config-dir"))
 
@@ -238,19 +244,20 @@ def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_
                         "a different mail may have left: compare your list with the one the agent read",
                         "row not seen to leave", "row left the list"]
     assert [ln.split()[0] for ln in lines[1:5]] == ["4", "3", "2", "1"] and all("mail-reader  archive" in ln for ln in lines[1:5])
-    assert lines[5:] == ["If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may "
+    assert lines[5:] == ["To put one back: localharness browser put-back google 1", "If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may "
                          "have left your list: compare it with the one the agent read and look in the places above, the archive and the bin for what is missing."]
-    assert "18c2f0a1b3c4d5e6" not in got.output and "mail.example" not in got.output and "put-back" not in got.output
+    assert "18c2f0a1b3c4d5e6" not in got.output and "mail.example" not in got.output and "mail.example" not in got.output
 
 
 def test_moves_with_every_row_proved_prints_no_footer_and_a_limit_adds_when_the_next_can_be_moved(desk, cfg):  # noqa: F811
     folder = two(cfg)
     put(folder)
-    assert run(cfg, "moves", "google").output.splitlines()[1:] == [f"   1  {_shown(folder)}  mail-reader  archive  pressed y  row left the list"]
+    assert run(cfg, "moves", "google").output.splitlines()[1:] == [f"   1  {_shown(folder)}  mail-reader  archive  pressed y  row left the list",
+                                                                    "To put one back: localharness browser put-back google 1"]
     for _ in range(bg.MOVES_DAY - 1):
         put(folder, ago=2)
     lines = run(cfg, "moves", "google", "--limit", "1").output.splitlines()
-    assert len(lines) == 3 and lines[-1].startswith("The limit of 50 moves in 24 hours is reached. The next can be moved after ")
+    assert len(lines) == 4 and lines[-1].startswith("The limit of 50 moves in 24 hours is reached. The next can be moved after ")
     assert lines[-1].endswith(" UTC.")
 
 
@@ -263,7 +270,7 @@ def test_moves_filters_by_reader_says_none_when_there_are_none_and_reports_an_un
     assert run(cfg, "moves", "google").output == "Sign-in google has moved no mail.\n"
     put(folder, agent=MAIL)
     put(folder, agent="calendar-reader")
-    assert len(run(cfg, "moves", "google").output.splitlines()) == 3 and len(run(cfg, "moves", "google", "--agent", MAIL).output.splitlines()) == 2
+    assert len(run(cfg, "moves", "google").output.splitlines()) == 4 and len(run(cfg, "moves", "google", "--agent", MAIL).output.splitlines()) == 3
     assert run(cfg, "moves", "gogle").output == "There is no sign-in named gogle.\n"
     (folder / "moves.jsonl").write_text("x" * (bg.RECORD_MAX + 1))
     got = run(cfg, "moves", "google")
@@ -338,3 +345,103 @@ def test_a_place_the_grant_holds_that_no_longer_passes_is_named_with_the_command
     assert ("its places hold Taxes/2019, which can no longer be places, so it moves nothing: "
             "localharness browser move google --agent mail-reader --place archive") in row.hint
     assert "moves to" not in row.detail
+
+
+# --- labels, the question for them, and put-back ---------------------------------------------------------
+
+LABELS = ENTRY.replace('back_entry: "Home"\n', 'back_entry: "Home"\n        not_places: ["Dump", "Scrap"]\n')
+
+
+def test_the_question_for_a_label_names_the_menu_key_and_words_the_refused_names_and_the_label_rule(desk, cfg):  # noqa: F811
+    two(cfg)
+    (cfg / "config.yaml").write_text(LABELS)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive", "--place", "Taxes").output.splitlines()
+    assert got[1].endswith("presses the site's own keys.") and got[2].startswith("  it presses only these keys, which your config's entry for mail.example")
+    assert got[2].endswith("names: y to archive, m to open the menu of places, and Enter and Escape inside that menu")
+    assert got[3] == '  it uses these words of that entry\'s menu: "Home" is the entry that puts a mail back; a label\'s name is typed into the menu\'s own field'
+    assert got[4] == "  to these places only: archive, Taxes; never list a place the entry refuses (Home, Dump, Scrap)"
+    assert got[5] == "  a place other than archive is a label of yours: up to 40 letters, digits, spaces and . _ - only"
+    assert "y and m are what the site does on your account today" in got[-2]
+
+
+def test_a_reader_that_has_places_is_asked_only_about_the_places_it_gains(desk, cfg):  # noqa: F811
+    folder = two(cfg, places=("archive",))
+    (cfg / "config.yaml").write_text(LABELS)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive", "--place", "Receipts")
+    assert got.output.splitlines()[0] == "  to these places only: archive, Receipts; never list a place the entry refuses (Home, Dump, Scrap)"
+    assert desk.asked[-1][0] == "Let mail-reader also move mails to Receipts?" and places(folder) == ("archive", "Receipts")
+    run(cfg, "move", "google", "--agent", MAIL, "--place", "Taxes")
+    assert desk.asked[-1][0] == "Change mail-reader's places from archive, Receipts to Taxes?"
+
+
+def test_a_place_named_archive_in_capitals_is_read_as_a_label_and_the_question_says_so(desk, cfg):  # noqa: F811
+    two(cfg)
+    (cfg / "config.yaml").write_text(ENTRY)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "Archive").output.splitlines()
+    assert got[0] == "Archive is read as a label of yours; for the site's archive write archive."
+
+
+def test_moves_marks_a_put_back_move_and_names_the_newest_proved_one_that_is_not(desk, cfg):  # noqa: F811
+    folder = two(cfg)
+    first, second = put(folder), put(folder)
+    bg.edit_move(folder, second, back=bg.now(), key="m", word="Home")
+    lines = run(cfg, "moves", "google").output.splitlines()
+    assert lines[1].split("row left the list")[1].startswith("; put back ") and lines[2].endswith("row left the list")
+    assert lines[3] == f"To put one back: localharness browser put-back google {first}" and len(lines) == 4
+    assert "18c2f0a1b3c4d5e6" not in "\n".join(lines)
+
+
+@pytest.fixture
+def putting(desk, cfg, monkeypatch):  # noqa: F811
+    from localharness.tools.builtin import browser_move
+
+    folder = two(cfg, places=("archive",))
+    (cfg / "config.yaml").write_text(LABELS)
+    seq = put(folder, page=1)
+    desk.put = []
+    monkeypatch.setattr(browser_move, "put_back", lambda base, f, grant, line, sandbox=True: desk.put.append(line["seq"]) or f"Put move {line['seq']} back.",
+                        raising=False)
+    desk.folder, desk.seq = folder, seq
+    return desk
+
+
+def test_put_back_needs_a_terminal_prints_what_it_takes_and_what_the_run_said_and_audits_it(putting, cfg):
+    putting.there = False
+    got = run(cfg, "put-back", "google")
+    assert got.output == "Putting a move back needs you at a terminal, with no pipe on its input or output.\n" and putting.put == []
+    putting.there = True
+    got = run(cfg, "put-back", "google", "1")
+    assert got.exit_code == 0, got.output
+    lines = got.output.splitlines()
+    assert lines[0].startswith("Putting back move 1 (") and lines[0].endswith(", to archive).") and lines[1] == "Put move 1 back." and putting.put == [1]
+    assert '"put_back":1' in putting.audit.read_text() and '"key":"y"' in putting.audit.read_text()
+
+
+@pytest.mark.parametrize("args, line", [
+    (("9",), "Sign-in google has no move 9. To list them: localharness browser moves google"),
+    (("--agent", "calendar-reader"), "Sign-in google has moved no mail."),
+])
+def test_put_back_refuses_a_number_not_in_the_record_and_a_reader_with_no_moves(putting, cfg, args, line):
+    got = run(cfg, "put-back", "google", *args)
+    assert got.exit_code == 1 and got.output == line + "\n" and putting.put == []
+
+
+def test_put_back_refuses_a_move_put_back_and_one_of_another_mail(putting, cfg):
+    bg.edit_move(putting.folder, putting.seq, back="2026-12-21T10:02:11Z", key="m", word="Home")
+    assert run(cfg, "put-back", "google").output == "Move 1 was already put back on 2026-12-21 10:02. To put back another: localharness browser moves google\n"
+    other = put(putting.folder, result="other")
+    assert run(cfg, "put-back", "google", str(other)).output.startswith(f"Move {other} was not the mail that was recorded: another mail may have left your list.")
+    assert putting.put == []
+
+
+def test_put_back_prints_the_record_line_before_anything_when_the_record_cannot_be_read(putting, cfg):
+    (putting.folder / "moves.jsonl").unlink()
+    (putting.folder / "moves.jsonl").mkdir()
+    got = run(cfg, "put-back", "google")
+    assert got.output.startswith("The record of moves, ") and putting.put == []
+
+
+@pytest.mark.parametrize("command", ["localharness browser put-back google", "localharness browser put-back google 3 --agent mail-reader"])
+def test_a_model_s_shell_run_of_put_back_is_refused_in_every_mode(ws, command):  # noqa: F811
+    for mode in MODES:
+        assert shell(make_ctx(ws, mode=mode), command).verdict is Verdict.DENY

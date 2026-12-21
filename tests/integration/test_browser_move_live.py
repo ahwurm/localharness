@@ -7,15 +7,15 @@ from pathlib import Path
 import pytest
 
 from localharness.tools.builtin.browser_expand import Turn
-from localharness.tools.builtin.browser_move import Moving
+from localharness.tools.builtin.browser_move import Moving, PuttingBack
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
-from localharness.tools.builtin.browser_rows import box_text, ident_of, page_box, page_rows, page_state, row_key
+from localharness.tools.builtin.browser_rows import box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key
 from localharness.tools.builtin.browser_tool import rest_pointer
 from tests.integration import test_browser_expand_live as live
 
 lab, pytestmark = live.lab, live.pytestmark
-PATH, HOST = "/mail/u/0/", "lists.example"
+PATH, HOST, ID = "/mail/u/0/", "lists.example", "18c2f0a1b3c4d5e6"
 LIST, HOSTS = f"https://{HOST}{PATH}", frozenset({HOST})
 OLDER = Control(role="button", name="Show earlier items")
 
@@ -36,11 +36,30 @@ STYLE = ("<style>[role=checkbox]{display:inline-block;width:16px;height:16px;bor
          "[role=row]:not(:hover) .b{display:none} [role=row]{height:40px}</style>")
 SCRIPT = """<script>
 window.log = {keys: [], clicks: [], inputs: [], deletes: 0, spam: 0, other: 0};
+const menu = document.getElementById('menu'), field = document.getElementById('field');
+function show(text) {
+  let first = true;
+  for (const e of menu.querySelectorAll('[role=menuitem]')) {
+    const hit = !!text && e.textContent.includes(text);
+    e.style.display = hit || e.dataset.always ? '' : 'none';
+    e.classList.remove('on');
+    if (hit && first && !window.stuck) { first = false; e.classList.add('on'); if (window.desc) field.setAttribute('aria-activedescendant', e.id); else e.setAttribute('aria-selected', 'true'); }
+  }
+  if (window.stuck) field.setAttribute('aria-activedescendant', window.stuck);
+}
 const ticked = () => [...document.querySelectorAll('[role=row] [role=checkbox][aria-checked=true]')];
 const typed = () => document.activeElement && document.activeElement.tagName === 'INPUT';
 document.addEventListener('keydown', e => {
   log.keys.push(e.key);
-  if (!['y', 'x'].includes(e.key)) log.other++;
+  if (!['y', 'x', 'm', 'Enter', 'Escape'].includes(e.key)) log.other++;
+  if (e.key === 'm' && !typed()) { e.preventDefault(); menu.hidden = false; field.value = ''; field.focus(); show(''); }
+  if (e.key === 'Escape') menu.hidden = true;
+  if (e.key === 'Enter' && !menu.hidden) {
+    const on = menu.querySelector('.on');
+    if (on && on.textContent === 'Taxes') for (const box of ticked()) box.closest('[role=row]').remove();
+    if (on && on.textContent === 'Home') for (const box of ticked()) { box.parentElement.insertAdjacentHTML('beforeend', '<span> Home</span>'); box.setAttribute('aria-checked', 'false'); }
+    menu.hidden = true;
+  }
   if ((e.key === 'y' || e.key === 'x') && !typed() && !window.off) {
     e.preventDefault();
     for (const box of ticked()) if (!window.instead) box.closest('[role=row]').remove();
@@ -49,7 +68,7 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 document.addEventListener('click', e => log.clicks.push(e.target.getAttribute('role') || e.target.id || e.target.tagName), true);
-document.addEventListener('input', e => log.inputs.push(e.data));
+document.addEventListener('input', e => { log.inputs.push(e.data); show(field.value); });
 document.getElementById('delete').onclick = () => log.deletes++;
 document.getElementById('spam').onclick = () => log.spam++;
 const rows = (n) => Array.from({length: 4}, (_, i) => row('18c2f0a1' + String(1000 + 100 * n + i), 'mail ' + (100 * n + i)));
@@ -68,10 +87,16 @@ document.getElementById('older').onclick = () => { p++; list.innerHTML = ''; for
 </script>"""
 
 
-def page(rows: str = "", outside: str = "") -> str:
+def menu(*entries: str, applied: str = "") -> str:
+    items = "".join(f'<div role="menuitem" id="e{n}" class="entry"{" data-always=1" if e.startswith("Make") else ""}'
+                    f'{" aria-selected=true" if e == applied else ""}>{e}</div>' for n, e in enumerate(entries))
+    return f'<div id="menu" role="menu" hidden><input id="field" role="searchbox" type="text">{items}</div>'
+
+
+def page(rows: str = "", outside: str = "", entries: tuple[str, ...] = ("Inbox", "Taxes", "Home"), applied: str = "") -> str:
     return (f'<!doctype html><html><head><meta charset=utf-8>{STYLE}</head><body><div id="bar"><button id="archive">Archive</button>'
             f'<button id="delete">Delete</button><button id="spam">Report spam</button><button id="older">Show earlier items</button></div>{outside}'
-            f'<div role="table" id="list">{rows}</div>{SCRIPT}</body></html>')
+            f'<div role="table" id="list">{rows}</div>{menu(*entries, applied=applied)}{SCRIPT}</body></html>')
 
 
 def row(ident: str, n: int, ticked: bool = False, extra: str = "") -> str:
@@ -91,15 +116,15 @@ async def log(v) -> dict:
     return await v.page.evaluate("window.log")
 
 
-def untouched(got: dict, keys: set[str]) -> None:
-    assert got["deletes"] == got["spam"] == got["other"] == 0 and set(got["keys"]) <= keys and got["inputs"] == []
+def untouched(got: dict, keys: set[str], inputs: list[str] = ()) -> None:
+    assert got["deletes"] == got["spam"] == got["other"] == 0 and set(got["keys"]) <= keys and got["inputs"] == list(inputs)
     assert all(c in ("checkbox", "older") for c in got["clicks"])
 
 
-async def moving(lab, v, folder: Path, n: int = 0, key: str = "y", turn: Turn | None = None):
+async def moving(lab, v, folder: Path, n: int = 0, key: str = "y", turn: Turn | None = None, place: str = "archive"):
     await rest_pointer(v.page)
     rows = await page_rows(v.page)
-    step = Moving(row_key(rows[n].text), "archive", site(key), 1, folder, "mail-reader", LIST, HOSTS, n, turn)
+    step = Moving(row_key(rows[n].text), place, site(key), 1, folder, "mail-reader", LIST, HOSTS, n, turn)
     return step, await step(lab.api, v.page, v.clean)
 
 
@@ -220,3 +245,89 @@ async def test_a_box_is_none_several_or_link_and_the_id_is_read_from_the_one_ele
     assert await ident_of(box, "data-thread") == "18c2f0a1b3c4d503" and "mail 3 subject" in (await box_text(box) or "")
     assert await ident_of(await page_box(v.page, 3, rows[3].text), "data-thread") == "none"
 
+
+
+# --- a label, through the menu ---------------------------------------------------------------------------
+
+async def test_a_row_is_moved_to_a_label_with_the_menu_key_the_name_as_input_only_and_enter_and_nothing_that_deletes_or_reports_spam_is_reached(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    step, why = await moving(lab, v, tmp_path, 2, place="Taxes")
+    got = await log(v)
+    assert why == "done" and step.pressed == "Taxes" and got["keys"] == ["m", "Enter"] and got["clicks"] == ["checkbox"] and got["inputs"] == ["Taxes"]
+    untouched(got, {"m", "Enter"}, ["Taxes"])
+    lines = [json.loads(line) for line in (tmp_path / "moves.jsonl").read_text().splitlines()]
+    assert len(await page_rows(v.page)) == 3 and [(m["place"], m["key"], m["word"]) for m in lines] == [("Taxes", "m", "Taxes")]
+
+
+@pytest.mark.parametrize("entries, flag", [
+    (("Inbox", "Taxes 2019"), ""), (("Inbox", "Scrap"), ""), (("Taxes", "Taxes"), ""), (('Make "Taxes"',), ""), ((), ""),
+    (("Inbox", "Taxes"), "window.stuck = 'e0'")])
+async def test_a_menu_with_no_one_highlighted_entry_equal_to_the_name_is_closed_and_enter_is_never_pressed(lab, tmp_path, entries, flag):
+    v = await opened(lab, page(ROWS, entries=entries, applied="Taxes"))
+    if flag:
+        await v.page.evaluate(flag)
+    step, why = await moving(lab, v, tmp_path, 0, place="Taxes")
+    got = await log(v)
+    assert (why, step.stopped, step.pressed) == ("shut", "entry", "") and got["keys"] == ["m", "Escape"] and got["inputs"] == ["Taxes"]
+    untouched(got, {"m", "Escape"}, ["Taxes"])
+    assert len(await page_rows(v.page)) == 4 and not (tmp_path / "moves.jsonl").exists()
+
+
+async def test_an_entry_marked_applied_while_the_keyboard_is_on_another_is_not_chosen_and_the_one_the_field_names_is(lab, tmp_path):
+    v = await opened(lab, page(ROWS, entries=("Inbox", "Taxes"), applied="Inbox"))
+    await v.page.evaluate("window.desc = true")
+    step, why = await moving(lab, v, tmp_path, 0, place="Taxes")
+    assert why == "done" and (await log(v))["keys"] == ["m", "Enter"]
+    v = await opened(lab, page(ROWS, entries=("Inbox", "Taxes"), applied="Taxes"))
+    await v.page.evaluate("window.desc = true; window.stuck = 'e0'")
+    step, why = await moving(lab, v, tmp_path, 0, place="Taxes")
+    assert why == "shut" and (await log(v))["keys"] == ["m", "Escape"]
+
+
+async def test_the_menu_says_its_field_its_entries_and_the_highlighted_one_and_none_when_the_field_names_an_entry_that_is_not_there(lab):
+    v = await opened(lab, page(ROWS, entries=("Inbox", "Taxes")))
+    assert (await page_menu(v.page)) == (await page_menu(v.page))._replace(field=False, entries=(), active=None)
+    await v.page.keyboard.press("m")
+    assert (await page_menu(v.page)).field
+    await v.page.keyboard.insert_text("Tax")
+    shown = await page_menu(v.page)
+    assert shown.field and shown.entries == ("Taxes",) and shown.active == "Taxes"
+    await v.page.evaluate("window.stuck = 'e0'; document.getElementById('field').dispatchEvent(new Event('input', {bubbles: true}))")
+    assert (await page_menu(v.page)).active is None
+
+
+# --- put-back ------------------------------------------------------------------------------------------
+
+async def put(lab, v, fragment: str = "everything"):
+    await rest_pointer(v.page)
+    step = PuttingBack(ID, "archive", site(), "everything")
+    await v.page.evaluate(f"location.hash = '#{fragment}'")
+    return step, await step(lab.api, v.page, v.clean)
+
+
+async def test_a_mail_is_put_back_with_the_menu_key_the_back_entry_as_input_and_enter_and_its_row_changes(lab):
+    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2)))
+    step, why = await put(lab, v)
+    got = await log(v)
+    assert why == "done" and step.changed and got["keys"] == ["m", "Enter"] and got["clicks"] == ["checkbox"] and got["inputs"] == ["Home"]
+    untouched(got, {"m", "Enter"}, ["Home"])
+
+
+async def test_a_view_that_fell_back_to_another_is_a_veto_and_nothing_is_ticked_or_pressed(lab):
+    v = await opened(lab, page(row(ID, 1)))
+    step, why = await put(lab, v, "inbox")
+    got = await log(v)
+    assert why == "view" and got["keys"] == [] and got["clicks"] == [] and not step.changed
+
+
+async def test_a_mail_that_is_not_in_the_view_or_is_in_it_twice_is_not_touched(lab):
+    v = await opened(lab, page(row("18c2f0a1b3c4d5e7", 2)))
+    assert (await put(lab, v))[1] == "missing" and (await log(v))["keys"] == []
+    v = await opened(lab, page(row(ID, 1) + row(ID, 2)))
+    assert (await put(lab, v))[1] == "twice" and (await log(v))["keys"] == []
+
+
+async def test_a_put_back_menu_with_no_back_entry_is_closed_and_enter_is_never_pressed(lab):
+    v = await opened(lab, page(row(ID, 1), entries=("Inbox", "Taxes")))
+    step, why = await put(lab, v)
+    assert why == "shut" and step.stopped == "entry" and (await log(v))["keys"] == ["m", "Escape"] and not step.changed

@@ -1,4 +1,4 @@
-"""A page's rows, tick boxes, focus and dialogs read by functions its script cannot replace, and its text placed in whole items."""
+"""A page's rows, tick boxes, focus, dialogs and menus read by functions its script cannot replace, and its text placed in whole items."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,7 @@ ROWS_INIT = r"""
   const attr = Element.prototype.getAttribute, rect = Element.prototype.getBoundingClientRect;
   const wide = own(DOMRectReadOnly.prototype, 'width').get, high = own(DOMRectReadOnly.prototype, 'height').get;
   const styled = window.getComputedStyle, said = CSSStyleDeclaration.prototype.getPropertyValue;
-  const focused = own(Document.prototype, 'activeElement').get;
+  const focused = own(Document.prototype, 'activeElement').get, squeeze = String.prototype.replace;
   const trim = String.prototype.trim, Held = Map, put = Map.prototype.set, holds = Map.prototype.has;
   const ROWS = 'tr,li,[role=row],[role=listitem]', LINKS = 'a[href],[role=link]';
   const CONTROLS = 'a[href],button,input,select,textarea,summary,label,[contenteditable],[role=button],[role=checkbox],' +
@@ -58,6 +58,7 @@ ROWS_INIT = r"""
     const r = apply(rect, e, []), s = apply(styled, window, [e]);
     return apply(wide, r, []) > 0 && apply(high, r, []) > 0 && apply(said, s, ['visibility']) !== 'hidden' && apply(said, s, ['display']) !== 'none';
   };
+  const words = e => apply(trim, apply(squeeze, apply(text, e, []), [/\s+/g, ' ']), []);
   const fixed = (name, value) => define(window, name, {value, writable: false, configurable: false, enumerable: false});
   fixed('__lh_rows', () => {
     let out = '';
@@ -105,6 +106,26 @@ ROWS_INIT = r"""
     for (let i = 0, m = apply(size, dialogs, []); i < m && !dialog; i++) dialog = shown(dialogs[i]);
     return '{"ticked":[' + ticked + '],"all":' + apply(size, on, []) + ',"typing":' + typing + ',"dialog":' + dialog + '}';
   });
+  fixed('__lh_menu', () => {
+    const boxes = apply(all, document, ['[role=menu],[role=listbox]']);
+    let box = null, field = false, listed = '', active = null, current = 0, named = null;
+    for (let i = 0, m = apply(size, boxes, []); i < m && !box; i++) if (shown(boxes[i])) box = boxes[i];
+    if (box) {
+      const here = apply(focused, document, []), role = here ? apply(attr, here, ['role']) : null;
+      field = !!here && apply(contains, box, [here]) && (role === 'textbox' || role === 'searchbox' || role === 'combobox');
+      named = field ? apply(attr, here, ['aria-activedescendant']) : null;
+      const entries = apply(within, box, ['[role=menuitem],[role=option]']);
+      for (let i = 0, k = 0, m = apply(size, entries, []); i < m; i++) {
+        if (!shown(entries[i])) continue;
+        const t = words(entries[i]);
+        listed += (k++ ? ',' : '') + quote(t);
+        const hit = named !== null ? apply(attr, entries[i], ['id']) === named
+          : apply(attr, entries[i], ['aria-selected']) === 'true' || apply(attr, entries[i], ['aria-current']) === 'true';
+        if (hit) { current++; active = t; }
+      }
+    }
+    return '{"field":' + field + ',"entries":[' + listed + '],"active":' + (current === 1 ? quote(active) : 'null') + '}';
+  });
 })();
 """.replace("ROWS_MAX", str(ROWS_MAX)).replace("ROW_MAX", str(ROW_MAX))
 # Each call hands the page one string or nothing: an array or an object would be put together by the page's own code.
@@ -112,6 +133,7 @@ _ROWS = "() => window.__lh_rows()"
 _LINK = "asked => window.__lh_link(asked)"
 _BOX = "asked => window.__lh_box(asked)"
 _STATE = "() => window.__lh_state()"
+_MENU = "() => window.__lh_menu()"
 _ROW_OF = "xpath=ancestor-or-self::*[self::tr or self::li or @role='row' or @role='listitem'][1]"
 _LINKS = "a[href], [role=link]"
 _BOXES = "[role=checkbox]"
@@ -256,3 +278,31 @@ async def page_state(page) -> State | None:
         return State(tuple(got["ticked"]), got["all"], got["typing"], got["dialog"]) if ok else None
     except Exception:  # noqa: BLE001
         return None
+
+
+class MenuState(NamedTuple):
+    field: bool
+    entries: tuple[str, ...]
+    active: str | None
+
+
+async def page_menu(page) -> MenuState | None:
+    """Whether the open menu's field has focus, the text of its entries and the one it highlights; None when the page cannot say."""
+    try:
+        got = json.loads(await asyncio.wait_for(page.evaluate(_MENU), 5))
+        ok = (type(got) is dict and set(got) == {"field", "entries", "active"} and type(got["field"]) is bool and type(got["entries"]) is list
+              and all(type(e) is str for e in got["entries"]) and (got["active"] is None or type(got["active"]) is str))
+        return MenuState(got["field"], tuple(got["entries"]), got["active"]) if ok else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def box_by_ident(page, attr: str, ident: str) -> tuple[int, object]:
+    """How many elements of the page have `attr` equal to `ident`, and the one tick box of the row of the only one when there is one."""
+    try:
+        named = await asyncio.wait_for(page.query_selector_all(f"[{attr}='{ident}']"), 5) if IDENT.fullmatch(ident) else []
+        row = await asyncio.wait_for(named[0].query_selector(_ROW_OF), 5) if len(named) == 1 else None
+        boxes = [] if row is None else await asyncio.wait_for(row.query_selector_all(_BOXES), 5)
+        return len(named), boxes[0] if len(boxes) == 1 else None
+    except Exception:  # noqa: BLE001
+        return 0, None

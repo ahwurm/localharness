@@ -9,7 +9,7 @@ import pytest
 
 from localharness.tools.builtin import browser_rows as br
 from localharness.tools.builtin.browser_rows import (
-    ITEMS_MAX, ROW_MAX, ROWS_MAX, Row, State, box_text, ident_of, page_box, page_link, page_rows, page_state, placed, row_key, row_text, spans)
+    ITEMS_MAX, ROW_MAX, ROWS_MAX, MenuState, Row, State, box_by_ident, page_menu, box_text, ident_of, page_box, page_link, page_rows, page_state, placed, row_key, row_text, spans)
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 from tests.unit.test_browser_withhold import NOT_BLANK, listing, mail
 
@@ -342,7 +342,58 @@ async def test_a_row_with_no_element_that_names_it_has_no_id_and_two_have_severa
 
 
 def test_the_scripts_two_new_functions_are_defined_as_the_first_two_are_and_read_nothing_through_a_method_of_the_page():
-    for name in ("__lh_box", "__lh_state"):
+    for name in ("__lh_box", "__lh_state", "__lh_menu"):
         assert f"fixed('{name}'" in br.ROWS_INIT
     for word in (".forEach", ".map(", ".filter(", ".join(", "document.activeElement", ".querySelector(", ".matches("):
         assert word not in br.ROWS_INIT, word
+
+
+MENU = {"field": True, "entries": ["Taxes", "Receipts"], "active": "Taxes"}
+
+
+async def test_the_menu_is_asked_for_with_nothing_and_read_as_what_the_page_said_when_it_has_exactly_that_shape():
+    page = Page(json.dumps(MENU))
+    assert await page_menu(page) == MenuState(True, ("Taxes", "Receipts"), "Taxes") and page.asked == [()]
+    assert await page_menu(Page(json.dumps({**MENU, "active": None}))) == MenuState(True, ("Taxes", "Receipts"), None)
+
+
+@pytest.mark.parametrize("answer", [{**MENU, "field": 1}, {**MENU, "entries": "Taxes"}, {**MENU, "entries": [None]}, {**MENU, "active": 3},
+                                    {**MENU, "extra": 1}, {"field": True, "entries": []}, [], "x", None])
+async def test_a_menu_of_any_other_shape_is_nothing(answer):
+    assert await page_menu(Page(json.dumps(answer))) is None
+
+
+async def test_a_page_that_raises_has_no_menu():
+    assert await page_menu(Page(RuntimeError("the page's script threw"))) is None
+
+
+class Whole:
+    def __init__(self, named) -> None:
+        self.named, self.asked = named, []
+
+    async def query_selector_all(self, selector):
+        self.asked.append(selector)
+        return self.named
+
+
+class Found:
+    def __init__(self, row) -> None:
+        self.row = row
+
+    async def query_selector(self, selector):
+        return self.row
+
+
+async def test_a_box_is_found_by_the_id_of_the_one_element_that_has_it_and_the_count_is_told():
+    row = Row2("x")
+    row.query_selector_all = lambda selector: asyncio.sleep(0, ["box"])
+    page = Whole([Found(row)])
+    assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (1, "box") and page.asked == ["[data-thread='18c2f0a1b3']"]
+    assert await box_by_ident(Whole([]), "data-thread", "18c2f0a1b3") == (0, None)
+    assert await box_by_ident(Whole([Found(None), Found(None)]), "data-thread", "18c2f0a1b3") == (2, None)
+    assert await box_by_ident(Whole([Found(Row2("x", boxes=2))]), "data-thread", "18c2f0a1b3") == (1, None)
+
+
+async def test_an_id_that_is_not_the_shape_of_one_is_never_put_in_a_selector():
+    page = Whole([Found(None)])
+    assert await box_by_ident(page, "data-thread", "x'] , [data-thread='y") == (0, None) and page.asked == []
