@@ -227,13 +227,32 @@ When a move stops before its key, the agent is told only that the row could not 
 | `record` | `the record of moves could not be written` | `check that moves.jsonl in the sign-in's folder can be read and written by you` |
 | `view` | `the site did not show the view your entry names` | `compare archive_view and label_view with the address bar of the place's view` |
 
-`menu`, `entry` and `view` belong to labels and put-back, which this build does not have.
+`menu` and `entry` belong to a label's move, and `view` to `put-back` alone; `doctor` prints the other six. `{id_attr}`, `{menu_key}` and `{place}` are filled in from your entry.
+
+**A label.** The harness ticks the row, presses `menu_key`, waits until the menu's own field has focus, and inserts the place's name there as text (no key event carries a letter of it). It presses `Enter` only when exactly one entry of the menu equals the place's name and that entry is the highlighted one, and the selection is still that row alone; otherwise it presses `Escape` and nothing is moved. When the menu's field names an `aria-activedescendant`, that entry is the highlighted one and an entry merely marked applied does not count. No entry is ever created: with `Tax` and `Tax 2019` it moves to `Tax` only when the menu highlights `Tax`. A name with any mark but `. _ -` and a space (`Taxes/2019`, `R&D`, `Kids (school)`, `Bills: 2019`, `Scrap?`) cannot be a place: rename the label on the site.
+
+**Put back.** `localharness browser moves <name>` marks a move that was put back and names the newest proved one that was not. `localharness browser put-back <name> [<number>] [--agent <agent>]` needs a terminal and asks nothing more. It loads the first page of the view your entry names for the place the mail was moved to, checks the address's fragment is the one it built (a veto only: the id is the bound), finds the row whose `id_attr` holds the recorded id exactly once, ticks it, and moves it back with the entry's `back_entry`. It reaches recent mail only, one that is still on the first page of that view. A second put-back of the same move is refused, since the mail may have been moved again by hand. It records that a move was put back only when the move was proved. With no view for the place in your entry it says so and does nothing. `move --off` does not stop it. The model cannot run it.
 
 If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may have left your list: compare it with the one the agent read and look in the archive and the bin. A conversation moved to the archive may come back with a reply, and it may or may not be marked read; that is measured on your account, not shown by a test.
 
-To try it, in this order, on mails you name and do not mind: read the site's own help for the keys; read the list page's tick boxes and the attribute that names a conversation in the developer tools (counts and shapes only); tick one row with the harness and look at the page's selection; read what the list does after a move on page 1 and on a later page; then archive one unread conversation of several messages, with the cursor first on another row, and see that the whole conversation left and whether it stayed unread. Only then give a reader the place.
-
 It has been tested on an invented page in a real browser, with its own tick boxes and keys. Nothing was run against a real site.
+
+#### Measure before you give a reader the place
+
+Do these in order, on mails you name. The first six change nothing in your account; the last four write and each is put back.
+
+1. Read the site's help: whether keyboard shortcuts are on by default, the key that archives, the key that opens the move menu, which row the archive key acts on when the cursor is on another row, and whether moving to a label takes the mail out of the list.
+2. On the list page, in the developer tools, count only. For each row: elements with role checkbox and whether each has `aria-checked`. Which attribute names the conversation, and whether the ids differ and are 8 to 40 lower-case letters and digits. What has focus and whether a dialog is open after the load. Whether `document.hasFocus()` is true. Any checkbox outside a row. The page language.
+3. Load the archive's view address and a label's (one with a space, one with a non-ASCII letter). Does each list, show the row's id exactly once, and which address and fragment does it show?
+4. Click the older-items button once and twice. Note the address, the rows, that nothing is ticked or typed in, and whether the tick box and id attribute are the same on a later page.
+5. With the harness, tick one row you name. Check that exactly one box is ticked, then the address, the focus, the unread marks and counts, and the row's text before and after.
+6. Press the menu key and read the menu without choosing. Note its role, its entries' role and whether its field has focus. Note which attribute marks the highlighted entry, and which marker follows the keyboard when an entry is marked applied. Note the texts of the entries that create or manage labels. Type a label's name and note which entry is highlighted. Then press `Escape`.
+7. Write 1: archive one unread conversation of several messages, with the cursor first on another row. Note whether the whole conversation left, whether it stayed unread, which write requests followed and when they finished, and how long after the key a fresh load shows it gone. Send a test mail to the account just before the key, to see the rows when new mail arrives.
+8. Write 2: put it back from the archive's view. Is it in the list in a fresh load, and is it still unread?
+9. Write 3: move the same conversation to one label you name. Did it leave the list, and does it have the label?
+10. Write 4: put it back from that label's view. Did the label stay? If it did, or if the menu does not highlight exactly the entry you typed, do not list labels.
+
+If the site's shortcuts are off, turn them on first and back after.
 
 ### Reading further pages of a list
 
@@ -309,11 +328,3 @@ See [SECURITY.md, What a web fetch may reach](../../SECURITY.md#what-a-web-fetch
 - [SECURITY.md, What a web fetch may reach](../../SECURITY.md#what-a-web-fetch-may-reach)
 - [README, the bundled plugins](../../README.md#plugins)
 - [Write your own plugin](../../examples/plugin-template/README.md)
-
-**A label.** The harness ticks the row, presses `menu_key`, waits until the menu's own field has focus, and inserts the place's name there as text (no key event carries a letter of it). It presses `Enter` only when exactly one entry of the menu equals the place's name and that entry is the highlighted one, and the selection is still that row alone; otherwise it presses `Escape` and nothing is moved. When the menu's field names an `aria-activedescendant`, that entry is the highlighted one and an entry merely marked applied does not count. No entry is ever created: with `Tax` and `Tax 2019` it moves to `Tax` only when the menu highlights `Tax`. A name with any mark but `. _ -` and a space (`Taxes/2019`, `R&D`, `Kids (school)`, `Bills: 2019`, `Scrap?`) cannot be a place: rename the label on the site.
-
-**Put back.** `localharness browser moves <name>` marks a move that was put back and names the newest proved one that was not. `localharness browser put-back <name> [<number>] [--agent <agent>]` needs a terminal and asks nothing more. It loads the first page of the view your entry names for the place the mail was moved to, checks the address's fragment is the one it built (a veto only: the id is the bound), finds the row whose `id_attr` holds the recorded id exactly once, ticks it, and moves it back with the entry's `back_entry`. It reaches recent mail only, one that is still on the first page of that view. A second put-back of the same move is refused, since the mail may have been moved again by hand. It records that a move was put back only when the move was proved. With no view for the place in your entry it says so and does nothing. `move --off` does not stop it. The model cannot run it.
-
-If a cause stops a move before its key, the table above says what to check; `view` is put-back's alone.
-
-**Measure before you rely on it.** On a mailbox you name and put back afterwards: M-R4, press the menu key after a tick and read the menu: its role, its entries' role, whether its field is focused at once, which attribute marks the highlighted entry and which marker (`aria-selected`, `aria-current` or `aria-activedescendant`) follows the keyboard when an entry is marked applied, the texts of the entries that create or manage labels and of the system entries, then `Escape`. M-R5, the view addresses: do they list, show the row's id exactly once, and what address and fragment each shows after the load. M-W2, put an archived mail back from the archive's view: the row's text before and after, and whether the mail is in the list afterwards. M-W3, move a conversation to one label and see whether it left the list and has the label. M-W4, put it back from the label's view and see whether the label stayed. If put-back of a label move leaves the label, or the menu has no one-equal-highlighted-entry rule that holds on your labels, do not list labels.
