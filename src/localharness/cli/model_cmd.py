@@ -29,8 +29,10 @@ from localharness.cli.workspace import (
 from localharness.config import session_presence, trust
 from localharness.config.loader import ConfigLoader
 from localharness.config.paths import global_config_dir, resolve_config_dir
+from localharness.provider.detector import DetectorResult, detect_provider
 from localharness.provider import lifecycle, llamacpp_runtime, procfs, server, speed_stats, strata, tuning, units
 from localharness.provider.runtimes import RUNTIMES, has_engine_config, row_of
+from localharness.provider.server import strip_url_credentials
 from localharness.provider.units import read_target
 
 console = Console()
@@ -45,6 +47,12 @@ SETUP_TERMINAL_LINE = "--setup asks which models to set up — run it from a ter
 SETUP_NO_CONFIG_LINE = "no config yet — localharness start sets one up"
 SETUP_ALONE_LINE = "--setup takes nothing else"
 YES_ALONE_LINE = "--yes goes with --autostart on or off"
+STATUS_ALONE_LINE = "--status takes nothing else, bar --config-dir"
+STATUS_NO_CONFIG_LINE = "endpoint: not checked, there is no readable config"
+STATUS_ANSWERING_LINE = "endpoint: answering at {url} ({runtime}), {what}"
+STATUS_NO_LIST_LINE = "endpoint: no model list from {url} (not running, still loading, or it refused the key)"
+STATUS_NEXT_LINE = "Check the unit below, or run: localharness doctor"
+STATUS_ID_CUT = 80
 
 
 def _refuse_autostart(line: str) -> None:
@@ -106,6 +114,63 @@ def _autostart_status(cfg_path: Path) -> None:
     for line in autostart.status_lines(cfg_path):
         console.print(line, markup=False, soft_wrap=True)
     raise typer.Exit(0)
+
+
+def _shown_ids(ids: object) -> list[str]:
+    return [visible_text(i if len(i) <= STATUS_ID_CUT else i[:STATUS_ID_CUT] + "...") for i in ids or [] if isinstance(i, str)]
+
+
+async def _bounded(probe, default):
+    try:
+        return await asyncio.wait_for(probe, 2)
+    except Exception:  # noqa: BLE001 — a probe that fails or hangs reads as no model list
+        return default
+
+
+def _status(config_dir: Optional[str]) -> None:
+    """`--status`: whether a model is served and by what; two probes (the default ports, the configured endpoint) and no write."""
+    cfg_path = resolve_config_dir(config_dir)
+    try:
+        harness = ConfigLoader(config_dir=cfg_path, local_config_dir=None).load_harness()
+    except Exception:  # noqa: BLE001 — a config that cannot be read is a line, not a crash
+        harness = None
+    base_url = harness.provider.base_url if harness else ""
+    key = server.required_key_kwargs(harness.server, harness.provider.api_key).get("api_key") if harness else None
+
+    async def probes():
+        ready = server.wait_ready(base_url.rstrip("/"), timeout_seconds=1.0, poll_seconds=0.1, api_key=key) if harness else None
+        return await asyncio.gather(
+            _bounded(detect_provider(timeout_seconds=1.0), DetectorResult(False, "unknown", "", [], "", 0.0)),
+            _bounded(ready, None) if harness else asyncio.sleep(0))
+
+    detected, listed = asyncio.run(probes())
+    default_ids = _shown_ids(detected.models)
+    url = visible_text(strip_url_credentials(base_url))
+    lines = [library.server_line(detected), *(f"model: {i}" for i in default_ids[:1])]
+    served_ids = _shown_ids(listed)
+    if not harness:
+        lines.append(STATUS_NO_CONFIG_LINE)
+    elif listed is None:
+        lines.append(STATUS_NO_LIST_LINE.format(url=url))
+    else:
+        lines.append(STATUS_ANSWERING_LINE.format(
+            url=url, runtime=visible_text(harness.provider.provider_type),
+            what=f"serving {served_ids[0]}" if served_ids else "no model listed"))
+    if served_ids:
+        served = f"served: yes, {served_ids[0]} at {url}"
+    elif not harness and default_ids:
+        served = f"served: yes, {default_ids[0]} at {visible_text(detected.base_url)}"
+    elif harness and default_ids:
+        served = f"served: no, but a server on a default port lists {default_ids[0]}; your config points at {url}"
+    else:
+        served = "served: no"
+    lines.append(served)
+    unit = autostart.status_lines(cfg_path)
+    if served.startswith("served: no") and not unit[0].startswith("Autostart: off"):
+        lines.append(STATUS_NEXT_LINE)
+    for line in [*lines, *unit]:
+        console.print(line, markup=False, soft_wrap=True)
+    raise typer.Exit(0 if served.startswith("served: yes") else 1)
 
 
 def _autostart_off(cfg_path: Path) -> None:
@@ -661,8 +726,15 @@ def model(
         False, "--all", help="With --script: one shell function per preset."),
     setup: bool = typer.Option(
         False, "--setup", help="Choose which of the models found on this machine to set up as presets."),
+    status: bool = typer.Option(
+        False, "--status",
+        help="Say whether a model is served: the configured endpoint, the default ports, and autostart. Changes nothing."),
 ) -> None:
     """List available models, or switch the persisted default with `localharness model <name>`."""
+    if status:
+        if any(v not in (None, False) for v in (name, download, file, autostart, yes, script, every, setup)):
+            _refuse_autostart(STATUS_ALONE_LINE)
+        _status(config_dir)
     if yes and autostart not in ("on", "off"):
         _refuse_autostart(YES_ALONE_LINE)
     if setup:

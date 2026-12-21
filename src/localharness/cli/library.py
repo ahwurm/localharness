@@ -1316,19 +1316,21 @@ def _runtime(row: RefArch, global_dir: Path, choice: Choice) -> tuple[list[str],
     return [f"runtime: {RUNTIME_LABELS.get(row.runtime, row.runtime)} at {shown_path(found[0])}"], None, None
 
 
+def server_line(detected: DetectorResult) -> str:
+    if detected.found:
+        return SERVER_ANSWERING.format(url=visible_text(detected.base_url), runtime=visible_text(detected.provider_type),
+                                       n=len(detected.models))
+    return SERVER_NONE.format(ports=", ".join(str(p) for p in DEFAULT_PORTS))
+
+
 def plan_lines(config_path: Path, choice: Choice, detected: DetectorResult) -> tuple[list[str], int]:
     r, serving = choice.reading, detected.found
     config = _config_exists(config_path)
     lines = [f"os: {choice.plat} {choice.machine}", _gpu_line(r)]
     if memory := _memory_line(choice):
         lines.append(memory)
-    if serving:
-        lines.append(SERVER_ANSWERING.format(url=visible_text(detected.base_url), runtime=visible_text(detected.provider_type),
-                                             n=len(detected.models)))
-        found = None
-    else:
-        lines.append(SERVER_NONE.format(ports=", ".join(str(p) for p in DEFAULT_PORTS)))
-        found = _found(config_path, choice.auto)
+    lines.append(server_line(detected))
+    found = None if serving else _found(config_path, choice.auto)
     if found:
         lines.append(FOUND_LINE.format(name=visible_text(_label(found)), path=shown_path(found.path))
                      + (FOUND_KEPT if config else FOUND_UNADOPTED))

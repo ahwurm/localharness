@@ -581,3 +581,161 @@ def _entry(kind, url=None):
 ])
 def test_switch_kind_follows_the_endpoint_the_session_is_bound_to(entry, current, want):
     assert model_ops.switch_kind(entry, "http://p:8000/v1", current) == want
+
+
+STATUS_UNIT = "Autostart: on — localharness-llm.service (enabled, active)"
+STATUS_OFF = "Autostart: off — localharness model --autostart on serves the last choice at login"
+STATUS_ALONE = "--status takes nothing else, bar --config-dir"
+NO_LIST = "(not running, still loading, or it refused the key)"
+EP = "http://127.0.0.1:9000/v1"
+
+
+def _found(url="http://127.0.0.1:8081/v1", models=("m",), kind="vllm"):
+    from localharness.provider.detector import DetectorResult
+    return DetectorResult(True, kind, url, list(models), models[0] if models else "", 1.0)
+
+
+def _nothing():
+    from localharness.provider.detector import DetectorResult
+    return DetectorResult(False, "unknown", "", [], "", 1.0)
+
+
+class StatusWorld:
+    def __init__(self, tmp_path, monkeypatch, *, detected, endpoint, base_url=EP, config=True, unit=(STATUS_OFF,)):
+        from localharness.cli import model_cmd
+        self.dir, self.dialed, self.before = tmp_path / "cfg", [], None
+        self.dir.mkdir()
+        if config:
+            (self.dir / "config.yaml").write_text(
+                f"provider:\n  provider_type: vllm\n  base_url: {base_url}\n  default_model: x\n", encoding="utf-8")
+        self.before = sorted(p.name for p in self.dir.iterdir())
+
+        async def detect(**kw):
+            return await detected() if callable(detected) else detected
+
+        async def ready(url, *a, **kw):
+            self.dialed.append(url)
+            if isinstance(endpoint, BaseException):
+                raise endpoint
+            return await endpoint() if callable(endpoint) else endpoint
+
+        monkeypatch.setattr(model_cmd, "detect_provider", detect)
+        monkeypatch.setattr(model_cmd.server, "wait_ready", ready)
+        monkeypatch.setattr(model_cmd.autostart, "status_lines", lambda cfg: list(unit))
+
+    def run(self, *args):
+        res = runner.invoke(app, ["model", "--status", "--config-dir", str(self.dir), *args])
+        return res.exit_code, res.stdout.splitlines()
+
+
+def _status(tmp_path, monkeypatch, **kw):
+    w = StatusWorld(tmp_path, monkeypatch, **kw)
+    return w, *w.run()
+
+
+def test_status_config_endpoint_serves(tmp_path, monkeypatch):
+    from localharness.cli import library
+    w, code, out = _status(tmp_path, monkeypatch, detected=_found(), endpoint=["m"])
+    assert out == [library.server_line(_found()), "model: m", f"endpoint: answering at {EP} (vllm), serving m",
+                   f"served: yes, m at {EP}", STATUS_OFF]
+    assert code == 0 and w.dialed == [EP]
+
+
+def test_status_only_the_configured_endpoint_answers(tmp_path, monkeypatch):
+    from localharness.cli import library
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=["m"])
+    assert out == [library.server_line(_nothing()), f"endpoint: answering at {EP} (vllm), serving m",
+                   f"served: yes, m at {EP}", STATUS_OFF]
+    assert code == 0
+
+
+def test_status_default_port_model_while_config_is_silent_exits_1(tmp_path, monkeypatch):
+    from localharness.cli import library
+    _, code, out = _status(tmp_path, monkeypatch, detected=_found(), endpoint=ConnectionError())
+    assert out == [library.server_line(_found()), "model: m", f"endpoint: no model list from {EP} {NO_LIST}",
+                   f"served: no, but a server on a default port lists m; your config points at {EP}", STATUS_OFF]
+    assert code == 1
+
+
+def test_status_no_readable_config_default_ports_decide(tmp_path, monkeypatch):
+    from localharness.cli import library
+    w, code, out = _status(tmp_path, monkeypatch, detected=_found(), endpoint=["never"], config=False)
+    assert out == [library.server_line(_found()), "model: m", "endpoint: not checked, there is no readable config",
+                   "served: yes, m at http://127.0.0.1:8081/v1", STATUS_OFF]
+    assert code == 0 and w.dialed == []
+
+
+def test_status_unit_present_and_nothing_answers(tmp_path, monkeypatch):
+    from localharness.cli import library
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=TimeoutError(), unit=(STATUS_UNIT, "serves: x"))
+    assert out == [library.server_line(_nothing()), f"endpoint: no model list from {EP} {NO_LIST}", "served: no",
+                   "Check the unit below, or run: localharness doctor", STATUS_UNIT, "serves: x"]
+    assert code == 1
+
+
+def test_status_nothing_at_all_with_no_unit(tmp_path, monkeypatch):
+    from localharness.cli import library
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=ConnectionError(), config=False)
+    assert out == [library.server_line(_nothing()), "endpoint: not checked, there is no readable config", "served: no", STATUS_OFF]
+    assert code == 1
+
+
+def test_status_server_answers_with_no_models(tmp_path, monkeypatch):
+    from localharness.cli import library
+    d = _found(models=())
+    _, code, out = _status(tmp_path, monkeypatch, detected=d, endpoint=[])
+    assert out == [library.server_line(d), f"endpoint: answering at {EP} (vllm), no model listed", "served: no", STATUS_OFF]
+    assert "0 models" in out[0] and code == 1
+
+
+@pytest.mark.parametrize("extra", [["x"], ["--download", "a/b"], ["--file", "f"], ["--autostart", "on"], ["--yes"],
+                                   ["--script"], ["--all"], ["--setup"], ["--yes", "--autostart", "on"]])
+def test_status_with_another_option_is_refused(tmp_path, monkeypatch, extra):
+    w = StatusWorld(tmp_path, monkeypatch, detected=_nothing(), endpoint=[])
+    res = runner.invoke(app, ["model", "--status", *extra])
+    assert res.exit_code == 2 and STATUS_ALONE in res.stderr and w.dialed == []
+
+
+def test_status_yes_alone_gets_the_status_refusal(tmp_path, monkeypatch):
+    StatusWorld(tmp_path, monkeypatch, detected=_nothing(), endpoint=[])
+    res = runner.invoke(app, ["model", "--yes", "--status"])
+    assert res.exit_code == 2 and STATUS_ALONE in res.stderr
+
+
+def test_status_hides_credentials_and_cuts_and_escapes_ids(tmp_path, monkeypatch):
+    long_id, esc = "a" * 300, "x\x1b[31mred"
+    w, code, out = _status(tmp_path, monkeypatch, detected=_found(models=(esc, long_id)), endpoint=[long_id, 7, None],
+                           base_url="http://sam:hunter2@127.0.0.1:9/v1")
+    text = "\n".join(out)
+    assert "sam" not in text and "hunter2" not in text and "\x1b" not in text
+    assert "model: x\\x1b[31mred" in text
+    assert f"serving {'a' * 80}..." in text and "a" * 81 not in text
+    assert w.dialed == ["http://sam:hunter2@127.0.0.1:9/v1"] and code == 0
+
+
+def test_status_a_non_string_id_is_dropped(tmp_path, monkeypatch):
+    _, code, out = _status(tmp_path, monkeypatch, detected=_nothing(), endpoint=[7, {"id": "p"}])
+    assert f"endpoint: answering at {EP} (vllm), no model listed" in out and code == 1
+
+
+def test_status_prints_nothing_else_of_a_reply(tmp_path, monkeypatch):
+    d = _found(models=("m",))
+    d.raw_response = {"data": [{"id": "m", "owned_by": "SECRETOWNER", "root": "/srv/weights"}]}
+    _, _, out = _status(tmp_path, monkeypatch, detected=d, endpoint=["m"])
+    assert "SECRETOWNER" not in "\n".join(out) and "/srv/weights" not in "\n".join(out)
+
+
+def test_status_a_hanging_probe_ends_in_two_seconds(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    async def hang():
+        await asyncio.sleep(30)
+    began = time.monotonic()
+    _, code, out = _status(tmp_path, monkeypatch, detected=hang, endpoint=hang)
+    assert time.monotonic() - began < 4 and code == 1 and "served: no" in out
+
+
+def test_status_changes_nothing_and_dials_only_the_config_endpoint(tmp_path, monkeypatch):
+    w, _, _ = _status(tmp_path, monkeypatch, detected=_found(), endpoint=["m"])
+    assert sorted(p.name for p in w.dir.iterdir()) == w.before and w.dialed == [EP]
