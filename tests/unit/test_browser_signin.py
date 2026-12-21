@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1544,3 +1545,14 @@ def test_a_stamp_edited_into_something_else_shows_neither_a_count_nor_a_cause(ro
     (rows.folder / "last-calendar-reader.json").write_text(json.dumps(last))
     (row,) = rows.run()
     assert (row.status, row.hint) == ("pass", "") and row.detail.endswith("withholding; ok just now")
+
+
+async def test_the_sandbox_failure_line_names_the_command_with_the_sign_ins_name(world):
+    world.launch_error = "BrowserType.launch_persistent_context: Target closed\nBrowser logs:\nChromium sandboxing failed!"
+    with pytest.raises(bg.BrowserRefused) as e:
+        await read(make_grant(name="mail"))
+    assert str(e.value) == (
+        "/b/chrome cannot start sandboxed on this machine. Add an AppArmor profile for it (Ubuntu 23.10 and later restrict "
+        "unprivileged user namespaces): run localharness browser apparmor mail and follow what it prints. Or run the browser "
+        "without its sandbox with browser.sandbox: false in the machine-level config.")
+

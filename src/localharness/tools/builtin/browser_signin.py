@@ -43,8 +43,8 @@ WITHHOLDS = (" A line saying an item was withheld stands for text you may not se
              "reply how many were withheld, or that a page could not be checked.")
 NO_LIBS = " On Debian or Ubuntu: sudo {python} -m playwright install-deps chromium"
 NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor profile for it (Ubuntu 23.10 and later "
-              "restrict unprivileged user namespaces), or accept the residual with browser.sandbox: false in the "
-              "machine-level config.")
+              "restrict unprivileged user namespaces): run localharness browser apparmor {name} and follow what it prints. "
+              "Or run the browser without its sandbox with browser.sandbox: false in the machine-level config.")
 
 
 @dataclass(frozen=True)
@@ -225,7 +225,7 @@ async def read_through(grant: bg.Grant, url: str, profile: Path, sandbox: bool =
                 return Outcome("in-use")
             why = next((f": {reason}" for needle, reason in _LAUNCH_ERRORS if needle in str(e)), "")
             fix = NO_LIBS.format(python=sys.executable) if MISSING_LIBS in why else ""
-            raise bg.BrowserRefused(NO_SANDBOX.format(browser=grant.browser) if "sandbox" in str(e).lower() else
+            raise bg.BrowserRefused(NO_SANDBOX.format(browser=grant.browser, name=grant.name) if "sandbox" in str(e).lower() else
                                     f"{grant.browser} could not start{why}.{fix}") from None
         return await _visit(api, context, proxy, grant, url, sandbox, deadline, step)
     except RenderError as e:
