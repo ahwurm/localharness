@@ -199,7 +199,7 @@ def _cut(text: str, win: int, marks: list[tuple[int, _Fence | None]], fence: _Fe
     def leaves_content(p: int) -> bool:
         state = _state_at(marks, fence, p)
         rest = text[_after_break(text, p):].split("\n", 1)[0]
-        return not state or bool(text[state.content_at:p].strip("\n")) and not _closes(rest, state)
+        return not state or bool(text[state.content_at:p].strip()) and not _closes(rest, state)
 
     half = max(1, win // 2)
     found = next((p for c in "\n " for p in range(win - 1, half - 1, -1) if text[p] == c and leaves_content(p)), None)
@@ -218,11 +218,11 @@ def _cut(text: str, win: int, marks: list[tuple[int, _Fence | None]], fence: _Fe
 
 
 def _land(text: str, win: int, fence: _Fence | None, budget: int) -> tuple[int, _Fence | None, int]:
-    """The cut in the window, the fence open there (None when its run is over the budget), and the longest run."""
+    """The cut in the window, the fence open there (None when its run is over the budget or it holds only blank lines), and the longest run."""
     marks, run = _scan(text, win, fence)
     cut = _cut(text, win, marks, fence)
     state = _state_at(marks, fence, cut)
-    return cut, None if run > budget else state, run
+    return cut, None if run > budget or state and not text[state.content_at:cut].strip() else state, run
 
 
 def _chunk(text: str, limit: int) -> list[str]:

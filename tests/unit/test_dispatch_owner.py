@@ -1211,6 +1211,8 @@ def test_a_fence_line_over_a_quarter_of_the_limit_is_cut_as_before():
     "```\n" + "x" * 3000,
     "```\n" * 750,
     "```" + " " * 3000 + "\nabc\n```" + " " * 3000,
+    "```py\n" + "\n" * 2500 + "x = 1\n```",
+    "```\n" + " \n" * 1200 + "y\n```",
 ])
 def test_a_reply_made_to_stall_the_cut_still_ends(text):
     pieces = _chunk(text, 2000)
@@ -1229,3 +1231,19 @@ async def test_a_fenced_reply_to_the_owner_arrives_in_the_cut_pieces_one_message
         assert sent == _chunk(text, 2000) and len(sent) == 3
     finally:
         await ch.stop()
+
+
+@pytest.mark.parametrize("text", ["```py\n" + "\n" * 2500 + "x = 1\n```", "```\n" + " \n" * 1200 + "y\n```"])
+def test_no_piece_is_a_fence_holding_only_blank_lines(text):
+    pieces = _chunk(text, 2000)
+    assert all(0 < len(p) <= 2000 for p in pieces)
+    for piece in pieces:
+        lines = piece.split("\n")
+        assert not (lines[0].startswith("```") and lines[-1] == "```" and not "".join(lines[1:-1]).strip())
+
+
+def test_two_fences_with_a_cut_between_them_add_nothing():
+    text = "```py\nfirst\n```\n" + "prose line here\n" * 140 + "```sh\nsecond\n```"
+    pieces = _chunk(text, 2000)
+    assert len(pieces) == 2 and pieces == _chunk_before(text, 2000)
+    assert pieces[0].endswith("prose line here") and pieces[1].startswith("prose line here") and pieces[1].endswith("```")
