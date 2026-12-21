@@ -225,11 +225,12 @@ class RouteFlags:
     post_refused: bool = False
 
 
-def _in_main_frame(request) -> bool:
+def frame_of(request):
+    """The frame that made `request`, or None when it has none: the first request of a window is made before its frame exists."""
     try:
-        return request.frame.parent_frame is None
-    except Exception:  # noqa: BLE001 — the first request of a window has no frame yet
-        return True
+        return request.frame
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | None = None):
@@ -239,7 +240,7 @@ def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | N
         if request.resource_type == "document" and request.method != "GET":
             flags.post_refused = True
             await route.abort("aborted")  # the default code commits Chromium's error page over the document
-        elif document_allowed and request.resource_type == "document" and _in_main_frame(request) and not document_allowed(request):
+        elif document_allowed and request.resource_type == "document" and ((frame := frame_of(request)) is None or frame.parent_frame is None) and not document_allowed(request):
             await route.abort("aborted")
         else:
             await _cost_route(route)

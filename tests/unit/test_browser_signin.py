@@ -614,6 +614,23 @@ async def test_the_first_request_of_a_window_that_has_no_frame_yet_is_refused_an
     assert route.aborted and nav.refused == 1 and nav.last is None
 
 
+def test_the_frame_of_a_request_is_none_when_it_has_none_and_every_user_of_it_treats_that_as_a_refusal_and_not_a_failure():
+    class Unplaced:
+        resource_type, url = "document", "https://static.example/x"
+
+        @property
+        def frame(self):
+            raise FakeError("Frame for this navigation request is not available")
+
+    placed, page = FakeRequest(URL, None), object()
+    placed.frame = SimpleNamespace(page=page, parent_frame=None)
+    assert browser_tool.frame_of(Unplaced()) is None and browser_tool.frame_of(placed).page is page
+    nav, out = browser_signin._Nav(), []
+    assert browser_signin._own_navigation(page, nav)(placed) is True and browser_signin._own_navigation(page, browser_signin._Nav())(Unplaced()) is False
+    browser_signin._note_refused(frozenset(), out, Unplaced())
+    assert out == []
+
+
 async def test_an_address_a_script_sets_outside_the_prefix_returns_no_text(world):
     world.pushed = "https://calendar.example/elsewhere"
     assert await read() == Outcome("failed", place="calendar.example/elsewhere")

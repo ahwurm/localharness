@@ -22,7 +22,7 @@ from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import (
     CLICKED, MOVED, MOVED_LATER, NOT_ALLOWED, NOT_SHOWN, SHUT, TOO_MANY, ExpandEmailTool, Numbers, Opening, Turn)
 from localharness.tools.builtin.browser_pages import (
-    NO_CLICKS, NO_ENTRY, NO_LEAVE, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, TURN_LINES, entry, turn_line)
+    BUSY, INSIDE, NO_CLICKS, NO_ENTRY, NO_LEAVE, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, TURN_LINES, entry, turn_line)
 from localharness.tools.builtin.browser_plugin import Control, SiteEntry
 from localharness.tools.builtin.browser_rows import Row, row_key
 from localharness.tools.builtin.browser_signin import AccountReadTool, Outcome
@@ -935,6 +935,7 @@ def book(desk, monkeypatch):
 
     monkeypatch.setattr(browser_signin, "read_through", fake)
     desk.show, desk.visit = show, plain
+    desk.line = lambda why: TURN_LINES[why].format(name=OLDER.name, host="calendar.example")
     return desk
 
 
@@ -945,7 +946,7 @@ def event_rows(d) -> list[tuple[str, bool]]:
 async def next_page(d, *names: str):
     """Asks for the next page, whose visit clicks and shows `names`."""
     async def clicking(step):
-        step.clicked = step.found = True
+        step.clicked = step.worked = True
         return Outcome("ok", "\n".join(r.text for r in named(*names)), rows=named(*names))
 
     d.visit = clicking
@@ -1098,10 +1099,40 @@ async def test_a_call_gives_back_what_it_did_not_use_a_slow_one_keeps_its_clicks
     assert count() == (0, 0)
 
 
+@pytest.mark.parametrize("exit", ["no grant folder", "grant changed", "refused in the visit", "timeout", "timeout after a click", "cancelled", "cancelled after a click"])
+async def test_every_exit_gives_back_what_it_reserved_and_did_not_use_and_a_timeout_is_told_as_slow(book, monkeypatch, exit):
+    await book.show("a")
+    clicked = exit.endswith("a click")
+
+    async def visit(step):
+        step.clicked = clicked
+        if exit.startswith("timeout"):
+            await asyncio.sleep(5)
+        if exit.startswith("cancelled"):
+            raise asyncio.CancelledError
+        if exit == "refused in the visit":
+            raise bg.BrowserRefused("not a browser")
+
+    real = bg.lock
+    if exit == "no grant folder":
+        monkeypatch.setattr(bg, "lock", lambda folder: (_ for _ in ()).throw(FileNotFoundError()))
+    if exit == "grant changed":
+        monkeypatch.setattr(bg, "lock", lambda folder: (held := real(folder), book.set(withhold="other"))[0])
+    book.visit, book.read.timeout_s = visit, 2.5
+    run = book.read.run(url=LIST, next_page=True)
+    if exit.startswith("cancelled"):
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    else:
+        got = await run
+        assert (got.error == book.line("slow")) if exit.startswith("timeout") else got.error
+    assert (book.numbers.turns, book.numbers.clicks) == (0, 1 if clicked else 0)
+
+
 async def test_a_read_from_page_one_looks_once_for_the_control_and_only_a_usable_one_makes_the_host_usable(book):
     async def sees(found):
         async def visit(step):
-            step.found = found
+            step.worked = found
             return Outcome("ok", book.text, rows=book.rows)
 
         book.visit = visit
@@ -1174,6 +1205,10 @@ class Button:
     async def evaluate(self, script, other):
         return other is self
 
+    async def query_selector(self, selector):
+        assert selector == INSIDE
+        return object() if self.shelf.inside else None
+
     async def click(self, timeout=None):
         self.shelf.clicks.append((timeout, self.shelf.step.clicked))
         if self.shelf.on_click:
@@ -1193,9 +1228,10 @@ class Shelf:
 
     def __init__(self, monkeypatch, *pages, finds=None):
         self.clock, self.pages, self.clicks, self.seen, self.on_click, self.step = 0.0, [list(p) for p in pages], [], [], None, None
+        self.inside = self.busy = False
         self.button = Button(self)
         self.finds = finds or [Spot(self.button)]
-        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait)
+        self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, locator=self.locator)
         monkeypatch.setattr(browser_expand, "_now", lambda: self.clock)
         monkeypatch.setattr(browser_expand, "page_rows", self.rows)
         monkeypatch.setattr(browser_expand, "find", self.find)
@@ -1203,6 +1239,10 @@ class Shelf:
 
     async def wait(self, ms):
         self.clock += ms / 1000
+
+    def locator(self, selector):
+        assert selector == BUSY
+        return SimpleNamespace(count=lambda: asyncio.sleep(0, int(self.busy)))
 
     async def rest(self, page):
         pass
@@ -1227,7 +1267,7 @@ def shelf(monkeypatch):
 
 async def test_a_turn_clicks_once_for_each_page_with_clicked_set_before_the_click_and_ends_when_the_rows_are_a_page_of_their_own(shelf):
     s = shelf([named("a", "b")], [named("c", "d")], [named("e", "f")])
-    assert await s.run(2) == "" and s.step.clicked and s.step.found
+    assert await s.run(2) == "" and s.step.clicked and s.step.found and s.step.worked
     assert s.clicks == [(5000, True), (5000, True)] and len(s.seen) == 4 and {f for f, _ in s.seen[1:]} == {True}
 
 
@@ -1246,9 +1286,9 @@ async def test_the_looks_for_a_control_wait_for_the_time_a_turn_has_and_never_pa
 async def test_a_turn_with_no_count_returns_nothing_whatever_it_found_and_marks_the_host_seen_only_for_a_usable_control(shelf):
     for got in ("last", "unknown", "not-one"):
         s = shelf([named("a")], finds=[got])
-        assert await s.run(0) == "" and not s.step.found and not s.step.clicked and s.clicks == []
+        assert await s.run(0) == "" and not s.step.found and not s.step.worked and not s.step.clicked and s.clicks == []
     s = shelf([named("a")])
-    assert await s.run(0) == "" and s.step.found and s.clicks == []
+    assert await s.run(0) == "" and s.step.found and s.step.worked and s.clicks == []
 
 
 async def test_a_turn_for_a_host_seen_before_starts_found_so_a_control_gone_at_its_first_look_is_the_last_page_and_otherwise_it_is_not_known(shelf):
@@ -1291,6 +1331,28 @@ async def test_the_proof_waits_for_two_equal_reads_that_are_not_the_page_before_
 async def test_a_page_that_shows_a_page_it_showed_before_is_not_a_page(shelf):
     s = shelf([named("a", "b")], [named("c", "d")], [named("a", "b")])
     assert await s.run(2) == "slow" and len(s.clicks) == 2
+
+
+async def test_a_page_that_pushes_a_route_that_is_not_a_list_with_the_click_or_during_the_wait_is_stopped_and_so_is_one_that_does_it_before_the_second_click(shelf):
+    for where in ("/x", "?x=1"):
+        s = shelf([named("a")], [named("b")])
+        s.on_click = lambda shelf, where=where: setattr(shelf.page, "url", LIST + where)
+        assert await s.run(1) == "stopped" and s.clicks and not s.step.worked
+
+
+@pytest.mark.parametrize("fault", ["inside", "busy"])
+async def test_the_element_about_to_be_clicked_is_checked_again_just_before_the_click_and_not_clicked_when_it_is_inside_or_something_is_ticked(shelf, fault):
+    s = shelf([named("a")], [named("b")])
+    setattr(s, fault, True)
+    assert await s.run(1) == "not-one" and s.clicks == [] and not s.step.clicked and not s.step.worked
+
+
+async def test_a_turn_that_ended_slow_stopped_or_as_a_repeat_adds_nothing_to_what_was_seen_and_one_that_proved_its_page_does(shelf):
+    for pages, want in [([[named("a")], [named("a")]], "slow"), ([[named("a")], [named("b")], [named("a")]], "slow")]:
+        s = shelf(*pages)
+        assert await s.run(len(pages) - 1) == want and not s.step.worked and s.step.found
+    s = shelf([named("a")], [named("b")])
+    assert await s.run(1) == "" and s.step.worked
 
 
 async def test_an_error_of_the_browser_while_turning_is_slow_and_while_looking_once_is_nothing(shelf):

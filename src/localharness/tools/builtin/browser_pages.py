@@ -80,3 +80,8 @@ async def find(page, site: Site, found: bool, polls: int = 0):
     else:
         return "last" if found else "unknown"
     return "not-one" if await shown[0].locator(INSIDE).count() or await page.locator(BUSY).count() else shown[0]
+
+
+async def vetted(page, handle) -> bool:
+    """Whether `handle`, the element about to be clicked, is outside every row, form, link, dialog and menu and nothing on `page` is ticked or typed in."""
+    return await handle.query_selector(INSIDE) is None and not await page.locator(BUSY).count()

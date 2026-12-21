@@ -23,7 +23,7 @@ from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry,
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
-    assert_flags, browser_argv, canary, read_page, rest_pointer, route_handler)
+    assert_flags, browser_argv, canary, frame_of, read_page, rest_pointer, route_handler)
 from localharness.tools.builtin.browser_rows import ROWS_INIT, Row, page_rows
 from localharness.tools.builtin.browser_withhold import Unchecked, withhold
 from localharness.tools.builtin.web_tool import FETCH_DEFAULT_CHARS, FETCH_MAX_CHARS, UNTRUSTED_BANNER
@@ -118,11 +118,7 @@ class _Nav:
 def _own_navigation(page, nav: _Nav) -> Callable[[Any], bool]:
     """Allows one main-frame document request: the first on `page`. A script's navigation or a popup's is refused."""
     def allowed(request) -> bool:
-        try:
-            elsewhere = request.frame.page is not page
-        except Exception:  # noqa: BLE001 — the first request of a window has no frame yet
-            elsewhere = True
-        if nav.last is not None or elsewhere:
+        if nav.last is not None or (frame := frame_of(request)) is None or frame.page is not page:
             nav.refused += 1
             return False
         nav.last = request
@@ -148,7 +144,7 @@ def _follow(sites: tuple[str, ...], nav: _Nav) -> Callable[[Any], None]:
 
 def _note_refused(hosts: frozenset[str], out: list[str], request) -> None:
     """Keeps the host of a sub-request the page made to a plain host that is not listed."""
-    if request.resource_type in _SKIPPED_TYPES or (request.resource_type == "document" and request.frame.parent_frame is None):
+    if request.resource_type in _SKIPPED_TYPES or (request.resource_type == "document" and ((frame := frame_of(request)) is None or frame.parent_frame is None)):
         return
     with contextlib.suppress(ValueError):
         h = bg.host(urlsplit(request.url).hostname or "")
@@ -396,7 +392,7 @@ class AccountReadTool(Tool):
                         out = await read_through(dataclasses.replace(grant, browser=str(browser)), url, self._folder / "profile",
                                                  self._sandbox, getattr(turn, "until", _now() + self.timeout_s - 12), step)
                 except TimeoutError:
-                    out = Outcome("failed")
+                    out = Outcome("failed", why="slow" if turn else "")
                 text, shown, judged = out.text or "(the page has no text)", None, None
                 end = min(len(text), start + size)
                 not_a_page = proved(out.rows) if out.kind == "ok" and proved else None
@@ -413,11 +409,12 @@ class AccountReadTool(Tool):
                 await self._record(host, "failed")
                 return self.err(str(e))
             except BaseException:
+                back(bool(getattr(step, "clicked", False)))
                 if getattr(step, "clicked", False):
                     await self._kept(self._record(host, "failed", clicked=True))
                 raise
             clicked = bool(getattr(step, "clicked", False))
-            if getattr(turn, "found", False):
+            if getattr(turn, "worked", False):
                 self._numbers.usable.add(host)
             if out.why == "slow":
                 back(clicked)

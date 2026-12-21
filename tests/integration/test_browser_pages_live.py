@@ -53,6 +53,7 @@ if (older) older.onclick = () => {
   if (C.nav === 'navigate') { location.href = '/box/other'; return; }
   if (C.nav === 'popup') { window.open('/box/popup'); return; }
   if (C.nav === 'push') history.pushState(null, '', '/elsewhere');
+  if (C.nav === 'push-in') history.pushState(null, '', '/box/u/9/');
   setTimeout(() => {
     if (C.mode === 'nothing') return;
     p++;
@@ -202,6 +203,13 @@ async def test_a_click_that_navigates_opens_a_window_or_leaves_the_list_is_stopp
     got = await turn(lab)
     assert got.error == lab.line("stopped") and got.output == "" and lab.events[-1].clicked
     assert "/box/other" not in lab.served and "/box/popup" not in lab.served
+
+
+async def test_a_click_that_pushes_a_route_inside_the_prefix_that_is_not_a_list_is_stopped_and_gives_no_page(lab):
+    lab.config["nav"] = "push-in"
+    await read(lab)
+    got = await turn(lab)
+    assert got.error == lab.line("stopped") and got.output == "" and lab.events[-1].clicked and lab.numbers.on(LIST) == 1
 
 
 async def test_two_controls_that_match_are_not_clicked(lab):

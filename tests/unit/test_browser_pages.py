@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from localharness.tools.builtin import browser_pages
-from localharness.tools.builtin.browser_pages import BUSY, INSIDE, POLL_MS, TURN_LINES, Site, entry, find, listed, turned
+from localharness.tools.builtin.browser_pages import BUSY, INSIDE, POLL_MS, TURN_LINES, Site, entry, find, listed, turned, vetted
 from localharness.tools.builtin.browser_plugin import Control, SiteEntry
 
 OLDER = Control(role="button", name="Show earlier items")
@@ -189,3 +189,24 @@ def test_the_places_a_control_may_not_be_name_the_row_form_link_dialog_and_menu_
                  "[role=option][aria-selected=true]", "input:focus", "textarea:focus", "select:focus",
                  "[contenteditable]:not([contenteditable=false]):focus"):
         assert word in BUSY, word
+
+
+async def test_a_duplicate_that_is_drawn_after_the_first_look_is_counted_at_the_second_and_a_hidden_one_never_is():
+    node = Node()
+    page = Page([node], [node, Node()])
+    assert await find(page, SITE, True) is node and await find(page, SITE, True) == "not-one"
+    assert await find(Page([Node(visible=False), Node(visible=False), node]), SITE, True) is node
+
+
+class Handle:
+    def __init__(self, inside):
+        self.inside = inside
+
+    async def query_selector(self, selector):
+        assert selector == INSIDE
+        return object() if self.inside else None
+
+
+@pytest.mark.parametrize("inside, busy, want", [(False, 0, True), (True, 0, False), (False, 1, False), (True, 1, False)])
+async def test_the_element_about_to_be_clicked_is_vetted_for_its_place_and_for_anything_ticked_or_typed_in(inside, busy, want):
+    assert await vetted(Page(busy=busy), Handle(inside)) is want

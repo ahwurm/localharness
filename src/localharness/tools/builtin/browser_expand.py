@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import (
-    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, entry, find, listed, turn_line, turned)
+    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, entry, find, listed, turn_line, turned, vetted)
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
@@ -125,13 +125,16 @@ class Numbers:
         return text
 
 
-async def click_once(step, look: Callable[[], Awaitable[Any]], clean: Callable[[], bool]) -> str:
-    """The one click in the code: `look` looks the element up twice, the two looks must be one element, and it is clicked only while the page is clean."""
+async def click_once(step, look: Callable[[], Awaitable[Any]], clean: Callable[[], bool],
+                     vet: Callable[[Any], Awaitable[bool]] | None = None) -> str:
+    """The one click in the code: `look` looks the element up twice, the two looks must be one element, `vet` must pass the second, and it is clicked only while the page is clean."""
     if isinstance(first := await look(), str):
         return first
     if isinstance(again := await look(), str):
         return again
     if await first.evaluate(_SAME, again) is not True:
+        return "moved"
+    if vet and not await vet(again):
         return "moved"
     if not clean():
         return "shut"
@@ -153,6 +156,7 @@ class Turn:
     until: float
     found: bool
     clicked: bool = False
+    worked: bool = False
 
     async def _look(self, page):
         await rest_pointer(page)
@@ -177,16 +181,15 @@ class Turn:
     async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
         try:
             if not self.count:
-                await self._look(page)
+                self.worked = not isinstance(await self._look(page), str)
                 return ""
-            shown = [await _keys(page)]
+            shown, here = [await _keys(page)], lambda: clean() and listed(self.site, page.url)  # noqa: E731
             for _ in range(self.count):
-                if not listed(self.site, page.url):
-                    return "stopped"
-                if why := await click_once(self, partial(self._look, page), clean) or await self._proof(page, clean, shown):
+                if why := await click_once(self, partial(self._look, page), here, partial(vetted, page)) or await self._proof(page, here, shown):
                     return {"moved": "not-one", "shut": "stopped"}.get(why, why)
         except api.Error:
             return "slow" if self.count else ""
+        self.worked = bool(self.count)
         return ""
 
 
