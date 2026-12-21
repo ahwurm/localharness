@@ -34,3 +34,8 @@ def test_the_dispatch_page_names_pairing_the_permissions_and_the_invite_number()
     assert "localharness plugins pair dispatch" in page and f"permissions={INVITE_PERMISSIONS}" in page
     for permission in ("View Channel", "Send Messages", "Add Reactions", "Attach Files", "Read Message History"):
         assert permission in page
+
+
+def test_the_dispatch_page_says_a_cut_code_block_is_closed_and_opened_again():
+    assert ("replies in pieces of at most 2000 characters; when a piece ends inside a code block, the block is closed there "
+            "and opened again, with its language, at the start of the next") in _text("docs/plugins/dispatch.md")
