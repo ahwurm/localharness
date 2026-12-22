@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 VIEW_S, CLICK_S, OPEN_S, STILL_S, TURN_S = 5, 5, 10, 5, 8
 _SAME = "(a, b) => a === b"
+REASON = {"moved": "not-one", "shut": "stopped"}
 NOT_ALLOWED = "Sign-in {name} does not let this agent open rows. Do not retry; tell the person."
 NOT_SHOWN = ("expand_email takes a number that account_read showed as [n] in this run; {n} is not one, or its row is withheld "
              "now. Read the list again with account_read.")
@@ -187,7 +188,7 @@ class Turn:
                 self.worked = not isinstance(await self._look(page), str)
                 return ""
             if isinstance(why := await self._look(page), str):
-                return {"moved": "not-one", "shut": "stopped"}.get(why, why)
+                return REASON.get(why, why)
             until = min(_now() + TURN_S, self.until)
             while not listed(self.site, page.url):
                 if _now() >= until:
@@ -196,7 +197,7 @@ class Turn:
             shown, here = [await _keys(page)], lambda: clean() and listed(self.site, page.url)  # noqa: E731
             for _ in range(self.count):
                 if why := await click_once(self, partial(self._look, page), here, partial(vetted, page, self.site)) or await self._proof(page, here, shown):
-                    return {"moved": "not-one", "shut": "stopped"}.get(why, why)
+                    return REASON.get(why, why)
         except api.Error:
             return "slow" if self.count else ""
         self.worked = bool(self.count)

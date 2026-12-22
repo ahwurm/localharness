@@ -1843,6 +1843,7 @@ AT = ("site_entries", "lists.example")
     (entry_with(lists=[]), (*AT, "lists"), "List should have at least 1 item after validation, not 0"),
     (entry_with(lists=["/a/"] * 5), (*AT, "lists"), "List should have at most 4 items after validation, not 5"),
     (entry_with(lists=["/" + "a" * 80]), (*AT, "lists", 0), "String should have at most 80 characters"),
+    (entry_with(lists=["/" + "a" * 70 + "#" + "b" * 20]), (*AT, "lists", 0), "String should have at most 80 characters"),
     (entry_with(lists=[3]), (*AT, "lists", 0), "Input should be a valid string"),
     (entry_with(older={"role": "button", "name": ""}), (*AT, "older", "name"), "String should have at least 1 character"),
     (entry_with(older={"role": "button", "name": "a" * 41}), (*AT, "older", "name"), "String should have at most 40 characters"),

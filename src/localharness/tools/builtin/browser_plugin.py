@@ -5,6 +5,7 @@ so it imports only pydantic and the plugin API; playwright, the tool and the run
 when a session or a check asks for them."""
 from __future__ import annotations
 
+import contextlib
 import importlib.metadata
 import importlib.util
 import os
@@ -25,21 +26,18 @@ if TYPE_CHECKING:
     from localharness.tools.base import ToolProtocol
 
 
+_FRAGMENT = re.compile(r"[A-Za-z0-9/_.-]{1,40}")
+
+
 def _address(value: str) -> str:
     from localharness.tools.builtin import browser_grant as bg
 
     path, hash_, fragment = value.partition("#")
-    try:
+    with contextlib.suppress(ValueError):
         bg.plain_path(path)
-    except ValueError:
-        pass
-    else:
         if not hash_ or _FRAGMENT.fullmatch(fragment):
             return value
     raise PydanticCustomError("address", "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part, and may end in # and a fragment of letters, digits and / _ . -")
-
-
-_FRAGMENT = re.compile(r"[A-Za-z0-9/_.-]{1,40}")
 
 
 def _name(value: str) -> str:
