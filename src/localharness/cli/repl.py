@@ -844,7 +844,7 @@ class OrchestratorREPL:
         finally:
             stayed = self._close_bracket(bracket)
         if quiet and stayed is not None:
-            self._keeper.finish(due, stayed)
+            self._keeper.finish(due, schedule, stayed)
 
     async def _open_bracket(self, origin: str, due: Any = None, **kept: Any) -> object:
         """Tell the channel a turn of this origin starts; the token returned is the only thing that may end it."""

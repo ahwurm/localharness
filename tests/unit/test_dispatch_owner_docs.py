@@ -50,7 +50,7 @@ def test_the_dispatch_page_states_the_quiet_entry_its_trade_and_its_residual():
         "The trade: you are not told every time, and you are not told when the model judges wrongly.",
         "A steered run is the residual.", "can make the calls the mode allows without a question",
         "every permission question, every refusal, every error", "The calls a mode allows are not announced.",
-        "`last run: stayed quiet` or `last run: was sent to you`", "also covers an error, a failed run and a question",
+        "`last run: stayed quiet` or `last run: was sent to you`", "also covers an error and a failed run", "the last one decides the line",
         "scheduled run stayed quiet: cron=", "journalctl --user -u localharness-session-discord.service",
         "first line of the first reply that is sent", "A late run that fails goes out without it.",
         "An older release refuses an agent file that holds `quiet`.",

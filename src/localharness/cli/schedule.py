@@ -443,10 +443,10 @@ class Keeper:
             self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
             return None
 
-    def finish(self, due: datetime, quiet: bool) -> None:
-        """Record whether the run just fired for `due` stayed quiet, and log it when it did."""
+    def finish(self, due: datetime, schedule: Any, quiet: bool) -> None:
+        """Record whether the run of `schedule` fired for `due` stayed quiet, and log it when it did."""
         try:
-            slot = next((s for s in self._slots if s.record.last_due == due.astimezone(UTC) and s.record.quiet is None), None)
+            slot = next((s for s in self._slots if s.entry.schedule is schedule), None)
             if slot is None:
                 return
             done = slot._replace(record=slot.record._replace(quiet=quiet))

@@ -1288,7 +1288,7 @@ async def test_a_reply_that_is_not_only_the_quiet_word_is_sent(fake, reply):
 async def test_a_child_completion_and_a_turn_without_quiet_are_unchanged(fake):
     posts, stayed, _ = await _quiet_run(fake, _completed(parent_id="p", summary=QUIET))
     assert posts == [] and stayed is False
-    assert await _quiet_run(fake, QUIET, quiet=None) == ([QUIET], False, 1)
+    assert await _quiet_run(fake, QUIET, quiet=None) == ([QUIET], None, 1)
 
 
 @pytest.mark.parametrize("kw", [

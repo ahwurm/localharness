@@ -1271,12 +1271,10 @@ async def test_fire_hands_back_the_schedule_and_clears_the_outcome_and_finish_wr
     fired = await keeper.fire(due)
     assert fired == QUIET_ENTRY and fired.task == TASK and _only(cfg).quiet is None
     with caplog.at_level("INFO", logger="localharness.cli.schedule"):
-        keeper.finish(due, True)
+        keeper.finish(due, fired, True)
     assert _only(cfg).quiet is True
     quiet_lines = [(r.levelname, r.getMessage()) for r in caplog.records]
     assert quiet_lines == [("WARNING", "scheduled run stayed quiet: cron=0 9 * * * due=2026-12-03 09:00")]
-    keeper.finish(due, False)
-    assert _only(cfg).quiet is True
     keeper._lock.close()
 
 
@@ -1287,8 +1285,29 @@ async def test_a_run_that_was_sent_is_recorded_and_logs_nothing(tmp_path: Path, 
     assert await keeper.tick() is None
     clock.t = _utc(2026, 12, 3, 9, 0, 30)
     due = await keeper.tick()
-    await keeper.fire(due)
+    fired = await keeper.fire(due)
     with caplog.at_level("INFO", logger="localharness.cli.schedule"):
-        keeper.finish(due, False)
+        keeper.finish(due, fired, False)
     assert _only(cfg).quiet is False and caplog.records == []
+    keeper._lock.close()
+
+
+async def test_the_outcome_lands_on_the_entry_that_ran_when_two_share_a_cron(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    plain = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
+    loud = ScheduleConfig(cron="0 9 * * 1-5", task="Look at the tracker.", timezone="UTC", quiet="nothing")
+    keeper, _, _ = _keeper(cfg, clock, schedule=[plain, loud])
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    with caplog.at_level("INFO", logger="localharness.cli.schedule"):
+        for expected in (plain, loud):
+            due = await keeper.tick()
+            fired = await keeper.fire(due)
+            assert fired == expected
+            if fired is loud:
+                keeper.finish(due, fired, True)
+    records = read_records(cfg, "orchestrator")
+    assert [records[e.key].quiet for e in keeper._entries] == [None, True]
+    assert [r.getMessage() for r in caplog.records] == ["scheduled run stayed quiet: cron=0 9 * * 1-5 due=2026-12-03 09:00"]
     keeper._lock.close()

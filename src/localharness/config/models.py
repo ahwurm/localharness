@@ -1027,8 +1027,8 @@ class ScheduleConfig(BaseModel):
         v = v.strip()
         if not quiet_form(v):
             raise ValueError("quiet must be a word, not only punctuation or quotes")
-        if len(quiet_form(v)) > 40 or any(unicodedata.category(c) == "Cc" for c in v):
-            raise ValueError("quiet is one line of at most 40 characters with no control character")
+        if len(v) > 80 or len(quiet_form(v)) > 40 or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
+            raise ValueError("quiet is one line of at most 40 characters, written in at most 80, with no control or invisible character")
         return v
 
     @model_validator(mode="after")

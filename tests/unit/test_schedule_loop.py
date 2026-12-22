@@ -67,7 +67,7 @@ class Keeper:
         text = await self.custom_fire(due) if self.custom_fire else self.text
         return text if text is None else types.SimpleNamespace(task=text, quiet=self.quiet)
 
-    def finish(self, due, quiet):
+    def finish(self, due, schedule, quiet):
         self.finished.append((due, quiet))
 
 

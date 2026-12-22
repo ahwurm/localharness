@@ -642,9 +642,11 @@ class DispatchChannel(ChannelAdapter):
         if not getattr(event, "parent_id", None):
             self._untype()
             # set before any send: a send that times out must not leave an older outcome
-            self._stayed_quiet = silenced = (
+            silenced = (
                 self._quiet is not None and event.stage is None and event.success and proven(event)
                 and quiet_form(event.summary) == quiet_form(self._quiet))
+            if self._quiet is not None:
+                self._stayed_quiet = silenced
             if silenced:
                 return
             if self._late:
