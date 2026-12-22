@@ -333,8 +333,8 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     if bad := g.refused:
         hints.append(f"its places hold {', '.join(bad)}, which can no longer be places, so it moves nothing: "
                      f"localharness browser move {g.name} --agent {g.agent} --place archive")
-    if next((m.get("result") for m in reversed(bg.read_moves(folder)) if m["agent"] == g.agent), None) == "still":
-        hints.append(f"the last move was not kept by the site: see localharness browser moves {g.name}")
+    if next((m.get("result") for m in reversed(bg.read_moves(folder)) if m["agent"] == g.agent), None) in ("still", "unproved"):
+        hints.append(f"the last move was not proved or not kept by the site: see localharness browser moves {g.name}")
     if refused:
         hints.append(f"the last page asked for {len(refused)} hosts not on the list (names from the page): {', '.join(refused)}")
     if not machine.exists():

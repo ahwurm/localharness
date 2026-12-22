@@ -16,6 +16,9 @@ All notable changes to LocalHarness are documented here. The format follows
 ### Changed
 - **An agent's write at or below a browser sign-in's folder is refused in every mode, `unattended` included.** The folder `browser/` of your config folder (each sign-in's grants, its record of moves and its profile) is now held like `config.yaml` and `overrides.yaml`: the agent's write and edit tools and the shell writes the gate reads cannot change it, and nobody is asked; you change it with `localharness browser` at a terminal. Reading it stays allowed, the profile's cookies included, and `python_exec`, inline interpreters, a target named by a variable of the shell's and any route the gate does not read still bypass the rule. A target with `*`, `?`, `[`, `{` or `$` that could reach the folder is refused.
 
+### Fixed
+- **A sign-in's read no longer needs the page's load event, so a site whose page holds that event back can be signed in to and read** — the read goes on once the page's content is there, after at most 8 seconds for the load event. Before, a new sign-in of such a site ended "Sign-in not made" with no reason.
+
 ## [0.40.1] — 2026-12-21
 
 ### Fixed

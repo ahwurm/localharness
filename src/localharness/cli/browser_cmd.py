@@ -59,10 +59,8 @@ SEEN = {"proved": "the mail was gone from a fresh look at the list", "pending": 
         "still": "the mail was still in the list in a fresh look: the site did not keep the move",
         "unproved": "not proved: a fresh look could not show it gone",
         "other": "a different mail may have left: compare your list with the one the agent read"}
-NOT_SEEN = ("If a move was not proved, the site's shortcuts may be off, the page may not have had focus, the site may not have been able to send "
-            "the change (as when the page is refused hosts it needs), or it may send the change later than the wait: look in the list again; a slow "
-            "site may apply it late. Another mail may also have left your list: compare it with the one the agent read and look in the places "
-            "above, the archive and the bin, for what is missing.")
+NOT_SEEN = ("A move that was not proved or not kept may not have happened: look in the list. To test whether the site's keyboard shortcuts "
+            "are on, run: localharness browser move {name} --check")
 NOT_KEPT = ("Sign-in {name} did not keep a move: the page of reader {readers} may need hosts it was refused. A site that cannot reach the hosts it needs "
             "may show a move and not send it.\n"
             "Removing the sign-in removes every reader of it and its record of moves (put back first any mail you want back); the sign-in window "
@@ -957,7 +955,7 @@ def moves(
     if (newest := next((m["seq"] for m in shown if m.get("result") == "proved" and "back" not in m and _view_of(entries, m)), None)) is not None:
         typer.echo(f"To put one back: localharness browser put-back {name} {newest}")
     if any(m.get("result") != "proved" for m in shown):
-        typer.echo(NOT_SEEN)
+        typer.echo(NOT_SEEN.format(name=name))
     _not_kept(folder, name, [m["agent"] for m in shown if m.get("result") == "still"])
     if len(counted := bg.moved_since(folder)) >= bg.MOVES_DAY:
         typer.echo(f"The limit of {bg.MOVES_DAY} moves in 24 hours is reached." + (f" The next can be moved after {when}." if (when := bg.lifts(counted)) else ""))

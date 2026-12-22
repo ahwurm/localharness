@@ -252,8 +252,8 @@ def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_
                         "a different mail may have left: compare your list with the one the agent read",
                         "not proved: a fresh look could not show it gone", "the mail was gone from a fresh look at the list"]
     assert [ln.split()[0] for ln in lines[1:5]] == ["4", "3", "2", "1"] and all("mail-reader  archive" in ln for ln in lines[1:5])
-    assert lines[5:] == ["To put one back: localharness browser put-back google 1", browser_cmd.NOT_SEEN]
-    assert browser_cmd.NOT_SEEN.startswith("If a move was not proved,") and "look in the list again; a slow site may apply it late" in browser_cmd.NOT_SEEN
+    assert lines[5:] == ["To put one back: localharness browser put-back google 1", browser_cmd.NOT_SEEN.format(name="google")]
+    assert lines[-1].endswith("run: localharness browser move google --check")
     assert "18c2f0a1b3c4d5e6" not in got.output and "mail.example" not in got.output and "mail.example" not in got.output
 
 
@@ -308,7 +308,7 @@ def test_moves_gives_the_expand_and_move_lines_after_the_commands_and_leaves_all
     folder = kept(cfg)
     bg.write_grants(folder, (mail(contacts=("cdn.example",), expand=True, places=("archive",)),), replace=True)
     out = run(cfg, "moves", "google").output
-    assert out.index("localharness browser login google") < out.index("localharness browser expand google") < out.index("localharness browser move google")
+    assert out.index("localharness browser login google") < out.index("localharness browser expand google") < out.rindex("localharness browser move google")
     bg.record(folder, MAIL, "failed", ())
     assert "did not keep a move" not in run(cfg, "moves", "google").output
     bg.record(folder, MAIL, "failed", ("static.example",))
@@ -319,7 +319,9 @@ def test_moves_gives_the_expand_and_move_lines_after_the_commands_and_leaves_all
 def test_doctor_points_to_the_moves_only_when_the_readers_newest_move_was_not_kept(rows, cfg):  # noqa: F811
     folder = kept(cfg)
     rows.ctx.config = BrowserConfig.model_validate({"site_entries": {}})
-    assert "the last move was not kept by the site: see localharness browser moves google" in rows()[0].hint
+    assert "the last move was not proved or not kept by the site: see localharness browser moves google" in rows()[0].hint
+    put(folder, result="unproved")
+    assert "the last move was not proved or not kept by the site: see localharness browser moves google" in rows()[0].hint
     put(folder, result="proved")
     assert "not kept by the site" not in rows()[0].hint
 

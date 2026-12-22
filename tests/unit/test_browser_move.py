@@ -888,8 +888,10 @@ def test_the_hosts_the_page_was_refused_follow_a_still_or_unproved_line_with_the
     out = Outcome("failed", why="still", refused=tuple(f"h{i}.example" for i in range(9)) + ("-x.example",))
     said = browser_move._says(step, "lists.example", out)
     assert said.endswith(" Tell the person to run: localharness browser moves sign-in") and "h7.example" in said and "h8.example" not in said and "-x" not in said
-    assert "refused" not in browser_move._says(step, "lists.example", Outcome("failed", why="still"))
+    assert "refused" not in (bare := browser_move._says(step, "lists.example", Outcome("failed", why="still")))
+    assert bare.endswith(" Tell the person to run: localharness browser moves sign-in")
     step.why = "unproved"
+    assert browser_move._says(step, "lists.example", Outcome("failed", why="unproved")).endswith("localharness browser moves sign-in")
     assert "The page was refused these hosts" in browser_move._says(step, "lists.example", out)
     step.why = "other"
     assert "refused" not in browser_move._says(step, "lists.example", out)

@@ -428,9 +428,10 @@ def _says(step: Moving, host: str, out: Outcome) -> str | None:
         also = (", and the list changed in other ways" if _missing(step.before, step.after, step.ident) else "") if step.after else (
             ", and the list could not be read again after the key")
         line = ENDINGS.get(step.why, ROW_UNPROVED).format(n=step.n, seq=step.seq, where=the_places(step.place), also=also)
-        if step.why == "other" or not (hosts := refused_line(out.refused)):
+        if step.why == "other":
             return line
-        return f"{line} {hosts}{SEE_MOVES.format(name=step.folder.name)}"
+        hosts = refused_line(out.refused)
+        return f"{line}{' ' + hosts if hosts else ''}{SEE_MOVES.format(name=step.folder.name)}"
     if step.stopped == "record":
         return RECORD_LOST
     if out.why == "limit":
