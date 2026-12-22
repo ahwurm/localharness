@@ -37,13 +37,13 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDER_REASON,
     OWNER_REVIEW,
-    OWNER_REVIEW_WAIT_S,
     REVIEW_DENIED_REASON,
     REVIEW_NO_ASKER_REASON,
     REVIEW_NO_CARD_REASON,
     REVIEW_NO_MORE_REASON,
     REVIEW_NOT_SENT_REASON,
     REVIEW_UNANSWERED_REASON,
+    review_wait_s,
     SIGN_IN_FOLDER_REASON,
     MODE_STRICTNESS,
     PENDING_OBSERVATION,
@@ -487,7 +487,7 @@ class PermissionGate:
         self._background = False
         """No person at a terminal started this session: read once by :meth:`attach_channel`."""
         self._can_notify = None
-        self._owner_answers = lambda: True
+        self._owner_answers = lambda: False
         self._review_stopped: set[str] = set()
         self.trusted_for_run = trusted_for_run
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
@@ -793,7 +793,7 @@ class PermissionGate:
         if self.asker is None or not self._owner_answers():
             self._warn_cannot_ask(request.tool_name)
             return GateOutcome(allowed=False, reason=" ".join(filter(None, (REVIEW_NO_ASKER_REASON, hint))))
-        if session_id in self._review_stopped:
+        if session_id and session_id in self._review_stopped:
             return GateOutcome(allowed=False, reason=REVIEW_NO_MORE_REASON)
         return await self._ask(
             request, agent_id=agent_id, session_id=session_id, call_id=call_id,
@@ -1005,8 +1005,7 @@ class PermissionGate:
             )
         )
         review = request.klass == OWNER_REVIEW
-        timeout = (OWNER_REVIEW_WAIT_S if self.settings.ask_timeout_s is None else self.settings.ask_timeout_s
-                   ) if review else self._timeout_s(tool_timeout_s)
+        timeout = review_wait_s(self.settings.ask_timeout_s) if review else self._timeout_s(tool_timeout_s)
         started = time.monotonic()
         timed_out = not_sent = False
         try:
@@ -1040,7 +1039,7 @@ class PermissionGate:
         if decision.allowed:
             return GateOutcome(allowed=True, reason=f"approved by a human ({decision.kind})")
         if review:
-            if not not_sent:
+            if not not_sent and session_id:
                 self._review_stopped.add(session_id)
             minutes = math.ceil((timeout or 0) / 60)
             template = REVIEW_NOT_SENT_REASON if not_sent else REVIEW_UNANSWERED_REASON if timed_out else REVIEW_DENIED_REASON
@@ -1083,7 +1082,7 @@ class PermissionGate:
         return replace(request, card=card.build(
             request, purpose, parked=parked, stat=stat, workspace=self.workspace,
             label=self._agent_label(request.agent_id or ""), source=self.taint.source(request.agent_id or ""),
-            pending_id=pending_id, note=note, line=line))
+            pending_id=pending_id, note=note, line=line, ask_timeout_s=self.settings.ask_timeout_s))
 
     async def full_card(self, which: "PermissionRequest | int") -> str:
         """The whole card of a request, or of a parked call by number."""

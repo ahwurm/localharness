@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import difflib
+import math
 import os
 import time
+import unicodedata
 from dataclasses import replace
 from pathlib import Path
 from stat import S_ISREG
@@ -17,6 +19,7 @@ from localharness.agent.gate_types import (
     TOOL_SCRIPT_UNCONFIRMED,
     Card,
     PermissionRequest,
+    review_wait_s,
 )
 from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
 
@@ -108,6 +111,8 @@ SEE_PENDING = "Run /pending {id} to see all of it before you answer."
 SEE_REACT = "React 🔎 to see all of it before you answer."
 
 SAYS_MAX_CHARS = 120
+LINE_MAX_CHARS = 300
+REVIEW_CLAUSE = "No answer within {minutes} minutes: not run, and no more are asked in this run."
 SHELL_LIMIT = 300
 TARGET_LIMIT = 80
 DIFF_MAX_BYTES = 256 * 1024
@@ -150,8 +155,11 @@ def _yes_means(request: PermissionRequest, parked: bool) -> str:
 def build(
     request: PermissionRequest, purpose: object, *, parked: bool, stat: str, workspace: Path,
     label: str = "", source: Optional[str] = None, pending_id: Optional[int] = None, note: str = "",
-    line: Optional[str] = None,
+    line: Optional[str] = None, ask_timeout_s: float | None = None,
 ) -> Card:
+    if line is not None:
+        clean = "".join(ch for ch in line if unicodedata.category(ch) not in ("Cc", "Cf"))[:LINE_MAX_CHARS]
+        line = f"{clean} {REVIEW_CLAUSE.format(minutes=math.ceil(review_wait_s(ask_timeout_s) / 60))}"
     says = escape_call_text(purpose, one_line=True)[:SAYS_MAX_CHARS].rstrip() if isinstance(purpose, str) else ""
     held, held_long = CLASS_REASONS.get(request.klass, (HELD_FALLBACK, HELD_FALLBACK_LONG))
     if request.klass == "protected-path" and request.touched:
@@ -187,14 +195,15 @@ def build(
     )
 
 
-def _head(card: Card, wrap: Callable[[str], str]) -> list[str]:
+def _head(card: Card, wrap: Callable[[str], str], wrap_call: bool) -> list[str]:
     label = "Agent says (after reading web or MCP text):" if card.read_outside else "Agent says:"
-    return [f"{label} {wrap(card.says) if card.says else NO_REASON}", f"Held because: {card.held}", wrap(card.call_line)]
+    return [f"{label} {wrap(card.says) if card.says else NO_REASON}", f"Held because: {card.held}",
+            wrap(card.call_line) if wrap_call else card.call_line]
 
 
-def brief(card: Card, see: str = "", *, code: bool = False) -> str:
+def brief(card: Card, see: str = "", *, code: bool = False, wrap_call: bool = True) -> str:
     """Three lines, then a fourth saying part of the call is cut and how to see it."""
-    lines = _head(card, (lambda text: f"`{text}`") if code else str)
+    lines = _head(card, (lambda text: f"`{text}`") if code else str, wrap_call)
     if card.cut:
         lines.append(f"Part of this call is not shown. {see}".rstrip())
     return "\n".join([*lines, *([card.note] if card.note else [])])

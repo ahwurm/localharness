@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 from localharness.agent.card import CLASS_REASONS
-from localharness.agent.gate import STAGING_MODES, PermissionGate
+from localharness.agent.gate import PermissionGate
 from localharness.agent.gate_types import (
     AUTO_ASK_CLASSES,
     OWNER_REVIEW,
     OWNER_REVIEW_WAIT_S,
+    review_wait_s,
     UNGRANTABLE_CLASSES,
     CardNotSent,
     Decision,
@@ -34,8 +35,10 @@ NO_ASKER = "This call needs the owner's approval and this session cannot ask."
 def _gate(tmp_path: Path, mode: str, asker=None, **kw) -> PermissionGate:
     workspace = tmp_path / "project"
     workspace.mkdir(exist_ok=True)
-    return PermissionGate(boundary=workspace, workspace=workspace, grants=GrantStore(tmp_path / "g.yaml"),
+    gate = PermissionGate(boundary=workspace, workspace=workspace, grants=GrantStore(tmp_path / "g.yaml"),
                           mode=mode, asker=asker, bus=EventBus(), **kw)
+    gate._owner_answers = lambda: True
+    return gate
 
 
 async def _check(gate: PermissionGate, session: str = "s", **kw):
@@ -62,8 +65,22 @@ def test_review_is_a_declarable_family_and_its_class_is_in_every_table():
     assert OWNER_REVIEW_WAIT_S == 1800
 
 
-def test_the_class_is_never_parked():
-    assert OWNER_REVIEW not in STAGING_MODES and "owner-review" not in STAGING_MODES
+async def test_the_class_is_never_parked(tmp_path):
+    gate = _gate(tmp_path, "unattended", _answering("allow_once"))
+    assert (await _check(gate)).allowed
+    assert not gate.pending
+
+
+def test_the_wait_is_the_ask_timeout_when_positive_else_the_default():
+    assert [review_wait_s(t) for t in (None, 0, -5, 90, 0.5)] == [OWNER_REVIEW_WAIT_S, OWNER_REVIEW_WAIT_S, OWNER_REVIEW_WAIT_S, 90, 1]
+
+
+async def test_an_empty_session_id_shares_no_stop_between_runs(tmp_path):
+    seen: list = []
+    gate = _gate(tmp_path, "auto", _answering("reject_once", seen))
+    await _check(gate, session="")
+    assert (await _check(gate, session="")).reason.startswith("The owner did not approve")
+    assert len(seen) == 2
 
 
 @pytest.mark.parametrize("mode", [m for m in MODES if m != "read-only"])
@@ -92,7 +109,7 @@ async def test_with_an_asker_it_waits_for_the_answer_in_each_mode(tmp_path, mode
     outcome = await _check(gate)
     assert outcome.allowed and outcome.pending is None and gate.pending == {}
     assert seen[0].klass == OWNER_REVIEW and seen[0].grantable is False
-    assert seen[0].card.call_line.endswith(CALL) and seen[0].card.held == CLASS_REASONS[OWNER_REVIEW][0]
+    assert seen[0].card.call_line.endswith(f"{CALL} No answer within 30 minutes: not run, and no more are asked in this run.") and seen[0].card.held == CLASS_REASONS[OWNER_REVIEW][0]
 
 
 @pytest.mark.parametrize("mode", [m for m in MODES if m != "read-only"])

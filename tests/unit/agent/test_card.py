@@ -262,3 +262,18 @@ def test_a_fitted_call_line_cuts_the_target_and_keeps_the_size_of_the_change(tmp
     made = build(_write_request(tmp_path / ("d" * 70) / "f.txt", "b\n"), None, parked=True, stat="+1 −0 lines", workspace=tmp_path)
     assert made.fitted(200) == made.call_line
     assert len(made.fitted(60)) == 60 and made.fitted(60).endswith("…  +1 −0 lines")
+
+
+def test_a_tools_line_is_cleaned_capped_and_followed_by_the_wait_clause_and_stays_unwrapped():
+    made = _card(_request(klass="owner-review"), line="move `a`\u202e\x1b[31m" + "z" * 500, ask_timeout_s=90)
+    assert "\u202e" not in made.target and "\x1b" not in made.target and "`a`" in made.target
+    assert made.target.endswith(" No answer within 2 minutes: not run, and no more are asked in this run.")
+    assert len(made.target) < 400 and made.cut == 0
+    assert "No answer within 30 minutes" in _card(line="x", ask_timeout_s=0).target
+    lines = brief(made, code=True, wrap_call=False).splitlines()
+    assert lines[0] == "Agent says: `build it`" and lines[2].startswith("bash_exec  move `a`")
+
+
+def test_the_purpose_is_wrapped_on_every_class_by_the_brief():
+    for klass in ("shell-unfamiliar", "owner-review"):
+        assert brief(_card(_request(klass=klass), purpose="[x](http://e)"), code=True).splitlines()[0].startswith("Agent says: `")

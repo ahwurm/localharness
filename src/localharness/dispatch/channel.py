@@ -779,7 +779,7 @@ class DispatchChannel(ChannelAdapter):
             body = PERMISSION_MESSAGE.format(display=sanitize_for_display(request.display), legend=legend)
         else:
             body = "\n".join([
-                PERMISSION_HEAD, brief(card, SEE_REACT, code=not review), HOW_TO_ANSWER,
+                PERMISSION_HEAD, brief(card, SEE_REACT, code=True, wrap_call=not review), HOW_TO_ANSWER,
                 *([PERMISSION_ALWAYS_LINE] if request.grantable else [] if card.note else [PERMISSION_ASKS_EVERY_TIME_LINE])])
         try:
             sent = await self._adapter.send(target, body)

@@ -15,6 +15,7 @@ constant: the sets are the enumerated policy the PRD ratified, and each is overr
 from __future__ import annotations
 
 import itertools
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Awaitable, Callable, Literal
@@ -52,6 +53,12 @@ meets on first run.
 OWNER_REVIEW = "owner-review"
 OWNER_REVIEW_WAIT_S = 1800
 """Ask class of a call whose tool declares gate family ``review``: the owner's own answer on a channel that has one, never remembered, never parked, and how long its card waits when ``permissions.ask.timeout_s`` is unset."""
+
+
+def review_wait_s(ask_timeout_s: float | None) -> int:
+    """How long an ``owner-review`` card waits: the ask's own timeout when it is positive, else the default."""
+    return math.ceil(ask_timeout_s) if isinstance(ask_timeout_s, (int, float)) and ask_timeout_s > 0 else OWNER_REVIEW_WAIT_S
+
 
 AUTO_ASK_CLASSES: frozenset[str] = frozenset({"protected-path", "shell-destructive", OWNER_REVIEW})
 """The only two ask classes ``auto`` still raises (owner ruling 2026-09-11: "auto = thinnest
@@ -142,7 +149,9 @@ REVIEW_NOT_SENT_REASON = (
     "Do not ask again; say in your reply that it waits for the owner.")
 REVIEW_NO_ASKER_REASON = "This call needs the owner's approval and this session cannot ask."
 REVIEW_NO_MORE_REASON = "No more calls of this kind are asked of the owner in this run."
-REVIEW_NO_CARD_REASON = "This call could not be shown to the owner, so it was not run."
+REVIEW_NO_CARD_REASON = (
+    "This call could not be shown to the owner, so it was not run. "
+    "Do not ask again; say in your reply that it was not shown.")
 
 
 @dataclass(frozen=True)

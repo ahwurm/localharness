@@ -982,10 +982,11 @@ async def test_a_review_call_waits_for_the_asker_in_each_mode_and_one_approval_r
 
     tool = _Review()
     gate = _gate(tmp_path, workspace, mode=mode, asker=asker, bus=bus)
+    gate._owner_answers = lambda: True
     await _loop(bus, await _registry(tool), gate, llm=MockLLMClient(_review_plan(3, 4))).run_turn("t")
 
     assert tool.ran == [3], "an approval ran a call it was not given for, or the denied call ran"
-    assert len(asked) == 2 and asked[0].card.call_line.endswith("move [3] to Done") and not gate.pending
+    assert len(asked) == 2 and "move [3] to Done No answer within 30 minutes" in asked[0].card.call_line and not gate.pending
     assert "The owner did not approve this call: move [3] to Done." in _denials(bus)[1]
 
 
