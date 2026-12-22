@@ -486,7 +486,7 @@ def test_a_schedule_mapping_loads_as_a_list_of_one():
     from localharness.config.models import AgentConfig
 
     lone = AgentConfig(name="a", role="x", schedule=_entry(timezone="Europe/Berlin"))
-    assert [s.model_dump() for s in lone.schedule] == [_entry(timezone="Europe/Berlin")]
+    assert [s.model_dump() for s in lone.schedule] == [_entry(timezone="Europe/Berlin", quiet=None)]
     assert AgentConfig(name="a", role="x", schedule=[_entry(timezone="Europe/Berlin")]).schedule == lone.schedule
 
 
@@ -539,3 +539,42 @@ def test_a_lists_errors_are_counted_from_zero_with_no_line(tmp_path):
     assert _errors(tmp_path) == [("schedule.1.cron", None)]
     _agent_file(tmp_path, [_entry(), {"cron": "0 9 * * *"}])
     assert _errors(tmp_path) == [("schedule.1", None)]
+
+
+QUIET_BOOL = "quiet is the word the model replies with when it has nothing to tell you, for example quiet: nothing"
+
+
+def test_a_quiet_word_of_up_to_forty_characters_loads():
+    from localharness.config.models import ScheduleConfig
+
+    assert ScheduleConfig(**_entry(quiet="x" * 40)).quiet == "x" * 40
+    assert ScheduleConfig(**_entry(quiet="  nothing  ")).quiet == "nothing"
+    assert ScheduleConfig(**_entry()).quiet is None
+
+
+@pytest.mark.parametrize("quiet, message", [
+    ("x" * 41, "at most 40"), ("a\nb", "one line"), ("a\x07b", "control character"),
+    ("", "not only punctuation"), ('"."', "not only punctuation"), ("…", "not only punctuation"),
+    (True, QUIET_BOOL), (False, QUIET_BOOL)])
+def test_a_quiet_word_that_cannot_be_matched_is_refused(quiet, message):
+    from localharness.config.models import ScheduleConfig
+
+    with pytest.raises(ValidationError, match=message):
+        ScheduleConfig(**_entry(quiet=quiet))
+
+
+@pytest.mark.parametrize("word", ["true", "yes"])
+def test_quiet_in_a_yaml_file_as_a_boolean_gives_the_sentence_with_the_fix(word):
+    import yaml
+
+    from localharness.config.models import ScheduleConfig
+
+    with pytest.raises(ValidationError, match=QUIET_BOOL):
+        ScheduleConfig(**yaml.safe_load(f"cron: '0 * * * *'\ntask: look\nquiet: {word}\n"))
+
+
+def test_quiet_needs_a_cron_and_a_task():
+    from localharness.config.models import ScheduleConfig
+
+    with pytest.raises(ValidationError, match="quiet needs a cron and a task"):
+        ScheduleConfig(quiet="nothing")

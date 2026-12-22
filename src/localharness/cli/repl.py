@@ -28,7 +28,7 @@ from localharness.cli.model_switch import (
     ModelSwitch,
     launch_holder,
 )
-from localharness.cli.schedule import late_line
+from localharness.cli.schedule import late_line, turn_text
 from localharness.cli.session_resume import RELOAD_ACTION
 from localharness.cli.skill_session import SkillSession, skill_row
 from localharness.cli.slash_commands import TERMINAL_ONLY_LINE, SlashCommand, add_plugin_row, find_row, help_text
@@ -815,39 +815,44 @@ class OrchestratorREPL:
 
     async def _run_due(self, due: Any) -> None:
         """Run the keeper's task for `due` as a typed turn once no turn runs and no bracket is open."""
-        text = None
+        schedule = None
         while True:
             if self._turn_running():
                 await self._await_turn_with_sigint(self._turn_task)
             while self._bracket is not None:
                 await asyncio.sleep(0.05)
-            if text is not None:
+            if schedule is not None:
                 break
-            if (text := await self._keeper.fire(due)) is None:
+            if (schedule := await self._keeper.fire(due)) is None:
                 return
-        bracket = await self._open_bracket("schedule", due)
+        keeps = getattr(self._channel, "keeps_quiet", False)
+        quiet = keeps and schedule.quiet is not None
+        late = late_line(due, datetime.now(UTC))
+        bracket = await self._open_bracket("schedule", due, **({"quiet": schedule.quiet, "late": late} if quiet else {}))
         try:
-            if (late := late_line(due, datetime.now(UTC))) is not None:
+            if late is not None and not quiet:
                 try:
                     await self._channel.send_message(late, metadata={"style": "system.info"})
                 except Exception:
                     log.exception("the late line could not be sent")
-            task = await self._start_user_turn(text, "typed", scheduled=True)
+            task = await self._start_user_turn(turn_text(schedule, keeps), "typed", scheduled=True)
             if task is not None:
                 self._turn_task = task
                 self._cancelled_by_user = False
                 await self._await_turn_with_sigint(task)
             await self._announce_rejected_effort_keys()
         finally:
-            self._close_bracket(bracket)
+            stayed = self._close_bracket(bracket)
+        if quiet and stayed is not None:
+            self._keeper.finish(due, stayed)
 
-    async def _open_bracket(self, origin: str, due: Any = None) -> object:
+    async def _open_bracket(self, origin: str, due: Any = None, **kept: Any) -> object:
         """Tell the channel a turn of this origin starts; the token returned is the only thing that may end it."""
         token = self._bracket = object()
         started = getattr(self._channel, "turn_started", None)
         try:
             if started is not None:
-                result = started(origin, due)
+                result = started(origin, due, **kept)
                 if inspect.isawaitable(result):
                     await result
         except BaseException:
@@ -855,14 +860,17 @@ class OrchestratorREPL:
             raise
         return token
 
-    def _close_bracket(self, token: object | None) -> None:
+    def _close_bracket(self, token: object | None) -> bool | None:
+        """End the bracket of `token`; whether the turn stayed quiet when the channel says so."""
         if token is None or token is not self._bracket:
-            return
+            return None
         self._bracket = None
         ended = getattr(self._channel, "turn_ended", None)
-        if ended is not None:
-            result = ended()
-            getattr(result, "close", lambda: None)()
+        if ended is None:
+            return None
+        result = ended()
+        getattr(result, "close", lambda: None)()
+        return result if isinstance(result, bool) else None
 
     def _at_terminal(self) -> bool:
         """Input came from the terminal channel, the only one a terminal-only command may be typed on."""

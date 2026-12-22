@@ -748,13 +748,13 @@ TASK = "Say what day it is"
 
 
 def schedule_agent(world: World, *, task: str = TASK, cron: str = "0 9 * * *", zone: str | None = "Europe/Berlin",
-                   name: str = "orchestrator", **more) -> None:
+                   name: str = "orchestrator", quiet: str | None = None, **more) -> None:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
         ZoneInfo("Europe/Berlin")
     except ZoneInfoNotFoundError:
         pytest.skip("Europe/Berlin is not in the system zone database")
-    block = {"cron": cron, "task": task, **({"timezone": zone} if zone else {})}
+    block = {"cron": cron, "task": task, **({"timezone": zone} if zone else {}), **({"quiet": quiet} if quiet else {})}
     (world.cfg / "agents" / f"{name}.yaml").write_text(
         yaml.safe_dump({"name": name, "role": "keeps a diary", "schedule": block, **more}), encoding="utf-8")
 
@@ -1145,11 +1145,11 @@ NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 HEAD = "schedule: 0 9 * * * in Europe/Berlin"
 
 
-def approve_now(world: World, *, fired: datetime | None = None) -> None:
+def approve_now(world: World, *, fired: datetime | None = None, ran: bool | None = None) -> None:
     schedule.write_approvals(world.cfg, "orchestrator", [schedule.approval_digest(loaded_schedule(world))])
     if fired is not None:
         schedule.write_records(world.cfg, "orchestrator", [schedule.Record(
-            schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired)])
+            schedule.record_key("0 9 * * *", "Europe/Berlin"), NOW - timedelta(days=1), fired, fired, ran)])
 
 
 def shown_lines(world: World, *, unit: bool = True, running: bool = True) -> list[str]:
@@ -1165,6 +1165,32 @@ def test_status_shows_an_approved_schedule_with_its_next_and_last_run(world):
     approve_now(world)
     (world.cfg / "schedule" / "orchestrator.json").unlink()
     assert shown_lines(world) == [HEAD + ", approved", "next: 2026-12-04 09:00 Europe/Berlin"]
+
+
+@pytest.mark.parametrize("ran, line", [(True, "last run: stayed quiet"), (False, "last run: was sent to you")])
+def test_status_says_how_the_last_run_of_a_quiet_entry_ended(world, ran, line):
+    schedule_agent(world, quiet="nothing")
+    approve_now(world, fired=datetime(2026, 12, 3, 8, 0, tzinfo=UTC), ran=ran)
+    assert shown_lines(world) == [HEAD + ", approved", "next: 2026-12-04 09:00 Europe/Berlin",
+                                  "last fired: 2026-12-03 09:00 Europe/Berlin", line]
+
+
+def test_status_says_nothing_of_the_outcome_before_it_is_known_or_for_an_entry_without_quiet(world):
+    base = [HEAD + ", approved", "next: 2026-12-04 09:00 Europe/Berlin", "last fired: 2026-12-03 09:00 Europe/Berlin"]
+    schedule_agent(world, quiet="nothing")
+    approve_now(world, fired=datetime(2026, 12, 3, 8, 0, tzinfo=UTC), ran=None)
+    assert shown_lines(world) == base
+    schedule_agent(world)
+    approve_now(world, fired=datetime(2026, 12, 3, 8, 0, tzinfo=UTC), ran=True)
+    assert shown_lines(world) == base
+
+
+def test_on_prints_what_the_quiet_word_means(world):
+    schedule_agent(world, quiet="nothing")
+    _, out, _ = on(world, ask=asking(True)[0])
+    assert out[:6] == ["cron: 0 9 * * *", "zone: Europe/Berlin", "task:", TASK,
+                       "quiet: nothing (the model is told to reply with exactly this when there is nothing to tell you; "
+                       "such a run sends you nothing)", sa.MODE_AUTO_LINE]
 
 
 @pytest.mark.parametrize("running", [False, True])

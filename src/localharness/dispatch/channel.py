@@ -35,7 +35,7 @@ import structlog
 from localharness.agent.card import SEE_REACT, brief
 from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, NOT_SHOWN_LINE, OWNER_REVIEW, CardNotSent
 from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
-from localharness.channels.base import ChannelAdapter, _call_receipt, sanitize_for_display
+from localharness.channels.base import ChannelAdapter, _call_receipt, proven, sanitize_for_display
 from localharness.channels.errors import ChannelStartError
 from localharness.core.artifacts import artifact_root
 from localharness.core.bus import EventBus
@@ -58,6 +58,7 @@ from localharness.core.events import (
 )
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text
+from localharness.core.sanitize import quiet_form
 
 log = structlog.get_logger(__name__)
 
@@ -434,6 +435,8 @@ class DispatchChannel(ChannelAdapter):
 
     shows_working = False
 
+    keeps_quiet = True
+
     _typing: asyncio.Task | None = None
 
     @property
@@ -474,6 +477,7 @@ class DispatchChannel(ChannelAdapter):
         self._kept: Any = None  # the conversation of the notice being answered, while its resolver runs
         self._parked: Any = None  # the conversation a parked turn answers
         self._due: Any = None
+        self._quiet = self._late = self._stayed_quiet = None
         self._handles: list[Any] = []
         # First-contact lines (text, receipt) with no allowlisted message to answer yet, or whose
         # send failed. Delivered at the next message turn. Not `_pending_notices`, which is the
@@ -606,7 +610,8 @@ class DispatchChannel(ChannelAdapter):
         images, self._images = self._images, []
         return images
 
-    async def turn_started(self, origin: str, due: Any = None) -> None:
+    async def turn_started(self, origin: str, due: Any = None, *, quiet: str | None = None, late: str | None = None) -> None:
+        self._quiet, self._late, self._stayed_quiet = quiet, late, False if quiet else None
         self._turned = True
         self._owner_sent = self._owner_chars = 0
         self._owner_cut = False
@@ -627,13 +632,24 @@ class DispatchChannel(ChannelAdapter):
         await self._deliver_first_contact()
         self._type()
 
-    def turn_ended(self) -> None:
-        self._current_msg = self._parked = self._due = None
+    def turn_ended(self) -> bool | None:
+        self._current_msg = self._parked = self._due = self._quiet = self._late = None
         self._untype()
+        stayed, self._stayed_quiet = self._stayed_quiet, None
+        return stayed
 
     async def on_task_complete(self, event: Any) -> None:
         if not getattr(event, "parent_id", None):
             self._untype()
+            # set before any send: a send that times out must not leave an older outcome
+            self._stayed_quiet = silenced = (
+                self._quiet is not None and event.stage is None and event.success and proven(event)
+                and quiet_form(event.summary) == quiet_form(self._quiet))
+            if silenced:
+                return
+            if self._late:
+                event = event.model_copy(update={"summary": f"{self._late}\n\n{event.summary}"})
+                self._late = None
         await super().on_task_complete(event)
 
     def _type(self) -> None:

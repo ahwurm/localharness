@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import os
 import re
+import unicodedata
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from pathlib import PurePath
@@ -28,6 +29,7 @@ from localharness.agent.gate_types import DEFAULT_MODE, GateSettings, Mode
 from localharness.config.chords import ChordName
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS, MAX_CONFIGURABLE_MAX_TOKENS
 from localharness.core.cron import next_due
+from localharness.core.sanitize import quiet_form
 
 HOSTNAME_RE = re.compile(
     r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -971,6 +973,15 @@ class ScheduleConfig(BaseModel):
         ),
     )
 
+    quiet: Optional[str] = Field(
+        default=None,
+        description=(
+            "The word the model replies with when it has nothing to tell you, for example 'nothing'; "
+            "a run whose whole reply is that word sends you nothing. One line, at most 40 characters; "
+            "needs a cron and a task."
+        ),
+    )
+
     @field_validator("cron")
     @classmethod
     def validate_cron_expression(cls, v: Optional[str]) -> Optional[str]:
@@ -1006,8 +1017,24 @@ class ScheduleConfig(BaseModel):
             raise ValueError(f"the task has {len(v):,} characters; the limit is 2,000")
         return v
 
+    @field_validator("quiet", mode="before")
+    @classmethod
+    def validate_quiet(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError("quiet is the word the model replies with when it has nothing to tell you, for example quiet: nothing")
+        if not isinstance(v, str):
+            return v
+        v = v.strip()
+        if not quiet_form(v):
+            raise ValueError("quiet must be a word, not only punctuation or quotes")
+        if len(quiet_form(v)) > 40 or any(unicodedata.category(c) == "Cc" for c in v):
+            raise ValueError("quiet is one line of at most 40 characters with no control character")
+        return v
+
     @model_validator(mode="after")
     def _cron_and_task_together(self) -> "ScheduleConfig":
+        if self.quiet is not None and self.cron is None:
+            raise ValueError("quiet needs a cron and a task")
         if (self.cron is None) != (self.task is None):
             missing = "task" if self.task is None else "cron"
             raise ValueError(f"{missing} is missing: a schedule needs both cron and task")

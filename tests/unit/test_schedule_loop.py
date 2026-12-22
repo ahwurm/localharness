@@ -34,9 +34,11 @@ def at_the_due_time(monkeypatch):
 class Keeper:
     """Stands in for the schedule keeper: hands over the outcomes it is given, one per tick."""
 
-    def __init__(self, outcomes=(), text=TASK, fire=None):
+    def __init__(self, outcomes=(), text=TASK, fire=None, quiet=None):
         self.outcomes = list(outcomes)
         self.text = text
+        self.quiet = quiet
+        self.finished = []
         self.custom_fire = fire
         self.ticks = 0
         self.tasks = []
@@ -62,7 +64,11 @@ class Keeper:
     async def fire(self, due):
         self.fired.append(due)
         self.ticks_at_fire.append(self.ticks)
-        return await self.custom_fire(due) if self.custom_fire else self.text
+        text = await self.custom_fire(due) if self.custom_fire else self.text
+        return text if text is None else types.SimpleNamespace(task=text, quiet=self.quiet)
+
+    def finish(self, due, quiet):
+        self.finished.append((due, quiet))
 
 
 async def wait(awaitable):
@@ -104,7 +110,7 @@ async def session(fake, keeper=None, *, held=(), raises=(), channel=None):
         channel=ch, bus=ch.bus, **kwargs)
     s = types.SimpleNamespace(
         ch=ch, repl=repl, keeper=keeper, held=set(held), raises=set(raises), events=[], started=[],
-        dispatched=[], reads=0, read_tasks=[], stops=[], task=None,
+        dispatched=[], kept=[], reads=0, read_tasks=[], stops=[], task=None,
         begun=defaultdict(asyncio.Event), release=defaultdict(asyncio.Event), done=defaultdict(asyncio.Event))
 
     async def run_turn(task, on_token=None, **kw):
@@ -132,9 +138,10 @@ async def session(fake, keeper=None, *, held=(), raises=(), channel=None):
 
     real_started, real_read, real_stop = ch.turn_started, ch.read_input, ch.stop
 
-    async def turn_started(origin, due=None):
+    async def turn_started(origin, due=None, **kept):
         s.started.append((origin, due))
-        await real_started(origin, due)
+        s.kept.append(kept)
+        await real_started(origin, due, **kept)
 
     async def read_input(prompt=""):
         s.reads += 1
@@ -485,3 +492,54 @@ async def test_the_due_time_is_cleared_when_a_scheduled_turn_ends(fake):
         assert s.events == [(TASK, "typed", DUE)] and s.ch._due is None
         await s.say("bye")
         await wait(s.task)
+
+
+SENTENCE = "If there is nothing the owner needs to be told, reply with exactly: nothing and nothing else."
+LATE_DUE = datetime(2026, 12, 3, 8, 30, tzinfo=timezone.utc)
+
+
+async def test_a_quiet_entry_on_a_channel_that_keeps_it_gets_the_sentence_and_the_late_line_goes_with_the_bracket(fake):
+    keeper = Keeper([LATE_DUE], quiet="nothing")
+    async with session(fake, keeper) as s:
+        s.start()
+        await wait(s.done[f"{TASK}\n\n{SENTENCE}"].wait())
+        await s.say("bye")
+        await wait(s.task)
+    late = "Scheduled for 2026-12-03 08:30, ran 2026-12-03 09:00 (UTC)."
+    assert s.kept == [{"quiet": "nothing", "late": late}]
+    assert posts(fake, "c10042") == [f"answered {TASK}\n\n{SENTENCE}"]
+
+
+async def test_the_outcome_of_a_quiet_run_reaches_the_keeper(fake):
+    keeper = Keeper([DUE], quiet="nothing")
+    async with session(fake, keeper) as s:
+        s.start()
+        await wait(s.done[f"{TASK}\n\n{SENTENCE}"].wait())
+        await settle()
+        await s.say("bye")
+        await wait(s.task)
+    assert keeper.finished == [(DUE, False)]
+
+
+async def test_a_channel_that_keeps_no_run_quiet_gets_the_plain_task_and_the_late_line_as_a_message(fake):
+    keeper = Keeper([LATE_DUE], quiet="nothing")
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=("7",), ack="✅", owner="42")
+    await ch.start()
+    ch.keeps_quiet = False
+    async with session(fake, keeper, channel=ch) as s:
+        s.start()
+        await wait(s.done[TASK].wait())
+        await s.say("bye")
+        await wait(s.task)
+    assert s.kept == [{}] and s.started == [("schedule", LATE_DUE)] and keeper.finished == []
+    assert posts(fake, "c10042")[0] == "Scheduled for 2026-12-03 08:30, ran 2026-12-03 09:00 (UTC)."
+
+
+async def test_an_entry_without_quiet_gets_the_plain_task_and_no_outcome_is_recorded(fake):
+    keeper = Keeper([DUE])
+    async with session(fake, keeper) as s:
+        s.start()
+        await wait(s.done[TASK].wait())
+        await s.say("bye")
+        await wait(s.task)
+    assert s.kept == [{}] and keeper.finished == []

@@ -388,7 +388,7 @@ async def test_restart_after_fire_does_not_fire_again(tmp_path: Path) -> None:
     assert await first.tick() is None
     clock.t = _utc(2026, 12, 3, 9, 0, 30)
     due = await first.tick()
-    assert due == _utc(2026, 12, 3, 9, 0) and await first.fire(due) == TASK
+    assert due == _utc(2026, 12, 3, 9, 0) and (await first.fire(due)).task == TASK
     first._lock.close()
     second, said, _ = _keeper(cfg, clock)
     assert await second.tick() is None
@@ -458,7 +458,7 @@ async def test_changed_task_is_not_kept_until_approved(tmp_path: Path) -> None:
     assert second._lock is not None and CHANGED_LINE not in said and len(said) == 1
     clock.t = _utc(2026, 12, 4, 9, 0, 30)
     due = await second.tick()
-    assert due == _utc(2026, 12, 4, 9, 0) and await second.fire(due) == "Name the largest file here"
+    assert due == _utc(2026, 12, 4, 9, 0) and (await second.fire(due)).task == "Name the largest file here"
     second._lock.close()
 
 
@@ -483,7 +483,7 @@ async def test_changed_task_does_not_rearm(tmp_path: Path) -> None:
     assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
     clock.t = _utc(2026, 12, 3, 9, 0, 30)
     due = await keeper.tick()
-    assert due == _utc(2026, 12, 3, 9, 0) and await keeper.fire(due) == "Name the largest file here"
+    assert due == _utc(2026, 12, 3, 9, 0) and (await keeper.fire(due)).task == "Name the largest file here"
     keeper._lock.close()
 
 
@@ -506,7 +506,7 @@ async def test_missed_time_fires_once_on_start(tmp_path: Path) -> None:
     keeper, said, _ = _keeper(cfg, clock)
     due = await keeper.tick()
     assert due == _utc(2026, 12, 3, 9, 0) and clock.slept == [] and said == []
-    assert await keeper.fire(due) == TASK
+    assert (await keeper.fire(due)).task == TASK
     assert await keeper.tick() is None
     keeper._lock.close()
 
@@ -517,7 +517,7 @@ async def test_clock_jump_fires_once(tmp_path: Path) -> None:
     keeper, _, _ = _keeper(cfg, clock)
     due = await keeper.tick()
     assert due == _utc(2026, 12, 10, 9, 0)
-    assert await keeper.fire(due) == TASK
+    assert (await keeper.fire(due)).task == TASK
     clock.jump = None
     assert await keeper.tick() is None
     keeper._lock.close()
@@ -645,7 +645,7 @@ async def test_down_server_leaves_record(tmp_path: Path, caplog: pytest.LogCaptu
     assert (cfg / "schedule" / "orchestrator.json").read_bytes() == before
     assert _warnings(caplog) == [DOWN_LOG]
     probe.up = True
-    assert await keeper.fire(due) == TASK
+    assert (await keeper.fire(due)).task == TASK
     assert _only(cfg).last_due == due
     probe.up = False
     assert await keeper.fire(due + timedelta(days=1)) is None
@@ -665,7 +665,7 @@ async def test_the_owner_is_told_once_for_each_outage_and_the_line_holds_no_task
     await keeper.fire(due)
     assert said == [DOWN_LINE] and TASK not in DOWN_LINE
     probe.up = True
-    assert await keeper.fire(due) == TASK
+    assert (await keeper.fire(due)).task == TASK
     probe.up = False
     await keeper.fire(due + timedelta(days=1))
     assert said == [DOWN_LINE, DOWN_LINE]
@@ -959,7 +959,7 @@ async def test_approved_has_one_writer(tmp_path: Path) -> None:
     assert await keeper.tick() is None
     clock.t = _utc(2026, 12, 4, 9, 0, 30)
     due = await keeper.tick()
-    assert due is not None and await keeper.fire(due) == TASK
+    assert due is not None and (await keeper.fire(due)).task == TASK
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     keeper._lock.close()
 
@@ -1028,7 +1028,7 @@ async def test_an_agent_the_earlier_release_ran_keeps_running_and_is_not_asked_a
     keeper, said, _ = _keeper(cfg, clock, schedule=lone, approved=False)
     due = await keeper.tick()
     assert said == [] and due == _utc(2026, 12, 20, 6, 0)
-    assert await keeper.fire(due) == "Give the morning brief."
+    assert (await keeper.fire(due)).task == "Give the morning brief."
     assert len(read_records(cfg, "orchestrator")) == 1 and (cfg / "schedule" / "orchestrator.json").read_text().startswith("{")
     keeper._lock.close()
 
@@ -1046,10 +1046,10 @@ async def test_two_entries_each_fire_at_their_time_with_their_own_record(tmp_pat
     assert len(said) == 2 and all(line.startswith("schedule armed") for line in said)
     clock.t = _utc(2026, 12, 3, 7, 0, 30)
     due = await keeper.tick()
-    assert due == _utc(2026, 12, 3, 7, 0) and await keeper.fire(due) == MORNING.task
+    assert due == _utc(2026, 12, 3, 7, 0) and (await keeper.fire(due)).task == MORNING.task
     clock.t = _utc(2026, 12, 3, 17, 0, 30)
     due = await keeper.tick()
-    assert due == _utc(2026, 12, 3, 17, 0) and await keeper.fire(due) == EVENING.task
+    assert due == _utc(2026, 12, 3, 17, 0) and (await keeper.fire(due)).task == EVENING.task
     table = read_records(cfg, "orchestrator")
     assert table[record_key("0 7 * * *", "UTC")].last_due == _utc(2026, 12, 3, 7, 0)
     assert table[record_key("0 17 * * *", "UTC")].last_due == _utc(2026, 12, 3, 17, 0)
@@ -1086,7 +1086,7 @@ async def test_a_write_for_one_entry_keeps_the_record_of_an_entry_that_waits(tmp
     write_records(cfg, "orchestrator", [Record(record_key("0 7 * * *", "UTC"), _utc(2026, 12, 1, 8, 0), None, None), waiting])
     keeper, said, _ = _keeper(cfg, clock, schedule=[MORNING, EVENING], approved=[MORNING])
     due = await keeper.tick()
-    assert due == _utc(2026, 12, 3, 7, 0) and await keeper.fire(due) == MORNING.task
+    assert due == _utc(2026, 12, 3, 7, 0) and (await keeper.fire(due)).task == MORNING.task
     assert read_records(cfg, "orchestrator")[waiting.key] == waiting
     keeper._lock.close()
 
@@ -1099,7 +1099,7 @@ async def test_only_the_approved_entry_runs_and_the_owner_is_told_of_the_other_o
     assert [line for line in said if not line.startswith("schedule armed")] == [UNAPPROVED_LINE.format(cron="0 17 * * *", zone="UTC")]
     clock.t = _utc(2026, 12, 3, 18, 0)
     assert await keeper.tick() == _utc(2026, 12, 3, 7, 0)
-    assert await keeper.fire(_utc(2026, 12, 3, 7, 0)) == MORNING.task
+    assert (await keeper.fire(_utc(2026, 12, 3, 7, 0))).task == MORNING.task
     assert await keeper.tick() is None
     assert len(said) == 2
     keeper._lock.close()
@@ -1166,7 +1166,7 @@ async def test_entries_due_together_run_in_the_order_written_and_a_missed_older_
     got = []
     for _ in range(3):
         due = await keeper.tick()
-        got.append((due, await keeper.fire(due)))
+        got.append((due, (await keeper.fire(due)).task))
     assert got == [(_utc(2026, 12, 7, 7, 0), "Monday."), (_utc(2026, 12, 7, 7, 0), "Daily."), (_utc(2026, 12, 7, 12, 0), "Noon.")]
     assert await keeper.tick() is None
     keeper._lock.close()
@@ -1222,4 +1222,73 @@ async def test_an_approval_file_of_the_earlier_release_approves_the_entry_in_eit
     keeper._now, keeper._sleep = lambda: _utc(2026, 12, 20, 6, 30), Clock(_utc(2026, 12, 20, 6, 30)).sleep
     assert await keeper.tick() is None
     assert CHANGED_LINE not in said and keeper._slots and keeper._lock is not None
+    keeper._lock.close()
+
+
+QUIET_ENTRY = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC", quiet="nothing")
+
+
+def test_the_digest_of_an_entry_without_quiet_is_the_one_an_earlier_release_approved() -> None:
+    assert approval_digest(ScheduleConfig(cron=CRON, task=TASK)) == "073798b2c688e9d22aa80b6026f54d43d2fcac79f947414af039108b6aabc7ea"
+
+
+def test_quiet_is_part_of_what_the_owner_approves() -> None:
+    bare = ScheduleConfig(cron=CRON, task=TASK, timezone="UTC")
+    digests = {approval_digest(bare), approval_digest(QUIET_ENTRY), approval_digest(QUIET_ENTRY.model_copy(update={"quiet": "none"}))}
+    assert len(digests) == 3 and approval_digest(bare) == entries([bare])[0].digest
+
+
+def test_the_sentence_is_added_only_for_a_quiet_entry_on_a_channel_that_keeps_it() -> None:
+    sentence = "If there is nothing the owner needs to be told, reply with exactly: nothing and nothing else."
+    assert schedule.turn_text(QUIET_ENTRY, True) == f"{TASK}\n\n{sentence}" and schedule.QUIET_SENTENCE.format(quiet="nothing") == sentence
+    assert schedule.turn_text(QUIET_ENTRY, False) == TASK
+    assert schedule.turn_text(ScheduleConfig(cron=CRON, task=TASK), True) == TASK
+
+
+def test_a_record_of_four_keys_loads_and_the_outcome_round_trips(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    _plant(cfg, "orchestrator.json", _good())
+    assert _only(cfg).quiet is None
+    for outcome in (True, False, None):
+        write_records(cfg, "orchestrator", [Record(KEY, NOW, None, None, outcome)])
+        assert _only(cfg).quiet is outcome
+    _plant(cfg, "orchestrator.json", _good(quiet="yes"))
+    assert _only(cfg).quiet is None
+    _plant(cfg, "orchestrator.json", _good(quiet=1))
+    assert _only(cfg).quiet is None
+
+
+async def test_fire_hands_back_the_schedule_and_clears_the_outcome_and_finish_writes_it(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, _ = _keeper(cfg, clock, schedule=QUIET_ENTRY)
+    assert await keeper.tick() is None
+    write_records(cfg, "orchestrator", [Record(record_key(CRON, "UTC"), _utc(2026, 12, 3, 8, 30), _utc(2026, 12, 2, 9, 0), _utc(2026, 12, 2, 9, 0), True)])
+    keeper._table = read_records(cfg, "orchestrator")
+    keeper._slots = [s._replace(record=keeper._table[s.entry.key]) for s in keeper._slots]
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    fired = await keeper.fire(due)
+    assert fired == QUIET_ENTRY and fired.task == TASK and _only(cfg).quiet is None
+    with caplog.at_level("INFO", logger="localharness.cli.schedule"):
+        keeper.finish(due, True)
+    assert _only(cfg).quiet is True
+    quiet_lines = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert quiet_lines == [("WARNING", "scheduled run stayed quiet: cron=0 9 * * * due=2026-12-03 09:00")]
+    keeper.finish(due, False)
+    assert _only(cfg).quiet is True
+    keeper._lock.close()
+
+
+async def test_a_run_that_was_sent_is_recorded_and_logs_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = _cfg(tmp_path)
+    clock = Clock(_utc(2026, 12, 3, 8, 30))
+    keeper, _, _ = _keeper(cfg, clock, schedule=QUIET_ENTRY)
+    assert await keeper.tick() is None
+    clock.t = _utc(2026, 12, 3, 9, 0, 30)
+    due = await keeper.tick()
+    await keeper.fire(due)
+    with caplog.at_level("INFO", logger="localharness.cli.schedule"):
+        keeper.finish(due, False)
+    assert _only(cfg).quiet is False and caplog.records == []
     keeper._lock.close()

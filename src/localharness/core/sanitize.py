@@ -97,3 +97,11 @@ def visible_text(text: object) -> str:
     its text nor hide part of it."""
     return _UNSHOWABLE.sub(lambda m: f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100
                            else f"\\u{ord(m.group()):04x}", str(text))
+
+
+def quiet_form(text: str) -> str:
+    """The text a quiet reply is compared by: trimmed, one pair of surrounding quotes or backticks off, closing `.`, `!` and `…` off, case-folded."""
+    text = text.strip()
+    if len(text) > 1 and text[0] in "\"'`" and text[-1] == text[0]:
+        text = text[1:-1].strip()
+    return text.rstrip(".!…").strip().casefold()

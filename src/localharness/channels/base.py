@@ -131,6 +131,12 @@ def reply_line(event: Any, rows: bool = True) -> tuple[str | None, str | None]:
     return None, notice("reply", verdict, commands, tail)
 
 
+def proven(event: Any) -> bool:
+    """Whether a root reply came through review with nothing open: the reading `reply_line` gives no line for."""
+    return event.ending is None and (
+        event.verdict in (None, "pass") or (event.verdict == "unreviewed" and event.finding in ("", REVIEW_OFF)))
+
+
 _TASK_FOLDER = re.compile(r"t[0-9]+")
 _TOLD_NAMES = 5
 
@@ -498,11 +504,11 @@ class ChannelAdapter(ABC):
         `context.max_image_tokens` and hands them to `run_turn(images=...)`."""
         return []
 
-    async def turn_started(self, origin: str, due: Any = None) -> None:
+    async def turn_started(self, origin: str, due: Any = None, *, quiet: str | None = None, late: str | None = None) -> None:
         """A turn of this origin (message, parked, schedule) starts; replies now belong to it."""
 
-    def turn_ended(self) -> None:
-        """The running turn ended."""
+    def turn_ended(self) -> bool | None:
+        """The running turn ended; True when it stayed quiet, None from a channel that keeps no run quiet."""
 
     def sender_admitted(self) -> bool:
         """Whether the sender of the line `read_input` last returned may still drive this session; the REPL drops a line that says no."""

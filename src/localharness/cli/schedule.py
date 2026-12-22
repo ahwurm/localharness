@@ -42,6 +42,10 @@ NO_SESSION_LINE = "no background session is on, so nothing runs this schedule"
 STILL_FIRES_LINE = "the running session still fires what was approved when it started."
 BAD_NAME_LINE = "the agent's name is not a plain file name; its schedule is not kept"
 LATE_AFTER = timedelta(minutes=5)
+QUIET_SENTENCE = "If there is nothing the owner needs to be told, reply with exactly: {quiet} and nothing else."
+QUIET_LOG = "scheduled run stayed quiet: cron={cron} due={due}"
+QUIET_RUN_LINE = "last run: stayed quiet"
+SENT_RUN_LINE = "last run: was sent to you"
 LATE_LINE = "Scheduled for {due}, ran {now} ({zone})."
 DOWN_LINE = "The model server is not answering, so your scheduled run is waiting. It starts when the server is back."
 DOWN_LOG = "the model server did not answer; the scheduled run waits and is offered again in a minute"
@@ -57,6 +61,7 @@ class Record(NamedTuple):
     armed_at: datetime
     last_due: datetime | None
     fired_at: datetime | None
+    quiet: bool | None = None
 
 
 class Entry(NamedTuple):
@@ -98,7 +103,15 @@ def _sha(text: str) -> str:
 
 
 def approval_digest(schedule: Any) -> str:
-    return _sha("\0".join((schedule.cron, schedule.timezone or "local", schedule.task)))
+    base = _sha("\0".join((schedule.cron, schedule.timezone or "local", schedule.task)))
+    return base if schedule.quiet is None else _sha(f"{base}\0{schedule.quiet}")
+
+
+def turn_text(schedule: Any, keeps_quiet: bool) -> str:
+    """The task, and for a quiet entry on a channel that keeps a run quiet the sentence that names the word."""
+    if keeps_quiet and schedule.quiet is not None:
+        return f"{schedule.task}\n\n{QUIET_SENTENCE.format(quiet=schedule.quiet)}"
+    return schedule.task
 
 
 def record_key(cron: str, zone_name: str) -> str:
@@ -164,7 +177,9 @@ def _parse_record(d: Any) -> Record | None:
     try:
         if not isinstance(d, dict) or not isinstance(d["key"], str) or not _DIGEST.fullmatch(d["key"]):
             return None
-        return Record(d["key"], _instant(d["armed_at"]), _optional(d["last_due"]), _optional(d["fired_at"]))
+        quiet = d.get("quiet")
+        return Record(d["key"], _instant(d["armed_at"]), _optional(d["last_due"]), _optional(d["fired_at"]),
+                      quiet if isinstance(quiet, bool) else None)
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -182,13 +197,14 @@ def read_records(config_dir: Path, agent: str) -> dict[str, Record]:
 
 def write_records(config_dir: Path, agent: str, records: list[Record]) -> None:
     name = _file(agent, ".json")
-    shown = [{"key": r.key, "armed_at": _iso(r.armed_at), "last_due": _iso(r.last_due), "fired_at": _iso(r.fired_at)}
+    shown = [{"key": r.key, "armed_at": _iso(r.armed_at), "last_due": _iso(r.last_due), "fired_at": _iso(r.fired_at),
+              **({} if r.quiet is None else {"quiet": r.quiet})}
              for r in records]
     _write(config_dir, name, json.dumps(shown[0] if len(shown) == 1 else shown))
 
 
 def _clamped(record: Record, now: datetime) -> Record:
-    return Record(record.key, *(None if t is None else min(t, now) for t in record[1:]))
+    return Record(record.key, *(None if t is None else min(t, now) for t in record[1:4]), record.quiet)
 
 
 def load_record(records: dict[str, Record], key: str, now: datetime) -> tuple[Record, bool]:
@@ -250,7 +266,9 @@ def schedule_lines(config_dir: Path, agent: str, *, unit: bool, running: bool, n
         else:
             record = records.get(e.key)
             fired = None if record is None or record.fired_at is None else LAST_FIRED_LINE.format(**shown_time(record.fired_at, e.zone, e.zone_name))
-            out += [line for line in (f"{header[e.k]}, approved", next_line(e.schedule, now or datetime.now(UTC)), fired) if line]
+            ran = None if e.schedule.quiet is None or record is None or record.quiet is None else (
+                QUIET_RUN_LINE if record.quiet else SENT_RUN_LINE)
+            out += [line for line in (f"{header[e.k]}, approved", next_line(e.schedule, now or datetime.now(UTC)), fired, ran) if line]
     return out
 
 
@@ -401,7 +419,7 @@ class Keeper:
             await self._sleep(TICK_CAP_S)
             return None
 
-    async def fire(self, due: datetime) -> str | None:
+    async def fire(self, due: datetime) -> Any:
         if not self._slots:
             return None
         try:
@@ -416,14 +434,28 @@ class Keeper:
             slot = next((s for d, s in self._pending() if d == due), None)
             if slot is None:
                 return None
-            fired = slot._replace(record=slot.record._replace(last_due=due.astimezone(UTC), fired_at=self._now().astimezone(UTC)))
+            fired = slot._replace(record=slot.record._replace(last_due=due.astimezone(UTC), fired_at=self._now().astimezone(UTC), quiet=None))
             self._table = self._save([fired])
             self._slots = [fired if s.entry.k == slot.entry.k else s for s in self._slots]
-            return slot.entry.schedule.task
+            return slot.entry.schedule
         except Exception:
             log.exception("the scheduled run was not started")
             self._retry_at = self._now() + timedelta(seconds=TICK_CAP_S)
             return None
+
+    def finish(self, due: datetime, quiet: bool) -> None:
+        """Record whether the run just fired for `due` stayed quiet, and log it when it did."""
+        try:
+            slot = next((s for s in self._slots if s.record.last_due == due.astimezone(UTC) and s.record.quiet is None), None)
+            if slot is None:
+                return
+            done = slot._replace(record=slot.record._replace(quiet=quiet))
+            self._table = self._save([done])
+            self._slots = [done if s.entry.k == slot.entry.k else s for s in self._slots]
+            if quiet:
+                log.warning(QUIET_LOG.format(cron=slot.entry.cron_shown, due=due.strftime("%Y-%m-%d %H:%M")))
+        except Exception:
+            log.exception("the outcome of the scheduled run was not recorded")
 
 
 def keeper_for(

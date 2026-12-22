@@ -85,6 +85,8 @@ ENTRY_HEAD = "schedule {k} of {n}: {state}"
 CRON_LINE = "cron: {cron}"
 ZONE_LINE = "zone: {zone}"
 TASK_LINE = "task:"
+QUIET_LINE = ("quiet: {quiet} (the model is told to reply with exactly this when there is nothing to tell you; "
+              "such a run sends you nothing)")
 MODE_AUTO_LINE = "Mode auto: shell commands run unasked. A risky one is held and sent to you."
 NO_SERVER_LINE = ("No model server answers and model autostart is off, so a scheduled run will wait. "
                   "Run: localharness model --autostart on")
@@ -319,6 +321,8 @@ def entry_lines(found: list[schedule.Entry], approved: set[str]) -> list[str]:
             first, *more = e.schedule.task.splitlines()
             known = len(found) > 1 and e.digest in approved
             out += [TASK_LINE, visible_text(first) + (" ..." if more else "") if known else visible_text(e.schedule.task)]
+            if e.schedule.quiet is not None:
+                out.append(QUIET_LINE.format(quiet=visible_text(e.schedule.quiet)))
     return out
 
 

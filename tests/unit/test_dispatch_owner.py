@@ -880,8 +880,8 @@ async def test_denial_line_is_sanitized(fake):
 def _completed(parent_id=None, **kw):
     from localharness.core.events import TaskComplete
 
-    return TaskComplete(agent_id="default", session_id="s", parent_id=parent_id, success=True, summary="the reply",
-                        duration_seconds=1.0, iterations=1, **kw)
+    return TaskComplete(agent_id="default", session_id="s", parent_id=parent_id, **{
+        "success": True, "summary": "the reply", "duration_seconds": 1.0, "iterations": 1, **kw})
 
 
 async def test_a_scheduled_reply_that_passes_review_spends_one_of_the_owners_four_messages(fake):
@@ -1252,3 +1252,113 @@ def test_two_fences_with_a_cut_between_them_add_nothing():
 def test_a_cut_before_the_fences_own_closing_line_takes_that_line_and_leaves_no_empty_fence():
     text = "```\n" + "a" * 32 + "\n```\nzz"
     assert _chunk(text, 40) == ["```\n" + "a" * 32 + "\n```", "zz"]
+
+
+QUIET = "nothing"
+LATE = "Scheduled for 2026-12-03 09:00, ran 2026-12-03 09:20 (UTC)."
+
+
+async def _quiet_run(fake, *events, quiet=QUIET, late=None):
+    """The posts to the owner and the run's outcome after `events` (a text or a TaskComplete) reach a quiet scheduled turn."""
+    fake.log.clear()
+    ch = await _channel(fake)
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc), quiet=quiet, late=late)
+        for e in events:
+            await ch.on_task_complete(_completed(summary=e) if isinstance(e, str) else e)
+        return [r[2] for r in _unprompted(fake)], ch.turn_ended(), ch._owner_sent
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.parametrize("reply", [
+    "nothing", "Nothing", " NOTHING \n", '"nothing"', "'nothing'", "`nothing`", "nothing.", "nothing!", "nothing…",
+    '"Nothing."', "nothing…!"])
+async def test_a_reply_that_is_the_quiet_word_sends_nothing_and_spends_none_of_the_four(fake, reply):
+    assert await _quiet_run(fake, reply) == ([], True, 0)
+
+
+@pytest.mark.parametrize("reply", [
+    "nothing to report", "nothing\nelse", "nothing\n\nnothing", "nоthing", "no\u200bthing", "", "nothing.\nsee above"])
+async def test_a_reply_that_is_not_only_the_quiet_word_is_sent(fake, reply):
+    posts, stayed, _ = await _quiet_run(fake, reply)
+    assert posts == ([reply] if reply else []) and stayed is False
+
+
+async def test_a_child_completion_and_a_turn_without_quiet_are_unchanged(fake):
+    posts, stayed, _ = await _quiet_run(fake, _completed(parent_id="p", summary=QUIET))
+    assert posts == [] and stayed is False
+    assert await _quiet_run(fake, QUIET, quiet=None) == ([QUIET], False, 1)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(verdict="blocked", blockers=1, finding="x"), dict(ending="unread", verdict="pass"), dict(ending="fixed", verdict="pass"),
+    dict(ending="asked", verdict="pass"), dict(verdict="unreviewed", finding="the panel did not answer"),
+    dict(success=False), dict(stage="t1", step=1)])
+async def test_a_matching_reply_is_sent_when_it_is_not_proven_a_failure_or_a_step(fake, kw):
+    posts, stayed, _ = await _quiet_run(fake, _completed(summary=QUIET, **kw))
+    assert QUIET in posts and stayed is False
+
+
+@pytest.mark.parametrize("kw", [dict(), dict(verdict="pass"), dict(verdict="unreviewed", finding="review is off")])
+async def test_a_matching_reply_that_review_did_not_object_to_stays_quiet(fake, kw):
+    assert await _quiet_run(fake, _completed(summary=QUIET, **kw)) == ([], True, 0)
+
+
+async def test_the_last_root_reply_decides_whether_the_run_stayed_quiet(fake):
+    step = _completed(summary=QUIET, stage="t1", step=1)
+    posts, stayed, _ = await _quiet_run(fake, QUIET, "found a new item")
+    assert posts == ["found a new item"] and stayed is False
+    assert (await _quiet_run(fake, "found a new item", QUIET))[1:] == (True, 1)
+    assert (await _quiet_run(fake, step))[1] is False
+
+
+async def test_a_quiet_turn_that_ends_with_no_reply_was_not_quiet(fake):
+    assert await _quiet_run(fake) == ([], False, 0)
+
+
+async def test_what_stays_loud_in_a_quiet_run(fake):
+    from localharness.core.events import TurnFailed
+    from localharness.dispatch.channel import SCHEDULED_PREFIX
+
+    def failed(reason, detail=""):
+        return TurnFailed(agent_id="a", session_id="s", reason=reason, detail=detail, iterations=2, duration_seconds=1.0)
+
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x", request=types.SimpleNamespace(card=None, tool_name="bash_exec"))
+    due = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+    loud = {
+        "question": (lambda ch: ch.send_pending_notice(notice, 1), SCHEDULED_PREFIX.format(due="2026-12-03 09:00", zone=timezone.utc)),
+        "refusal": (lambda ch: ch.send_permission_denied("bash_exec", "not shown", None), "bash_exec"),
+        "error": (lambda ch: ch.send_error("the server broke"), "the server broke"),
+        "stuck": (lambda ch: ch.on_turn_failed(failed("stuck_detected", "stuck wrap-up")), "stuck wrap-up"),
+        "budget": (lambda ch: ch.on_turn_failed(failed("budget_exceeded", "partial answer")), "budget_exceeded"),
+    }
+    ch = await _channel(fake)
+    try:
+        for send, expected in loud.values():
+            fake.log.clear()
+            await ch.turn_started("schedule", due=due, quiet=QUIET)
+            await send(ch)
+            assert any(expected in r[2] for r in _unprompted(fake)), expected
+            assert ch.turn_ended() is False
+    finally:
+        await ch.stop()
+
+
+async def test_the_late_line_heads_the_first_reply_that_is_sent_and_a_quiet_run_sends_none(fake):
+    assert await _quiet_run(fake, "found a new item", late=LATE) == ([f"{LATE}\n\nfound a new item"], False, 1)
+    assert await _quiet_run(fake, QUIET, late=LATE) == ([], True, 0)
+    posts, _, sent = await _quiet_run(fake, "first", "second", late=LATE)
+    assert posts == [f"{LATE}\n\nfirst", "second"] and sent == 2
+
+
+async def test_a_question_and_an_error_in_a_late_quiet_run_carry_no_late_line(fake):
+    notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x", request=types.SimpleNamespace(card=None, tool_name="bash_exec"))
+    ch = await _channel(fake)
+    try:
+        await ch.turn_started("schedule", due=datetime.now(timezone.utc), quiet=QUIET, late=LATE)
+        await ch.send_pending_notice(notice, 1)
+        await ch.send_error("the server broke")
+        assert not any(LATE in r[2] for r in _unprompted(fake)) and len(_unprompted(fake)) == 2
+    finally:
+        await ch.stop()
