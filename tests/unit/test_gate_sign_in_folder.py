@@ -9,7 +9,7 @@ import pytest
 
 from localharness.agent import gate_types, verdict
 from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import MODE_STRICTNESS, PROTECTED_CONFIG_DIR_ENTRIES, Decision, GateSettings, ToolMeta
+from localharness.agent.gate_types import MODE_STRICTNESS, PROTECTED_CONFIG_DIR_ENTRIES, GateSettings, ToolMeta
 from localharness.config.grants import GrantStore
 from localharness.tools.builtin import browser_grant as bg
 
