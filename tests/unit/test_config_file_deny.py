@@ -242,7 +242,7 @@ def test_a_copy_into_the_folder_of_anything_but_a_settings_file_is_left_to_the_v
     model to `components set`, which cannot copy a file. Only a settings file's name is refused."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
-    assert verdict.harness_config_file_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
                                               SETTINGS) is None
 
 
@@ -265,7 +265,7 @@ def test_reading_or_tidying_the_folder_is_not_a_settings_write(g, proj, tmp_path
     into its agents/ folder stay with the verdict, exactly as before."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
-    assert verdict.harness_config_file_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
                                               SETTINGS) is None
 
 
@@ -294,12 +294,12 @@ async def test_what_the_rule_never_touches_gets_exactly_todays_outcome(case, g, 
                                                                       monkeypatch):
     tool, params = UNTOUCHED[case](g, proj)
     ctx = _gate(tmp_path, proj, "auto", _once).context()
-    assert verdict.harness_config_file_target(tool, params, ctx, SETTINGS) is None
+    assert verdict.harness_config_target(tool, params, ctx, SETTINGS) is None
 
     for mode in MODES:
         now = await _check(_gate(tmp_path / mode / "now", proj, mode, _once), tool, params)
         with monkeypatch.context() as m:
-            m.setattr(gate_mod, "harness_config_file_target", lambda *a: None)
+            m.setattr(gate_mod, "harness_config_target", lambda *a: None)
             today = await _check(_gate(tmp_path / mode / "today", proj, mode, _once), tool, params)
         assert (now.allowed, now.reason) == (today.allowed, today.reason), mode
 
@@ -327,7 +327,7 @@ def test_a_call_this_rule_cannot_read_is_left_to_the_verdict(g, proj, tmp_path, 
         params = {k: v.replace("<g>", str(g)) if isinstance(v, str) else v for k, v in params.items()}
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
-    assert verdict.harness_config_file_target(tool, params, ctx, SETTINGS) is None
+    assert verdict.harness_config_target(tool, params, ctx, SETTINGS) is None
 
 
 def test_the_verdict_itself_still_asks_about_these_files(g, proj):
@@ -381,7 +381,7 @@ def test_what_security_md_says_the_rule_reads_and_does_not(g, proj, tmp_path, co
     command the gate does not read as writing or deleting that file is not caught.
     A change here is a change to that paragraph."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
-    hit = verdict.harness_config_file_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    hit = verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
                                              SETTINGS)
 
     assert (hit is not None) is caught

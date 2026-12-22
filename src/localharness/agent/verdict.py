@@ -43,6 +43,7 @@ from localharness.agent.gate_types import (
     DEFAULT_MODE,
     DOTTED_VARIANT_SEPARATOR,
     HARNESS_CONFIG_FILES,
+    HARNESS_CONFIG_FOLDERS,
     OWN_CLI_READ_ONLY_FORMS,
     PROTECTED_KIND_FALLBACK,
     PROTECTED_KINDS,
@@ -1981,10 +1982,9 @@ def _name_of(source: str) -> str:
     return posixpath.basename(source.rstrip("/")) if source.rstrip("/") else source
 
 
-def harness_config_file_target(tool_name: str, params: dict, ctx: GateContext,
-                               settings: GateSettings) -> Optional[Path]:
-    """The machine's or a project's config.yaml / overrides.yaml this call would write or delete,
-    or None. Reads the builtin write/edit tools' path and every write and destructive target of a
+def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settings: GateSettings) -> Optional[Path]:
+    """The machine's or a project's config.yaml / overrides.yaml, or anything at or below one of the machine's
+    :data:`HARNESS_CONFIG_FOLDERS`, this call would write or delete, or None. Reads the builtin write/edit tools' path and every write and destructive target of a
     `bash_exec` command the classifier can read — the operands of a plain `rm`, `truncate` or
     `chmod` too, which the classifier reads but does not flag destructive — realpathed (a symlink
     to one of the files is caught) and as the entry it names; a shell path starting with `$HOME`
@@ -2005,6 +2005,7 @@ def harness_config_file_target(tool_name: str, params: dict, ctx: GateContext,
         if not isinstance(params, dict):
             return None
         folders: list[tuple[str, Optional[tuple[str, ...]]]] = []
+        removed: list[str] = []
         if tool_name in WRITE_TOOL_PATH_PARAMS:
             raw = params.get(WRITE_TOOL_PATH_PARAMS[tool_name])
             targets = [raw] if isinstance(raw, str) and raw.strip() else []
@@ -2013,28 +2014,39 @@ def harness_config_file_target(tool_name: str, params: dict, ctx: GateContext,
             command = params.get(SHELL_COMMAND_PARAMS[tool_name])
             if not isinstance(command, str) or not command.strip():
                 return None
-            from localharness.agent.shell_classify import classify_shell, destructive_targets
+            from localharness.agent.shell_classify import classify_shell, destructive_targets, removal_operands
 
             targets = []
             for segment in classify_shell(command, settings).segments:
                 targets += [*segment.write_targets, *segment.destructive_targets]
                 if not segment.read_only:  # a plain `rm` deletes, though it is not flagged
                     targets += destructive_targets(segment.signature, segment.argv, settings) or []
+                removed += removal_operands(segment.signature, segment.argv)
                 folders += _into_folder_writes(segment)
             targets = [_expand_home(t) for t in targets]
+            removed = [_expand_home(t) for t in removed]
             folders = [(_expand_home(t), names) for t, names in folders]
             anchor = _shell_anchor(tool_name, params, ctx)
         else:
             return None
         config_dirs = {str(folder).casefold() for folder in _config_dirs(ctx)}
+        sign_ins = tuple(f"{folder}{os.sep}{name}" for folder in config_dirs for name in HARNESS_CONFIG_FOLDERS)
+        for raw in removed:
+            for path in _named_file(raw, anchor):
+                if _at_or_below(path, sign_ins):
+                    return path
         for raw in targets:
             for path in _named_file(raw, anchor):
+                if _at_or_below(path, sign_ins):
+                    return path
                 if path.name.casefold() in HARNESS_CONFIG_FILES and (
                         str(path.parent).casefold() in config_dirs
                         or path.parent.name.casefold() == WORKSPACE_DIR_NAME):
                     return path
         for raw, names in folders:
             for path in _named_file(raw, anchor):
+                if _at_or_below(path, sign_ins):
+                    return path
                 if str(path).casefold() in config_dirs or path.name.casefold() == WORKSPACE_DIR_NAME:
                     if names is None:
                         return path  # an unpack or a server-named download: not known in advance
@@ -2044,6 +2056,16 @@ def harness_config_file_target(tool_name: str, params: dict, ctx: GateContext,
     except Exception:  # noqa: BLE001 — what this cannot read stays the verdict's to judge
         return None
     return None
+
+
+def _at_or_below(path: Path, folders: tuple[str, ...]) -> bool:
+    text = str(path).casefold()
+    return any(text == folder or text.startswith(folder + os.sep) for folder in folders)
+
+
+def in_sign_in_folder(path: Path, ctx: GateContext) -> bool:
+    """Whether `path` is at or below a sign-in folder of the machine's config folders."""
+    return _at_or_below(path, tuple(f"{str(d).casefold()}{os.sep}{n}" for d in _config_dirs(ctx) for n in HARNESS_CONFIG_FOLDERS))
 
 
 def _shell_paths(

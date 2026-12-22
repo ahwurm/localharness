@@ -1135,6 +1135,16 @@ there decide where requests and keys go, what launches and what the gate allows.
 pattern, so no config can delete it. Agent files and tool scripts are deliberately NOT here: the
 agent may extend itself, and what such a file starts or loosens waits for the user at start."""
 
+HARNESS_CONFIG_FOLDERS: tuple[str, ...] = ("browser",)
+"""The folders of the machine's config folder (a name in :data:`PROTECTED_CONFIG_DIR_ENTRIES`) that the person's
+commands and the harness's own code write and the agent's tools never do, in any mode: a sign-in's grants,
+its record of moves and its profile. Refused at or below the folder, ahead of the verdict, like the files above."""
+
+SIGN_IN_FOLDER_REASON = (
+    "{path} is a browser sign-in's folder (its grants, its record of moves and its profile); the agent's tools do "
+    "not change it: the person changes it with localharness browser at a terminal (to remove a sign-in: "
+    "localharness browser forget <name>)")
+
 HARNESS_CONFIG_FILE_REASON = (
     "{path} holds the harness's own settings; the agent's tools do not change it — ask the user to "
     "run `localharness components set <key> <value>`")

@@ -35,6 +35,7 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILE_REASON,
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDER_REASON,
+    SIGN_IN_FOLDER_REASON,
     MODE_STRICTNESS,
     PENDING_OBSERVATION,
     PENDING_REPEAT_OBSERVATION,
@@ -57,7 +58,8 @@ from localharness.agent.verdict import (
     GateContext,
     derive_boundary,
     evaluate,
-    harness_config_file_target,
+    harness_config_target,
+    in_sign_in_folder,
 )
 from localharness.config import trust
 from localharness.config.grants import GrantStore, new_grant, new_refusal
@@ -675,7 +677,7 @@ class PermissionGate:
         """Would this agent's own `write` of `text` to `path` pass without asking anyone?"""
         try:
             ctx, params = self.context(deny, agent_id), {"path": path, "content": text}
-            if harness_config_file_target("write", params, ctx, self.settings) is not None:
+            if harness_config_target("write", params, ctx, self.settings) is not None:
                 return False
             return evaluate("write", params, tool_meta, ctx, self.settings).verdict is Verdict.ALLOW
         except Exception:  # noqa: BLE001 — a verdict that crashes is a no
@@ -717,11 +719,11 @@ class PermissionGate:
         # The harness's own settings files are never the agent's to change, in any mode — ahead of
         # the verdict, so no ticket, staged approval or mode turns this into an allow (orchestrator
         # ruling R13). The verdict itself still answers its protected-path ask for them.
-        hit = harness_config_file_target(
-            tool_name, tool_params, self.context(deny, agent_id), self.settings)
+        hit = harness_config_target(tool_name, tool_params, self.context(deny, agent_id), self.settings)
         if hit is not None:
             self._approved_once.pop(identity, None)  # spent on sight, as below: never stockpiled
-            reason = (HARNESS_CONFIG_FILE_REASON if hit.name.casefold() in HARNESS_CONFIG_FILES
+            reason = (SIGN_IN_FOLDER_REASON if in_sign_in_folder(hit, self.context(deny, agent_id))
+                      else HARNESS_CONFIG_FILE_REASON if hit.name.casefold() in HARNESS_CONFIG_FILES
                       else HARNESS_CONFIG_FOLDER_REASON)  # the folder itself: an unpack, a fetch
             return GateOutcome(allowed=False, reason=reason.format(
                 path=str(hit).replace("\r", "\\r").replace("\n", "\\n")))
