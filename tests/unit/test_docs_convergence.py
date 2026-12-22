@@ -2807,7 +2807,9 @@ def test_the_browser_page_carries_the_move_tool_its_limits_and_every_cause():
     page = " ".join(_read("docs/plugins/browser.md").split())
     for needle in ("`account_read`", "`expand_email`", "`move_email(n, to)`", "### Moving one mail", "**The harness ships no site's entry**",
                    "10 times each time the agent is asked", "at most 50 moves are made in any 24 hours", "**The harness does not know what a key does**",
-                   "a key that deletes is pressed as a key that archives is", "localharness browser moves", "the last move stopped before its key"):
+                   "a key that deletes is pressed as a key that archives is", "localharness browser moves", "the last move stopped before its key",
+                   "in a fresh look at the list, the mail's id is gone and no other id is missing", "The order of the rows is not checked", "up to three",
+                   "sent with `no-cache`", "`--contact=<host>`", "so this may take more than one round", "the first page of the list", "so see it once by hand"):
         assert needle in page, needle
     assert set(CAUSES) == {"address", "state", "box", "id", "menu", "entry", "record", "view"}
     for word, (phrase, check) in CAUSES.items():
