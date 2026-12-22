@@ -328,6 +328,16 @@ def test_a_reader_whose_pages_do_not_read_is_not_added_and_a_window_opens_only_f
     bg.lock(folder).close()
 
 
+def test_a_reader_not_added_says_how_its_check_read_ended(desk, cfg):  # noqa: F811
+    saved(cfg)
+    desk.answers[INBOX] = [Outcome("failed", status=503)]
+    got = add(cfg)
+    assert "The check read of mail.example ended: the site answered HTTP 503." in got.output.splitlines()
+    assert "Sign in until" not in got.output
+    desk.answers[INBOX] = [LAPSED, LAPSED]
+    assert "Sign in until the page you want is on the screen, then close the window." in add(cfg).output.splitlines()
+
+
 def test_with_no_screen_a_reader_that_reads_at_once_is_added_and_one_that_needs_the_window_is_not(desk, cfg, monkeypatch):  # noqa: F811
     monkeypatch.delenv("DISPLAY")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)

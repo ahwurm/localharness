@@ -25,7 +25,7 @@ from localharness.core.filelock import LockHeld
 from localharness.core.private_files import atomic_write_text
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import entry
-from localharness.tools.builtin.browser_signin import Outcome, audit_bus, place, plain_url, read_through, scrubbed_env
+from localharness.tools.builtin.browser_signin import Outcome, audit_bus, ended, place, plain_url, read_through, scrubbed_env
 
 app = typer.Typer(help="Sign in once, so the agents you name can each read their own pages of your account.", no_args_is_help=True)
 ConfigDir = Annotated[Optional[str], typer.Option(
@@ -377,6 +377,7 @@ def _sign_in(base: Path, folder: Path, agent: str | None, sites: tuple[str, ...]
     _window(folder, _grant_page(readers, paged=_entry_hosts(base)), browser, settings.sandbox)
     results = [_reads(g, profile, settings.sandbox) for g in readers]
     if not any(all(r.kind == "ok" for r in read) for read in results):
+        _say_ended(results, [g.sites for g in readers])
         _fail(f"Sign-in not {'renewed' if old else 'made; nothing was granted'}. Run the same command again to retry.", 2)
     if not old:
         bg.write_grants(folder, readers)
@@ -389,6 +390,14 @@ def _sign_in(base: Path, folder: Path, agent: str | None, sites: tuple[str, ...]
         else:
             _granted(base, folder, g, _summary(g) if old else None, read, layer,
                      f"Signed in. {g.agent} can now read {', '.join(g.sites)}.", alone=len(readers) == 1)
+
+
+def _say_ended(reads: Sequence[Sequence[Outcome]], sites: Sequence[Sequence[str]]) -> None:
+    """The first read that was not ok, and for a lapse what to do."""
+    if bad := next(((s, r) for ss, rs in zip(sites, reads) for s, r in zip(ss, rs) if r.kind != "ok"), None):
+        typer.echo(f"The check read of {bg.split_site(bad[0])[0]} ended: {ended(bad[1])}.")
+        if bad[1].kind == "lapsed":
+            typer.echo("Sign in until the page you want is on the screen, then close the window.")
 
 
 def _add_reader(base: Path, folder: Path, readers: tuple[bg.Grant, ...], new: bg.Grant, layer: Path | None) -> None:
@@ -428,6 +437,7 @@ def _add_reader(base: Path, folder: Path, readers: tuple[bg.Grant, ...], new: bg
             _window(folder, _grant_page((new,), readers, _entry_hosts(base)), new.browser, settings.sandbox)
             results = _reads(new, profile, settings.sandbox)
         if any(r.kind != "ok" for r in results):
+            _say_ended([results], [new.sites])
             _fail("Reader not added; nothing was granted. Run the same command again.", 2)
         bg.write_grants(folder, (*readers, new), replace=True)
         (folder / f"last-{new.agent}.json").unlink(missing_ok=True)

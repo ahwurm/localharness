@@ -103,6 +103,15 @@ class Outcome:
     why: str = ""
 
 
+def ended(out: Outcome) -> str:
+    """How a read that was not ok ended, in words for a person; no page text."""
+    how = {"in-use": "the profile was still in use",
+           "lapsed": f"the site sent the read to {out.place or 'another page'}: it does not count this browser as signed in"}.get(out.kind) or (
+        f"the read left the listed pages for {out.place}" if out.place else f"the site answered HTTP {out.status}" if out.status
+        else "the page could not be loaded")
+    return how + (f" ({out.why})" if out.why else "") + (f"; the page was refused {len(out.refused)} hosts" if out.refused else "")
+
+
 def _under(sites: tuple[str, ...], host: str, segments: tuple[str, ...]) -> bool:
     return any(h == host and segments[:len(p)] == p for h, p in map(bg.split_site, sites))
 

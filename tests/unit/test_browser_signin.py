@@ -1152,6 +1152,20 @@ def test_a_sign_in_that_does_not_check_out_grants_nothing_exits_2_and_leaves_not
     assert not signing.folder.exists() and not signing.audit.exists()
 
 
+@pytest.mark.parametrize("read, words", [
+    (Outcome("lapsed", place=SIGNED_OUT), "the site sent the read to login.example/signin: it does not count this browser as signed in"),
+    (Outcome("failed", place="elsewhere.example/x"), "the read left the listed pages for elsewhere.example/x"),
+    (Outcome("failed", status=503), "the site answered HTTP 503"),
+    (Outcome("failed", why="slow", refused=("a.example", "b.example")), "the page could not be loaded (slow); the page was refused 2 hosts"),
+    (Outcome("in-use"), "the profile was still in use"),
+])
+def test_a_sign_in_not_made_says_how_its_check_read_ended(signing, cfg, read, words):
+    signing.signed_in = read
+    got = login(cfg)
+    assert got.exit_code == 2 and f"The check read of {SITES[0].split('/')[0]} ended: {words}." in got.output.splitlines()
+    assert ("Sign in until the page you want is on the screen, then close the window." in got.output) == (read.kind == "lapsed")
+
+
 def test_a_browser_that_ends_with_an_error_is_said(signing, cfg):
     signing.code, signing.signed_in = 1, Outcome("failed")
     got = login(cfg)
