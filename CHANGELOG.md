@@ -4,10 +4,15 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.40.1] — 2026-12-21
 
 ### Fixed
 - **The page turn of 0.40.0 did not work on a site whose list address carries a # fragment after the list loads** — it stopped before its first click. An entry's list address may now end in that fragment, and the click and its proof still need the page's address to be exactly the entry's. If your page turn stopped before its first click, add the # part the address bar shows after the list loads to the entry's list address.
+
+### Known limitations
+- **Only the tests' own invented pages have been exercised,** so other sites' behaviour is unknown. A site that changes its fragment on a turn is stopped at its first turn, as before.
+- **An entry written for 0.40.0 on a site whose list address has a fragment has to be given the `#` part by hand.** The reader's reply says so when a turn finds the page at no listed address; `doctor` does not.
+- **The known limitations of 0.40.0 stand:** one display language for each entry; a list whose control adds rows never proves a turn; a row whose text changes between two reads can make a repeated page look new.
 
 ## [0.40.0] — 2026-12-21
 
