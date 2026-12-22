@@ -79,7 +79,9 @@ ROWS_INIT = r"""
     return found;
   });
   const TICKS = '[role=checkbox]';
-  const get = Map.prototype.get;
+  const get = Map.prototype.get, tag = own(Element.prototype, 'tagName').get, kind = own(HTMLInputElement.prototype, 'type').get;
+  const off = own(HTMLInputElement.prototype, 'disabled').get, only = own(HTMLInputElement.prototype, 'readOnly').get;
+  const plain = e => apply(tag, e, []) === 'INPUT' && (apply(kind, e, []) === 'text' || apply(kind, e, []) === 'search') && !apply(off, e, []) && !apply(only, e, []);
   fixed('__lh_values', (row, name) => {
     const named = apply(within, row, ['[' + name + ']']);
     let value = null;
@@ -138,7 +140,7 @@ ROWS_INIT = r"""
     for (let i = 0, m = apply(size, boxes, []); i < m && !box; i++) if (shown(boxes[i])) box = boxes[i];
     if (box) {
       const here = apply(focused, document, []), role = here ? apply(attr, here, ['role']) : null;
-      field = !!here && apply(contains, box, [here]) && (role === 'textbox' || role === 'searchbox' || role === 'combobox');
+      field = !!here && apply(contains, box, [here]) && (role === 'textbox' || role === 'searchbox' || role === 'combobox' || plain(here));
       named = field ? apply(attr, here, ['aria-activedescendant']) : null;
       const entries = apply(within, box, ['[role=menuitem],[role=option]']);
       for (let i = 0, k = 0, m = apply(size, entries, []); i < m; i++) {

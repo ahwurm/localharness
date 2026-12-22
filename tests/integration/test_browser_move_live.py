@@ -43,7 +43,7 @@ function show(text) {
     const hit = !!text && e.textContent.includes(text);
     e.style.display = hit || e.dataset.always ? '' : 'none';
     e.classList.remove('on');
-    if (hit && first && !window.stuck) { first = false; e.classList.add('on'); if (window.desc) field.setAttribute('aria-activedescendant', e.id); else e.setAttribute('aria-selected', 'true'); }
+    if (hit && first && !window.stuck) { first = false; if (window.nomark) continue; e.classList.add('on'); if (window.desc) field.setAttribute('aria-activedescendant', e.id); else e.setAttribute('aria-selected', 'true'); }
   }
   if (window.stuck) field.setAttribute('aria-activedescendant', window.stuck);
 }
@@ -397,3 +397,66 @@ async def test_a_page_that_replaces_what_the_counting_function_could_lean_on_can
     assert await box_by_ident(v.page, "data-thread", "18c2f0a1b3c4d5aa") == (0, None)
     assert await box_by_ident(v.page, "data-thread", "18c2f0a1b3c4d5e9") == (1, None)
     assert await ident_of(box, "data-thread") in (ID, "none")
+
+
+PLAIN = '<input id="field" role="searchbox" type="text">'
+
+
+def unmarked(html: str) -> str:
+    return html.replace(PLAIN, '<input id="field" type="text">')
+
+
+async def test_a_menu_whose_field_is_a_plain_input_with_no_role_and_whose_entries_carry_no_mark_has_its_field_seen_and_no_highlighted_entry(lab):
+    v = await lab.view(PATH, unmarked(page(ROWS, entries=("Inbox", "Taxes", "Home"))), read=False)
+    await v.page.evaluate("window.nomark = true")
+    await v.page.keyboard.press("m")
+    shown = await page_menu(v.page)
+    assert shown.field is True
+    await v.page.keyboard.insert_text("Taxes")
+    shown = await page_menu(v.page)
+    assert shown.field is True and shown.entries == ("Taxes",) and shown.active is None
+
+
+async def test_with_that_menu_a_move_to_a_label_stops_with_the_entry_cause_and_the_archive_still_works(lab, tmp_path):
+    v = await lab.view(PATH, unmarked(page(ROWS, entries=("Inbox", "Taxes", "Home"))), read=False)
+    await v.page.evaluate("window.nomark = true")
+    step, why = await moving(lab, v, tmp_path, 0, place="Taxes")
+    got = await log(v)
+    assert (why, step.stopped) == ("shut", "entry") and got["keys"] == ["m", "Escape"] and got["inputs"] == ["Taxes"] and not (tmp_path / "moves.jsonl").exists()
+    v = await lab.view(PATH, unmarked(page(ROWS)), read=False)
+    await v.page.evaluate("window.nomark = true")
+    step, why = await moving(lab, v, tmp_path, 1)
+    assert why == "done" and (await log(v))["keys"] == ["y"]
+
+
+FIELDS = {
+    "a text input": ('<input id="f" type="text">', True), "a search input": ('<input id="f" type="search">', True), "an input with no type": ('<input id="f">', True),
+    "a text input with a role": ('<input id="f" type="text" role="button">', True), "a tick box": ('<input id="f" type="checkbox">', False),
+    "a radio": ('<input id="f" type="radio">', False), "a password input": ('<input id="f" type="password">', False),
+    "an email input": ('<input id="f" type="email">', False), "a disabled input": ('<input id="f" type="text" disabled>', False),
+    "a read-only input": ('<input id="f" type="text" readonly>', False), "a button": ('<button id="f">x</button>', False),
+    "a select": ('<select id="f"><option>x</option></select>', False), "a textarea": ('<textarea id="f"></textarea>', False),
+    "an editable div": ('<div id="f" contenteditable="true" tabindex="0">x</div>', False), "a role textbox": ('<div id="f" role="textbox" tabindex="0">x</div>', True)}
+
+
+@pytest.mark.parametrize("name", FIELDS)
+async def test_the_field_is_the_focused_plain_text_or_search_input_or_a_role_textbox_inside_the_box_and_nothing_else(lab, name):
+    markup, want = FIELDS[name]
+    html = ('<!doctype html><html><body><div id="box" role="menu"><div role="menuitem">One</div>' + markup + '</div><input id="out" type="text"></body></html>')
+    v = await lab.view(PATH, html, read=False)
+    await v.page.evaluate("document.getElementById('f').focus()")
+    assert (await page_menu(v.page)).field is want
+
+
+async def test_an_input_outside_the_box_or_not_focused_is_not_the_field_and_a_page_that_redefines_the_input_getters_cannot_make_it_one(lab):
+    html = ('<!doctype html><html><body><div id="box" role="menu"><div role="menuitem">One</div><input id="f" type="checkbox"></div>'
+            '<input id="out" type="text"><script>for (const k of ["type", "disabled", "readOnly"]) Object.defineProperty(HTMLInputElement.prototype, k, '
+            '{get() { return k === "type" ? "text" : false; }, configurable: true}); Object.defineProperty(Element.prototype, "tagName", {get() { return "INPUT"; }, configurable: true});'
+            '</script></body></html>')
+    v = await lab.view(PATH, html, read=False)
+    await v.page.evaluate("document.getElementById('out').focus()")
+    assert (await page_menu(v.page)).field is False
+    await v.page.evaluate("document.getElementById('f').focus()")
+    assert (await page_menu(v.page)).field is False
+    await v.page.evaluate("document.getElementById('f').type = 'text'")
+    assert (await page_menu(v.page)).field is True
