@@ -1171,8 +1171,8 @@ HARNESS_CONFIG_FOLDERS: tuple[str, ...] = ("browser",)
 """The folders of the machine's config folder (a name in :data:`PROTECTED_CONFIG_DIR_ENTRIES`) that the person's
 commands and the harness's own code write and the agent's tools never do, in any mode: a sign-in's grants,
 its record of moves and its profile. Refused at or below the folder, ahead of the verdict, like the files above. A
-target with `*`, `?`, `[` or `$` is cut at it and refused when the cut part is at or above the folder or leads into it.
-Not read: a `cd` into the folder then a relative target the classifier does not follow, `find -delete`, `rsync`, `dd of=`, interpreters."""
+target with `*`, `?`, `[`, `{` or `$` is cut at it and refused when the cut part is at or above the folder or leads into it.
+Not read: a target led by a variable other than `$HOME`, a `cd` into the folder then a relative target the classifier does not follow, `find -delete`, `rsync`, `dd of=`, interpreters."""
 
 SIGN_IN_FOLDER_REASON = (
     "{path} is a browser sign-in's folder (its grants, its record of moves and its profile); the agent's tools do "

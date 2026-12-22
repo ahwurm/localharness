@@ -2061,18 +2061,16 @@ def _at_or_below(path: Path, folders: tuple[str, ...]) -> bool:
 
 
 def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path]:
-    cut = re.search(r"[*?\[$]", raw)
+    cut = re.search(r"[*?\[{$]", raw := os.path.expanduser(_expand_home(raw)))
     if cut is None:
         return next((p for p in _named_file(raw, anchor) if _at_or_below(p, sign_ins)), None)
-    literal = raw[:cut.start()]
-    if not os.path.isabs(literal):
-        if anchor is None:
-            return None
-        literal = os.path.join(anchor, literal)
-    text = literal.casefold()
-    if _at_or_below(Path(text), sign_ins):
-        return Path(literal)
-    return next((Path(folder) for folder in sign_ins if folder.startswith(text)), None)
+    if not (literal := raw[:cut.start()]) or (anchor is None and not os.path.isabs(literal)):
+        return None
+    head, tail = os.path.split(os.path.join(anchor or "", literal))
+    text = os.path.join(os.path.realpath(head), tail)
+    if _at_or_below(Path(text.casefold()), sign_ins):
+        return Path(text)
+    return next((Path(folder) for folder in sign_ins if folder.startswith(text.casefold())), None)
 
 
 def in_sign_in_folder(path: Path, ctx: GateContext) -> bool:

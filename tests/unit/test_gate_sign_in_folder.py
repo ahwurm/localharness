@@ -123,3 +123,21 @@ async def test_a_glob_or_a_variable_is_refused_when_it_could_reach_the_folder_ev
     outcome = await _gate(tmp_path, proj, "unattended").check(
         "bash_exec", {"command": command.format(g=g, f=folder(g))}, SHELL, agent_id="a", session_id="s")
     assert ("is a browser sign-in's folder" in outcome.reason) is refused, outcome.reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, refused", [
+    ("rm ~/.localharness/browser/*", True), ("rm ~/.localharness/br*", True), ("rm -rf ${{HOME}}/.localharness/br*", True),
+    ("rm {g}/x/../br*", True), ("rm ~/.localharness/{{browser,z}}", True), ("rm ~/.localharness/skills/*", False),
+    ("rm $D/browser", False), ("rm {proj}/*.tmp", False),
+])
+async def test_a_target_is_read_through_the_home_forms_dot_dot_and_braces_and_a_leading_variable_is_the_stated_residual(
+        command, refused, proj, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".localharness").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LOCALHARNESS_HOME", str(home / ".localharness"))
+    monkeypatch.delenv("LOCALHARNESS_DIR", raising=False)
+    outcome = await _gate(tmp_path, proj, "unattended").check(
+        "bash_exec", {"command": command.format(g=home.resolve() / ".localharness", proj=proj)}, SHELL, agent_id="a", session_id="s")
+    assert ("is a browser sign-in's folder" in outcome.reason) is refused, outcome.reason
