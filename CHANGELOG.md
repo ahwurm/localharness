@@ -4,7 +4,7 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.41.0] — 2026-12-23
 
 ### Added
 - **Not usable yet: no site's keys are in this build, so `localharness browser move <name> --place ...` refuses every sign-in until your config's entry for its site holds a move part.** It lets a browser sign-in's agent move one mail at a time to places you list: after one question at a terminal that shows the keys and the menu's words, the reader gets `move_email(n, to)`: a number from a list it read and one of your places, archive or a label of yours. On a later page it first clicks the list's older-items button as many times as that page needs. The harness ticks that row, checks it alone is ticked, presses the entry's key, loads the list again and checks the mail is gone and no other is missing; it creates no label. It does not know what a key does on the site, so write the entry from your own measurement. It needs the site's keyboard shortcuts on. A move it cannot prove is reported and not repeated, and when the page was refused hosts it needs the reply and `moves` name them; at most 10 each time the agent is asked and 50 in any 24 hours through the sign-in; each is kept without text, with the key pressed; `localharness browser moves <name>` lists them and `put-back` puts a recent one back. `--off` takes it back with no terminal; `doctor` shows `moves to ...`. Tested on an invented page in a real browser. See docs/plugins/browser.md#moving-one-mail.
@@ -15,9 +15,23 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Changed
 - **An agent's write at or below a browser sign-in's folder is refused in every mode, `unattended` included.** The folder `browser/` of your config folder (each sign-in's grants, its record of moves and its profile) is now held like `config.yaml` and `overrides.yaml`: the agent's write and edit tools and the shell writes the gate reads cannot change it, and nobody is asked; you change it with `localharness browser` at a terminal. Reading it stays allowed, the profile's cookies included, and `python_exec`, inline interpreters, a target named by a variable of the shell's and any route the gate does not read still bypass the rule. A target with `*`, `?`, `[`, `{` or `$` that could reach the folder is refused.
+- **No approval card is shown for a call the run will not make.** With `--review` on, a `move_email` call that the harness would refuse anyway is refused with its reason and nobody is asked on your channel.
 
 ### Fixed
+- **A sign-in or a reader that was not made says how its check read ended, and what to do next** — the page could not be loaded, the profile was still in use, the site sent the read to another page (a lapse), the read left the listed pages, or the site answered with an HTTP error. For a lapse: sign in until the page you want is on the screen, then close the window; for a profile in use: close any other window of this sign-in and run the same command again. It names no page text.
 - **A sign-in's read no longer needs the page's load event, so a site whose page holds that event back can be signed in to and read** — the read goes on once the page's content is there, after at most 8 seconds for the load event. Before, a new sign-in of such a site ended "Sign-in not made" with no reason.
+
+### Known limitations
+- **This repository's tests exercise only their own invented pages** (the keys, the menu, the check, the fresh look and the approval card), so they do not show how a real site behaves. No site's keys are in the build: write the entry's move part from the site's own help page.
+- **A site may need hosts to send a change that it does not need to show a list.** A move then ends "not kept"; `localharness browser moves <name>` names the hosts the page was refused, and the sign-in is made again with the ones you recognise. It can take more than one round.
+- **The move needs the site's keyboard shortcuts on.** `--check` tries the menu key only.
+- **A move to a label and `put-back` work only where the site's move menu opens for the ticked row in that view and shows exactly one entry equal to the typed name.** On a site that offers a button of its own there instead, they stop and nothing is moved; put the mail back by hand.
+- **`put-back` looks at the first page of the place:** recent mail only.
+- **A move is slower than a read,** since the list is loaded twice. A sign-in's read waits at most 8 seconds for a page's load event; a page that draws its content later than that is read as it stood.
+- **With `--review` on, a reader's move runs only in a session whose Discord channel can reach you;** any other session refuses it. The card waits 30 minutes unless `permissions.ask.timeout_s` is set, and after a refusal or an unanswered card no more are asked in that run.
+- **A quiet scheduled run is silent also when the model judged wrongly,** and a run steered by text it read can make the calls its mode allows and still stay quiet; `status` and the session's log show that it ran. It is kept quiet on the Discord channel only.
+- **The sign-in folder rule reads what the gate already reads;** the routes SECURITY.md lists as not read are not closed by it.
+- **The known limitations of 0.40.1 and 0.40.0 stand:** a site that changes its fragment on a turn is stopped at its first turn; an entry written for 0.40.0 on a site whose list address has a fragment has to be given the `#` part by hand; one display language for each entry; a list whose control adds rows never proves a turn; a row whose text changes between two reads can make a repeated page look new.
 
 ## [0.40.1] — 2026-12-21
 
