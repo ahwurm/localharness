@@ -85,9 +85,12 @@ class Numbers:
         self.turns += 1
         return self.page[at] + 1
 
+    def fits(self, n: int) -> bool:
+        return self.clicks + n <= bg.TURN_CLICKS
+
     def reserve(self, n: int) -> bool:
         """Sets aside `n` clicks of the run's `TURN_CLICKS`; false when they do not fit."""
-        if self.clicks + n > bg.TURN_CLICKS:
+        if not self.fits(n):
             return False
         self.clicks += n
         return True
@@ -106,8 +109,8 @@ class Numbers:
         site = entry(self.sites, host)
         return Turn(site, count, float("inf"), host in self.usable) if site and asked(site, url) and (count or host not in self.usable) else None
 
-    def ask_move(self, n: object, to: object, places: Sequence[str], day: Sequence[str]) -> Asked | Refused:
-        """The address, page and key of number `n` to move to `to`, counted as a call and its clicks reserved; else why not."""
+    def refusal(self, n: object, to: object, places: Sequence[str], day: Sequence[str]) -> Refused | None:
+        """Why a call to move number `n` to `to` would be refused, changing nothing; None when it would be made."""
         known = self.row.get(n) if type(n) is int else None
         host = urlsplit(known[0]).hostname or "" if known else ""
         site = entry(self.sites, host)
@@ -127,11 +130,17 @@ class Numbers:
             return Refused(HALTED.format(m=self._halt), None, False)
         if len(day) >= bg.MOVES_DAY:
             return Refused(DAY_FULL.format(day=bg.MOVES_DAY), None, False)
-        self._asked += 1
-        if self._asked > bg.MOVE_CALLS:
+        if self._asked + 1 > bg.MOVE_CALLS:
             return Refused(MOVE_MANY.format(calls=bg.MOVE_CALLS), None, False)
-        if not self.reserve(known[1] - 1):
-            return Refused(NO_CLICKS.format(n=bg.TURN_CLICKS), None, False)
+        return None if self.fits(2 * (known[1] - 1)) else Refused(NO_CLICKS.format(n=bg.TURN_CLICKS), None, False)
+
+    def ask_move(self, n: object, to: object, places: Sequence[str], day: Sequence[str]) -> Asked | Refused:
+        """The address, page and key of number `n` to move to `to`, counted as a call and its clicks reserved; else why not."""
+        if (no := self.refusal(n, to, places, day)) is not None:
+            return no
+        known = self.row[n]
+        self.reserve(2 * (known[1] - 1))
+        self._asked += 1
         return Asked(*known)
 
     def after(self, n: int, why: str) -> None:

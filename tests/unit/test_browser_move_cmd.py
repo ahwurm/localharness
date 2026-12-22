@@ -239,7 +239,7 @@ def put(folder, agent=MAIL, place="archive", key="y", result="proved", ident="18
     return seq
 
 
-def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_for_a_row_not_seen_to_leave(desk, cfg):  # noqa: F811
+def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_for_a_move_not_proved(desk, cfg):  # noqa: F811
     folder = two(cfg)
     (cfg / "config.yaml").write_text(LABELS)
     for result in ("proved", "unproved", "other", "pending"):
@@ -250,10 +250,10 @@ def test_moves_lists_newest_first_with_the_key_and_no_id_and_says_what_to_check_
     suffixes = [ln.split("  pressed y  ")[1] for ln in lines[1:5]]
     assert suffixes == ["not checked: the run ended before it was",
                         "a different mail may have left: compare your list with the one the agent read",
-                        "row not seen to leave", "row left the list"]
+                        "not proved: a fresh look could not show it gone", "the mail was gone from a fresh look at the list"]
     assert [ln.split()[0] for ln in lines[1:5]] == ["4", "3", "2", "1"] and all("mail-reader  archive" in ln for ln in lines[1:5])
-    assert lines[5:] == ["To put one back: localharness browser put-back google 1", "If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may "
-                         "have left your list: compare it with the one the agent read and look in the places above, the archive and the bin for what is missing."]
+    assert lines[5:] == ["To put one back: localharness browser put-back google 1", browser_cmd.NOT_SEEN]
+    assert browser_cmd.NOT_SEEN.startswith("If a move was not proved,") and "look in the list again; a slow site may apply it late" in browser_cmd.NOT_SEEN
     assert "18c2f0a1b3c4d5e6" not in got.output and "mail.example" not in got.output and "mail.example" not in got.output
 
 
@@ -261,13 +261,67 @@ def test_moves_with_every_row_proved_prints_no_footer_and_a_limit_adds_when_the_
     folder = two(cfg)
     (cfg / "config.yaml").write_text(LABELS)
     put(folder)
-    assert run(cfg, "moves", "google").output.splitlines()[1:] == [f"   1  {_shown(folder)}  mail-reader  archive  pressed y  row left the list",
+    assert run(cfg, "moves", "google").output.splitlines()[1:] == [f"   1  {_shown(folder)}  mail-reader  archive  pressed y  the mail was gone from a fresh look at the list",
                                                                     "To put one back: localharness browser put-back google 1"]
     for _ in range(bg.MOVES_DAY - 1):
         put(folder, ago=2)
     lines = run(cfg, "moves", "google", "--limit", "1").output.splitlines()
     assert len(lines) == 4 and lines[-1].startswith("The limit of 50 moves in 24 hours is reached. The next can be moved after ")
     assert lines[-1].endswith(" UTC.")
+
+
+def kept(cfg, *agents, refused=("static.example",)):  # noqa: F811
+    """A sign-in whose readers each have a move the site did not keep and a last visit that was refused `refused`."""
+    folder = bg.folder(cfg, "google")
+    bg.make_private(folder)
+    bg.write_grants(folder, (mail(contacts=("cdn.example",)), *(mail(agent=a, contacts=("cdn.example",)) for a in agents)))
+    for a in (MAIL, *agents):
+        put(folder, agent=a, result="still")
+        bg.record(folder, a, "failed", refused)
+    return folder
+
+
+def test_moves_names_the_hosts_a_move_not_kept_was_refused_and_prints_the_two_commands_and_each_host_once(desk, cfg):  # noqa: F811
+    folder = kept(cfg, refused=("static.example", "-x.example", "bad host", "cdn.example"))
+    got = run(cfg, "moves", "google")
+    lines = got.output.splitlines()
+    grant = bg.read_grant(folder, MAIL)
+    login = browser_cmd._relogin(grant)
+    assert got.exit_code == 0 and "the site did not keep the move" in lines[1]
+    at = lines.index("  localharness browser forget google")
+    assert lines[at - 2].startswith("Sign-in google did not keep a move: the page of reader mail-reader may need hosts it was refused.")
+    assert "Add only a host you recognise." in lines[at - 1] and lines[at + 1] == f"  {login}" and "--contact cdn.example" in login
+    assert lines[-3:] == ["The page was refused these hosts (the names are the page's own). Add only a host you recognise:",
+                          "  --contact=static.example", "Once it has these hosts the page may ask for more, so this may take more than one round."]
+    assert "-x.example" not in got.output and "bad host" not in got.output and "static.example" not in login
+    assert got.output.count("localharness browser forget google") == 1 and got.output.count("--contact=static.example") == 1
+
+
+def test_moves_prints_the_pair_once_for_a_sign_in_with_two_readers_whose_moves_were_not_kept(desk, cfg):  # noqa: F811
+    kept(cfg, "second-reader")
+    got = run(cfg, "moves", "google")
+    assert got.output.count("localharness browser forget google") == 1 and got.output.count("localharness browser login google") == 1
+    assert "reader second-reader, mail-reader" in got.output and got.output.count("--contact=static.example") == 1
+
+
+def test_moves_gives_the_expand_and_move_lines_after_the_commands_and_leaves_all_out_with_no_host_or_no_grant(desk, cfg):  # noqa: F811
+    folder = kept(cfg)
+    bg.write_grants(folder, (mail(contacts=("cdn.example",), expand=True, places=("archive",)),), replace=True)
+    out = run(cfg, "moves", "google").output
+    assert out.index("localharness browser login google") < out.index("localharness browser expand google") < out.index("localharness browser move google")
+    bg.record(folder, MAIL, "failed", ())
+    assert "did not keep a move" not in run(cfg, "moves", "google").output
+    bg.record(folder, MAIL, "failed", ("static.example",))
+    bg.write_grants(folder, (make_grant(),), replace=True)
+    assert "did not keep a move" not in run(cfg, "moves", "google").output
+
+
+def test_doctor_points_to_the_moves_only_when_the_readers_newest_move_was_not_kept(rows, cfg):  # noqa: F811
+    folder = kept(cfg)
+    rows.ctx.config = BrowserConfig.model_validate({"site_entries": {}})
+    assert "the last move was not kept by the site: see localharness browser moves google" in rows()[0].hint
+    put(folder, result="proved")
+    assert "not kept by the site" not in rows()[0].hint
 
 
 def _shown(folder) -> str:
@@ -405,7 +459,7 @@ def test_moves_marks_a_put_back_move_and_names_the_newest_proved_one_that_is_not
     first, second = put(folder), put(folder)
     bg.back_move(folder, second, "m", "Home")
     lines = run(cfg, "moves", "google").output.splitlines()
-    assert lines[1].split("row left the list")[1].startswith("; put back ") and lines[2].endswith("row left the list")
+    assert lines[1].split("fresh look at the list")[1].startswith("; put back ") and lines[2].endswith("fresh look at the list")
     assert lines[3] == f"To put one back: localharness browser put-back google {first}" and len(lines) == 4
     assert "18c2f0a1b3c4d5e6" not in "\n".join(lines)
 

@@ -1,9 +1,11 @@
 """Opening one row on a real Chromium, on invented pages the test serves itself: the rows' rule, the step's endings and the page's own tricks."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib.util
 import os
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +15,7 @@ from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin import browser_plugin
 from localharness.tools.builtin.browser_expand import Opening
 from localharness.tools.builtin.browser_rows import page_link, page_rows, row_key, row_text
-from localharness.tools.builtin.browser_signin import wire_page
+from localharness.tools.builtin.browser_signin import fresh_load, wire_page
 from localharness.tools.builtin.browser_tool import read_page, rest_pointer
 
 pytestmark = [
@@ -65,8 +67,11 @@ async def lab(monkeypatch, tmp_path):
     grant = bg.Grant("live", "reader", (bg.site("lists.example/mail"),), (), "", str(browser), bg.now(), expand=True)
     pages: dict[str, str] = {}
     served: list[str] = []
+    stale: dict[str, str] = {}
+    redirects: dict[str, str] = {}
+    hold = asyncio.Event()
 
-    async def answer(route) -> None:
+    async def answer(route, headers=None) -> None:
         request = route.request
         if bg.host(request.url.split("/")[2] if "//" in request.url else "") != HOST:
             await route.abort()
@@ -74,7 +79,13 @@ async def lab(monkeypatch, tmp_path):
         path = "/" + request.url.split("/", 3)[3] if request.url.count("/") >= 3 else "/"
         if request.resource_type == "document":
             served.append(path)
-        body = pages.get(path)
+        if path.endswith("/hang"):
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(hold.wait(), 30)
+        body = stale[path] if path in stale and not (headers and headers.get("Cache-Control") == "no-cache") else pages.get(path)
+        if path in redirects and request.resource_type == "document":
+            await route.fulfill(status=302, headers={"location": redirects[path]})
+            return
         await route.fulfill(status=200 if body is not None else 404, content_type="text/html", body=body or "")
 
     monkeypatch.setattr(browser_tool, "_cost_route", answer)
@@ -91,11 +102,11 @@ async def lab(monkeypatch, tmp_path):
             if read:
                 await read_page(api, page, 200)
             mark = wired.tried()
-            return SimpleNamespace(api=api, context=context, page=page, wired=wired, mark=mark,
+            return SimpleNamespace(api=api, context=context, page=page, wired=wired, mark=mark, fresh=partial(fresh_load, api, page, grant, wired.nav, wired.inside),
                                    clean=lambda: wired.inside() and wired.tried() == mark)
 
         try:
-            yield SimpleNamespace(api=api, view=view, served=served, pages=pages)
+            yield SimpleNamespace(api=api, view=view, served=served, pages=pages, stale=stale, redirects=redirects)
         finally:
             await chromium.close()
 

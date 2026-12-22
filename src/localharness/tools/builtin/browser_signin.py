@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
-from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry, lists_plain, turn_line
+from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, bare, entry, lists_plain, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
@@ -31,6 +31,7 @@ from localharness.tools.builtin.web_tool import FETCH_DEFAULT_CHARS, FETCH_MAX_C
 _API: Any = None  # the tests' stand-in for playwright.async_api
 log = logging.getLogger(__name__)
 _URL = re.compile(r"https://([a-z0-9.-]+)(/.*)")
+NO_CACHE = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
 NOT_PLAIN = "account_read reads only: {sites} (a plain address, no ? or #)."
 IN_USE = "Sign-in {name} is in use by a login window or another read. Do not retry in this turn."
 LAPSED = "Sign-in {name} has lapsed. Sign in again on the machine: localharness browser login {name}"
@@ -59,6 +60,7 @@ NO_SANDBOX = ("{browser} cannot start sandboxed on this machine. Add an AppArmor
 class Reads:
     """What `_through` reads of a step, and what a step that ticks a row shares: a plain read has the defaults."""
 
+    fresh: Callable[[str], Awaitable[bool]] | None = None
     place = ""
     pressed = ""
     stopped = ""
@@ -143,6 +145,8 @@ class _Nav:
     """The model's own navigation: its newest request, and where a redirect first left the listed pages."""
 
     last: Any = None
+    expected: str = ""
+    fresh: Any = None
     left: str = ""
     refused: int = 0
     closed: int = 0
@@ -150,11 +154,14 @@ class _Nav:
 
 
 def _own_navigation(page, nav: _Nav) -> Callable[[Any], bool]:
-    """Allows one main-frame document request: the first on `page`. A script's navigation or a popup's is refused."""
+    """Allows the first main-frame document request on `page`, and one more GET of exactly the address in `nav.expected`. A script's navigation or a popup's is refused."""
     def allowed(request) -> bool:
-        if nav.last is not None or (frame := frame_of(request)) is None or frame.page is not page:
+        again = nav.last is not None and bool(nav.expected) and request.method == "GET" and bare(request.url) == nav.expected
+        if (nav.last is not None and not again) or (frame := frame_of(request)) is None or frame.page is not page:
             nav.refused += 1
             return False
+        if again:
+            nav.expected, nav.fresh = "", request
         nav.last = request
         return True
 
@@ -208,9 +215,23 @@ async def wire_page(api, context, page, grant: bg.Grant) -> Wired:
     await context.add_init_script(_INIT)
     if grant.withhold or grant.numbered:
         await context.add_init_script(ROWS_INIT)
-    await context.route("**/*", route_handler(RouteFlags(), _own_navigation(page, nav)))
+    await context.route("**/*", route_handler(RouteFlags(), _own_navigation(page, nav), lambda request: NO_CACHE if request is nav.fresh else None))
     return Wired(nav, refused, lambda: not nav.left and in_prefix(grant.sites, page.url),
                  lambda: (nav.refused, nav.closed, nav.posted))
+
+
+async def fresh_load(api, page, grant: bg.Grant, nav: _Nav, inside: Callable[[], bool], address: str) -> bool:
+    """Loads a listed `address` again on `page`, the one second load a visit allows; whether it answered under 400 and stayed on the listed pages."""
+    if not plain_url(grant.sites, address):
+        return False
+    nav.expected = bare(address)
+    try:
+        response = await page.goto(address, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
+        return (response.status if response else 200) < 400 and inside()
+    except api.Error:
+        return False
+    finally:
+        nav.expected = ""
 
 
 async def _visit(api, context, proxy, grant: bg.Grant, url: str, sandbox: bool, deadline: float, step=None) -> Outcome:
@@ -221,11 +242,14 @@ async def _visit(api, context, proxy, grant: bg.Grant, url: str, sandbox: bool, 
     await canary(api, page, proxy)
     nav, refused, inside, tried = await wire_page(api, context, page, grant)
     status, got, rows, why, clean = 0, None, (), "", inside
+
     with contextlib.suppress(api.Error, RenderError):
         response = await page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
         status = response.status if response else 200
         if inside() and status < 400:
             if step is not None:
+                if isinstance(step, Reads):
+                    step.fresh = partial(fresh_load, api, page, grant, nav, inside)
                 await read_page(api, page, status, deadline)
                 await rest_pointer(page)
                 mark = tried()

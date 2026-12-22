@@ -394,18 +394,18 @@ def urlsplit_netloc(url: str) -> str:
 class FakeRequest:
     def __init__(self, url, page, redirected_from=None, resource_type="document"):
         self.url, self.method, self.resource_type = url, "GET", resource_type
-        self.redirected_from, self.frame = redirected_from, SimpleNamespace(page=page, parent_frame=None)
+        self.redirected_from, self.frame, self.headers = redirected_from, SimpleNamespace(page=page, parent_frame=None), {"accept": "text/html", "cache-control": "max-age=0"}
 
 
 class FakeRoute:
     def __init__(self, request):
-        self.request, self.aborted = request, False
+        self.request, self.aborted, self.sent = request, False, None
 
     async def abort(self, code=None):
         self.aborted = True
 
-    async def continue_(self):
-        pass
+    async def continue_(self, headers=None):
+        self.sent = headers
 
 
 class FakePage:
@@ -598,6 +598,39 @@ async def test_a_scripts_own_navigation_is_stopped_and_decides_nothing(world):
     assert await read() == Outcome("ok", "the day's events")
     world.script_navigation = "https://calendar.example/calendar/a/0/settings?x=1"
     assert (await read()).kind == "ok" and world.contexts[-1].pages[0].url == URL
+
+
+async def test_a_second_main_frame_request_is_refused_unless_a_step_asked_for_exactly_that_address_and_that_one_carries_no_cache_headers():
+    page, nav = object(), browser_signin._Nav()
+    handler = browser_tool.route_handler(browser_tool.RouteFlags(), browser_signin._own_navigation(page, nav),
+                                         lambda request: browser_signin.NO_CACHE if request is nav.fresh else None)
+    first, route = FakeRequest(URL, page), None
+    await handler(route := FakeRoute(first))
+    assert not route.aborted and route.sent is None and nav.last is first
+    await handler(route := FakeRoute(FakeRequest(URL, page)))
+    assert route.aborted and nav.refused == 1 and nav.last is first
+    nav.expected = URL.removesuffix("/")
+    await handler(route := FakeRoute(FakeRequest(URL + "x", page)))
+    assert route.aborted and nav.refused == 2 and nav.expected
+    again = FakeRequest(URL, page)
+    await handler(route := FakeRoute(again))
+    assert not route.aborted and nav.last is again and nav.fresh is again and nav.expected == "" and nav.refused == 2
+    assert route.sent == {"accept": "text/html", "Cache-Control": "no-cache", "Pragma": "no-cache"}
+    await handler(route := FakeRoute(FakeRequest(URL, page)))
+    assert route.aborted and nav.refused == 3
+    sub = FakeRequest("https://static.example/a.js", page, resource_type="script")
+    await handler(route := FakeRoute(sub))
+    assert not route.aborted and route.sent is None
+
+
+async def test_a_popup_or_a_post_asked_for_as_the_second_request_is_still_refused():
+    page, nav = object(), browser_signin._Nav()
+    allowed = browser_signin._own_navigation(page, nav)
+    assert allowed(FakeRequest(URL, page)) is True
+    nav.expected = URL.removesuffix("/")
+    post = FakeRequest(URL, page)
+    post.method = "POST"
+    assert allowed(post) is False and allowed(FakeRequest(URL, object())) is False and nav.refused == 2 and nav.expected
 
 
 async def test_the_first_request_of_a_window_that_has_no_frame_yet_is_refused_and_counted(world):

@@ -1784,16 +1784,16 @@ class AgentLoop:
                 out.append(replace(call, purpose=said) if call.name == "agent" else call)
         return out
 
-    def _review_facts(self, tool_call: Any) -> tuple[str, str] | None:
-        """The tool's own card line and refusal hint for a `review` call; None when it gives no line."""
+    def _review_facts(self, tool_call: Any) -> tuple[str, str, str]:
+        """The tool's own card line, refusal hint and reason for no card for a `review` call; the line is empty when it gives none."""
         try:
             tool = self._tools.lookup_tool(
                 tool_call.name, self._config.name, self._config.division or "", self._config.tools)
             line = tool.review_card(tool_call.arguments)
-            hint = tool.review_hint()
+            hint, unshown = tool.review_hint(), getattr(tool, "review_unshown", lambda params: "")(tool_call.arguments)
         except Exception:  # noqa: BLE001 — a card that cannot be built refuses the call
-            return None
-        return (line, hint if isinstance(hint, str) else "") if isinstance(line, str) and line else None
+            return "", "", ""
+        return (line if isinstance(line, str) else "", hint if isinstance(hint, str) else "", unshown if isinstance(unshown, str) else "")
 
     async def _gate_check(self, session: Session, tool_call: Any) -> GateOutcome:
         """The gate, called the one way, with a crash counted as a DENIAL.
@@ -1808,9 +1808,10 @@ class AgentLoop:
         meta, tool_timeout_s = self._tool_facts(tool_call)
         review: dict[str, str] = {}
         if meta.gate_family == "review":
-            if (said := self._review_facts(tool_call)) is None:
-                return GateOutcome(allowed=False, reason=REVIEW_NO_CARD_REASON)
-            review = {"review_line": said[0], "review_hint": said[1]}
+            line, hint, unshown = self._review_facts(tool_call)
+            if not line:
+                return GateOutcome(allowed=False, reason=" ".join(filter(None, (REVIEW_NO_CARD_REASON, unshown))))
+            review = {"review_line": line, "review_hint": hint}
         try:
             return await self._gate.check(
                 tool_call.name,

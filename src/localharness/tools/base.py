@@ -201,6 +201,10 @@ class Tool(ABC):
         """What this tool adds to the refusal a session that cannot ask gets."""
         return ""
 
+    def review_unshown(self, params: dict) -> str:
+        """Why a call of gate family `review` has no card, when the tool knows; the model reads it."""
+        return ""
+
     def __init__(self, workspace_root: str | None = None) -> None:
         # Filesystem-touching tools (write/edit/bash_exec) accept an optional confinement root.
         # Store-backed tools override __init__ and simply inherit the class-attr default (None),

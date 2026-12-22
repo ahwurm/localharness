@@ -216,8 +216,8 @@ async def read_page(api, page, status: int, deadline: float = float("inf")) -> R
     return Rendered(first, status, text, capped, growing)
 
 
-async def _cost_route(route) -> None:
-    await (route.abort() if route.request.resource_type in _SKIPPED_TYPES else route.continue_())
+async def _cost_route(route, headers: dict[str, str] | None = None) -> None:
+    await (route.abort() if route.request.resource_type in _SKIPPED_TYPES else route.continue_(**({"headers": headers} if headers else {})))
 
 
 @dataclass
@@ -237,8 +237,9 @@ def in_main_frame(request) -> bool:
     return (frame := frame_of(request)) is None or frame.parent_frame is None
 
 
-def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | None = None):
-    """The route for a browser context: a non-GET document request is aborted, as is a main-frame one `document_allowed` refuses."""
+def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | None = None,
+                  headers: Callable[[Any], dict[str, str] | None] | None = None):
+    """The route for a browser context: a non-GET document request is aborted, as is a main-frame one `document_allowed` refuses; a request `headers` answers for goes on with those headers set."""
     async def handler(route) -> None:
         request = route.request
         if request.resource_type == "document" and request.method != "GET":
@@ -246,6 +247,8 @@ def route_handler(flags: RouteFlags, document_allowed: Callable[[Any], bool] | N
             await route.abort("aborted")  # the default code commits Chromium's error page over the document
         elif document_allowed and request.resource_type == "document" and in_main_frame(request) and not document_allowed(request):
             await route.abort("aborted")
+        elif headers and (extra := headers(request)):
+            await _cost_route(route, {**{k: v for k, v in request.headers.items() if k.lower() not in {e.lower() for e in extra}}, **extra})
         else:
             await _cost_route(route)
 

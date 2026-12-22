@@ -2,21 +2,24 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from localharness.tools.builtin.browser_expand import Turn
-from localharness.tools.builtin.browser_move import Checking, Moving, PuttingBack
+from localharness.tools.builtin import browser_signin
+from localharness.tools.builtin.browser_move import MOVE_S, SETTLE_S, Checking, Moving, PuttingBack, _says
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
-from localharness.tools.builtin.browser_rows import box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key
+from localharness.tools.builtin.browser_rows import box_by_ident, box_text, ident_of, page_box, page_idents, page_menu, page_rows, page_state, row_key
+from localharness.tools.builtin.browser_signin import Outcome
 from localharness.tools.builtin.browser_tool import rest_pointer
 from tests.integration import test_browser_expand_live as live
 
 lab, pytestmark = live.lab, live.pytestmark
 PATH, HOST, ID = "/mail/u/0/", "lists.example", "18c2f0a1b3c4d5e6"
-LIST, HOSTS = f"https://{HOST}{PATH}", frozenset({HOST})
+LIST = f"https://{HOST}{PATH}"
 OLDER = Control(role="button", name="Show earlier items")
 
 
@@ -35,7 +38,8 @@ def site(key: str = "y", fragment: str = ""):
 STYLE = ("<style>[role=checkbox]{display:inline-block;width:16px;height:16px;border:1px solid} [role=row]:hover .a{display:none} "
          "[role=row]:not(:hover) .b{display:none} [role=row]{height:40px}</style>")
 SCRIPT = """<script>
-window.log = {keys: [], clicks: [], inputs: [], deletes: 0, spam: 0, other: 0};
+window.log = JSON.parse(sessionStorage.getItem('log') || 'null') || {keys: [], clicks: [], inputs: [], deletes: 0, spam: 0, other: 0};
+const keep = () => sessionStorage.setItem('log', JSON.stringify(log));
 const menu = document.getElementById('menu'), field = document.getElementById('field');
 function show(text) {
   let first = true;
@@ -47,30 +51,53 @@ function show(text) {
   }
   if (window.stuck) field.setAttribute('aria-activedescendant', window.stuck);
 }
+const gone = () => JSON.parse(localStorage.getItem('gone') || '[]');
+const idOf = r => r.querySelector('[data-thread]').dataset.thread;
+function saved(ids) {
+  const send = () => localStorage.setItem('gone', JSON.stringify([...gone(), ...ids]));
+  if (window.late) setTimeout(send, 20000); else if (!window.noSave) send();
+  if (window.holdPost) fetch('/mail/u/0/hang', {method: 'POST'}).catch(() => {});
+  if (window.refusedPost) fetch('https://static.example/save', {method: 'POST'}).catch(() => {});
+  if (window.reword) for (const e of document.querySelectorAll('.a')) e.textContent = ' reworded';
+  if (window.leave) location.href = 'https://lists.example/mail/other';
+}
+function drop(rows) {
+  const ids = [];
+  for (const r of rows) { ids.push(idOf(r)); r.remove(); }
+  saved(ids);
+}
+for (const r of document.querySelectorAll('[role=row]')) if (gone().includes(idOf(r))) r.remove();
+for (const id of JSON.parse(localStorage.getItem('arrive') || '[]').reverse()) {
+  const first = document.querySelector('[role=row]'), r = first.cloneNode(true);
+  for (const e of r.querySelectorAll('[data-thread]')) e.dataset.thread = id;
+  first.before(r);
+}
+for (let size = +localStorage.getItem('size'); size && document.querySelectorAll('[role=row]').length > size;) document.querySelector('[role=row]:last-child').remove();
 const ticked = () => [...document.querySelectorAll('[role=row] [role=checkbox][aria-checked=true]')];
 const typed = () => document.activeElement && document.activeElement.tagName === 'INPUT';
 document.addEventListener('keydown', e => {
   log.keys.push(e.key);
   if (!['y', 'x', 'm', 'Enter', 'Escape'].includes(e.key)) log.other++;
+  keep();
   if (e.key === 'm' && !typed()) { e.preventDefault(); menu.hidden = false; field.value = ''; field.focus(); show(''); }
   if (e.key === 'Escape') menu.hidden = true;
   if (e.key === 'Enter' && !menu.hidden) {
     const on = menu.querySelector('.on');
-    if (on && on.textContent === 'Taxes') for (const box of ticked()) box.closest('[role=row]').remove();
+    if (on && on.textContent === 'Taxes') drop(ticked().map(box => box.closest('[role=row]')));
     if (on && on.textContent === 'Home') for (const box of ticked()) { box.parentElement.insertAdjacentHTML('beforeend', '<span> Home</span>'); box.setAttribute('aria-checked', 'false'); }
     menu.hidden = true;
   }
   if ((e.key === 'y' || e.key === 'x') && !typed() && !window.off) {
     e.preventDefault();
-    for (const box of ticked()) if (!window.instead) box.closest('[role=row]').remove();
-    if (window.also) document.querySelector('[role=row]').remove();
-    if (window.instead) { const first = document.querySelector('[role=row]'); first.remove(); }
+    const out = window.instead ? [] : ticked().map(box => box.closest('[role=row]'));
+    if (window.also || window.instead) out.push(document.querySelector('[role=row]'));
+    drop(out);
   }
 }, true);
-document.addEventListener('click', e => log.clicks.push(e.target.getAttribute('role') || e.target.id || e.target.tagName), true);
-document.addEventListener('input', e => { log.inputs.push(e.data); show(field.value); });
-document.getElementById('delete').onclick = () => log.deletes++;
-document.getElementById('spam').onclick = () => log.spam++;
+document.addEventListener('click', e => { log.clicks.push(e.target.getAttribute('role') || e.target.id || e.target.tagName); keep(); }, true);
+document.addEventListener('input', e => { log.inputs.push(e.data); show(field.value); keep(); });
+document.getElementById('delete').onclick = () => { log.deletes++; keep(); };
+document.getElementById('spam').onclick = () => { log.spam++; keep(); };
 const rows = (n) => Array.from({length: 4}, (_, i) => row('18c2f0a1' + String(1000 + 100 * n + i), 'mail ' + (100 * n + i)));
 function row(id, name) {
   const r = document.createElement('div');
@@ -83,7 +110,7 @@ function row(id, name) {
 let p = 1;
 const list = document.getElementById('list');
 if (!list.children.length) for (const r of rows(p)) list.append(r);
-document.getElementById('older').onclick = () => { p++; list.innerHTML = ''; for (const r of rows(p)) list.append(r); };
+document.getElementById('older').onclick = () => { p++; list.innerHTML = ''; for (const r of rows(p)) if (!gone().includes(idOf(r))) list.append(r); };
 </script>"""
 
 
@@ -112,6 +139,11 @@ async def opened(lab, html: str):
     return await lab.view(PATH, html)
 
 
+def freshly(step, v):
+    step.fresh = v.fresh
+    return step
+
+
 async def log(v) -> dict:
     return await v.page.evaluate("window.log")
 
@@ -124,7 +156,7 @@ def untouched(got: dict, keys: set[str], inputs: list[str] = ()) -> None:
 async def moving(lab, v, folder: Path, n: int = 0, key: str = "y", turn: Turn | None = None, place: str = "archive", fragment: str = ""):
     await rest_pointer(v.page)
     rows = await page_rows(v.page)
-    step = Moving(row_key(rows[n].text), place, site(key, fragment), 1, folder, "mail-reader", LIST, HOSTS, n, turn)
+    step = freshly(Moving(row_key(rows[n].text), place, site(key, fragment), 1, folder, "mail-reader", LIST, n, turn), v)
     return step, await step(lab.api, v.page, v.clean)
 
 
@@ -184,7 +216,7 @@ async def test_a_row_with_no_id_two_boxes_or_no_box_is_not_ticked_and_no_key_is_
 async def test_a_row_whose_text_is_not_the_one_read_is_not_ticked(lab, tmp_path):
     v = await opened(lab, page(ROWS))
     await rest_pointer(v.page)
-    step = Moving(row_key("another text"), "archive", site(), 1, tmp_path, "mail-reader", LIST, HOSTS, 0)
+    step = freshly(Moving(row_key("another text"), "archive", site(), 1, tmp_path, "mail-reader", LIST, 0), v)
     assert await step(lab.api, v.page, v.clean) == "moved" and (await log(v))["keys"] == []
 
 
@@ -197,10 +229,10 @@ async def test_a_page_that_is_not_one_of_the_entrys_lists_gets_no_tick_and_no_ke
 async def test_a_row_of_page_three_is_reached_by_two_replayed_clicks_of_the_older_button_then_ticked_and_archived(lab, tmp_path):
     v = await opened(lab, page())
     await rest_pointer(v.page)
-    step = Moving(row_key("Invented mail 301 subject plain"), "archive", site(), 3, tmp_path, "mail-reader", LIST, HOSTS, 7, Turn(site(), 2, float("inf"), False))
+    step = freshly(Moving(row_key("Invented mail 301 subject plain"), "archive", site(), 3, tmp_path, "mail-reader", LIST, 7, Turn(site(), 2, float("inf"), False)), v)
     why = await step(lab.api, v.page, v.clean)
     got = await log(v)
-    assert why == "done" and got["clicks"] == ["older", "older", "checkbox"] and got["keys"] == ["y"]
+    assert why == "done" and got["clicks"] == ["older", "older", "checkbox", "older", "older"] and got["keys"] == ["y"]
     untouched(got, {"y"})
     assert [m["page"] for m in map(json.loads, (tmp_path / "moves.jsonl").read_text().splitlines())] == [3] and len(await page_rows(v.page)) == 3
 
@@ -245,6 +277,126 @@ async def test_a_box_is_none_several_or_link_and_the_id_is_read_from_the_one_ele
     assert await ident_of(box, "data-thread") == "18c2f0a1b3c4d503" and "mail 3 subject" in (await box_text(box) or "")
     assert await ident_of(await page_box(v.page, 3, rows[3].text), "data-thread") == "none"
 
+
+
+# --- the fresh look -----------------------------------------------------------------------------------------
+
+async def record(tmp_path) -> list[str]:
+    return [json.loads(line)["result"] for line in (tmp_path / "moves.jsonl").read_text().splitlines()]
+
+
+async def test_a_page_that_shows_the_row_leave_and_sends_nothing_reads_still_names_the_host_it_posted_to_and_records_still(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.noSave = true; window.refusedPost = true")
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "still" and step.after == tuple(f"18c2f0a1b3c4d5{n:02d}" for n in range(10, 14))
+    assert "static.example" in v.wired.refused
+    step.settle(Outcome("failed", why=why))
+    assert await record(tmp_path) == ["still"]
+    said = _says(step, HOST, Outcome("failed", why=why, refused=tuple(v.wired.refused)))
+    assert "still shows its mail" in said and "The page was refused these hosts: static.example." in said and said.endswith("browser moves " + tmp_path.name)
+
+
+async def test_a_page_that_really_removes_the_row_reads_done_and_a_fresh_look_was_made_in_the_same_visit(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "done" and len(step.after) == 3 and "18c2f0a1b3c4d512" not in step.after and lab.served == [PATH, PATH]
+    step.settle(Outcome("ok"))
+    assert await record(tmp_path) == ["proved"]
+
+
+async def test_a_page_whose_other_rows_change_their_text_after_the_key_while_the_ids_stay_reads_done(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.reword = true")
+    assert (await moving(lab, v, tmp_path, 2))[1] == "done"
+
+
+async def test_a_page_that_aborts_a_long_poll_after_the_key_reads_done(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("fetch('/mail/u/0/hang').catch(() => {})")
+    assert (await moving(lab, v, tmp_path, 2))[1] == "done"
+
+
+async def test_a_row_on_the_second_page_is_found_by_one_click_of_the_older_button_and_read_gone(lab, tmp_path):
+    v = await opened(lab, page())
+    await rest_pointer(v.page)
+    await v.page.click("#older")
+    await rest_pointer(v.page)
+    step = freshly(Moving(row_key("Invented mail 201 subject plain"), "archive", site(), 2, tmp_path, "mail-reader", LIST, 7, Turn(site(), 0, float("inf"), True)), v)
+    assert await step(lab.api, v.page, v.clean) == "done" and (await log(v))["clicks"] == ["older", "checkbox", "older"] and "18c2f0a11201" not in step.after
+    assert len(step.after) == 3
+
+
+async def test_the_moved_mail_and_a_middle_row_missing_is_unproved(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.also = true")
+    assert (await moving(lab, v, tmp_path, 2))[1] == "unproved"
+
+
+async def test_two_new_mails_before_the_key_and_the_last_row_off_a_full_page_still_reads_done(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("localStorage.setItem('arrive', JSON.stringify(['18c2f0a1b3c4d5a1', '18c2f0a1b3c4d5a2'])); localStorage.setItem('size', '4')")
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "done" and step.after == ("18c2f0a1b3c4d5a1", "18c2f0a1b3c4d5a2", "18c2f0a1b3c4d510", "18c2f0a1b3c4d511")
+
+
+async def test_a_key_that_takes_another_row_instead_reads_other_and_still_has_the_moved_mail(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.instead = true")
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "other" and "18c2f0a1b3c4d512" in step.after and "18c2f0a1b3c4d510" not in step.after
+
+
+async def test_a_page_that_serves_the_old_list_from_its_cache_is_read_right_only_because_the_look_says_no_cache(lab, tmp_path, monkeypatch):
+    html = page(ROWS)
+    lab.stale[PATH] = html.replace("localStorage.getItem('gone')", "null")
+    v = await opened(lab, html)
+    assert (await moving(lab, v, tmp_path, 2))[1] == "done"
+    monkeypatch.setattr(browser_signin, "NO_CACHE", {})
+    v = await opened(lab, html)
+    assert (await moving(lab, v, tmp_path / "again", 2))[1] == "still" if (tmp_path / "again").mkdir() is None else False
+
+
+@pytest.mark.parametrize("where", ["elsewhere", "redirect"])
+async def test_a_second_load_on_an_address_not_in_the_entry_or_redirected_off_the_list_is_unproved(lab, tmp_path, where):
+    v = await opened(lab, page(ROWS))
+    await rest_pointer(v.page)
+    step = freshly(Moving(row_key((await page_rows(v.page))[2].text), "archive", site(), 1, tmp_path, "mail-reader",
+                          "https://lists.example/elsewhere/" if where == "elsewhere" else LIST, 2), v)
+    if where == "redirect":
+        lab.redirects[PATH] = "https://lists.example/elsewhere/"
+    why = await step(lab.api, v.page, v.clean)
+    assert why == "unproved" and step.after == () and step.pressed == "archive"
+
+
+async def test_a_script_that_navigates_away_after_the_key_is_refused_and_the_move_is_unproved(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.leave = true")
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "unproved" and "/mail/other" not in lab.served
+
+
+async def test_a_page_that_holds_a_post_open_after_the_key_reads_done_in_about_the_settle_time_and_not_the_move_time(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.holdPost = true")
+    began = time.monotonic()
+    step, why = await moving(lab, v, tmp_path, 2)
+    assert why == "done" and SETTLE_S <= time.monotonic() - began < MOVE_S
+
+
+async def test_a_page_that_sends_its_change_after_the_wait_reads_still(lab, tmp_path):
+    v = await opened(lab, page(ROWS))
+    await v.page.evaluate("window.late = true")
+    assert (await moving(lab, v, tmp_path, 2))[1] == "still"
+
+
+async def test_the_ids_of_a_page_are_read_in_its_order_and_empty_for_a_repeated_a_bad_or_a_disagreeing_id(lab):
+    v = await opened(lab, page(ROWS))
+    assert await page_idents(v.page, "data-thread") == tuple(f"18c2f0a1b3c4d5{n:02d}" for n in range(10, 14)) and await page_idents(v.page, "bad attr") == ()
+    for html in (page(row(ID, 1) + row(ID, 2)), page(row("BAD", 1)), page(row(ID, 1).replace(f'<i data-thread="{ID}">', '<i data-thread="18c2f0a1b3c4d5ff">'))):
+        assert await page_idents((await opened(lab, html)).page, "data-thread") == ()
+    skipped = page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2).replace("data-thread", "data-x"))
+    assert await page_idents((await opened(lab, skipped)).page, "data-thread") == (ID,)
 
 
 # --- a label, through the menu ---------------------------------------------------------------------------
@@ -300,7 +452,7 @@ async def test_the_menu_says_its_field_its_entries_and_the_highlighted_one_and_n
 
 async def put(lab, v, fragment: str = "everything", listed_as: str = ""):
     await rest_pointer(v.page)
-    step = PuttingBack(ID, "archive", site(fragment=listed_as), "everything", HOSTS)
+    step = freshly(PuttingBack(ID, "archive", site(fragment=listed_as), "everything", LIST), v)
     await v.page.evaluate(f"location.hash = '#{fragment}'")
     return step, await step(lab.api, v.page, v.clean)
 
@@ -311,6 +463,13 @@ async def test_a_mail_is_put_back_with_the_menu_key_the_back_entry_as_input_and_
     got = await log(v)
     assert why == "done" and step.changed and got["keys"] == ["m", "Enter"] and got["clicks"] == ["checkbox"] and got["inputs"] == ["Home"]
     untouched(got, {"m", "Enter"}, ["Home"])
+
+
+async def test_a_put_back_whose_fresh_look_does_not_find_the_mail_is_not_changed(lab):
+    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2)))
+    await v.page.evaluate(f"localStorage.setItem('gone', JSON.stringify(['{ID}']))")
+    step, why = await put(lab, v)
+    assert why == "done" and not step.changed
 
 
 async def test_a_view_that_fell_back_to_another_is_a_veto_and_nothing_is_ticked_or_pressed(lab):
@@ -378,7 +537,7 @@ async def test_a_move_on_a_list_whose_address_gets_a_fragment_on_load_runs_when_
 
 
 async def test_a_put_back_on_the_view_of_a_list_whose_entry_names_a_fragment_finds_and_moves_the_row(lab):
-    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2)))
+    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2)).replace("</body>", HASH + "</body>"))
     step, why = await put(lab, v, listed_as="#box")
     got = await log(v)
     assert why == "done" and step.changed and got["keys"] == ["m", "Enter"] and got["inputs"] == ["Home"]

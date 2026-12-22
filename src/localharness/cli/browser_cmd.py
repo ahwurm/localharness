@@ -55,10 +55,20 @@ MOVE_LINES = f"""  a move takes the whole conversation out of the list; a reply 
 MOVE_NEEDS = "  it needs the site's keyboard shortcuts on"
 NO_MOVE_PART = ("Moving mails needs your config's entry for one of this sign-in's pages to hold a part for moving; {why}.")
 WRITE_ONE = ' Write one: docs/plugins/browser.md, "Moving one mail".'
-SEEN = {"proved": "row left the list", "unproved": "row not seen to leave", "pending": "not checked: the run ended before it was",
+SEEN = {"proved": "the mail was gone from a fresh look at the list", "pending": "not checked: the run ended before it was",
+        "still": "the mail was still in the list in a fresh look: the site did not keep the move",
+        "unproved": "not proved: a fresh look could not show it gone",
         "other": "a different mail may have left: compare your list with the one the agent read"}
-NOT_SEEN = ("If a row was not seen to leave, nothing may have happened (the site's keyboard shortcuts may be off), or another mail may have "
-            "left your list: compare it with the one the agent read and look in the places above, the archive and the bin for what is missing.")
+NOT_SEEN = ("If a move was not proved, the site's shortcuts may be off, the page may not have had focus, the site may not have been able to send "
+            "the change (as when the page is refused hosts it needs), or it may send the change later than the wait: look in the list again; a slow "
+            "site may apply it late. Another mail may also have left your list: compare it with the one the agent read and look in the places "
+            "above, the archive and the bin, for what is missing.")
+NOT_KEPT = ("Sign-in {name} did not keep a move: the page of reader {readers} may need hosts it was refused. A site that cannot reach the hosts it needs "
+            "may show a move and not send it.\n"
+            "Removing the sign-in removes every reader of it and its record of moves (put back first any mail you want back); the sign-in window "
+            "opens again and you sign in again. Add only a host you recognise.\n  localharness browser forget {name}\n  {login}\n{then}"
+            "The page was refused these hosts (the names are the page's own). Add only a host you recognise:\n{hosts}\n"
+            "Once it has these hosts the page may ask for more, so this may take more than one round.")
 GONE_READER = ("Move {seq}: its reader {agent} was removed from sign-in {name}; nothing was done. To add it again, run the login command "
                "that `forget --agent` printed for it, then run put-back again.")
 NOT_COVERED = ("Move {seq}: its reader {agent} no longer reads the page it was moved from; nothing was done. To read it again: "
@@ -910,6 +920,18 @@ def _shown(at: object) -> str:
     return f"{at[:10]} {at[11:16]}" if isinstance(at, str) and bg.TIME.fullmatch(at) else "?"
 
 
+def _not_kept(folder: Path, name: str, agents: list[str]) -> None:
+    """Once for the sign-in: the commands to sign in again and the hosts the pages of the readers whose move was not kept were refused."""
+    from localharness.tools.builtin.browser_move import refused_hosts
+
+    grants = [g for a in dict.fromkeys(agents) if (g := bg.read_grant(folder, a))]
+    hosts = dict.fromkeys(h for g in grants for h in refused_hosts(bg.read_last(folder, g.agent).get("refused") or ()) if h not in g.hosts)
+    if grants and hosts:
+        then = "".join(f"{line}\n" for line in _then(grants[0]).splitlines() if line)
+        typer.echo(NOT_KEPT.format(name=name, readers=", ".join(g.agent for g in grants), login=_relogin(grants[0]), then=then,
+                                   hosts="\n".join(f"  --contact={h}" for h in hosts)))
+
+
 @app.command()
 def moves(
     name: Annotated[str, typer.Argument(help="The sign-in.")],
@@ -936,6 +958,7 @@ def moves(
         typer.echo(f"To put one back: localharness browser put-back {name} {newest}")
     if any(m.get("result") != "proved" for m in shown):
         typer.echo(NOT_SEEN)
+    _not_kept(folder, name, [m["agent"] for m in shown if m.get("result") == "still"])
     if len(counted := bg.moved_since(folder)) >= bg.MOVES_DAY:
         typer.echo(f"The limit of {bg.MOVES_DAY} moves in 24 hours is reached." + (f" The next can be moved after {when}." if (when := bg.lifts(counted)) else ""))
 

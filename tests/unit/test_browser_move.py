@@ -14,7 +14,7 @@ import pytest
 from localharness.tools.builtin import browser_grant as bg
 from localharness.core.filelock import LockHeld
 from localharness.tools.builtin import browser_move
-from localharness.tools.builtin.browser_move import SETTLE_S, TAIL_S, Moving, held, verdict
+from localharness.tools.builtin.browser_move import MOVE_S, SETTLE_S, TAIL_S, Moving, refused_hosts, refused_line, verdict
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
 from localharness.tools.builtin.browser_rows import MenuState, Row, State, row_key
@@ -25,6 +25,7 @@ LIST = "https://lists.example/box/u/0/"
 MOVE = Move(archive_key="y", menu_key="m", id_attr="data-thread", back_entry="Home", not_places=["Dump", "Scrap"])
 SITE = entry({"lists.example": SiteEntry(lists=["/box/u/0/"], older=Control(role="button", name="Show earlier items"), move=MOVE)}, "lists.example")
 ROWS = ["Sender A\nSubject A", "Sender B\nSubject B", "Sender C\nSubject C"]
+IDS = ["18c2f0a1b3c4d5e6", "28c2f0a1b3c4d5e6", "38c2f0a1b3c4d5e6"]
 KEY, ID, API, HOSTS = row_key(ROWS[0]), "18c2f0a1b3c4d5e6", SimpleNamespace(Error=FakeError), frozenset({"lists.example"})
 
 
@@ -38,14 +39,28 @@ class Stage:
         self.works, self.after_key = True, None
         self.menu, self.field, self.entries, self.active, self.typed, self.opened = False, True, ["Inbox", "Taxes"], "Taxes", [], False
         self.after_text, self.after_enter, self.row_text, self.at_menu, self.found = None, None, ROWS[0], [], (1, None)
-        self.tick_text = ROWS[0]
+        self.tick_text, self.turned = ROWS[0], []
+        monkeypatch.setattr(browser_move, "Turn", lambda *a: (self.turned.append(a), Replay())[1])
+        self.ids, self.server, self.loaded, self.load_ok, self.landing = dict(zip(ROWS, IDS)), list(IDS), False, True, None
         self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, on=self.on, keyboard=SimpleNamespace(press=self.press, insert_text=self.insert))
         self.box = SimpleNamespace(scroll_into_view_if_needed=self.scroll, evaluate=self.compare, click=self.click)
-        for name, fn in (("page_state", self.state), ("page_menu", self.show), ("box_by_ident", self.byid), ("page_rows", self.read), ("page_box", self.find), ("ident_of", self.id), ("box_text", self.text),
+        for name, fn in (("page_state", self.state), ("page_menu", self.show), ("box_by_ident", self.byid), ("page_rows", self.read), ("page_idents", self.idents), ("page_box", self.find), ("ident_of", self.id), ("box_text", self.text),
                          ("rest_pointer", self.rest), ("_now", lambda: self.clock)):
             monkeypatch.setattr(browser_move, name, fn)
         real = bg.open_move
         monkeypatch.setattr(bg, "open_move", lambda f, line: (self.log.append("record"), real(f, line))[1])
+
+    async def idents(self, page, attr):
+        return tuple(self.server if self.loaded else [self.ids[r] for r in self.rows if r in self.ids])
+
+    async def fresh(self, address):
+        self.log.append(("load", address))
+        self.loaded, self.page.url = True, self.landing or address
+        return self.load_ok
+
+    def gone(self):
+        self.rows.remove(ROWS[0])
+        self.server.remove(ID)
 
     async def wait(self, ms):
         self.clock += ms / 1000
@@ -107,11 +122,11 @@ class Stage:
         if key == "Enter" and self.opened:
             self.opened = False
             if self.works and self.rows and self.row_text == ROWS[0] and not self.after_enter:
-                self.rows.remove(ROWS[0])
+                self.gone()
             if self.after_enter:
                 self.after_enter(self)
         if self.works and key == "y":
-            self.rows.remove(ROWS[0])
+            self.gone()
         if self.after_key:
             self.after_key(self)
 
@@ -128,7 +143,9 @@ def stage(monkeypatch, tmp_path):
 
 
 def moving(stage, turn=None, place="archive") -> Moving:
-    return Moving(KEY, place, SITE, 1, stage.folder, "mail-reader", LIST, frozenset({"lists.example"}), 1234, turn)
+    step = Moving(KEY, place, SITE, 1, stage.folder, "mail-reader", LIST, 1234, turn)
+    step.fresh = stage.fresh
+    return step
 
 
 async def run(stage, step=None, clean=lambda: True):
@@ -268,50 +285,72 @@ async def test_a_replay_that_leaves_less_than_the_tail_s_time_ends_slow_and_tick
     ("nothing happens", "stay", "still"),
     ("a different row leaves", "other", "other"),
     ("every row goes", "empty", "unproved"),
+    ("the page shows it leave and the server keeps it", "shown", "still"),
 ])
-async def test_each_ending_after_the_key_is_told_by_the_rows_and_closes_the_line_with_its_result(stage, effect, after_key, want):
+async def test_each_ending_after_the_key_is_told_by_a_fresh_look_and_closes_the_line_with_its_result(stage, effect, after_key, want):
     if after_key == "stay":
         stage.works = False
     if after_key == "other":
         stage.works = False
-        stage.after_key = lambda s: s.rows.remove(ROWS[1])
+        stage.after_key = lambda s: s.server.remove(IDS[1])
     if after_key == "empty":
-        stage.after_key = lambda s: s.rows.clear()
+        stage.after_key = lambda s: s.server.clear()
+    if after_key == "shown":
+        stage.works = False
+        stage.after_key = lambda s: s.rows.remove(ROWS[0])
     step, got = await run(stage)
-    assert got == want and step.pressed == "archive" and step.before == ROWS_KEYS and step.after == [row_key(r) for r in stage.rows]
+    assert got == want and step.pressed == "archive" and step.before == tuple(IDS) and step.after == tuple(stage.server)
+    assert ("load", LIST) in stage.log
     step.settle(Outcome("ok") if got == "done" else Outcome("failed", why=got))
-    assert bg.read_moves(stage.folder)[0]["result"] == {"done": "proved", "other": "other"}.get(got, "unproved") and step.why == got
+    assert bg.read_moves(stage.folder)[0]["result"] == {"done": "proved", "other": "other", "still": "still"}.get(got, "unproved") and step.why == got
 
 
 ROWS_KEYS = [row_key(r) for r in ROWS]
 
 
-async def test_the_step_waits_at_least_the_settle_time_after_the_key_before_it_reads_the_rows_again(stage):
+async def test_the_step_waits_settle_s_after_the_rows_key_is_gone_and_never_longer_than_move_s_from_the_key(stage):
     await run(stage)
-    assert stage.clock >= SETTLE_S
+    assert SETTLE_S <= stage.clock < MOVE_S
+    stage.rows, stage.works, stage.clock, stage.ticked, stage.server, stage.loaded = list(ROWS), False, 0.0, False, list(IDS), False
+    await run(stage)
+    assert MOVE_S <= stage.clock < MOVE_S + 10
 
 
-@pytest.mark.parametrize("what, make, want", [
-    ("a failed fetch to an unlisted host", lambda: (request(host="other.example"), "fail"), "done"),
-    ("a failed GET", lambda: (request("GET"), "fail"), "done"),
-    ("a failed POST to a listed host", lambda: (request(), "fail"), "unproved"),
-    ("a 500 to a listed host", lambda: (request(), 500), "unproved"),
-    ("a 204 to a listed host", lambda: (request(), 204), "done"),
-    ("a request still unfinished", lambda: (request(), "open"), "unproved"),
-    ("an image", lambda: (request(kind="image"), "fail"), "done"),
-])
-async def test_a_proved_move_is_unproved_when_a_counted_write_request_fails_and_not_otherwise(stage, what, make, want):
-    def after(s):
-        req, how = make()
-        s.handlers["request"](req)
-        if how == "fail":
-            s.handlers["requestfailed"](req)
-        elif how != "open":
-            s.handlers["response"](SimpleNamespace(request=req, status=how))
-            s.handlers["requestfinished"](req)
+async def test_the_pages_own_requests_are_not_read_and_the_look_happens_whatever_the_page_is_doing(stage):
+    step, got = await run(stage)
+    assert got == "done" and "request" not in stage.handlers and not hasattr(step, "unfinished")
 
-    stage.after_key = after
-    assert (await run(stage))[1] == want
+
+async def test_a_look_that_cannot_load_or_never_settles_or_is_not_clean_leaves_the_move_unproved(stage):
+    stage.load_ok = False
+    step, got = await run(stage)
+    assert (got, step.after, step.pressed) == ("unproved", (), "archive")
+
+
+async def test_a_page_that_is_not_clean_after_the_look_is_unproved(stage):
+    step, got = await run(stage, clean=lambda: not stage.loaded)
+    assert (got, step.after) == ("unproved", ())
+
+
+async def test_a_move_on_a_later_page_turns_the_same_pages_again_after_the_look(stage):
+    first = moving(stage, Replay(until=1000.0))
+    first.page = 3
+    step, got = await run(stage, first)
+    assert got == "done" and stage.turned == [(SITE, 2, 1000.0, True)] and step.after == tuple(stage.server)
+
+
+async def test_a_second_turn_that_stops_leaves_the_move_unproved(stage, monkeypatch):
+    monkeypatch.setattr(browser_move, "Turn", lambda *a: Replay("slow"))
+    first = moving(stage, Replay(until=1000.0))
+    first.page = 3
+    step, got = await run(stage, first)
+    assert (got, step.after) == ("unproved", ())
+
+
+async def test_a_before_read_without_the_moved_id_refuses_before_the_key(stage):
+    stage.ids[ROWS[0]] = "ffffffffffffffff"
+    step, got = await run(stage)
+    assert got == "moved" and stage.keys == [] and not step.seq and not (stage.folder / "moves.jsonl").exists()
 
 
 async def test_a_visit_that_fails_after_the_key_is_unproved_and_before_it_is_stopped_on_the_tick_or_the_state(stage):
@@ -345,8 +384,8 @@ def test_settle_leaves_a_line_pending_when_the_record_cannot_be_written_and_name
 
 # --- the proof ---------------------------------------------------------------------------------------
 
-def v(before, after, key="K", failed=False, clean=True):
-    return verdict(before.split(), after.split(), key, failed, clean)
+def v(before, after, ident="K", clean=True):
+    return verdict(tuple(before.split()), tuple(after.split()), ident, clean)
 
 
 @pytest.mark.parametrize("before, after, want", [
@@ -369,18 +408,48 @@ def v(before, after, key="K", failed=False, clean=True):
     ("a K c d", "p q r s", "unproved"),
     ("a K c d", "", "unproved"),
     ("K c d", "N c d", "done"),
+    ("a K c d e f g h", "N1 N2 N3 N4 a c d e", "done"),
+    ("a K c d e f g h", "N1 N2 N3 N4 N5 a c d", "unproved"),
+    ("a K c d e f g h", "N1 a c d e f", "unproved"),
+    ("a K c d e f g h", "a K c d e f g h", "still"),
+    ("a K c d e f g h", "a K c d e f", "unproved"),
+    ("a K c d e f g h", "a K c d e", "unproved"),
+    ("a K c d e f g h", "N1 N2 a c d e f g", "done"),
+    ("a K c d e f g h", "N1 a c d e f g", "unproved"),
+    ("a K c d e f g h", "a d e f g h", "unproved"),
+    ("a K c d e f g h", "a K d e f g h", "other"),
+    ("a K c d e f g h", "a K e f g h", "unproved"),
+    ("a K c d e f g h", "N a K c d e f g", "still"),
+    ("a K c d e f g h", "N1 N2 a K c d e f", "still"),
 ])
-def test_the_order_of_the_rows_before_and_after_the_key_gives_the_ending(before, after, want):
+def test_the_ids_before_and_after_the_key_in_a_fresh_look_give_the_ending(before, after, want):
     assert v(before, after) == want
 
 
-def test_a_failed_write_or_a_page_that_is_not_clean_makes_a_row_that_left_unproved():
-    assert v("a K c", "a c", failed=True) == "unproved" and v("a K c", "a c", clean=False) == "unproved"
+@pytest.mark.parametrize("before, after, want", [
+    ("id000001 id000002 id000003 id000004 id000005", "id000009 id000008 id000001 id000003 id000004", "done"),
+    ("id000001 id000002 id000003 id000004 id000005", "id000001 id000003 id000004 id000005 id000007", "done"),
+    ("id000001 id000002 id000003 id000004 id000005", "id000001 id000004 id000005 id000009 id000008", "unproved"),
+    ("id000001 id000002 id000003 id000004 id000005", "id000009 id000008 id000001 id000002 id000003", "still"),
+])
+def test_the_four_worked_examples_of_the_tail_rule(before, after, want):
+    assert v(before, after, "id000002") == want
 
 
-def test_held_needs_the_first_row_in_the_list_and_never_holds_an_empty_one():
-    assert not held([], ["a"]) and not held(["z"], ["a"]) and held(["a", "b"], ["x", "a", "b"]) and not held(["a", "b", "c"], ["x", "a"])
-    assert held(["a", "b", "c"], ["x", "a", "b"])
+def test_a_page_that_is_not_clean_or_a_moved_id_not_in_the_before_read_is_unproved():
+    assert v("a K c", "a c", clean=False) == "unproved" and v("a b c", "a c", "K") == "unproved" and v("", "a c") == "unproved"
+
+
+# --- the hosts of the page ------------------------------------------------------------------------------
+
+def test_refused_hosts_keep_at_most_eight_that_the_grant_takes_and_drop_the_long_the_hyphened_the_dotted_and_the_bad():
+    long = "a" * 64 + ".example"
+    got = refused_hosts([long, "-x.example", ".x.example", "bad host", "Upper.example", "", *(f"h{i}.example" for i in range(9))])
+    assert got == [f"h{i}.example" for i in range(8)] and refused_hosts(["a" * 63 + ".example"]) == []
+
+
+def test_refused_line_names_the_hosts_and_is_empty_with_none():
+    assert refused_line(["static.example"]).startswith("The page was refused these hosts: static.example. ") and refused_line(["-x.example"]) == ""
 
 
 # --- the grant's places and the record -----------------------------------------------------------------
@@ -590,23 +659,25 @@ def view(stage, fragment="everything"):
     stage.found = (1, stage.box)
 
 
-def putting(place="archive"):
-    return browser_move.PuttingBack(ID, place, SITE, "everything", HOSTS)
+def putting(stage, place="archive", site=SITE, expect="everything"):
+    step = browser_move.PuttingBack(ID, place, site, expect, LIST)
+    step.fresh = stage.fresh
+    return step
 
 
 async def test_a_view_that_is_not_the_one_built_is_a_veto_and_nothing_is_ticked_or_pressed(stage):
     view(stage, "inbox")
-    step = putting()
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "view" and stage.keys == [] and "click" not in stage.log
     stage.page.url = "https://lists.example/other/#everything"
-    assert await putting()(API, stage.page, lambda: True) == "view"
+    assert await putting(stage)(API, stage.page, lambda: True) == "view"
 
 
 async def test_a_view_is_read_without_percent_encoding_and_spaces_as_plus(stage):
     stage.page.url = LIST + "#tag/Tax%202019"
     stage.found = (1, stage.box)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
-    step = browser_move.PuttingBack(ID, "Tax 2019", SITE, "tag/Tax+2019", HOSTS)
+    step = putting(stage, "Tax 2019", expect="tag/Tax+2019")
     assert await step(API, stage.page, lambda: True) == "done"
 
 
@@ -614,29 +685,31 @@ async def test_a_view_is_read_without_percent_encoding_and_spaces_as_plus(stage)
 async def test_a_conversation_that_is_not_on_the_page_or_is_on_it_twice_is_not_touched(stage, found, want):
     view(stage)
     stage.found = found
-    assert await putting()(API, stage.page, lambda: True) == want and stage.keys == [] and "click" not in stage.log
+    assert await putting(stage)(API, stage.page, lambda: True) == want and stage.keys == [] and "click" not in stage.log
 
 
 async def test_a_row_found_by_its_id_is_ticked_and_moved_back_with_the_menu_key_the_back_entry_as_input_and_enter(stage):
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home", "Taxes"], "Home"
     stage.after_enter = lambda s: setattr(s, "row_text", "Sender A\nSubject A\nHome")
-    step = putting()
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "done" and step.changed
     assert stage.keys == ["m", "Enter"] and stage.typed == ["Home"] and stage.log.count("click") == 1 and not (stage.folder / "moves.jsonl").exists()
 
 
-async def test_a_put_back_whose_row_does_not_change_is_not_changed(stage):
+async def test_a_put_back_whose_fresh_look_does_not_find_the_mail_is_not_changed(stage):
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
-    step = putting()
+    stage.works = False
+    stage.server.remove(ID)
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "done" and not step.changed
 
 
 async def test_a_put_back_menu_with_no_back_entry_is_closed_with_no_enter(stage):
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Taxes"], "Taxes"
-    step = putting()
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "shut" and step.stopped == "entry" and stage.keys == ["m", "Escape"]
 
 
@@ -658,12 +731,12 @@ def putback(monkeypatch, tmp_path):
     seq = bg.open_move(folder, line())
     bg.close_move(folder, seq, "proved")
     grant = bg.Grant("g", "mail-reader", ("lists.example/box",), (), "x/y", "/b", "2026-01-01T00:00:00Z")
-    state = SimpleNamespace(out=Outcome("ok"), changed=True, failed=False, urls=[], site=full, pressed=False, stopped="")
+    state = SimpleNamespace(out=Outcome("ok"), changed=True, urls=[], site=full, pressed=False, stopped="")
     monkeypatch.setattr(bg, "trusted_browser", lambda path, base: Path("/b"))
 
     async def visit(folder, grant, browser, url, sandbox, seconds, step, places=()):
         state.urls.append((url, places))
-        step.changed, step.failed, step.pressed, step.stopped = state.changed, state.failed, state.pressed and "archive", state.stopped
+        step.changed, step.pressed, step.stopped = state.changed, state.pressed and "archive", state.stopped
         return state.out
 
     monkeypatch.setattr(browser_move, "guarded_visit", visit)
@@ -677,13 +750,13 @@ def test_a_proved_move_whose_row_changed_is_put_back_and_the_back_line_is_writte
     assert bg.read_moves(putback.folder)[0]["back"] and [json.loads(x)["word"] for x in (putback.folder / "moves.jsonl").read_text().splitlines()][-1] == "Home"
 
 
-def test_a_move_not_proved_is_not_marked_put_back_and_a_row_that_did_not_change_says_the_mail_is_probably_still_there(putback):
+def test_a_move_not_proved_is_not_marked_put_back_and_a_mail_a_fresh_look_does_not_find_says_it_may_or_may_not_be_back(putback):
     bg.close_move(putback.folder, 1, "unproved")
     assert putback.run() == browser_move.UNPROVED_BACK.format(seq=1) and "back" not in bg.read_moves(putback.folder)[0]
     bg.close_move(putback.folder, 1, "proved")
     putback.state.changed = False
-    assert putback.run() == ("Move 1: the keys were sent and its row in archive did not change, so it is probably still there. "
-                             "Nothing is recorded as put back. Look in archive.") and "back" not in bg.read_moves(putback.folder)[0]
+    assert putback.run() == ("Move 1: the keys were sent, and a fresh look at the list did not find the mail in it, so it may or may not be back. "
+                             "Nothing is recorded as put back. Look in archive and in the list.") and "back" not in bg.read_moves(putback.folder)[0]
     assert putback.done() is False
 
 
@@ -732,23 +805,20 @@ async def put_with(stage, after):
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
     stage.after_enter = after
-    step = putting()
+    step = putting(stage)
     return step, await step(API, stage.page, lambda: True)
 
 
-async def test_a_row_that_left_the_view_with_the_others_in_order_is_changed(stage):
-    step, why = await put_with(stage, lambda s: (s.rows.remove(ROWS[0]), setattr(s, "found", (0, None))))
-    assert why == "done" and step.changed
+async def test_a_mail_a_fresh_look_finds_in_the_list_is_changed_and_one_it_does_not_find_is_not(stage):
+    step, why = await put_with(stage, lambda s: None)
+    assert why == "done" and step.changed and ("load", LIST) in stage.log
 
 
-async def test_a_row_that_changed_while_another_row_changed_too_is_not_changed(stage):
-    step, why = await put_with(stage, lambda s: (setattr(s, "row_text", "Sender A\nSubject A\nHome"), s.rows.__setitem__(1, "Sender B\nSubject B changed")))
-    assert why == "done" and not step.changed
-
-
-async def test_a_row_that_left_with_another_row_gone_too_is_not_changed(stage):
-    step, why = await put_with(stage, lambda s: (s.rows.remove(ROWS[0]), s.rows.remove(ROWS[1]), setattr(s, "found", (0, None))))
-    assert why == "done" and not step.changed
+async def test_a_put_back_whose_fresh_look_lacks_the_id_is_not_changed_with_the_others_there(stage):
+    stage.works = False
+    stage.server.remove(ID)
+    step, why = await put_with(stage, lambda s: None)
+    assert why == "done" and not step.changed and stage.server == IDS[1:]
 
 
 async def test_a_browser_error_after_the_keys_is_not_a_stop_before_them(stage):
@@ -760,7 +830,7 @@ async def test_a_selection_that_changes_after_the_menu_opened_is_its_own_cause(s
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
     stage.after_text = lambda s: setattr(s, "extra", 1)
-    step = putting()
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "shut" and step.stopped == "selection" and stage.keys == ["m", "Escape"]
 
 
@@ -780,7 +850,7 @@ async def test_the_handle_put_back_clicks_is_the_one_just_looked_up(stage, monke
         return 1, SimpleNamespace(scroll_into_view_if_needed=stage.scroll, evaluate=stage.compare, click=click)
 
     monkeypatch.setattr(browser_move, "box_by_ident", byid)
-    await putting()(API, stage.page, lambda: True)
+    await putting(stage)(API, stage.page, lambda: True)
     assert [e for e in stage.log if isinstance(e, tuple) and e[0] == "clicked"] == [("clicked", 5)]
 
 
@@ -800,23 +870,36 @@ async def test_every_line_the_step_writes_is_counted_and_listed_whatever_the_add
 
 # --- what the model is told after a key ---------------------------------------------------------------
 
-@pytest.mark.parametrize("before, after, clause", [
-    (4, [], ", and the page could not be read after the key, so it cannot tell which rows left"),
-    (4, ["0", "1"], ", and another mail may also have left"),
-    (3, ["0", "1"], ""),
+@pytest.mark.parametrize("after, clause", [
+    ((), ", and the list could not be read again after the key"),
+    (("i0", "i2"), ", and the list changed in other ways"),
+    (("i0", "i1", "i2", "i3"), ""),
 ])
-def test_another_mail_may_also_have_left_is_told_only_when_the_page_after_the_key_was_read_and_lacks_more_than_the_asked_row(stage, before, after, clause):
+def test_the_list_changed_in_other_ways_is_told_only_when_a_look_was_read_and_lacks_more_than_the_moved_mail(stage, after, clause):
     step = moving(stage)
-    step.pressed, step.seq, step.before, step.after = "archive", 3, [str(i) for i in range(before)], after
+    step.pressed, step.seq, step.ident, step.before, step.after = "archive", 3, "i1", ("i0", "i1", "i2", "i3"), after
     said = browser_move._says(step, "lists.example", Outcome("failed", why="unproved"))
-    assert ("may or may not have moved" + clause + "; do not ask again") in said
+    assert ("that its mail left it" + clause + "; it may or may not have moved. Do not ask again") in said
+
+
+def test_the_hosts_the_page_was_refused_follow_a_still_or_unproved_line_with_the_command_and_not_an_other_or_none(stage):
+    step = moving(stage)
+    step.pressed, step.seq, step.ident, step.before, step.after, step.why = "archive", 3, "i1", ("i1", "i2"), ("i1", "i2"), "still"
+    out = Outcome("failed", why="still", refused=tuple(f"h{i}.example" for i in range(9)) + ("-x.example",))
+    said = browser_move._says(step, "lists.example", out)
+    assert said.endswith(" Tell the person to run: localharness browser moves sign-in") and "h7.example" in said and "h8.example" not in said and "-x" not in said
+    assert "refused" not in browser_move._says(step, "lists.example", Outcome("failed", why="still"))
+    step.why = "unproved"
+    assert "The page was refused these hosts" in browser_move._says(step, "lists.example", out)
+    step.why = "other"
+    assert "refused" not in browser_move._says(step, "lists.example", out)
 
 
 async def test_a_visit_that_ends_after_the_key_with_the_page_unread_says_it_could_not_read_it(stage):
     stage.after_key = lambda s: (_ for _ in ()).throw(FakeError("closed"))
     step, got = await run(stage)
-    assert got == "unproved" and step.after == []
-    assert "the page could not be read after the key" in browser_move._says(step, "lists.example", Outcome("failed", why="unproved"))
+    assert got == "unproved" and step.after == ()
+    assert "the list could not be read again after the key" in browser_move._says(step, "lists.example", Outcome("failed", why="unproved"))
 
 
 async def test_the_line_for_a_move_that_worked_says_the_person_can_put_it_back_only_when_the_entry_has_a_view_for_its_place(stage):
@@ -824,35 +907,12 @@ async def test_the_line_for_a_move_that_worked_says_the_person_can_put_it_back_o
     for site, clause in ((full, ", so the person can put it back"), (SITE, "")):
         step = moving(stage)
         step.site = site
-        stage.rows, stage.ticked, stage.log = list(ROWS), False, []
+        stage.rows, stage.ticked, stage.log, stage.server, stage.loaded = list(ROWS), False, [], list(IDS), False
         await run(stage, step)
         assert step.finish(Outcome("ok")).output == (
-            f"The row [1234] left the list after the key for archive was pressed, and the other rows stayed. It is recorded as move {step.seq}{clause}; "
-            "give that number in your reply. Read the list again to see whether the site kept it.")
+            f"A fresh look at the list shows the mail [1234] gone after the key for archive, and no other mail missing. It is recorded as move {step.seq}{clause}; "
+            "give that number in your reply.")
         (stage.folder / "moves.jsonl").unlink()
-
-
-@pytest.mark.parametrize("how", ["fails", "never finishes"])
-async def test_a_write_that_failed_or_did_not_finish_with_the_row_changed_leaves_the_row_changed_and_the_write_failed(stage, how):
-    def after(s):
-        req = request()
-        s.handlers["request"](req)
-        if how == "fails":
-            s.handlers["requestfailed"](req)
-        s.rows.remove(ROWS[0])
-        s.found = (0, None)
-
-    step, why = await put_with(stage, after)
-    assert why == "done" and step.changed and step.failed
-
-
-def test_a_put_back_whose_write_failed_says_so_exits_not_done_and_writes_no_back_line(putback):
-    putback.state.failed = True
-    assert putback.run() == ("Move 1: the keys were sent and a write the site made after them failed or did not finish, so the mail may or may not be "
-                             "back in the list. Nothing is recorded as put back. Look in archive and in the list.")
-    assert putback.done() is False and "back" not in bg.read_moves(putback.folder)[0]
-    putback.state.failed, putback.state.changed = False, False
-    assert putback.run().startswith("Move 1: the keys were sent and its row in archive did not change")
 
 
 # --- a list whose address carries the fragment the site shows for it --------------------------------------
@@ -871,14 +931,15 @@ async def test_a_put_back_on_a_view_of_a_list_whose_entry_names_a_fragment_finds
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
     stage.after_enter = lambda s: setattr(s, "row_text", "Sender A\nSubject A\nHome")
-    step = browser_move.PuttingBack(ID, "archive", FRAG, "everything", HOSTS)
+    stage.landing = LIST + "#box"
+    step = putting(stage, site=FRAG)
     assert await step(API, stage.page, lambda: True) == "done" and step.changed and stage.keys == ["m", "Enter"]
     stage.page.url = "https://lists.example/box/u/0/#inbox"
-    assert await browser_move.PuttingBack(ID, "archive", FRAG, "everything", HOSTS)(API, stage.page, lambda: True) == "view"
+    assert await putting(stage, site=FRAG)(API, stage.page, lambda: True) == "view"
 
 
 async def test_a_move_on_a_list_that_carries_its_fragment_runs_and_one_that_does_not_stops_with_the_address_cause(stage):
-    stage.page.url = LIST + "#box"
+    stage.page.url = stage.landing = LIST + "#box"
     step = moving(stage)
     step.site = FRAG
     assert (await run(stage, step))[1] == "done"
@@ -958,7 +1019,7 @@ async def test_a_put_back_whose_view_changes_after_the_check_presses_no_enter(st
     view(stage)
     stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
     stage.after_text = lambda s: setattr(s.page, "url", LIST + "#inbox")
-    step = putting()
+    step = putting(stage)
     assert await step(API, stage.page, lambda: True) == "shut" and "Enter" not in stage.keys and not step.pressed
 
 

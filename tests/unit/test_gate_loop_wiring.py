@@ -17,7 +17,7 @@ import pytest
 
 from localharness.agent.context import BUDGET_NOTE_PREFIX, ContextManager
 from localharness.agent.gate import DENIED_OBSERVATION_PREFIX, GATE_ERROR_REASON, PermissionGate
-from localharness.agent.gate_types import DEFAULT_MODE, Decision, PermissionRequest
+from localharness.agent.gate_types import DEFAULT_MODE, REVIEW_NO_CARD_REASON, Decision, PermissionRequest
 from localharness.agent.loop import AgentLoop, Session
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.config.grants import GrantStore
@@ -937,7 +937,7 @@ class _Review(Tool):
 
     def __init__(self, line: Any = "move [3] to Done") -> None:
         super().__init__()
-        self.line, self.ran = line, []
+        self.line, self.ran, self.unshown = line, [], ""
 
     def info(self) -> ToolSchema:
         return ToolSchema(
@@ -953,6 +953,11 @@ class _Review(Tool):
 
     def review_hint(self) -> str:
         return "Turn the review off."
+
+    def review_unshown(self, params: dict) -> str:
+        if isinstance(self.unshown, Exception):
+            raise self.unshown
+        return self.unshown
 
     async def _execute(self, **kwargs: Any) -> ToolResult:
         self.ran.append(kwargs["n"])
@@ -1017,6 +1022,39 @@ async def test_a_card_line_that_is_missing_or_raises_refuses_the_call_without_a_
     await _loop(bus, await _registry(tool), gate, llm=MockLLMClient(_review_plan(3))).run_turn("t")
     assert tool.ran == [] and asked == []
     assert "could not be shown to the owner" in _denials(bus)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_call_with_no_card_gets_the_tools_own_reason_after_the_standard_one_in_the_refusal_and_in_the_observation(bus, tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    asked: list[PermissionRequest] = []
+
+    async def asker(request: PermissionRequest) -> Decision:
+        asked.append(request)
+        return Decision(kind="allow_once")
+
+    tool = _Review(None)
+    tool.unshown = "No more moves are made in this run."
+    gate = _gate(tmp_path, workspace, mode="auto", asker=asker, bus=bus)
+    await _loop(bus, await _registry(tool), gate, llm=MockLLMClient(_review_plan(3))).run_turn("t")
+    assert tool.ran == [] and asked == []
+    (denial,) = _denials(bus)
+    assert REVIEW_NO_CARD_REASON in denial and denial.endswith(f"{REVIEW_NO_CARD_REASON} No more moves are made in this run.")
+    (seen,) = [e for e in bus.history(event_types=[Observation]) if e.observation_type == "tool_result"]
+    assert seen.tool_name == "move_mail" and seen.output == "[DENIED]" and "No more moves are made in this run." in seen.error
+
+
+@pytest.mark.asyncio
+async def test_a_reason_that_raises_gives_the_standard_reason_alone(bus, tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    tool = _Review("move [3] to Done")
+    tool.unshown = RuntimeError("boom")
+    gate = _gate(tmp_path, workspace, mode="auto", asker=None, bus=bus)
+    await _loop(bus, await _registry(tool), gate, llm=MockLLMClient(_review_plan(3))).run_turn("t")
+    (denial,) = _denials(bus)
+    assert tool.ran == [] and denial.endswith(REVIEW_NO_CARD_REASON)
 
 
 @pytest.mark.asyncio

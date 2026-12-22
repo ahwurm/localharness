@@ -43,7 +43,8 @@ def pressing(why: str = "", before=3, after=2, place="archive"):
         step.click_asked()
         step.pressed = place
         step.seq = bg.open_move(step.folder, {"agent": step.agent, "place": place, "key": "y", "word": "", "id": ID, "list": step.url, "page": step.page})
-        step.before, step.after = [str(i) for i in range(before)], [str(i) for i in range(after)]
+        step.ident, step.before = "i1", tuple(f"i{i}" for i in range(before))
+        step.after = tuple(i for i in step.before if i != "i1")[:after]
         return Outcome("ok") if not why else Outcome("failed", why=why)
 
     return visit
@@ -66,8 +67,8 @@ def test_move_email_declares_a_writing_untrusted_web_tool_that_takes_a_number_an
     assert info.description.startswith("Move one conversation of a list you read with account_read in this run to one of the places the person "
                                        "allowed: archive (slow). Give the number shown as [n] in front of its row and the place. The harness "
                                        "ticks that one row and presses the site's own key; it creates nothing. A move it cannot prove is not "
-                                       "repeated. You can call it 10 times in a run. Say in your reply which mails you moved and where, each "
-                                       "with the move number the answer gives.")
+                                       "repeated. You can call it 10 times in a run. When you have finished, list in your reply every mail "
+                                       "you moved, each with its move number, and every one you could not move, so the person can have one put back.")
     check = _build_validator_model("move_email", info.parameters)
     for bad in ({"n": "x", "to": "archive"}, {"n": 1}, {"to": "archive"}):
         with pytest.raises(Exception):
@@ -164,10 +165,10 @@ async def test_the_ten_calls_are_counted_at_the_visit_and_not_given_back_for_a_h
         for _ in range(10):
             assert (await ask(mail)).error == IN_USE.format(name="google")
     got = await ask(mail)
-    assert got.error == MOVE_MANY.format(calls=10) and mail.numbers._asked == 11 and len(mail.calls) == 1
+    assert got.error == MOVE_MANY.format(calls=10) and mail.numbers._asked == 10 and len(mail.calls) == 1
 
 
-async def test_a_call_counted_and_then_refused_by_the_clicks_stays_counted(mail):
+async def test_a_call_refused_by_the_clicks_is_not_counted_toward_the_ten(mail):
     await mail.show("a")
     n = number(mail, "a")
     mail.visit = lambda step: pytest.fail("a visit")
@@ -175,16 +176,16 @@ async def test_a_call_counted_and_then_refused_by_the_clicks_stays_counted(mail)
     mail.numbers.row[n] = (LIST, 3, mail.numbers.row[n][2])
     mail.numbers.clicks = 49
     got = await mail.move.run(n=n, to="archive")
-    assert got.error == NO_CLICKS.format(n=50) and mail.numbers._asked == 1 and mail.numbers.clicks == 49
+    assert got.error == NO_CLICKS.format(n=50) and mail.numbers._asked == 0 and mail.numbers.clicks == 49
 
 
 # --- the endings -------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("why, text", [
-    ("", "left the list after the key for archive was pressed"),
-    ("still", "had no effect that was seen"),
-    ("other", "a different row left the list"),
-    ("unproved", "could not see its row leave the list"),
+    ("", "gone after the key for archive"),
+    ("still", "still shows its mail: the site did not keep the move"),
+    ("other", "is missing a different one"),
+    ("unproved", "could not prove with a fresh look"),
 ])
 async def test_each_ending_after_the_key_names_the_move_number_and_spends_the_number(mail, why, text):
     await mail.show("a")
@@ -192,24 +193,24 @@ async def test_each_ending_after_the_key_names_the_move_number_and_spends_the_nu
     got = await ask(mail)
     assert text in (got.output if got.success else got.error) and "move 1" in (got.output if got.success else got.error) and "{" not in (got.output or got.error)
     assert number(mail, "a") in mail.numbers._spent and [m["result"] for m in bg.read_moves(mail.folder)] == [
-        {"": "proved", "other": "other"}.get(why, "unproved")]
+        {"": "proved", "other": "other", "still": "still"}.get(why, "unproved")]
     assert mail.last()["attempt"]["pressed"] == "archive" and mail.sent[-1].pressed == "archive" and mail.sent[-1].clicked
 
 
-async def test_the_unproved_line_says_another_mail_may_also_have_left_only_when_more_than_the_asked_row_is_missing(mail):
+async def test_the_unproved_line_says_the_list_changed_in_other_ways_only_when_more_than_the_asked_row_is_missing(mail):
     await mail.show("a", "b")
     mail.visit = pressing("unproved", before=4, after=2)
-    assert ", and another mail may also have left" in (await ask(mail, "a")).error
+    assert ", and the list changed in other ways" in (await ask(mail, "a")).error
     mail.numbers._halt = None
     mail.visit = pressing("unproved", before=3, after=2)
-    assert "may or may not have moved; do not ask again" in (await ask(mail, "b")).error
+    assert "left it; it may or may not have moved" in (await ask(mail, "b")).error
 
 
 async def test_a_visit_that_ends_after_the_key_is_told_as_unproved_never_as_a_slow_turn(mail):
     await mail.show("a")
     mail.visit = pressing("slow")
     got = await ask(mail)
-    assert "could not see its row leave the list" in got.error and "Nothing was moved" not in got.error
+    assert "could not prove with a fresh look" in got.error and "Nothing was moved" not in got.error
 
 
 @pytest.mark.parametrize("why, line", [
@@ -284,7 +285,7 @@ async def test_a_row_of_page_three_replays_two_clicks_first_and_returns_them_whe
 
     mail.visit = clicked_then_slow
     got = await mail.move.run(n=number(mail, "f", 3), to="archive")
-    assert got.error.startswith("Nothing was moved. ") and mail.numbers.clicks == spent + 2
+    assert got.error.startswith("Nothing was moved. ") and mail.numbers.clicks == spent + 4
 
 
 async def test_a_row_of_page_three_that_is_ticked_and_pressed_is_recorded_with_its_page_and_its_clicks_kept(mail):
@@ -299,7 +300,7 @@ async def test_a_row_of_page_three_that_is_ticked_and_pressed_is_recorded_with_i
 
     mail.visit = visit
     got = await mail.move.run(n=number(mail, "e", 3), to="archive")
-    assert got.success and bg.read_moves(mail.folder)[0]["page"] == 3 and mail.numbers.clicks == spent + 2
+    assert got.success and bg.read_moves(mail.folder)[0]["page"] == 3 and mail.numbers.clicks == spent + 4
 
 
 # --- the call path that a step with its own ending, finish and settle goes through -----------------------
@@ -396,13 +397,13 @@ async def test_a_stop_that_has_a_cause_stamps_it_for_doctor_and_a_timeout_after_
     async def late(step):
         step.click_asked()
         step.pressed, step.seq = "archive", bg.open_move(step.folder, {"agent": step.agent, "place": "archive", "key": "y", "word": "", "id": ID, "list": step.url, "page": 1})
-        step.before = ["1", "2", "3"]
+        step.ident, step.before = "i1", ("i0", "i1", "i2")
         return Outcome("failed")
 
     mail.numbers._halt = None
     mail.visit = late
     got = await ask(mail, "b")
-    assert "the page could not be read after the key" in got.error and "another mail may also have left" not in got.error and "Recorded as move 1" in got.error
+    assert "the list could not be read again after the key" in got.error and "changed in other ways" not in got.error and "Recorded as move 1" in got.error
 
 
 async def test_a_number_on_a_list_whose_entry_names_a_fragment_is_asked_by_its_plain_address(mail):
@@ -503,3 +504,67 @@ async def test_a_call_with_no_review_is_told_by_the_moves_own_line(mail):
     await mail.show("a")
     mail.numbers._asked = 10
     assert (await ask(mail)).error == MOVE_MANY.format(calls=10)
+
+
+# --- no card for a call the run will not make ---------------------------------------------------------
+
+def _bad(mail, how):
+    n = number(mail, "a")
+    if how == "place":
+        return {"n": n, "to": "Taxes"}
+    if how == "number":
+        return {"n": n + 1, "to": "archive"}
+    if how == "spent":
+        mail.numbers._spent.add(n)
+    if how == "no move here":
+        mail.numbers.sites = {"calendar.example": SiteEntry(lists=["/calendar/a/0/week"], older=OLDER, move=MOVE)}
+    if how == "halted":
+        mail.numbers._halt = n + 1
+    if how == "day":
+        for _ in range(bg.MOVES_DAY):
+            bg.open_move(mail.folder, {"agent": AGENT, "place": "archive", "key": "y", "word": "", "id": ID, "list": LIST, "page": 1})
+    if how == "calls":
+        mail.numbers._asked = 10
+    if how == "clicks":
+        mail.numbers.row[n] = (LIST, 3, mail.numbers.row[n][2])
+        mail.numbers.clicks = 49
+    return {"n": n, "to": "archive"}
+
+
+@pytest.mark.parametrize("how", ["place", "number", "spent", "no move here", "halted", "day", "calls", "clicks"])
+async def test_a_call_the_run_will_not_make_gets_no_card_and_the_line_the_call_would_be_refused_with(mail, how):
+    mail.set(review=True)
+    await mail.show("a")
+    params = _bad(mail, how)
+    asked = mail.numbers.ask_move(params["n"], params["to"], ("archive",), bg.moved_since(mail.folder))
+    seen = (mail.numbers.clicks, mail.numbers._asked)
+    got = mail.numbers.refusal(params["n"], params["to"], ("archive",), bg.moved_since(mail.folder))
+    assert got is not None and got == asked and (mail.numbers.clicks, mail.numbers._asked) == seen
+    assert mail.move.review_card(params) is None and mail.move.review_unshown(params) == got.line
+
+
+async def test_a_call_that_will_be_made_has_a_card_and_no_unshown_line_and_a_ground_the_tool_has_is_told(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    params = {"n": number(mail, "a"), "to": "archive"}
+    assert mail.move.review_card(params) and mail.move.review_unshown(params) == ""
+    mail.set(places=())
+    assert mail.move.review_card(params) is None and mail.move.review_unshown(params) == NO_MOVE.format(name="google")
+    mail.set(places=("archive",))
+    (mail.folder / "moves.jsonl").mkdir()
+    assert mail.move.review_card(params) is None and mail.move.review_unshown(params) == RECORD_LOST
+    assert mail.move.review_unshown({}) in (NO_PLACE.format(to="None", places="archive"), RECORD_LOST)
+
+
+async def test_a_refused_call_does_not_repeat_the_checks_and_records_a_refusal_once(mail):
+    await mail.show("a")
+    mail.set(places=())
+    got = await mail.move.run(n=number(mail, "a"), to="archive")
+    assert got.error == NO_MOVE.format(name="google") and [e.outcome for e in mail.sent].count("refused-url") == 1
+
+
+async def test_a_call_made_reserves_two_clicks_for_each_page_behind_the_row(mail):
+    await mail.show("a", "b")
+    n = number(mail, "a")
+    mail.numbers.row[n] = (LIST, 3, mail.numbers.row[n][2])
+    assert mail.numbers.ask_move(n, "archive", ("archive",), []).page == 3 and mail.numbers.clicks == 4 and mail.numbers._asked == 1

@@ -1,9 +1,8 @@
-"""Moving one mail by its number: the tick of one row, the site's own key, the proof by the order of the rows, and the lines that say how it ended."""
+"""Moving one mail by its number: the tick of one row, the site's own key, the proof by a fresh look at the list, and the lines that say how it ended."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -18,13 +17,13 @@ from localharness.tools.builtin.browser_expand import _SAME, VIEW_S, Refused, Tu
 from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, asked, entry, listed, lists_plain, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import (
-    box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key)
+    box_by_ident, box_text, ident_of, page_box, page_idents, page_menu, page_rows, page_state, row_key)
 from localharness.tools.builtin.browser_signin import LAPSED, WITHHOLDS, AccountReadTool, Outcome, Reads, guarded_visit, plain_url
 from localharness.tools.builtin.browser_tool import _now, rest_pointer
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
 CHOOSE, CLOSE = "Enter", "Escape"
-STATE_S, MENU_S, MOVE_S, SETTLE_S, TAIL_S = 3, 3, 10, 3, 55
+STATE_S, MENU_S, MOVE_S, SETTLE_S, TAIL_S, LOOK_S, TAIL_MAX = 3, 3, 10, 3, 55, 15, 3
 PUT_S = NAV_TIMEOUT_S + 60
 CAUSES: dict[str, tuple[str, str]] = {
     "address": ("the page was not one of your entry's list addresses", "compare your entry's lists, with any # part the site adds once the list has loaded, against the address bar"),
@@ -47,10 +46,8 @@ NOT_DONE = "Move {seq}: the put-back did not finish, so the mail may or may not 
 PUT_BACK = "Put move {seq} back: the site was asked to move it back to the list and its row changed. Look in the list."
 UNPROVED_BACK = ("Move {seq} was not proved to have moved. Its keys were sent and its row changed or left the view; nothing is recorded as "
                  "put back. Look in the list.")
-WRITE_FAILED = ("Move {seq}: the keys were sent and a write the site made after them failed or did not finish, so the mail may or may not be "
-                "back in the list. Nothing is recorded as put back. Look in {place} and in the list.")
-UNCHANGED = ("Move {seq}: the keys were sent and its row in {place} did not change, so it is probably still there. Nothing is recorded as "
-             "put back. Look in {place}.")
+UNSEEN_BACK = ("Move {seq}: the keys were sent, and a fresh look at the list did not find the mail in it, so it may or may not be back. "
+               "Nothing is recorded as put back. Look in {place} and in the list.")
 NOT_NOTED = "Move {seq} was put back, but the record of moves cannot be read, so it is not marked as put back there. Look in the list."
 NO_VIEW = ("Move {seq} could not be put back: the site did not open {place}'s view from your entry's view address, so nothing was touched. "
            "The mail should still be in {place}.")
@@ -61,18 +58,19 @@ COULD_NOT = "Move {seq} could not be put back: {why}. Nothing was moved."
 CHANGED = "Sign-in {name} changed while you were reading; nothing was put back. Run the command again."
 WHY = {"twice": "its row was found twice", "moved": "its row changed while it was being ticked", "menu": "the menu's field did not take focus",
        "entry": "the menu showed no one entry named {entry}", "selection": "the selection changed after the menu opened"}
-ROW_LEFT = ("The row [{n}] left the list after the key for {to} was pressed, and the other rows stayed. It is recorded as move {seq}{back}; "
-            "give that number in your reply. Read the list again to see whether the site kept it.")
+ROW_LEFT = ("A fresh look at the list shows the mail [{n}] gone after the key for {to}, and no other mail missing. It is recorded as move "
+            "{seq}{back}; give that number in your reply.")
 CAN_PUT_BACK = ", so the person can put it back"
-ROW_STILL = ("The key for [{n}] had no effect that was seen: its row is still in the list. The site's keyboard shortcuts may be off, the "
-             "page may not have had focus, or the site may have refused it. Do not ask again; no more moves are made in this run. "
-             "Recorded as move {seq}.")
-ROW_OTHER = ("After the key for [{n}] a different row left the list, so a different mail may have left it. Do not ask again; no more "
-             "moves are made in this run. Read the list again, tell the person which rows are gone and to look in {where} for them."
-             " Recorded as move {seq}.")
-ROW_UNPROVED = ("move_email pressed the key for [{n}] and could not see its row leave the list. It may or may not have moved{also}; do "
-                "not ask again, and no more moves are made in this run. Read the list again and look in {where} and in "
-                "the list for it. If nothing moved, the site's keyboard shortcuts may be off. Tell the person. Recorded as move {seq}.")
+ROW_STILL = ("The key for [{n}] was pressed and a fresh look at the list still shows its mail: the site did not keep the move (the site may "
+             "send it later than the wait: look in the list again). Do not ask again; no more moves are made in this run. Recorded as move {seq}.")
+ROW_OTHER = ("After the key for [{n}] a fresh look at the list still shows its mail and is missing a different one, so a different mail may "
+             "have left it. Do not ask again; no more moves are made in this run. Read the list again, tell the person which mails are gone "
+             "and to look in {where} for them. Recorded as move {seq}.")
+ROW_UNPROVED = ("move_email pressed the key for [{n}] and could not prove with a fresh look at the list that its mail left it{also}; it may or "
+                "may not have moved. Do not ask again, and no more moves are made in this run. Read the list again and look in {where} and in "
+                "the list for it. Tell the person. Recorded as move {seq}.")
+REFUSED = "The page was refused these hosts: {hosts}. A site that cannot reach the hosts it needs may show a move and not send it."
+SEE_MOVES = " Tell the person to run: localharness browser moves {name}"
 
 
 APPROVED = "The owner approved moving [{n}], but it was not made: "
@@ -93,47 +91,51 @@ def the_places(place: str) -> str:
 ENDINGS = {"still": ROW_STILL, "other": ROW_OTHER}
 
 
-def held(rows: list[str], after: list[str]) -> bool:
-    """Whether `rows` are in `after` as one block in order, new rows only before it or after it, or with no more rows cut off the end than stand before it."""
-    if not rows or rows[0] not in after:
-        return False
-    p = after.index(rows[0])
-    return after[p:p + len(rows)] == rows or (rows[:len(after) - p] == after[p:] and len(rows) - (len(after) - p) <= p)
+def _missing(before: tuple[str, ...], after: tuple[str, ...], ident: str) -> int:
+    """How many ids of `before` but the moved one are gone from `after`, not counting the last few that new mail pushed off the page."""
+    rest, seen = [i for i in before if i != ident], set(after)
+    tail = next((n for n, i in enumerate(reversed(rest)) if i in seen), len(rest))
+    pushed = tail <= TAIL_MAX and tail < len(rest) and sum(i not in before for i in after) >= tail + (ident not in seen)
+    return sum(i not in seen for i in rest) - tail * pushed
 
 
-def _without(rows: list[str], key: str) -> list[str]:
-    return [r for i, r in enumerate(rows) if i != rows.index(key)] if key in rows else rows
-
-
-def verdict(before: list[str], after: list[str], key: str, failed: bool, clean: bool) -> str:
-    """How a move ended, from the ordered row keys read right before the key and after it: done, still, other or unproved."""
-    if not after or not clean:
+def verdict(before: tuple[str, ...], after: tuple[str, ...], ident: str, clean: bool) -> str:
+    """How a move ended, from the ids of the list before the key and in a fresh look after it: done, still, other or unproved."""
+    if not after or not clean or ident not in before:
         return "unproved"
-    if held(before, after):
-        return "still"
-    if key in after:
-        gone = list((Counter(before) - Counter(after)).elements())
-        return "other" if len(gone) == 1 and held(_without(before, gone[0]), after) else "unproved"
-    return "done" if held(_without(before, key), after) and not failed else "unproved"
+    missing = _missing(before, after, ident)
+    if ident not in after:
+        return "done" if not missing else "unproved"
+    return "still" if not missing else "other" if missing == 1 else "unproved"
 
 
-def _watch(step, page) -> None:
-    """Counts the page's writes to the sign-in's hosts from now on: which are unfinished, and whether one failed or answered 400 or more."""
-    def started(request) -> None:
-        if request.resource_type in ("xhr", "fetch") and request.method != "GET" and (urlsplit(request.url).hostname or "") in step.hosts:
-            step.unfinished.add(request)
+def refused_hosts(hosts) -> list[str]:
+    """At most 8 of the hosts a page was refused that the grant would take, none longer than 63 characters or beginning with a hyphen or a dot."""
+    def fit(h) -> bool:
+        try:
+            return bool(h) and len(h) <= 63 and h[0] not in "-." and bg.host(h) == h
+        except (ValueError, TypeError):
+            return False
 
-    def lost(request) -> None:
-        step.failed |= request in step.unfinished
-        step.unfinished.discard(request)
+    return [h for h in hosts if fit(h)][:8]
 
-    def answered(response) -> None:
-        step.failed |= response.request in step.unfinished and response.status >= 400
 
-    page.on("request", started)
-    page.on("requestfinished", lambda request: step.unfinished.discard(request))
-    page.on("requestfailed", lost)
-    page.on("response", answered)
+def refused_line(hosts) -> str:
+    return REFUSED.format(hosts=", ".join(names)) if (names := refused_hosts(hosts)) else ""
+
+
+async def _gap(page, key: str) -> None:
+    """Waits until the row with `key` is gone from the page and `SETTLE_S` more, at most `MOVE_S`: the site's time to send."""
+    gone = None
+
+    async def settled() -> bool:
+        nonlocal gone
+        await rest_pointer(page)
+        if gone is None and key not in [row_key(r.text) for r in await page_rows(page)]:
+            gone = _now()
+        return gone is not None and _now() >= gone + SETTLE_S
+
+    await _within(MOVE_S, settled, page)
 
 
 async def _key(page, key: str) -> None:
@@ -235,6 +237,29 @@ async def _waited(here: Callable[[], bool], page) -> bool:
     return await _within(STATE_S, now, page)
 
 
+async def _looked(step, api, page, clean: Callable[[], bool], address: str, turn: Turn | None = None) -> tuple[str, ...]:
+    """The ids of the list as a fresh load of `address` shows them, after `turn` when there is one; empty when any step fails or the page is not clean."""
+    here, attr = _listed(step.site, page, clean), step.site.move.id_attr
+    last: tuple[str, ...] = ()
+
+    async def steady() -> bool:
+        nonlocal last
+        await page.wait_for_timeout(POLL_MS)
+        if not here():
+            return False
+        got, same = await page_idents(page, attr), last
+        last = got
+        return bool(got) and got == same
+
+    if not (step.fresh and await step.fresh(address) and await _within(LOOK_S, steady, page)):
+        return ()
+    if turn:
+        last = ()
+        if await turn(api, page, here) or not await _within(LOOK_S, steady, page):
+            return ()
+    return last
+
+
 async def _ticked(step, page, here: Callable[[], bool], rows, at: int) -> str:
     """Ticks row `at` of `rows` through the one click function: empty when exactly that row is ticked, else `moved` or the cause."""
     if (got := await page_state(page)) is None or got.typing or got.dialog or got.all:
@@ -272,27 +297,21 @@ class Moving(Reads):
     folder: Path
     agent: str
     url: str
-    hosts: frozenset[str]
     n: int
     turn: Turn | None = None
     ident: str = ""
     seq: int = 0
     why: str = ""
-    before: list[str] = field(default_factory=list)
-    after: list[str] = field(default_factory=list)
-    unfinished: set = field(default_factory=set)
-    failed: bool = False
+    before: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
     moves = True
 
     @property
     def clicked(self) -> bool:
         return self.ticked or bool(self.turn and self.turn.clicked)
 
-    async def _keys(self, page) -> list[str]:
-        return [row_key(r.text) for r in await page_rows(page)]
-
     async def _go(self, page, ident: str, key: str, word: str, here: Callable[[], bool]) -> str:
-        """Writes the move's line and starts counting the page's writes; the cause `address` when the page is no longer the list, `record` when the line cannot be written."""
+        """Writes the move's line; the cause `address` when the page is no longer the list, `record` when the line cannot be written."""
         if not here():
             return "address"
         try:
@@ -301,7 +320,6 @@ class Moving(Reads):
         except OSError:
             return "record"
         self.pressed = self.place
-        _watch(self, page)
         return ""
 
     async def _run(self, page, clean: Callable[[], bool], api) -> str:
@@ -323,8 +341,8 @@ class Moving(Reads):
         if cause := await _ticked(self, page, here, rows, at[0]):
             return cause if cause == "moved" else self._stop(cause)
         ident = self.ident
-        self.before = await self._keys(page)
-        if self.before.count(self.key) != 1:
+        self.before = await page_idents(page, self.site.move.id_attr)
+        if ident not in self.before:
             return "moved"
         if cause := await _tick_cause(page, self.key):
             return self._stop(cause)
@@ -335,17 +353,11 @@ class Moving(Reads):
             await _key(page, self.site.move.archive_key)
         elif cause := await _menu(page, self.site, self.place, self.key, partial(self._go, page, ident, move.menu_key, self.place, here)):
             return self._stop(cause)
-        least = _now() + SETTLE_S
-
-        async def settled() -> bool:
-            await rest_pointer(page)
-            return _now() >= least and not self.unfinished and self.key not in await self._keys(page)
-
-        await _within(MOVE_S, settled, page)
-        self.failed = self.failed or bool(self.unfinished)
+        await _gap(page, self.key)
         await rest_pointer(page)
-        self.after = await self._keys(page)
-        return verdict(self.before, self.after, self.key, self.failed, clean())
+        turn = Turn(self.site, self.page - 1, self.turn.until, True) if self.turn else None
+        self.after = await _looked(self, api, page, clean, self.url, turn)
+        return verdict(self.before, self.after, ident, clean())
 
     async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
         try:
@@ -357,7 +369,7 @@ class Moving(Reads):
         self.why = ("done" if out.kind == "ok" else out.why or "unproved") if self.pressed else out.why
         if self.seq:
             try:
-                bg.close_move(self.folder, self.seq, {"done": "proved", "other": "other"}.get(self.why, "unproved"))
+                bg.close_move(self.folder, self.seq, {"done": "proved", "other": "other", "still": "still"}.get(self.why, "unproved"))
             except OSError:
                 pass
 
@@ -413,9 +425,12 @@ class Checking(Reads):
 
 def _says(step: Moving, host: str, out: Outcome) -> str | None:
     if step.pressed:
-        also = (", and another mail may also have left" if sum((Counter(step.before) - Counter(step.after)).values()) > 1 else "") if step.after else (
-            ", and the page could not be read after the key, so it cannot tell which rows left")
-        return ENDINGS.get(step.why, ROW_UNPROVED).format(n=step.n, seq=step.seq, where=the_places(step.place), also=also)
+        also = (", and the list changed in other ways" if _missing(step.before, step.after, step.ident) else "") if step.after else (
+            ", and the list could not be read again after the key")
+        line = ENDINGS.get(step.why, ROW_UNPROVED).format(n=step.n, seq=step.seq, where=the_places(step.place), also=also)
+        if step.why == "other" or not (hosts := refused_line(out.refused)):
+            return line
+        return f"{line} {hosts}{SEE_MOVES.format(name=step.folder.name)}"
     if step.stopped == "record":
         return RECORD_LOST
     if out.why == "limit":
@@ -440,23 +455,32 @@ class MoveEmailTool(AccountReadTool):
             description=(f"Move one conversation of a list you read with account_read in this run to one of the places the person allowed: "
                          f"{', '.join(places)} (slow). Give the number shown as [n] in front of its row and the place. The harness ticks "
                          "that one row and presses the site's own key; it creates nothing. A move it cannot prove is not repeated. You "
-                         f"can call it {bg.MOVE_CALLS} times in a run. Say in your reply which mails you moved and where, each with the "
-                         f"move number the answer gives.{pages}{WITHHOLDS if grant and grant.withhold else ''}"),
+                         f"can call it {bg.MOVE_CALLS} times in a run. When you have finished, list in your reply every mail you moved, each with "
+                         f"its move number, and every one you could not move, so the person can have one put back.{pages}{WITHHOLDS if grant and grant.withhold else ''}"),
             parameters={"type": "object", "properties": {
                 "n": {"type": "integer", "description": "The number shown as [n] in front of the row to move."},
                 "to": {"type": "string", "description": "The place to move it to.", **({"enum": list(places)} if places else {})}},
                 "required": ["n", "to"]},
             destructive=True, estimated_tokens=200)
 
+    def _refused(self, n: Any, to: Any) -> Refused | None:
+        """What a call to move `n` to `to` would be refused with, before it ticks or presses anything."""
+        numbers, grant = self._numbers, bg.read_grant(self._folder, self._agent)
+        known = numbers.row.get(n) if type(n) is int else None
+        if grant is None or not grant.places or (known and not plain_url(grant.sites, known[0])):
+            return Refused(NO_MOVE.format(name=self.sign_in), None, True)
+        if bg.lost(self._folder):
+            return Refused(RECORD_LOST, None, False)
+        return numbers.refusal(n, to, grant.places, bg.moved_since(self._folder))
+
+    def review_unshown(self, params: dict) -> str:
+        return got.line if (got := self._refused(params.get("n"), params.get("to"))) else ""
+
     def review_card(self, params: dict) -> str | None:
-        grant, numbers, n, to = bg.read_grant(self._folder, self._agent), self._numbers, params.get("n"), params.get("to")
-        if not (grant and type(n) is int and n in numbers.row and n in numbers.live and numbers.lines.get(n) and type(to) is str and to in grant.places):
+        n, to = params.get("n"), params.get("to")
+        if self._refused(n, to) is not None:
             return None
-        try:
-            bg.place_ok(to)
-        except ValueError:
-            return None
-        text = ": ".join(w for w in map(_plain, numbers.lines[n]) if w)
+        text = ": ".join(w for w in map(_plain, self._numbers.lines.get(n, ())) if w)
         return CARD.format(agent=self._agent, n=n, to=to, text=text) if text else None
 
     def review_hint(self) -> str:
@@ -473,21 +497,17 @@ class MoveEmailTool(AccountReadTool):
         until, numbers, grant = _now() + self.timeout_s, self._numbers, bg.read_grant(self._folder, self._agent)
         known = numbers.row.get(n) if type(n) is int else None
         host = urlsplit(known[0]).hostname or "" if known else bg.split_site(grant.sites[0])[0] if grant else ""
-        if grant is None or not grant.places or (known and not plain_url(grant.sites, known[0])):
-            await self._record(host, "refused-url")
-            return self.err(NO_MOVE.format(name=self.sign_in))
-        if bg.lost(self._folder):
-            return self.err(RECORD_LOST)
-        if isinstance(got := numbers.ask_move(n, to, grant.places, bg.moved_since(self._folder)), Refused):
+        if got := self._refused(n, to):
             if got.record:
                 await self._record(host, "refused-url")
             return self.err(got.line, error_type=got.error_type or "execution_error")
+        got = numbers.ask_move(n, to, grant.places, bg.moved_since(self._folder))
         site = entry(numbers.sites, host)
-        step = Moving(got.key, to, site, got.page, self._folder, self._agent, got.address, grant.hosts, n,
+        step = Moving(got.key, to, site, got.page, self._folder, self._agent, got.address, n,
                       Turn(site, got.page - 1, until, host in numbers.usable) if got.page > 1 else None)
         try:
             return await self._through(grant, got.address, 0, FETCH_MAX_CHARS, until, str, step=step, says=partial(_says, step, host), page=got.page,
-                                       reserved=(got.page - 1, 0), turn=step.turn, n=n)
+                                       reserved=(2 * (got.page - 1), 0), turn=step.turn, n=n)
         finally:
             if step.pressed:
                 numbers.after(n, step.why)
@@ -513,13 +533,12 @@ class PuttingBack(Reads):
     place: str = field()
     site: Site
     expect: str
-    hosts: frozenset[str]
+    list: str
     changed: bool = False
-    unfinished: set = field(default_factory=set)
-    failed: bool = False
 
-    async def _run(self, page, clean: Callable[[], bool]) -> str:
+    async def _run(self, api, page, clean: Callable[[], bool]) -> str:
         move = self.site.move
+
         def viewing() -> bool:
             base, fragment = urldefrag(page.url)
             return clean() and asked(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)
@@ -550,40 +569,24 @@ class PuttingBack(Reads):
 
         if not await _within(STATE_S, shown, page):
             return self._stop(cause)
-        before = [row_key(r.text) for r in await page_rows(page)]
 
         async def sent() -> str:
             if not viewing():
                 return "view"
             self.pressed = self.place
-            _watch(self, page)
             return ""
 
         if cause := await _menu(page, self.site, move.back_entry, key, sent):
             return self._stop("selection" if cause in ("state", "box") else cause)
 
-        async def changed() -> bool:
-            await rest_pointer(page)
-            count, now = await box_by_ident(page, move.id_attr, self.ident)
-            after = [row_key(r.text) for r in await page_rows(page)]
-            if not clean():
-                return False
-            if not count:
-                return held(_without(before, key), after)
-            at, text = before.index(key), None if now is None else await box_text(now)
-            return text is not None and row_key(text) != key and len(after) == len(before) and after[:at] + after[at + 1:] == before[:at] + before[at + 1:]
-
-        async def settled() -> bool:
-            return not self.unfinished and await changed()
-
-        await _within(MOVE_S, settled, page)
-        self.failed = self.failed or bool(self.unfinished)
-        self.changed = await changed()
+        await _gap(page, key)
+        await rest_pointer(page)
+        self.changed = self.ident in await _looked(self, api, page, clean, self.list)
         return "done"
 
     async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
         try:
-            return await self._run(page, clean)
+            return await self._run(api, page, clean)
         except api.Error:
             return "unproved" if self.pressed else self._stop(self.stopped or "state")
 
@@ -622,7 +625,7 @@ def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, site: 
     if site is None or (url := view_url(site, line)) is None:
         return NO_WAY.format(seq=seq, place=place), False
     browser, held_lock = bg.trusted_browser(grant.browser, config_dir), bg.lock(folder)
-    step = PuttingBack(line["id"], place, site, urldefrag(url)[1], grant.hosts)
+    step = PuttingBack(line["id"], place, site, urldefrag(url)[1], line["list"])
     with held_lock:
         out = asyncio.run(guarded_visit(folder, grant, browser, url, sandbox, PUT_S, step, (place,)))
         if out is None:
@@ -632,10 +635,8 @@ def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, site: 
         if out.kind == "lapsed":
             return LAPSED.format(name=grant.name) + " Nothing was done.", False
         if out.kind == "ok":
-            if step.failed:
-                return WRITE_FAILED.format(seq=seq, place=place), False
             if not step.changed:
-                return UNCHANGED.format(seq=seq, place=place), False
+                return UNSEEN_BACK.format(seq=seq, place=place), False
             if line.get("result") != "proved":
                 return UNPROVED_BACK.format(seq=seq), False
             try:

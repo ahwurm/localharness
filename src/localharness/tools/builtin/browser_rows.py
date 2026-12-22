@@ -82,15 +82,29 @@ ROWS_INIT = r"""
   const get = Map.prototype.get, tag = own(Element.prototype, 'tagName').get, kind = own(HTMLInputElement.prototype, 'type').get;
   const off = own(HTMLInputElement.prototype, 'disabled').get, only = own(HTMLInputElement.prototype, 'readOnly').get;
   const plain = e => apply(tag, e, []) === 'INPUT' && (apply(kind, e, []) === 'text' || apply(kind, e, []) === 'search') && !apply(off, e, []) && !apply(only, e, []);
-  fixed('__lh_values', (row, name) => {
+  const value = (row, name) => {
     const named = apply(within, row, ['[' + name + ']']);
-    let value = null;
+    let found = null;
     for (let i = 0, m = apply(size, named, []); i < m; i++) {
       const v = apply(attr, named[i], [name]);
-      if (value === null) value = v;
-      else if (v !== value) return 'several';
+      if (found === null) found = v;
+      else if (v !== found) return 'several';
     }
-    return value === null ? 'none' : value;
+    return found === null ? 'none' : found;
+  };
+  fixed('__lh_values', value);
+  fixed('__lh_idents', asked => {
+    let name = '';
+    try { name = parse(asked); } catch (e) {}
+    if (typeof name !== 'string') return 'null';
+    let out = '', bad = false;
+    rows(ROW_MAX, (e, t, k) => {
+      const v = value(e, name);
+      if (v === 'several') bad = true;
+      else if (v !== 'none') out += (out ? ',' : '') + quote(v);
+      return bad || k + 1 >= ROWS_MAX;
+    });
+    return bad ? 'null' : '[' + out + ']';
   });
   const each = Map.prototype.forEach;
   fixed('__lh_holder', asked => {
@@ -161,6 +175,7 @@ _ROWS = "() => window.__lh_rows()"
 _LINK = "asked => window.__lh_link(asked)"
 _BOX = "asked => window.__lh_box(asked)"
 _VALUES = "(row, name) => window.__lh_values(row, name)"
+_IDENTS = "asked => window.__lh_idents(asked)"
 _HOLDER = "() => window.__lh_holder({asked})"
 _STATE = "() => window.__lh_state()"
 _MENU = "() => window.__lh_menu()"
@@ -184,6 +199,15 @@ async def page_rows(page) -> tuple[Row, ...]:
         return tuple(Row(*r) for r in got) if ok else ()
     except Exception:  # noqa: BLE001
         return ()
+
+
+async def page_idents(page, attr: str) -> tuple[str, ...]:
+    """The ids of the page's rows that have one, in the page's order; none when a row's elements disagree, an id is bad or repeats, or the page cannot say."""
+    try:
+        got = json.loads(await asyncio.wait_for(page.evaluate(_IDENTS, json.dumps(attr)), 5)) if ATTR.fullmatch(attr) else None
+    except Exception:  # noqa: BLE001
+        return ()
+    return tuple(got) if type(got) is list and all(type(i) is str and IDENT.fullmatch(i) for i in got) and len(set(got)) == len(got) else ()
 
 
 async def page_link(page, index: int, text: str):
