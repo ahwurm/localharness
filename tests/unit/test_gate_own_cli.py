@@ -23,6 +23,8 @@ MODES = ("guarded", "trusted", "auto", "unattended", "read-only")
 OPEN_MODES = MODES[:-1]
 
 DENIED = (
+    "localharness browser move google --check",
+    "localharness browser move google --agent mail-reader --check",
     "localharness plugins enable dispatch --set discord.allow=1",
     "localharness components set dispatch.discord.allow 1",
     "localharness",

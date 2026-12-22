@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from localharness.tools.builtin.browser_expand import Turn
-from localharness.tools.builtin.browser_move import Moving, PuttingBack
+from localharness.tools.builtin.browser_move import Checking, Moving, PuttingBack
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
 from localharness.tools.builtin.browser_rows import box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key
@@ -460,3 +460,39 @@ async def test_an_input_outside_the_box_or_not_focused_is_not_the_field_and_a_pa
     assert (await page_menu(v.page)).field is False
     await v.page.evaluate("document.getElementById('f').type = 'text'")
     assert (await page_menu(v.page)).field is True
+
+
+# --- the check of the menu key ----------------------------------------------------------------------------
+
+async def checked(lab, html: str):
+    v = await opened(lab, html)
+    await rest_pointer(v.page)
+    step = Checking(site())
+    return v, step, await step(lab.api, v.page, v.clean)
+
+
+async def test_a_check_on_a_list_whose_shortcuts_are_on_opens_the_menus_field_and_closes_it_and_reaches_nothing_else(lab):
+    v, step, got = await checked(lab, page(ROWS))
+    log_ = await log(v)
+    assert (got, step.seen) == ("done", "") and log_["keys"] == ["m", "Escape"] and log_["clicks"] == ["checkbox"] and log_["inputs"] == []
+    untouched(log_, {"m", "Escape"})
+    assert len(await page_rows(v.page)) == 4 and (await page_menu(v.page)).field is False
+
+
+async def test_a_check_on_a_list_whose_shortcuts_are_off_sees_no_menu_and_still_closes(lab):
+    v, step, got = await checked(lab, page(ROWS).replace("e.key === 'm' && !typed()", "e.key === 'no-such-key' && !typed()"))
+    log_ = await log(v)
+    assert (got, step.seen) == ("menu", "menu") and log_["keys"] == ["m", "Escape"] and log_["inputs"] == []
+
+
+async def test_a_check_on_a_list_with_one_row_is_no_mail_and_ticks_and_presses_nothing(lab):
+    v, step, got = await checked(lab, page(row(ID, 1)))
+    log_ = await log(v)
+    assert got == "nomail" and log_["keys"] == [] and log_["clicks"] == []
+
+
+async def test_a_check_on_a_menu_that_shows_but_whose_field_never_takes_focus_is_field(lab):
+    html = page(ROWS, entries=("Make one", "Taxes")).replace("field.focus(); show('');", "show('');")
+    v, step, got = await checked(lab, html)
+    log_ = await log(v)
+    assert (got, step.seen) == ("field", "field") and log_["keys"] == ["m", "Escape"] and log_["inputs"] == [] and "Enter" not in log_["keys"]

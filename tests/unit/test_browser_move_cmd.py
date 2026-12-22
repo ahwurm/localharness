@@ -77,6 +77,7 @@ def test_a_yes_at_a_terminal_gives_one_reader_the_places_and_says_how_to_take_th
     got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive")
     assert got.exit_code == 0, got.output
     assert got.output.splitlines() == [*question(cfg), "Sign-in google now lets mail-reader move mails to archive, from the next time it is asked. "
+                                       "To see whether its keys act: localharness browser move google --agent mail-reader --check. "
                                        "To take it back: localharness browser move google --agent mail-reader --off"]
     assert desk.asked == [(ASK, False)] and [g.places for g in bg.read_grants(folder)] == [(), ("archive",)]
     audit = desk.audit.read_text()
@@ -92,7 +93,8 @@ def test_a_reader_that_is_alone_is_named_without_the_option_and_a_no_changes_not
     assert got.exit_code == 1 and got.output.splitlines()[-1] == "Nothing changed." and places(folder, "calendar-reader") == ()
     desk.says = True
     assert run(cfg, "move", "google", "--place", "archive").output.splitlines()[-1] == (
-        "Sign-in google now lets calendar-reader move mails to archive, from the next time it is asked. To take it back: "
+        "Sign-in google now lets calendar-reader move mails to archive, from the next time it is asked. To see whether its keys act: "
+        "localharness browser move google --check. To take it back: "
         "localharness browser move google --off")
 
 
@@ -510,3 +512,90 @@ def test_moves_for_a_reader_with_none_names_the_reader_and_the_footer_needs_a_vi
     assert "To put one back" not in run(cfg, "moves", "google").output
     (cfg / "config.yaml").write_text(LABELS)
     assert "To put one back: localharness browser put-back google 1" in run(cfg, "moves", "google").output
+
+
+# --- the check of the menu key ---------------------------------------------------------------------------
+
+@pytest.fixture
+def checking(desk, cfg, monkeypatch):  # noqa: F811
+    from localharness.tools.builtin import browser_move
+
+    folder = two(cfg, places=("archive",))
+    (cfg / "config.yaml").write_text(LABELS)
+    desk.checked, desk.got, desk.folder = [], browser_move.Checked("done", count=9), folder
+    monkeypatch.setattr(browser_move, "check_keys", lambda base, f, grant, site, address, sandbox=True: (desk.checked.append((grant.agent, address)), desk.got)[1])
+    return desk
+
+
+PLAN = ("Checking sign-in google: it will load https://mail.example/mail/inbox, tick the first mail below the list's first row, press m to open the menu, "
+        "and close it with Escape. It presses no other key, chooses nothing and moves nothing.")
+
+
+def test_a_check_needs_a_terminal_and_stands_alone_and_a_reader_with_no_place_is_asked_to_get_one_first(checking, cfg):
+    for extra in (("--place", "archive"), ("--off",)):
+        assert run(cfg, "move", "google", "--agent", MAIL, "--check", *extra).output == "Give --check alone, not with --place or --off.\n"
+    checking.there = False
+    assert run(cfg, "move", "google", "--agent", MAIL, "--check").output == "Checking the site's keys needs you at a terminal, with no pipe on its input or output.\n"
+    checking.there = True
+    assert run(cfg, "move", "google", "--agent", "calendar-reader", "--check").output == (
+        "Sign-in google has no place for calendar-reader yet; give it one first: localharness browser move google --place archive\n")
+    assert run(cfg, "move", "google", "--check").output.startswith("Sign-in google has 2 readers") and checking.checked == []
+
+
+@pytest.mark.parametrize("config, line", [
+    (None, "your config has no entry for mail.example"), (NO_MOVE, "the entry for mail.example has none: add a move part"),
+    ("browser: {site_entries: 3}", "your config's browser section is not valid, so run localharness doctor")])
+def test_a_check_refuses_with_the_three_refusals_of_move_before_anything_is_loaded(checking, cfg, config, line):
+    (cfg / "config.yaml").write_text(config or "{}\n")
+    got = run(cfg, "move", "google", "--agent", MAIL, "--check")
+    assert got.exit_code == 1 and line in got.output and checking.checked == []
+
+
+@pytest.mark.parametrize("got, code, last", [
+    (("done", "", 9), 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key m gave the menu's field focus (9 entries were read), and the check closed it "
+                         "with Escape. Whether the site marks a highlighted entry cannot be seen without typing, so the entries and the archive key were not tried. "
+                         "Nothing was chosen, moved or recorded."),
+    (("field", "", 0), 1, "The menu key m opened a menu but the harness saw no text field take focus. The shortcuts seem to work; nothing in your entry sets the field, "
+                          "so this site's menu may need a change in the harness. Nothing was chosen, moved or recorded."),
+    (("menu", "", 0), 1, "The menu key m did nothing that was seen: no menu showed within the wait. The site's keyboard shortcuts are probably off, or m is not the site's "
+                         "menu key: turn the shortcuts on in the site's settings (docs/plugins/browser.md, \"Moving one mail\") and compare menu_key in your entry, then run "
+                         "this check again. Nothing was chosen, moved or recorded."),
+    (("nomail", "", 0), 2, "The check could not run: no second row that is a mail was seen. Nothing was ticked."),
+    (("failed", "", 0), 2, "The check could not run: the page could not be loaded. Nothing was done."),
+    (("lapsed", "", 0), 2, "Sign-in google has lapsed. Sign in again on the machine: localharness browser login google Nothing was done."),
+    (("cause", "box", 0), 2, "The check could not run: no single tick box was found in the row, or its tick did not show. read the row's tick box in the developer tools: "
+                             "it needs role checkbox and an aria-checked that a click sets"),
+    (("cause", "id", 0), 2, 'The check could not run: no one id was read from the row: no element has id_attr "data-thread", its elements carry different values, or the '
+                            "value does not fit. compare id_attr with an attribute of the row in the developer tools"),
+])
+def test_each_ending_of_a_check_prints_its_line_and_its_exit_status_and_one_audit_entry_and_moves_and_records_nothing(checking, cfg, got, code, last):
+    from localharness.tools.builtin import browser_move
+
+    checking.got = browser_move.Checked(got[0], got[1], got[2])
+    before = bg.read_grants(checking.folder)
+    result = run(cfg, "move", "google", "--agent", MAIL, "--check")
+    lines = result.output.splitlines()
+    assert result.exit_code == code and lines[0] == PLAN and len(lines) == 2 and lines[1] == last
+    assert checking.checked == [(MAIL, "https://mail.example/mail/inbox")] and bg.read_grants(checking.folder) == before
+    assert not (checking.folder / "moves.jsonl").exists() and '"check":"menu"' in checking.audit.read_text() and '"key":"m"' in checking.audit.read_text()
+
+
+def test_the_audit_entry_of_a_check_holds_its_result_and_no_text(checking, cfg):
+    run(cfg, "move", "google", "--agent", MAIL, "--check")
+    assert '"result":"acts"' in checking.audit.read_text()
+
+
+def test_a_sign_in_in_use_or_changed_is_could_not_run_and_writes_no_audit_entry(checking, cfg, monkeypatch):
+    from localharness.core.filelock import LockHeld
+    from localharness.tools.builtin import browser_move
+
+    def busy(*a, **k):
+        raise LockHeld("")
+
+    monkeypatch.setattr(browser_move, "check_keys", busy)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--check")
+    assert got.exit_code == 2 and got.output.splitlines()[-1] == "Sign-in google is in use by a login window or a read; try again when it ends."
+    monkeypatch.setattr(browser_move, "check_keys", lambda *a, **k: browser_move.Checked("changed"))
+    got = run(cfg, "move", "google", "--agent", MAIL, "--check")
+    assert got.exit_code == 2 and got.output.splitlines()[-1] == "Sign-in google changed while you were reading; nothing was checked. Run the command again."
+    assert not checking.audit.exists() or '"check"' not in checking.audit.read_text()

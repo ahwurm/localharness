@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote_plus, urldefrag, urlsplit
 
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import _SAME, VIEW_S, Refused, Turn, click_once
-from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, asked, entry, listed, turn_line
+from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, asked, entry, listed, lists_plain, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import (
     box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key)
@@ -168,6 +169,18 @@ async def _select(step, page, find, key: str, attr: str, ident: str, clean: Call
     return veto or ("address" if why == "shut" else why)
 
 
+async def _fielded(page) -> bool:
+    return bool((now := await page_menu(page)) and now.field)
+
+
+async def _open(page, site: Site) -> str:
+    """Presses the menu key and waits for the menu's field to take focus: empty when it did, `field` when a menu showed without one, `menu` when none showed."""
+    await _key(page, site.move.menu_key)
+    if await _within(MENU_S, partial(_fielded, page), page):
+        return ""
+    return "field" if (now := await page_menu(page)) and now.entries else "menu"
+
+
 async def _menu(page, site: Site, place: str, key: str, before_enter: Callable[[], Awaitable[str]]) -> str:
     """Presses `Enter` only while exactly one entry equals `place` and is highlighted; empty once pressed, else the cause."""
     async def close(cause: str) -> str:
@@ -177,14 +190,10 @@ async def _menu(page, site: Site, place: str, key: str, before_enter: Callable[[
     async def chosen() -> bool:
         return bool((now := await page_menu(page)) and now.field and now.entries.count(place) == 1 and now.active == place)
 
-    async def fielded() -> bool:
-        return bool((now := await page_menu(page)) and now.field)
-
     async def ready() -> str:
         return "" if await chosen() else "entry"
 
-    await _key(page, site.move.menu_key)
-    if not await _within(MENU_S, fielded, page):
+    if await _open(page, site):
         return await close("menu")
     await page.keyboard.insert_text(place)
     if not await _within(MENU_S, chosen, page):
@@ -196,6 +205,43 @@ async def _menu(page, site: Site, place: str, key: str, before_enter: Callable[[
         return await close(cause)
     await _key(page, CHOOSE)
     return ""
+
+
+def _listed(site: Site, page, clean: Callable[[], bool]) -> Callable[[], bool]:
+    return lambda: clean() and listed(site, page.url)
+
+
+async def _waited(here: Callable[[], bool], page) -> bool:
+    async def now() -> bool:
+        return here()
+
+    return await _within(STATE_S, now, page)
+
+
+async def _ticked(step, page, here: Callable[[], bool], rows, at: int) -> str:
+    """Ticks row `at` of `rows` through the one click function: empty when exactly that row is ticked, else `moved` or the cause."""
+    if (got := await page_state(page)) is None or got.typing or got.dialog or got.all:
+        return "state"
+    if not rows[at].opens:
+        return "box"
+    key, attr, find = row_key(rows[at].text), step.site.move.id_attr, partial(page_box, page, at, rows[at].text)
+    if isinstance(box := await find(), str):
+        return "box"
+    if not bg.IDENT.fullmatch(ident := await ident_of(box, attr)):
+        return "id"
+    step.ident = ident
+    if why := await _select(step, page, find, key, attr, ident, here):
+        return why
+    cause = "state"
+
+    async def shown() -> bool:
+        nonlocal cause
+        cause = await _tick_cause(page, key)
+        return not cause
+
+    if not await _within(STATE_S, shown, page):
+        return cause
+    return "" if here() else "address"
 
 
 @dataclass
@@ -248,43 +294,18 @@ class Moving(Reads):
             return why
         if self.turn and self.turn.until - _now() < TAIL_S:
             return "slow"
-        def here() -> bool:
-            return clean() and listed(self.site, page.url)
-
-        async def waiting() -> bool:
-            return here()
-
-        if not (bg.list_ok(self.url) and await _within(STATE_S, waiting, page)):
+        here = _listed(self.site, page, clean)
+        if not (bg.list_ok(self.url) and await _waited(here, page)):
             return self._stop("address")
         if len(bg.moved_since(self.folder)) >= bg.MOVES_DAY:
             return "limit"
-        if (got := await page_state(page)) is None or got.typing or got.dialog or got.all:
-            return self._stop("state")
         rows = await page_rows(page)
         at = [i for i, row in enumerate(rows) if row_key(row.text) == self.key]
         if len(at) != 1:
             return "moved"
-        if not rows[at[0]].opens:
-            return self._stop("box")
-        find = partial(page_box, page, at[0], rows[at[0]].text)
-        if isinstance(box := await find(), str):
-            return self._stop("box")
-        if not bg.IDENT.fullmatch(ident := await ident_of(box, self.site.move.id_attr)):
-            return self._stop("id")
-        self.ident = ident
-        if why := await _select(self, page, find, self.key, self.site.move.id_attr, ident, here):
-            return why if why == "moved" else self._stop(why)
-        cause = "state"
-
-        async def shown() -> bool:
-            nonlocal cause
-            cause = await _tick_cause(page, self.key)
-            return not cause
-
-        if not await _within(STATE_S, shown, page):
-            return self._stop(cause)
-        if not here():
-            return self._stop("address")
+        if cause := await _ticked(self, page, here, rows, at[0]):
+            return cause if cause == "moved" else self._stop(cause)
+        ident = self.ident
         self.before = await self._keys(page)
         if self.before.count(self.key) != 1:
             return "moved"
@@ -326,6 +347,47 @@ class Moving(Reads):
     def finish(self, out: Outcome) -> ToolResult:
         back = CAN_PUT_BACK if view_url(self.site, {"list": self.url, "id": self.ident, "place": self.place}) else ""
         return ToolResult(output=ROW_LEFT.format(n=self.n, to=self.place, seq=self.seq, back=back), success=True)
+
+
+@dataclass
+class Checking(Reads):
+    """The step of a visit that ticks the first mail below the list's first row, presses the entry's menu key and closes the menu; `seen` is what the key did."""
+
+    site: Site
+    ident: str = ""
+    seen: str = ""
+    count: int = 0
+    opened: bool = False
+
+    async def _run(self, page, clean: Callable[[], bool]) -> str:
+        here, rows, at = _listed(self.site, page, clean), [], 0
+        if not await _waited(here, page):
+            return self._stop("address")
+
+        async def second() -> bool:
+            nonlocal rows, at
+            rows = await page_rows(page)
+            at = next((i for i, row in enumerate(rows) if i and row.opens), 0)
+            return at > 0
+
+        if not await _within(STATE_S, second, page):
+            return "nomail"
+        if cause := await _ticked(self, page, here, rows, at):
+            return self._stop("box" if cause == "moved" else cause)
+        self.opened = True
+        self.seen = await _open(page, self.site)
+        self.count = len(now.entries) if (now := await page_menu(page)) else 0
+        await _key(page, CLOSE)
+        return self.seen or "done"
+
+    async def __call__(self, api, page, clean: Callable[[], bool]) -> str:
+        try:
+            return await self._run(page, clean)
+        except api.Error:
+            if self.opened:
+                with contextlib.suppress(api.Error):
+                    await _key(page, CLOSE)
+            return self._stop(self.stopped or ("box" if self.ticked else "state"))
 
 
 def _says(step: Moving, host: str, out: Outcome) -> str | None:
@@ -482,6 +544,35 @@ class PuttingBack(Reads):
             return await self._run(page, clean)
         except api.Error:
             return "unproved" if self.pressed else self._stop(self.stopped or "state")
+
+
+class Checked(NamedTuple):
+    kind: str
+    cause: str = ""
+    count: int = 0
+
+
+def check_address(grant: bg.Grant, site: Site) -> str | None:
+    """The first of the entry's plain list addresses that the grant's pages cover."""
+    return next((a for a in sorted(lists_plain(site)) if plain_url(grant.sites, a)), None)
+
+
+def check_keys(config_dir: Path, folder: Path, grant: bg.Grant, site: Site, address: str, sandbox: bool = True) -> Checked:
+    """Runs the check of the menu key under the sign-in's lock; BrowserRefused, LockHeld and FileNotFoundError as `bg.trusted_browser` and `bg.lock` raise them."""
+    browser, held_lock, step = bg.trusted_browser(grant.browser, config_dir), bg.lock(folder), Checking(site)
+    with held_lock:
+        out = asyncio.run(guarded_visit(folder, grant, browser, address, sandbox, PUT_S, step, ("archive",)))
+    if out is None:
+        return Checked("changed")
+    if out.kind == "in-use":
+        raise LockHeld("")
+    if out.kind == "lapsed":
+        return Checked("lapsed")
+    if out.kind == "ok":
+        return Checked("done", count=step.count)
+    if out.why in ("field", "menu", "nomail"):
+        return Checked(out.why)
+    return Checked("cause", step.stopped) if out.why == "shut" and step.stopped else Checked("failed")
 
 
 def put_back(config_dir: Path, folder: Path, grant: bg.Grant, line: dict, site: Site | None, sandbox: bool = True) -> tuple[str, bool]:

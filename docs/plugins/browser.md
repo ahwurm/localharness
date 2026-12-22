@@ -161,7 +161,7 @@ A reader that you allow can move one conversation of a list it has read to a pla
 
 **The harness ships no site's entry**, so `localharness browser move` refuses every sign-in until you write one. To write the move part, in order:
 
-1. Turn the site's keyboard shortcuts on (a setting of the site).
+1. Turn the site's keyboard shortcuts on (a setting of the site). Then run `localharness browser move <name> --check`: it ticks one mail, presses the menu key and closes the menu, and says whether the key acted.
 2. Copy each value from your own browser: the key the site's own help names for archive and for opening its move menu, the attribute that names a conversation (read in the developer tools; it may sit on more than one element of a row, if they all carry the same id), the menu's entry that sends a mail back, the names of the site's own entries that must never be a place, and, optionally, the view addresses. A wrong view only makes a later put-back say it did not find the mail, but a malformed one turns the whole browser plugin off until it is fixed.
 3. Put it under the site's entry in `~/.localharness/config.yaml`; quote the single-character keys. A key is one of the lower-case letters, digits and a few marks (`# ! ? / . , * = -`), never a chord, a named key or an upper-case letter, and the two keys differ.
 
@@ -205,6 +205,8 @@ Let mail-reader move mails to these places? [y/N]
 ```
 
 When a place other than `archive` is listed the question also names the menu key, `Enter` and `Escape` inside the menu, the entry's menu word that puts a mail back, the names the entry refuses, and that a label is up to 40 letters, digits, spaces and `. _ -`. The keys are the entry's at the time of the yes; an entry edited afterwards changes what is pressed, and the record shows it.
+
+**What the check does not say.** `move <name> --check` needs a reader that already has a place and a list with at least two mails. It ticks the first mail below the list's first row, presses the entry's menu key once and closes the menu with `Escape`; it chooses nothing, moves nothing and records no move, and the day's count does not change. It says that the menu key acted, not that the archive key acts, nor that the menu's entries can be reached, and it cannot see a later change of the site's setting. A menu that opens without a text field the harness can see is told as its own line (the shortcuts seem to work); no menu at all is told as probably off. It needs you at a terminal.
 
 **The tool** is `move_email(n, to)`. `n` is a number that `account_read` showed as `[n]` in this run and `to` is one of your places. The harness loads the list, clicks the older-items button as many times as the row's page needs (inside the click budget of Reading further pages of a list), ticks that row's own tick box, checks that this row and no other box on the page is ticked and that nothing is typed in or open as a dialog, writes the record, presses the entry's key, and checks that the row left the list and the rows that stayed kept their order. It clicks nothing but the older-items button and tick boxes and presses only the entry's two keys and `Enter` and `Escape` inside the menu. The one text it ever types is a label's name, into the menu's own field. The agent gives no selector, key, position or address. The yes covers a mail the agent names, not each one.
 

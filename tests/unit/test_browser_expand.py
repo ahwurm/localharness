@@ -1455,10 +1455,12 @@ def test_a_click_is_made_in_exactly_one_function_on_one_line_and_the_opening_the
     found = [(name, *call) for name, tree in trees().items() for call in calls(tree, "click")]
     assert {(name, fn) for name, fn, _ in found} == {("browser_expand", "click_once")} and len({line for *_, line in found}) == 1
     for module, owner, through in (("browser_expand", "Opening", "click_once"), ("browser_expand", "Turn", "click_once"),
-                                   ("browser_move", "Moving", "_select"), ("browser_move", "PuttingBack", "_select")):
+                                   ("browser_move", "Moving", "_ticked"), ("browser_move", "Checking", "_ticked"), ("browser_move", "PuttingBack", "_select")):
         cls = next(n for n in trees()[module].body if isinstance(n, ast.ClassDef) and n.name == owner)
         assert any(isinstance(n, ast.Name) and n.id == through for n in ast.walk(cls)), owner
     select = next(n for n in trees()["browser_move"].body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_select")
+    ticked = next(n for n in trees()["browser_move"].body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_ticked")
+    assert any(isinstance(n, ast.Name) and n.id == "_select" for n in ast.walk(ticked))
     assert any(isinstance(n, ast.Name) and n.id == "click_once" for n in ast.walk(select))
     tree = trees()["browser_expand"]
     once = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "click_once")
@@ -1618,3 +1620,12 @@ def test_the_docs_say_an_address_carries_its_fragment_and_where_to_look_when_a_t
             ". _ ~ - between slashes, at most 80 characters with the fragment, and up to four of them; never a ? part.") in docs
     assert ("If a page turn stops before its first click, compare the entry's list address with the address bar once the list has loaded: a # part the "
             "site adds must be in the entry.") in docs
+
+
+def test_the_check_and_its_helpers_name_neither_the_choose_key_nor_the_archive_key_nor_the_typed_text_nor_the_record():
+    tree = trees()["browser_move"]
+    parts = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef | ast.AsyncFunctionDef | ast.FunctionDef) and n.name in {"Checking", "_open", "_ticked"}]
+    assert {p.name for p in parts} == {"Checking", "_open", "_ticked"}
+    for part in parts:
+        names = {n.id for n in ast.walk(part) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(part) if isinstance(n, ast.Attribute)}
+        assert not names & {"CHOOSE", "archive_key", "insert_text", "open_move", "close_move", "back_move", "edit_move"}, part.name

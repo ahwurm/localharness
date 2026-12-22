@@ -610,6 +610,17 @@ def _forget_reader(base: Path, folder: Path, agent: str, gone: bg.Grant | None) 
         typer.echo(UNREADABLE.format(name=name))
 
 
+def _readers_of(folder: Path, name: str, agent: str | None) -> tuple[tuple[bg.Grant, ...], bg.Grant | None]:
+    """The sign-in's readers and the one `agent` names, or the only one when none is named; the command stops when the sign-in or the agent is not there."""
+    shown = bg.read_grants(folder)
+    if not shown:
+        _fail(UNREADABLE.format(name=name) if (folder / "grant.json").exists() else f"There is no sign-in named {name}.")
+    mine = next((g for g in shown if g.agent == agent), shown[0] if len(shown) == 1 and not agent else None)
+    if agent and mine is None:
+        _fail(f"{agent} is not a reader of sign-in {name}: {', '.join(g.agent for g in shown)}.")
+    return shown, mine
+
+
 def _change(name: str, agent: str | None, config_dir: str | None, change: Callable[[bg.Grant], bg.Grant] | None, *,
             same: Callable[[bg.Grant], str], terminal: str, question: Callable[[bg.Grant, bg.Grant], list[str]],
             prompt: Callable[[bg.Grant, bg.Grant], str], said: Callable[[bg.Grant, bool], list[str]],
@@ -619,12 +630,7 @@ def _change(name: str, agent: str | None, config_dir: str | None, change: Callab
 
     base = resolve_config_dir(config_dir)
     folder = bg.folder(base, _valid(bg.name_ok, name))
-    shown = bg.read_grants(folder)
-    if not shown:
-        _fail(UNREADABLE.format(name=name) if (folder / "grant.json").exists() else f"There is no sign-in named {name}.")
-    mine = next((g for g in shown if g.agent == agent), shown[0] if len(shown) == 1 and not agent else None)
-    if agent and mine is None:
-        _fail(f"{agent} is not a reader of sign-in {name}: {', '.join(g.agent for g in shown)}.")
+    shown, mine = _readers_of(folder, name, agent)
     if change is None:
         for g in [mine] if mine else shown:
             typer.echo(show(g))
@@ -749,12 +755,17 @@ def move(
     agent: Annotated[Optional[str], typer.Option("--agent", help="Which reader, when the sign-in has several.")] = None,
     place: Annotated[Optional[list[str]], typer.Option("--place", help="A place it may move mails to: archive, or a label of yours (repeatable).")] = None,
     off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
+    check: Annotated[bool, typer.Option("--check", help="Tick one mail, press the entry's menu key, see whether the menu opens and close it: whether the site's keyboard shortcuts are on. Moves nothing.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
-    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. It cannot create a label. --place replaces the list. --off takes it back."""
+    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. It cannot create a label. --place replaces the list. --off takes it back. --check tests the site's menu key."""
+    if check and (off or place):
+        _fail("Give --check alone, not with --place or --off.")
     if off and place:
         _fail("Give --place or --off, not both.")
     base = resolve_config_dir(config_dir)
+    if check:
+        return _check(base, name, agent)
 
     def change(g: bg.Grant) -> bg.Grant:
         asked = tuple(dict.fromkeys(place or ()))
@@ -775,11 +786,69 @@ def move(
         terminal=f"Letting an agent move mails through sign-in {name} needs you at a terminal, with no pipe on its input or output.",
         question=lambda old, g: _move_question(base, old, g),
         prompt=lambda old, g: _move_prompt(old, g),
-        said=lambda g, alone: [f"Sign-in {name} now lets {g.agent} move mails to {', '.join(g.places)}, from the next time it is asked. To take it back: "
+        said=lambda g, alone: [f"Sign-in {name} now lets {g.agent} move mails to {', '.join(g.places)}, from the next time it is asked. To see whether its keys act: "
+                               f"localharness browser move {name}{'' if alone else f' --agent {g.agent}'} --check. To take it back: "
                                f"localharness browser move {name}{'' if alone else f' --agent {g.agent}'} --off" if g.places else
                                f"Sign-in {name} no longer lets {g.agent} move mails."],
         show=lambda g: f"Sign-in {name} lets {g.agent} move mails to {', '.join(g.places)}." if g.places else
                        f"Sign-in {name} does not let {g.agent} move mails.")
+
+
+CHECK_PLAN = ("Checking sign-in {name}: it will load {address}, tick the first mail below the list's first row, press {key} to open the menu, and close it with "
+              "Escape. It presses no other key, chooses nothing and moves nothing.")
+CHECK_ENDS = {
+    "done": ("acts", 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key {key} gave the menu's field focus ({count} entries were read), and the "
+                       "check closed it with Escape. Whether the site marks a highlighted entry cannot be seen without typing, so the entries and the archive key were "
+                       "not tried. Nothing was chosen, moved or recorded."),
+    "field": ("field", 1, "The menu key {key} opened a menu but the harness saw no text field take focus. The shortcuts seem to work; nothing in your entry sets the "
+                          "field, so this site's menu may need a change in the harness. Nothing was chosen, moved or recorded."),
+    "menu": ("nothing", 1, "The menu key {key} did nothing that was seen: no menu showed within the wait. The site's keyboard shortcuts are probably off, or {key} is not "
+                           "the site's menu key: turn the shortcuts on in the site's settings (docs/plugins/browser.md, \"Moving one mail\") and compare menu_key in your "
+                           "entry, then run this check again. Nothing was chosen, moved or recorded."),
+    "nomail": ("no mail", 2, "The check could not run: no second row that is a mail was seen. Nothing was ticked."),
+    "failed": ("failed", 2, "The check could not run: the page could not be loaded. Nothing was done."),
+}
+
+
+def _check(base: Path, name: str, agent: str | None) -> None:
+    """Ticks one mail, presses the entry's menu key and closes the menu, and says what the key did; moves and records nothing."""
+    from localharness.cli.workspace import local_operator
+    from localharness.tools.builtin.browser_move import CAUSES, check_address, check_keys
+    from localharness.tools.builtin.browser_signin import LAPSED
+
+    if not local_operator(False):
+        _fail("Checking the site's keys needs you at a terminal, with no pipe on its input or output.")
+    folder = bg.folder(base, _valid(bg.name_ok, name))
+    shown, mine = _readers_of(folder, name, agent)
+    if mine is None:
+        _fail(f"Sign-in {name} has {len(shown)} readers: {', '.join(g.agent for g in shown)}. Say which with --agent.")
+    if not mine.places:
+        _fail(f"Sign-in {name} has no place for {mine.agent} yet; give it one first: localharness browser move {name} --place archive")
+    host, found = _moving(base, mine)
+    if not host:
+        _fail(found)
+    site = entry(_entries(base), host)
+    if (address := check_address(mine, site)) is None:
+        _fail("The check could not run: no list address of your entry is one of this reader's pages. Nothing was done.", 2)
+    key = site.move.menu_key
+    typer.echo(CHECK_PLAN.format(name=name, address=address, key=key))
+    try:
+        got = check_keys(base, folder, mine, site, address, _settings(base).sandbox)
+    except bg.BrowserRefused as e:
+        _fail(str(e), 2)
+    except LockHeld:
+        _fail(BUSY.format(name=name), 2)
+    except FileNotFoundError:
+        _fail(CHANGED.format(name=name, what="checked"), 2)
+    if got.kind == "changed":
+        _fail(CHANGED.format(name=name, what="checked"), 2)
+    result, code, line = (got.cause, 2, "The check could not run: {phrase}. {check}".format(
+        phrase=CAUSES[got.cause][0].format(id_attr=site.move.id_attr, menu_key=key, place=""), check=CAUSES[got.cause][1])) if got.kind == "cause" else (
+        ("lapsed", 2, LAPSED.format(name=name) + " Nothing was done.") if got.kind == "lapsed" else CHECK_ENDS[got.kind])
+    _audit(base, name, mine.agent, None, {"check": "menu", "key": key, "result": result})
+    typer.echo(line.format(key=key, count=got.count))
+    if code:
+        raise typer.Exit(code)
 
 
 def _move_prompt(old: bg.Grant, g: bg.Grant) -> str:

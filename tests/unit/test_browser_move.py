@@ -38,6 +38,7 @@ class Stage:
         self.works, self.after_key = True, None
         self.menu, self.field, self.entries, self.active, self.typed, self.opened = False, True, ["Inbox", "Taxes"], "Taxes", [], False
         self.after_text, self.after_enter, self.row_text, self.at_menu, self.found = None, None, ROWS[0], [], (1, None)
+        self.tick_text = ROWS[0]
         self.page = SimpleNamespace(url=LIST, wait_for_timeout=self.wait, on=self.on, keyboard=SimpleNamespace(press=self.press, insert_text=self.insert))
         self.box = SimpleNamespace(scroll_into_view_if_needed=self.scroll, evaluate=self.compare, click=self.click)
         for name, fn in (("page_state", self.state), ("page_menu", self.show), ("box_by_ident", self.byid), ("page_rows", self.read), ("page_box", self.find), ("ident_of", self.id), ("box_text", self.text),
@@ -69,7 +70,7 @@ class Stage:
         self.log.append("state")
         if self.states:
             return self.states.pop(0)
-        return State((ROWS[0],) if self.ticked else (), int(self.ticked) + self.extra, self.typing, self.dialog)
+        return State((self.tick_text,) if self.ticked else (), int(self.ticked) + self.extra, self.typing, self.dialog)
 
     async def read(self, page):
         return tuple(Row(t, self.opens) for t in self.rows)
@@ -321,7 +322,7 @@ async def test_a_visit_that_fails_after_the_key_is_unproved_and_before_it_is_sto
     async def broken(page, index, text):
         raise FakeError("detached")
 
-    stage.after_key = None
+    stage.after_key, stage.rows = None, list(ROWS)
     browser_move.page_box = broken
     step, got = await run(stage)
     assert (got, step.pressed, step.stopped) == ("shut", "", "state")
@@ -959,3 +960,84 @@ async def test_a_put_back_whose_view_changes_after_the_check_presses_no_enter(st
     stage.after_text = lambda s: setattr(s.page, "url", LIST + "#inbox")
     step = putting()
     assert await step(API, stage.page, lambda: True) == "shut" and "Enter" not in stage.keys and not step.pressed
+
+
+# --- the check of the menu key ---------------------------------------------------------------------------
+
+def checking(stage) -> browser_move.Checking:
+    stage.row_text = stage.tick_text = ROWS[1]
+    stage.menu = True
+    return browser_move.Checking(SITE)
+
+
+async def check(stage, step=None, clean=lambda: True):
+    step = step or checking(stage)
+    return step, await step(API, stage.page, clean)
+
+
+async def test_a_check_ticks_the_first_mail_below_the_first_row_presses_the_menu_key_and_closes_the_menu_and_nothing_else(stage):
+    step, got = await check(stage)
+    assert (got, step.seen, step.stopped) == ("done", "", "") and step.count == 2 and step.ident == ID
+    assert stage.keys == ["m", "Escape"] and stage.typed == [] and stage.log.count("click") == 1 and not (stage.folder / "moves.jsonl").exists()
+    assert step.moves is False and step.pressed == "" and stage.opened is False
+
+
+@pytest.mark.parametrize("field, menu, seen", [(False, True, "field"), (True, False, "menu")])
+async def test_a_check_whose_menu_shows_without_a_field_is_field_and_one_with_no_menu_is_menu_and_both_close_the_menu(stage, field, menu, seen):
+    step = checking(stage)
+    stage.field, stage.menu = field, menu
+    got = (await check(stage, step))[1]
+    assert (got, step.seen) == (seen, seen) and stage.keys == ["m", "Escape"] and stage.typed == []
+
+
+@pytest.mark.parametrize("rows, opens", [([ROWS[0]], True), (list(ROWS), False)])
+async def test_a_list_with_no_second_row_that_is_a_mail_is_no_mail_after_the_wait_and_nothing_is_ticked_or_pressed(stage, rows, opens):
+    step = checking(stage)
+    stage.rows, stage.opens = list(rows), opens
+    got = (await check(stage, step))[1]
+    assert got == "nomail" and stage.keys == [] and "click" not in stage.log and stage.clock >= browser_move.STATE_S
+
+
+async def test_a_second_row_that_appears_within_the_wait_is_chosen(stage):
+    stage.rows = [ROWS[0]]
+
+    async def late(ms):
+        stage.clock += ms / 1000
+        if stage.clock >= 1.0:
+            stage.rows = list(ROWS)
+
+    stage.page.wait_for_timeout = late
+    assert (await check(stage))[1] == "done"
+
+
+@pytest.mark.parametrize("what, change, cause", [
+    ("a page that is no list", lambda s: setattr(s.page, "url", LIST + "x"), "address"), ("a field with focus", lambda s: setattr(s, "typing", True), "state"),
+    ("no tick box", lambda s: setattr(s, "word", "none"), "box"), ("no id", lambda s: setattr(s, "ident", "none"), "id")])
+async def test_a_check_that_cannot_tick_stops_with_the_cause_and_presses_no_key(stage, what, change, cause):
+    step = checking(stage)
+    change(stage)
+    got = (await check(stage, step))[1]
+    assert (got, step.stopped) == ("shut", cause) and stage.keys == []
+
+
+async def test_a_visit_that_fails_after_the_key_still_closes_the_menu(stage, monkeypatch):
+    step = checking(stage)
+    calls = []
+
+    async def broken(page):
+        calls.append(1)
+        if len(calls) > 1:
+            raise FakeError("closed")
+        return MenuState(True, ("x",), None)
+
+    monkeypatch.setattr(browser_move, "page_menu", broken)
+    got = (await check(stage, step))[1]
+    assert got == "shut" and stage.keys == ["m", "Escape"]
+
+
+def test_open_presses_the_menu_key_and_checking_open_and_ticked_name_no_key_but_that_one():
+    import inspect
+
+    for part in (browser_move.Checking, browser_move._open, browser_move._ticked):
+        source = inspect.getsource(part)
+        assert not any(word in source for word in ("CHOOSE", "archive_key", "insert_text", "open_move", "close_move"))
