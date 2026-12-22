@@ -25,7 +25,7 @@ from localharness.agent.gate import (
     fail_closed_gate,
     tool_meta_from_schema,
 )
-from localharness.agent.gate_types import GateOutcome, ToolMeta
+from localharness.agent.gate_types import REVIEW_NO_CARD_REASON, GateOutcome, ToolMeta
 from localharness.agent.taint import DISPATCHING
 from localharness.agent.verdict import DELEGATE_TOOLS, WRITE_TOOL_PATH_PARAMS, call_paths, candidate_basenames
 from localharness.core.types import (
@@ -1784,6 +1784,17 @@ class AgentLoop:
                 out.append(replace(call, purpose=said) if call.name == "agent" else call)
         return out
 
+    def _review_facts(self, tool_call: Any) -> tuple[str, str] | None:
+        """The tool's own card line and refusal hint for a `review` call; None when it gives no line."""
+        try:
+            tool = self._tools.lookup_tool(
+                tool_call.name, self._config.name, self._config.division or "", self._config.tools)
+            line = tool.review_card(tool_call.arguments)
+            hint = tool.review_hint()
+        except Exception:  # noqa: BLE001 — a card that cannot be built refuses the call
+            return None
+        return (line, hint if isinstance(hint, str) else "") if isinstance(line, str) and line else None
+
     async def _gate_check(self, session: Session, tool_call: Any) -> GateOutcome:
         """The gate, called the one way, with a crash counted as a DENIAL.
 
@@ -1795,6 +1806,11 @@ class AgentLoop:
         caught here: a cancelled turn must stay cancelled.
         """
         meta, tool_timeout_s = self._tool_facts(tool_call)
+        review: dict[str, str] = {}
+        if meta.gate_family == "review":
+            if (said := self._review_facts(tool_call)) is None:
+                return GateOutcome(allowed=False, reason=REVIEW_NO_CARD_REASON)
+            review = {"review_line": said[0], "review_hint": said[1]}
         try:
             return await self._gate.check(
                 tool_call.name,
@@ -1810,6 +1826,7 @@ class AgentLoop:
                 tool_timeout_s=tool_timeout_s,
                 deny=self._deny_fn,
                 purpose=getattr(tool_call, "purpose", None),
+                **review,
             )
         except Exception:  # noqa: BLE001 — see the docstring: a gate that raises denies
             log.exception(

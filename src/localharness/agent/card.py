@@ -76,6 +76,10 @@ CLASS_REASONS: dict[str, tuple[str, str]] = {
         "it contacts a host not seen here before",
         "The call reaches a host you have not answered for. A wrong yes sends a request there and reads what comes back.",
     ),
+    "owner-review": (
+        "you asked to approve each call of this kind",
+        "you set this tool to ask you before each call",
+    ),
     "workspace-trust": (
         "it asks you to trust this project",
         "A trusted project's own settings load and its agents and tools run. A wrong yes lets a stranger's files steer this session.",
@@ -146,6 +150,7 @@ def _yes_means(request: PermissionRequest, parked: bool) -> str:
 def build(
     request: PermissionRequest, purpose: object, *, parked: bool, stat: str, workspace: Path,
     label: str = "", source: Optional[str] = None, pending_id: Optional[int] = None, note: str = "",
+    line: Optional[str] = None,
 ) -> Card:
     says = escape_call_text(purpose, one_line=True)[:SAYS_MAX_CHARS].rstrip() if isinstance(purpose, str) else ""
     held, held_long = CLASS_REASONS.get(request.klass, (HELD_FALLBACK, HELD_FALLBACK_LONG))
@@ -172,11 +177,11 @@ def build(
         held_long="\n".join(long_lines),
         label=escape_call_text(label, "", one_line=True) + (" " if label else ""),
         tool=escape_call_text(tool, "", one_line=True),
-        target=escape_call_text(_target(request), one_line=True),
+        target=line if line is not None else escape_call_text(_target(request), one_line=True),
         change=stat,
-        limit=SHELL_LIMIT if runs_code else TARGET_LIMIT,
+        limit=len(line) if line is not None else SHELL_LIMIT if runs_code else TARGET_LIMIT,
         yes_means=_yes_means(request, parked),
-        call=call_text(tool, shown, workspace) + (f"\n{NOT_SHOWN_LINE}" if runs_code else ""),
+        call=line if line is not None else call_text(tool, shown, workspace) + (f"\n{NOT_SHOWN_LINE}" if runs_code else ""),
         pending_id=pending_id,
         note=note,
     )

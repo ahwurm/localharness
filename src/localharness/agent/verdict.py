@@ -45,6 +45,7 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDERS,
     OWN_CLI_READ_ONLY_FORMS,
+    OWNER_REVIEW,
     PROTECTED_KIND_FALLBACK,
     PROTECTED_KINDS,
     SYSTEM_FILE_KIND,
@@ -222,7 +223,7 @@ UNRESOLVABLE_TARGET_CHARS: tuple[str, ...] = ("$", "*", "?", "`")
 """PRD §3.2 step 8: a write target carrying a variable, a glob or a substitution cannot be
 resolved at classification time, and "unresolvable targets are treated as outside"."""
 
-READ_ONLY_DENIED_KINDS: frozenset[str] = frozenset({"write", "code", "delegate"})
+READ_ONLY_DENIED_KINDS: frozenset[str] = frozenset({"write", "code", "delegate", "review"})
 """PRD §3.4's read-only list, as branches of :func:`_kind`: write/edit (and any tool declaring
 the ``write`` family), ``python_exec``/``cruncher_exec`` (and the ``code`` family), and subagent
 dispatch (the ``delegate`` family). Shell is judged per segment, not by kind
@@ -295,6 +296,7 @@ then asked GRANTABLY on the literal key :data:`MISSING_TARGET_DISPLAY`, so one "
 pre-approved every future write whose target the gate could not read."""
 
 ASK_SEVERITY_ORDER: tuple[str, ...] = (
+    OWNER_REVIEW,
     "shell-destructive",
     "protected-path",
     "no-boundary",
@@ -988,7 +990,7 @@ def _ask_record(
 
 def _severe(ctx: GateContext, klass: str, detail: str) -> bool:
     """Does this ask outrank the mode: it runs a saved file, or the agent has read saved pages and the class can hurt?"""
-    return detail == DOWNLOAD_EXEC_DETAIL or (ctx.tainted_by is not None and klass in TAINTED_ASK_CLASSES)
+    return klass == OWNER_REVIEW or detail == DOWNLOAD_EXEC_DETAIL or (ctx.tainted_by is not None and klass in TAINTED_ASK_CLASSES)
 
 
 def _granted(ctx: GateContext, klass: str, key: str) -> bool:
@@ -1070,7 +1072,7 @@ def _decide(
     if ctx.background and (hit := next((a for a in ordered if a.klass == "protected-path"), None)) is not None:
         return VerdictResult(Verdict.DENY, (BACKGROUND_PROTECTED_REASON if hit.harness_entry else BACKGROUND_PROTECTED_OTHER_REASON).format(
             path=(hit.key or "").replace("\r", "\\r").replace("\n", "\\n")))
-    if ctx.disposable and ctx.mode != "read-only":
+    if ctx.disposable and ctx.mode != "read-only" and all(a.klass != OWNER_REVIEW for a in ordered):
         # the declaration answers asks about the machine; the harness's own entries are not the machine's to give away
         if (own := next((a for a in ordered if a.harness_entry), None)) is not None:
             return VerdictResult(Verdict.DENY, DISPOSABLE_PROTECTED_REASON.format(
@@ -1778,7 +1780,7 @@ def _evaluate_named(
         ctx = replace(ctx, tainted_by=None)
     key = (content_key(json.dumps(params, sort_keys=True, default=str))
            if klass == "code-exec" and ctx.tainted_by else tool_name)
-    if _granted(ctx, klass, key) and not _refused(ctx, klass, key):
+    if klass != OWNER_REVIEW and _granted(ctx, klass, key) and not _refused(ctx, klass, key):
         return VerdictResult(Verdict.ALLOW, f"granted in this workspace: {tool_name}")
     return _decide(
         ctx, tool_name, params, [_ask_record(klass, key, reason, detail=tool_name)],
@@ -2169,6 +2171,10 @@ def evaluate(
         )
     if kind == "network":
         return _evaluate_network(tool_name, params, ctx, settings)
+    if kind == "review":
+        return _evaluate_named(
+            tool_name, params, ctx, klass=OWNER_REVIEW, reason=f"needs the owner's approval ({tool_name})",
+        )
     if kind == UNFAMILIAR_TOOL_KIND:
         return _evaluate_named(
             tool_name, params, ctx, klass=UNFAMILIAR_TOOL_KIND, reason=UNFAMILIAR_TOOL_REASON,

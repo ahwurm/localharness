@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from contextlib import suppress
 from dataclasses import replace
@@ -35,12 +36,21 @@ from localharness.agent.gate_types import (
     HARNESS_CONFIG_FILE_REASON,
     HARNESS_CONFIG_FILES,
     HARNESS_CONFIG_FOLDER_REASON,
+    OWNER_REVIEW,
+    OWNER_REVIEW_WAIT_S,
+    REVIEW_DENIED_REASON,
+    REVIEW_NO_ASKER_REASON,
+    REVIEW_NO_CARD_REASON,
+    REVIEW_NO_MORE_REASON,
+    REVIEW_NOT_SENT_REASON,
+    REVIEW_UNANSWERED_REASON,
     SIGN_IN_FOLDER_REASON,
     MODE_STRICTNESS,
     PENDING_OBSERVATION,
     PENDING_REPEAT_OBSERVATION,
     UNGRANTABLE_OBSERVATION_SUFFIX,
     Asker,
+    CardNotSent,
     Decision,
     GateOutcome,
     GateSettings,
@@ -477,6 +487,8 @@ class PermissionGate:
         self._background = False
         """No person at a terminal started this session: read once by :meth:`attach_channel`."""
         self._can_notify = None
+        self._owner_answers = lambda: True
+        self._review_stopped: set[str] = set()
         self.trusted_for_run = trusted_for_run
         """True when this run was started with `--trust-project` or `LOCALHARNESS_TRUST_PROJECT=1`:
         the project counts as trusted for this run only and nothing is recorded. Read by
@@ -545,6 +557,7 @@ class PermissionGate:
             self.settings = replace(self.settings, protected_config_dir_entries=tuple(dict.fromkeys(
                 (*self.settings.protected_config_dir_entries, *BACKGROUND_PROTECTED_ENTRIES))))
         self._can_notify = getattr(channel, "can_notify", None)
+        self._owner_answers = lambda: getattr(channel, "owner_answers_review", False) is True
         self.asker = channel.ask_permission if getattr(channel, "can_ask", False) else None
 
     @property
@@ -697,6 +710,8 @@ class PermissionGate:
         tool_timeout_s: Optional[float] = None,
         deny: Optional[DenyFn] = None,
         purpose: Optional[str] = None,
+        review_line: Optional[str] = None,
+        review_hint: str = "",
     ) -> GateOutcome:
         """Decide one tool call, asking a human when the verdict says to (PRD §3.1, §3.5).
 
@@ -745,6 +760,10 @@ class PermissionGate:
 
         request = result.request
         assert request is not None  # evaluate() always attaches one to an ASK
+        if request.klass == OWNER_REVIEW:
+            return await self._review(
+                request, agent_id=agent_id, session_id=session_id, call_id=call_id,
+                purpose=purpose, line=review_line, hint=review_hint)
         if ticket is not None:
             return GateOutcome(allowed=True, reason=APPROVED_ONCE_REASON.format(id=ticket))
         if self.asker is None:
@@ -763,6 +782,22 @@ class PermissionGate:
             request, agent_id=agent_id, session_id=session_id, call_id=call_id,
             tool_timeout_s=tool_timeout_s, purpose=purpose,
         )
+
+    async def _review(
+        self, request: PermissionRequest, *, agent_id: str, session_id: str, call_id: Optional[str],
+        purpose: Optional[str], line: Optional[str], hint: str,
+    ) -> GateOutcome:
+        """An ``owner-review`` call waits for the owner in every mode; it is never parked."""
+        if not line:
+            return GateOutcome(allowed=False, reason=REVIEW_NO_CARD_REASON)
+        if self.asker is None or not self._owner_answers():
+            self._warn_cannot_ask(request.tool_name)
+            return GateOutcome(allowed=False, reason=" ".join(filter(None, (REVIEW_NO_ASKER_REASON, hint))))
+        if session_id in self._review_stopped:
+            return GateOutcome(allowed=False, reason=REVIEW_NO_MORE_REASON)
+        return await self._ask(
+            request, agent_id=agent_id, session_id=session_id, call_id=call_id,
+            tool_timeout_s=None, purpose=purpose, review_line=line)
 
     # -------------------------------------------------------------- staging
 
@@ -943,6 +978,7 @@ class PermissionGate:
         call_id: Optional[str] = None,
         tool_timeout_s: Optional[float],
         purpose: Optional[str] = None,
+        review_line: Optional[str] = None,
     ) -> GateOutcome:
         # Imported here, not at module scope: `core/events` imports `agent/gate_types`, which
         # pulls in the `agent` package, which imports the loop, which imports this module. A
@@ -957,7 +993,7 @@ class PermissionGate:
             # even if an always comes back anyway.
             note = BACKGROUND_ALWAYS_NOTE if self._background else REMOTE_ALWAYS_NOTE
             request = replace(request, grantable=False, display=f"{request.display}\n{note}")
-        request = await self._card(request, purpose, parked=False, note=note)
+        request = await self._card(request, purpose, parked=False, note=note, line=review_line)
         await self._publish(
             PermissionAsked(
                 agent_id=agent_id,
@@ -968,9 +1004,11 @@ class PermissionGate:
                 channel=self.channel_name,
             )
         )
-        timeout = self._timeout_s(tool_timeout_s)
+        review = request.klass == OWNER_REVIEW
+        timeout = (OWNER_REVIEW_WAIT_S if self.settings.ask_timeout_s is None else self.settings.ask_timeout_s
+                   ) if review else self._timeout_s(tool_timeout_s)
         started = time.monotonic()
-        timed_out = False
+        timed_out = not_sent = False
         try:
             if timeout is None:
                 decision = await self.asker(request)  # type: ignore[misc]
@@ -978,6 +1016,8 @@ class PermissionGate:
                 decision = await asyncio.wait_for(self.asker(request), timeout)  # type: ignore[misc]
         except asyncio.TimeoutError:
             decision, timed_out = TIMEOUT_DECISION, True
+        except CardNotSent:
+            decision, not_sent = TIMEOUT_DECISION, True
         except asyncio.CancelledError:
             # The turn went away mid-prompt (Ctrl-C, a channel closing, a turn timeout). The ask
             # is still on the bus, so it gets its answer — nobody chose it, hence `cancelled`,
@@ -999,6 +1039,12 @@ class PermissionGate:
         )
         if decision.allowed:
             return GateOutcome(allowed=True, reason=f"approved by a human ({decision.kind})")
+        if review:
+            if not not_sent:
+                self._review_stopped.add(session_id)
+            minutes = math.ceil((timeout or 0) / 60)
+            template = REVIEW_NOT_SENT_REASON if not_sent else REVIEW_UNANSWERED_REASON if timed_out else REVIEW_DENIED_REASON
+            return GateOutcome(allowed=False, reason=template.format(call=review_line, minutes=minutes))
         if timed_out:
             return GateOutcome(allowed=False, reason=TIMEOUT_REASON.format(seconds=timeout or 0))
         return GateOutcome(allowed=False, reason=f"refused by a human ({decision.kind})")
@@ -1023,7 +1069,7 @@ class PermissionGate:
 
     async def _card(
         self, request: PermissionRequest, purpose: Optional[str], *, parked: bool, pending_id: Optional[int] = None,
-        note: str = "",
+        note: str = "", line: Optional[str] = None,
     ) -> PermissionRequest:
         """The request with its card, the edit's size read off the file away from the event loop."""
         from localharness.agent import card
@@ -1037,7 +1083,7 @@ class PermissionGate:
         return replace(request, card=card.build(
             request, purpose, parked=parked, stat=stat, workspace=self.workspace,
             label=self._agent_label(request.agent_id or ""), source=self.taint.source(request.agent_id or ""),
-            pending_id=pending_id, note=note))
+            pending_id=pending_id, note=note, line=line))
 
     async def full_card(self, which: "PermissionRequest | int") -> str:
         """The whole card of a request, or of a parked call by number."""

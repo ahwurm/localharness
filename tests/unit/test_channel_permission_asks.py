@@ -890,3 +890,194 @@ async def test_the_repl_gives_a_channel_the_gates_full_card(tmp_path):
         assert await channel._full_card(9) == "no such call"
     finally:
         repl._unsubscribe_pending()
+
+
+# ----------------------------------------------------------- the owner's card (owner-review)
+
+REVIEW_LINE = "reader asks to move mail [3] to Done. text from the mail: `ann: hello`"
+OWNER, OTHER, BOT = 42, 43, 999
+
+
+def _review_meta():
+    return ToolMeta(gate_family="review", destructive=True)
+
+
+async def _owner_session(monkeypatch, tmp_path, mode="auto", *, owner=str(OWNER), **gate_kw):
+    from tests.dispatch_support import BOT_USER_ID  # noqa: F401  (the bot's id, 999)
+
+    fake = install_fake_discord(monkeypatch)
+    ch = build_dispatch_discord(EventBus(), allow=(str(OWNER), str(OTHER), str(BOT)), channels=(), ack="✅", owner=owner)
+    await ch.start()
+    conversation = fake.channel(5)
+    ch._current_msg = types.SimpleNamespace(conversation=conversation)
+    workspace = tmp_path / "project"
+    workspace.mkdir(exist_ok=True)
+    gate = PermissionGate(boundary=workspace, workspace=workspace, grants=GrantStore(tmp_path / "g.yaml"),
+                          mode=mode, bus=EventBus(), **gate_kw)
+    gate.attach_channel(ch)
+    return fake, ch, gate
+
+
+def _call(gate, session="s"):
+    return asyncio.ensure_future(gate.check(
+        "move_mail", {"n": 3}, _review_meta(), agent_id="a", session_id=session,
+        review_line=REVIEW_LINE, review_hint="hint", purpose="tidy up"))
+
+
+def _card_id(fake) -> int:
+    return int(fake.last_sent.id)
+
+
+async def _settle():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["guarded", "auto", "trusted", "unattended"])
+async def test_the_owners_tick_runs_that_one_call_in_each_mode(monkeypatch, tmp_path, mode):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, mode)
+    try:
+        first = _call(gate)
+        await _settle()
+        assert not first.done(), "the call did not wait for the owner"
+        card = fake.last_sent
+        assert REVIEW_LINE in card.content and "tidy up" in card.content
+        assert "you asked to approve each call of this kind" in card.content
+        await fake.react(_card_id(fake), OWNER, "✅")
+        assert (await asyncio.wait_for(first, 5)).allowed
+
+        second = _call(gate)
+        await _settle()
+        assert not second.done(), "one approval ran a second call"
+        await fake.react(_card_id(fake), OWNER, "❌")
+        outcome = await asyncio.wait_for(second, 5)
+        assert not outcome.allowed and outcome.reason.startswith("The owner did not approve this call")
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_another_users_answer_and_the_bots_own_reaction_resolve_nothing(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, owner=str(BOT))
+    try:
+        call = _call(gate)
+        await _settle()
+        await fake.react(_card_id(fake), BOT, "✅")  # the bot's own echo: dropped by the adapter
+        await fake.react(_card_id(fake), OTHER, "✅")
+        await fake.react(_card_id(fake), OTHER, "❌")
+        await _settle()
+        assert not call.done(), "an answer that is not the owner's resolved the card"
+        call.cancel()
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_an_allowlisted_user_who_is_not_the_owner_cannot_approve_but_can_still_answer_other_cards(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path)
+    try:
+        call = _call(gate)
+        await _settle()
+        await fake.react(_card_id(fake), OTHER, "✅")
+        await _settle()
+        assert not call.done()
+        await fake.react(_card_id(fake), OWNER, "✅")
+        assert (await asyncio.wait_for(call, 5)).allowed
+
+        ordinary = asyncio.ensure_future(ch.ask_permission(_request()))
+        await _settle()
+        await fake.react(_card_id(fake), OTHER, "✅")
+        assert (await asyncio.wait_for(ordinary, 5)).kind == "allow_once"
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_the_card_expires_says_so_and_a_late_tick_does_nothing(monkeypatch, tmp_path):
+    from localharness.agent.gate_types import GateSettings
+
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, settings=GateSettings(ask_timeout_s=0.05))
+    try:
+        card_id = None
+        call = _call(gate)
+        await _settle()
+        card_id = _card_id(fake)
+        outcome = await asyncio.wait_for(call, 5)
+        assert outcome.reason.startswith("The owner did not answer within 1 minutes")
+        edits = [text for op, target, text in fake.log if op == "edit" and target == f"m{card_id}"]
+        assert edits and "expired" in edits[-1] and "An answer now does nothing" in edits[-1]
+        assert ch._reaction_waiters == {} and ch._owner_only == set()
+        await fake.react(card_id, OWNER, "✅")  # late: nothing is waiting, nothing raises
+        assert (await _call(gate)).reason == "No more calls of this kind are asked of the owner in this run."
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_cannot_be_sent_is_a_refusal_and_asks_no_one(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, "unattended")
+    try:
+        async def failing(*_a, **_k):
+            raise RuntimeError("no")
+
+        ch._adapter.send = failing  # type: ignore[method-assign]
+        outcome = await asyncio.wait_for(_call(gate), 5)
+        assert outcome.reason.startswith("The owner could not be sent the card for this call")
+        assert ch._reaction_waiters == {}
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_channel_with_no_owner_refuses_with_the_no_asker_line(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, owner="")
+    try:
+        before = len(fake.log)
+        outcome = await asyncio.wait_for(_call(gate), 5)
+        assert outcome.reason == "This call needs the owner's approval and this session cannot ask. hint"
+        assert len(fake.log) == before, "a card was posted though nobody may answer it"
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_run_sends_the_card_to_the_owner_and_waits(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path, "unattended")
+    try:
+        ch._current_msg = None
+        ch.background = True
+        call = _call(gate)
+        await _settle()
+        assert fake.last_sent.channel.id == fake.dm_channel(OWNER).id
+        assert not call.done()
+        await fake.react(_card_id(fake), OWNER, "✅")
+        assert (await asyncio.wait_for(call, 5)).allowed
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_the_card_goes_out_with_no_mention_allowed(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path)
+    try:
+        call = _call(gate)
+        await _settle()
+        mentions = fake.client.allowed_mentions.kwargs
+        assert not any(mentions[k] for k in ("everyone", "users", "roles"))
+        call.cancel()
+    finally:
+        await ch.stop()
+
+
+@pytest.mark.asyncio
+async def test_the_calls_line_stands_in_the_card_unwrapped_so_its_own_code_span_holds(monkeypatch, tmp_path):
+    fake, ch, gate = await _owner_session(monkeypatch, tmp_path)
+    try:
+        call = _call(gate)
+        await _settle()
+        assert f"move_mail  {REVIEW_LINE}" in fake.last_sent.content
+        assert f"`move_mail  {REVIEW_LINE}`" not in fake.last_sent.content
+        call.cancel()
+    finally:
+        await ch.stop()

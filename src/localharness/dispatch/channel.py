@@ -23,6 +23,7 @@ start() and kept until the process ends; None takes none).
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -32,7 +33,7 @@ from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callabl
 import structlog
 
 from localharness.agent.card import SEE_REACT, brief
-from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, NOT_SHOWN_LINE
+from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, NOT_SHOWN_LINE, OWNER_REVIEW, CardNotSent
 from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
 from localharness.channels.base import ChannelAdapter, _call_receipt, sanitize_for_display
 from localharness.channels.errors import ChannelStartError
@@ -312,6 +313,9 @@ minutes later tapped ✅ and nothing happened — the waiter was gone, so the ta
 no-op, and the only visible evidence pointed the other way. The line closes the message: the
 answer is recorded, the call was denied, and the way to change that is to ask again."""
 
+PERMISSION_REVIEW_EXPIRED_LINE = "⌛ No answer within {minutes} minutes — expired, **not run**. An answer now does nothing."
+"""What an expired ``owner-review`` card says; the call was refused, so nothing remains to ask again."""
+
 PERMISSION_TIMEOUT_POST_TIMEOUT_S = 10.0
 """How long the expiry annotation may take before it is abandoned.
 
@@ -478,6 +482,7 @@ class DispatchChannel(ChannelAdapter):
         # message id -> queue of emoji, for ask_permission and pending notices: push (a reaction
         # event) bridged to pull (an awaiting gate) the same way on_message is bridged to read_input.
         self._reaction_waiters: dict[int, asyncio.Queue | _ConfirmTaps] = {}
+        self._owner_only: set[int] = set()  # message ids of `owner-review` cards: only the owner's reaction counts
         # pending id -> the notice posted for it, insertion-ordered (oldest first), for as long
         # as nobody has answered it. Its message is edited in place when the answer arrives.
         self._pending_notices: dict[int, _PendingNotice] = {}
@@ -552,12 +557,18 @@ class DispatchChannel(ChannelAdapter):
         owner = owner if owner in self._allow else self._owner
         return owner if owner in (self._allow & allow) else ""
 
+    @property
+    def owner_answers_review(self) -> bool:
+        """Is there an owner id that may answer an `owner-review` card?"""
+        return bool(self._owner_now())
+
     async def _on_reaction(self, user_id: str, message_id: int, emoji: str) -> None:
         # The allowlist is the SAME set that gates inbound messages — one definition of "who may
-        # drive this session".
-        if not self._admits(str(user_id)):
+        # drive this session"; an `owner-review` card narrows it to the owner's id.
+        mid = int(message_id or 0)
+        if not (bool(self._owner_now()) and str(user_id) == self._owner_now() if mid in self._owner_only else self._admits(str(user_id))):
             return
-        waiter = self._reaction_waiters.get(int(message_id or 0))
+        waiter = self._reaction_waiters.get(mid)
         if waiter is not None:
             waiter.put_nowait(str(emoji))
 
@@ -753,9 +764,12 @@ class DispatchChannel(ChannelAdapter):
         """
         from localharness.agent.gate_types import Decision
 
-        target = self._target()
+        review = request.klass == OWNER_REVIEW
+        target = self._target() or (await self._owner_conversation() if review else None)
         if target is None or not self._ready.is_set():
             log.warning(f"{self.channel_id}_permission_no_target", tool=getattr(request, "tool_name", ""))
+            if review:
+                raise CardNotSent
             return Decision(kind=PERMISSION_DEFAULT_DECISION)
 
         options = PERMISSION_REACTIONS if request.grantable else PERMISSION_REACTIONS_UNGRANTABLE
@@ -765,11 +779,18 @@ class DispatchChannel(ChannelAdapter):
             body = PERMISSION_MESSAGE.format(display=sanitize_for_display(request.display), legend=legend)
         else:
             body = "\n".join([
-                PERMISSION_HEAD, brief(card, SEE_REACT, code=True), HOW_TO_ANSWER,
+                PERMISSION_HEAD, brief(card, SEE_REACT, code=not review), HOW_TO_ANSWER,
                 *([PERMISSION_ALWAYS_LINE] if request.grantable else [] if card.note else [PERMISSION_ASKS_EVERY_TIME_LINE])])
-        sent = await self._adapter.send(target, body)
+        try:
+            sent = await self._adapter.send(target, body)
+        except Exception:  # noqa: BLE001 — a card that did not go is a refusal, not a denial
+            if review:
+                raise CardNotSent from None
+            raise
         waiter: asyncio.Queue = asyncio.Queue()
         self._reaction_waiters[int(sent.id)] = waiter
+        if review:
+            self._owner_only.add(int(sent.id))
         confirm: Any = None  # the always-confirm message, once ♾️ was tapped
         asked_at = time.monotonic()
         typed = self._untype()
@@ -803,10 +824,11 @@ class DispatchChannel(ChannelAdapter):
                 if kind is not None:
                     return Decision(kind=kind)
         except asyncio.CancelledError:
-            await self._annotate_expired(sent, body, time.monotonic() - asked_at)
+            await self._annotate_expired(sent, body, time.monotonic() - asked_at, review)
             raise
         finally:
             self._reaction_waiters.pop(int(sent.id), None)
+            self._owner_only.discard(int(sent.id))
             if confirm is not None:
                 self._reaction_waiters.pop(int(confirm.id), None)
             if typed:
@@ -822,11 +844,12 @@ class DispatchChannel(ChannelAdapter):
             log.warning(f"{self.channel_id}_permission_confirm_failed")
             return None
 
-    async def _annotate_expired(self, sent: Any, body: str, waited_s: float) -> None:
+    async def _annotate_expired(self, sent: Any, body: str, waited_s: float, review: bool = False) -> None:
         """Mark the 🛑 message as expired and denied (D7): an edit, falling back to a reply; a
         failure of both is logged and dropped (this runs during the gate's cancellation). The
         seconds are MEASURED, not the configured deadline."""
-        line = PERMISSION_TIMEOUT_LINE.format(seconds=waited_s)
+        line = (PERMISSION_REVIEW_EXPIRED_LINE.format(minutes=math.ceil(waited_s / 60)) if review
+                else PERMISSION_TIMEOUT_LINE.format(seconds=waited_s))
         try:
             await asyncio.wait_for(
                 self._edit_or_reply(sent, body, line), PERMISSION_TIMEOUT_POST_TIMEOUT_S

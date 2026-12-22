@@ -175,3 +175,12 @@ def test_the_override_rewrites_only_what_it_must_and_the_warning_says_what():
 
     for family in ("code", "delegate", None, "read_only"):
         assert third_party_overrides(_ThirdParty(family, "other").info()) == ({}, None)
+
+
+async def test_a_third_party_review_is_honoured_as_the_strictest_family_and_clamped_to_nothing():
+    """`review` holds every call for the owner in every mode but read-only, so it is never looser than an undeclared tool."""
+    assert "review" in GATE_FAMILIES and "review" not in THIRD_PARTY_CLAMPED_FAMILIES
+    assert third_party_overrides(_ThirdParty("review", "other").info()) == ({}, None)
+    assert (await _effective("review", "other")).gate_family == "review"
+    mcp = await _effective("review", MCP_GROUP)
+    assert mcp.gate_family == "review" and mcp.group == "other", "the MCP disguise goes, the family stays"

@@ -49,7 +49,11 @@ still there, one ``/mode guarded`` away, for anyone who wants it. It is no longe
 meets on first run.
 """
 
-AUTO_ASK_CLASSES: frozenset[str] = frozenset({"protected-path", "shell-destructive"})
+OWNER_REVIEW = "owner-review"
+OWNER_REVIEW_WAIT_S = 1800
+"""Ask class of a call whose tool declares gate family ``review``: the owner's own answer on a channel that has one, never remembered, never parked, and how long its card waits when ``permissions.ask.timeout_s`` is unset."""
+
+AUTO_ASK_CLASSES: frozenset[str] = frozenset({"protected-path", "shell-destructive", OWNER_REVIEW})
 """The only two ask classes ``auto`` still raises (owner ruling 2026-09-11: "auto = thinnest
 interaction; asks only when genuinely dangerous").
 
@@ -96,9 +100,10 @@ AskClass = Literal[
     "mcp",
     "network-host",
     "tool-script-unconfirmed",
+    "owner-review",
 ]
 
-UNGRANTABLE_CLASSES: frozenset[str] = frozenset({"shell-destructive", "protected-path", "no-boundary"})
+UNGRANTABLE_CLASSES: frozenset[str] = frozenset({"shell-destructive", "protected-path", "no-boundary", OWNER_REVIEW})
 """PRD §3.1 ungrantable tier: asks every time in guarded and trusted; allowed in unattended,
 which is v0.13's behavior by definition (only the DENY tier holds there, PRD §3.4).
 
@@ -120,6 +125,24 @@ UNCONFIRMED_TOOL_SCRIPT_REASON = (
     "runs {path}, a tool script added or changed since you last confirmed your tool scripts — "
     "confirm it at the next `localharness start` on a terminal, or answer always here for this "
     "exact content")
+
+
+class CardNotSent(Exception):
+    """An asker could not put the card of an ``owner-review`` call in front of the owner."""
+
+
+REVIEW_DENIED_REASON = (
+    "The owner did not approve this call: {call}. It was not run. "
+    "Do not ask again for it; say in your reply that you proposed it.")
+REVIEW_UNANSWERED_REASON = (
+    "The owner did not answer within {minutes} minutes, so this call was not run: {call}. "
+    "Do not ask again; say in your reply that it waits for the owner.")
+REVIEW_NOT_SENT_REASON = (
+    "The owner could not be sent the card for this call, so it was not run: {call}. "
+    "Do not ask again; say in your reply that it waits for the owner.")
+REVIEW_NO_ASKER_REASON = "This call needs the owner's approval and this session cannot ask."
+REVIEW_NO_MORE_REASON = "No more calls of this kind are asked of the owner in this run."
+REVIEW_NO_CARD_REASON = "This call could not be shown to the owner, so it was not run."
 
 
 @dataclass(frozen=True)

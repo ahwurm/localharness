@@ -33,9 +33,9 @@ class ToolParameter(BaseModel):
     default: Any | None = None
 
 
-GateFamily = Literal["write", "shell", "code", "delegate", "network", "allow"]
+GateFamily = Literal["write", "shell", "code", "delegate", "network", "allow", "review"]
 """The permission gate's rule-set branches a tool may DECLARE (agent/verdict.py `_kind` / `evaluate`)
-— exactly the six branch names, nothing invented. The gate's two other outcomes are not declarable:
+— exactly the seven branch names, nothing invented. The gate's two other outcomes are not declarable:
 `mcp` comes from the MCP wrapper's group, and `tool-unfamiliar` is what an undeclared (None) family
 means — asked about once per workspace in `guarded`. Defined here, beside ToolSchema, because
 tools/base.py must never depend on the agent package (agent/__init__ imports agent.loop, which
@@ -192,6 +192,14 @@ class Tool(ABC):
             "wired together or not at all — refusing to touch the file on disk.",
             error_type="execution_error",
         )
+
+    def review_card(self, params: dict) -> str | None:
+        """The one line the owner is shown for a call of gate family `review`; None refuses the call."""
+        return None
+
+    def review_hint(self) -> str:
+        """What this tool adds to the refusal a session that cannot ask gets."""
+        return ""
 
     def __init__(self, workspace_root: str | None = None) -> None:
         # Filesystem-touching tools (write/edit/bash_exec) accept an optional confinement root.

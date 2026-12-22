@@ -62,7 +62,7 @@ def _starts(text: str, head: str) -> int:
 def test_every_ask_class_has_a_row():
     for klass in (*ASK_SEVERITY_ORDER, "workspace-trust"):
         held, held_long = CLASS_REASONS[klass]
-        assert held.startswith("it ") and held_long
+        assert (held.startswith("it ") or klass == "owner-review") and held_long
 
 
 def test_every_protected_entry_has_a_kind_and_every_kind_a_consequence():
