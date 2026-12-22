@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_pages import (
-    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, bare, entry, find, listed, turn_line, turned, vetted)
+    NO_CLICKS, NO_ENTRY, NO_MORE, NO_NEXT, NO_ROWS, NO_WHERE, NOT_READ, POLL_MS, Site, asked, bare, entry, find, listed, lists_plain, turn_line, turned,
+    vetted)
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import Row, page_link, page_rows, row_key, row_text
 from localharness.tools.builtin.browser_signin import WITHHOLDS, AccountReadTool, Outcome, plain_url
@@ -58,8 +59,8 @@ class Numbers:
         host = urlsplit(url).hostname or ""
         if (site := entry(self.sites, host)) is None:
             return NO_ENTRY.format(host=host), None, True
-        if not listed(site, url):
-            return NO_WHERE.format(at=" or ".join(site.lists)), None, True
+        if not asked(site, url):
+            return NO_WHERE.format(at=" or ".join(sorted(lists_plain(site)))), None, True
         if (at := bare(url)) not in self.keys:
             return NOT_READ, "validation_error", True
         if self.turns >= bg.PAGE_CALLS:
@@ -88,7 +89,7 @@ class Numbers:
         """The step that turns `count` pages at `url`, or looks once for the control when `count` is 0 and none was seen on this host; None when the host has no entry for `url`."""
         host = urlsplit(url).hostname or ""
         site = entry(self.sites, host)
-        return Turn(site, count, float("inf"), host in self.usable) if site and listed(site, url) and (count or host not in self.usable) else None
+        return Turn(site, count, float("inf"), host in self.usable) if site and asked(site, url) and (count or host not in self.usable) else None
 
     def on(self, url: str) -> int:
         return self.page.get(bare(url), 1)
@@ -185,6 +186,13 @@ class Turn:
             if not self.count:
                 self.worked = not isinstance(await self._look(page), str)
                 return ""
+            if isinstance(why := await self._look(page), str):
+                return {"moved": "not-one", "shut": "stopped"}.get(why, why)
+            until = min(_now() + TURN_S, self.until)
+            while not listed(self.site, page.url):
+                if _now() >= until:
+                    return "unlisted"
+                await page.wait_for_timeout(POLL_MS)
             shown, here = [await _keys(page)], lambda: clean() and listed(self.site, page.url)  # noqa: E731
             for _ in range(self.count):
                 if why := await click_once(self, partial(self._look, page), here, partial(vetted, page, self.site)) or await self._proof(page, here, shown):
@@ -292,7 +300,7 @@ class ExpandEmailTool(AccountReadTool):
             return self.err(NOT_SHOWN.format(n=str(n)[:20]))
         url, page, key = known
         site = entry(numbers.sites, host)
-        if page > 1 and not (site and listed(site, url)):
+        if page > 1 and not (site and asked(site, url)):
             return self.err(MOVED)
         if not numbers.reserve(page - 1):
             return self.err(NO_CLICKS.format(n=bg.TURN_CLICKS))

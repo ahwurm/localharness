@@ -47,6 +47,7 @@ const show = (n, keep) => {
   }
 };
 show(1);
+if (C.fragment) setTimeout(() => { location.hash = C.fragment; }, C.fragment_delay);
 const older = document.getElementById('older');
 if (C.typing) document.getElementById('t').focus();
 if (older) older.onclick = () => {
@@ -97,7 +98,7 @@ async def lab(monkeypatch, tmp_path):
     monkeypatch.setattr(browser_expand, "TURN_S", 2)
     lab = SimpleNamespace(served=[], events=[], numbers=Numbers(SITES), loads=0, config=dict(
         delay=0, mode="", last=99, remove=False, shift=False, hash=False, nav="", wrap="", twice=False, ticked=False, typing=False,
-        off=False, none=False, load=1))
+        off=False, none=False, load=1, fragment="", fragment_delay=0))
 
     async def answer(route) -> None:
         url = route.request.url
@@ -243,13 +244,13 @@ async def test_a_control_that_is_moved_or_swapped_between_the_two_looks_is_not_c
 
     async def meddling(page, site, found, polls=0):
         looks.append(1)
-        if len(looks) == 2:
+        if len(looks) == 3:
             await page.evaluate(MOVES[how])
         return await real(page, site, found, polls)
 
     monkeypatch.setattr(browser_expand, "find", meddling)
     got = await turn(lab)
-    assert got.error == lab.line("not-one") and len(looks) == 2 and not lab.events[-1].clicked
+    assert got.error == lab.line("not-one") and len(looks) == 3 and not lab.events[-1].clicked
 
 
 async def test_a_row_of_page_three_is_opened_after_two_clicks_in_a_fresh_visit_and_its_text_comes_back(lab):
@@ -278,3 +279,43 @@ async def test_replay_time_of_pages_two_to_six_when_the_page_answers_a_click_aft
     per_click = (took[-1] - took[0]) / 4
     print(f"\nreplay delay {delay} ms: visit seconds for pages 2..6 {[round(t, 1) for t in took]}; per extra click {per_click:.1f}")
     assert took[-1] < 48
+
+
+def named_fragment(lab, fragment: str = "#box") -> None:
+    lab.config["fragment"] = fragment
+    lab.numbers.sites = {HOST: SiteEntry(lists=["/box/u/0/" + fragment], older=Control(role="button", name=NAME))}
+
+
+async def test_a_list_whose_address_gets_a_fragment_on_load_and_keeps_it_is_paged_when_the_entry_names_it(lab):
+    named_fragment(lab)
+    assert shown((await read(lab)).output) == page_ids(1)
+    for k in range(2, 5):
+        got = await turn(lab)
+        assert got.success, got.error
+        assert shown(got.output) == page_ids(k)
+    assert (lab.numbers.turns, lab.numbers.clicks) == (3, 6)
+
+
+async def test_the_same_list_with_an_entry_that_does_not_name_the_fragment_is_unlisted_before_its_first_click(lab):
+    lab.config["fragment"] = "#box"
+    await read(lab)
+    got = await turn(lab)
+    assert got.error == lab.line("unlisted") and (lab.numbers.turns, lab.numbers.clicks) == (1, 0)
+    assert (lab.events[-1].outcome, lab.events[-1].clicked) == ("failed", False)
+
+
+async def test_a_list_whose_fragment_appears_a_moment_after_the_load_is_paged(lab):
+    named_fragment(lab)
+    lab.config["fragment_delay"] = 700
+    await read(lab)
+    got = await turn(lab)
+    assert got.success, got.error
+    assert shown(got.output) == page_ids(2)
+
+
+async def test_a_list_with_the_fragment_that_changes_it_on_each_turn_is_still_stopped_at_its_first_turn(lab):
+    named_fragment(lab)
+    lab.config["hash"] = True
+    await read(lab)
+    got = await turn(lab)
+    assert got.error == lab.line("stopped") and lab.events[-1].clicked and lab.numbers.on(LIST) == 1

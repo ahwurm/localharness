@@ -1281,8 +1281,8 @@ class Shelf:
         self.seen.append((found, polls))
         return self.finds.pop(0) if len(self.finds) > 1 else self.finds[0]
 
-    async def run(self, count, found=False, until=float("inf"), clean=lambda: True):
-        self.step = Turn(SITE, count, until, found)
+    async def run(self, count, found=False, until=float("inf"), clean=lambda: True, site=None):
+        self.step = Turn(site or SITE, count, until, found)
         return await self.step(API, self.page, clean)
 
 
@@ -1294,7 +1294,7 @@ def shelf(monkeypatch):
 async def test_a_turn_clicks_once_for_each_page_with_clicked_set_before_the_click_and_ends_when_the_rows_are_a_page_of_their_own(shelf):
     s = shelf([named("a", "b")], [named("c", "d")], [named("e", "f")])
     assert await s.run(2) == "" and s.step.clicked and s.step.found and s.step.worked
-    assert s.clicks == [(5000, True), (5000, True)] and len(s.seen) == 4 and {f for f, _ in s.seen[1:]} == {True}
+    assert s.clicks == [(5000, True), (5000, True)] and len(s.seen) == 5 and {f for f, _ in s.seen[1:]} == {True}
 
 
 async def test_the_looks_for_a_control_wait_for_the_time_a_turn_has_and_never_past_the_visits_deadline_and_a_sighting_looks_once(shelf):
@@ -1326,7 +1326,7 @@ async def test_a_turn_for_a_host_seen_before_starts_found_so_a_control_gone_at_i
 
 async def test_a_control_that_is_another_element_at_the_second_look_is_not_clicked_and_nor_is_one_that_is_gone_or_a_page_that_is_not_clean(shelf):
     s = shelf([named("a")], [named("b")])
-    s.finds = [Spot(Button(s)), Spot(Button(s))]
+    s.finds = [Spot(Button(s)), Spot(Button(s)), Spot(Button(s))]
     assert await s.run(1) == "not-one" and s.clicks == [] and not s.step.clicked
     s = shelf([named("a")], [named("b")], finds=[Spot(Button(None)), "last"])
     assert await s.run(1) == "last" and s.clicks == []
@@ -1503,3 +1503,96 @@ def test_the_docs_say_an_opened_mail_is_marked_read_and_security_says_what_the_c
     assert "The provider may then mark the mail read." in docs
     assert "clicks the one link of a row" in security
     assert all(w in docs for w in ("may be marked read", "which rows it opens is seen by the site"))
+
+
+# --- a list's address that carries the fragment the site shows for it --------------------------------------------
+
+FRAG_SITES = {"calendar.example": SiteEntry(lists=["/calendar/a/0/day#box"], older=OLDER)}
+FRAG = entry(FRAG_SITES, "calendar.example")
+
+
+async def test_a_turn_clicks_when_the_pages_address_is_the_entrys_with_its_fragment(shelf):
+    s = shelf([named("a")], [named("b")])
+    s.page.url = LIST + "#box"
+    assert await s.run(1, site=FRAG) == "" and len(s.clicks) == 1
+
+
+@pytest.mark.parametrize("url", [LIST, LIST + "#other", LIST + "#box/more", LIST + "/#boxes"])
+async def test_a_turn_is_unlisted_before_its_first_click_after_its_wait_when_the_page_is_at_no_listed_address(shelf, url):
+    s = shelf([named("a")], [named("b")])
+    s.page.url = url
+    assert await s.run(1, site=FRAG) == "unlisted" and s.clicks == [] and not s.step.clicked and s.clock >= browser_expand.TURN_S
+
+
+async def test_the_wait_for_the_address_ends_at_the_visits_deadline(shelf):
+    s = shelf([named("a")], [named("b")])
+    assert await s.run(1, until=2.0, site=FRAG) == "unlisted" and 2.0 <= s.clock < 3.0
+
+
+async def test_a_fragment_that_appears_within_the_wait_does_not_stop_the_turn(shelf):
+    s = shelf([named("a")], [named("b")])
+
+    async def late(ms):
+        s.clock += ms / 1000
+        if s.clock >= 1.0:
+            s.page.url = LIST + "#box"
+
+    s.page.wait_for_timeout = late
+    assert await s.run(1, site=FRAG) == "" and len(s.clicks) == 1
+
+
+async def test_a_site_that_changes_its_fragment_on_a_turn_is_stopped_at_its_first_turn_and_not_unlisted(shelf):
+    s = shelf([named("a")], [named("b")], [named("c")])
+    s.page.url = LIST + "#box"
+    s.on_click = lambda shelf: setattr(shelf.page, "url", LIST + "#box/p2")
+    assert await s.run(2, site=FRAG) == "stopped" and len(s.clicks) == 1
+
+
+async def test_a_control_that_is_not_usable_is_told_before_the_address_is_compared(shelf):
+    s = shelf([named("a")], finds=["last"])
+    s.page.url = LIST + "#other"
+    assert await s.run(1, site=FRAG) == "last" and s.clock == 0.0
+
+
+def test_numbers_takes_the_plain_path_of_an_entry_that_has_a_fragment_and_tells_the_model_the_plain_addresses():
+    n = Numbers(FRAG_SITES)
+    assert isinstance(n.step(LIST, 1), Turn) and isinstance(n.step(LIST + "/", 1), Turn) and n.step(LIST + "#box", 1) is None
+    n.keys, n.page = {LIST: {1: frozenset({"x"})}}, {LIST: 1}
+    assert n.turn(LIST) == 2
+    assert n.turn(LIST + "#box")[0] == NO_WHERE.format(at=LIST) and n.turn(LIST.replace("/day", "/week"))[0] == NO_WHERE.format(at=LIST)
+
+
+def test_two_lists_of_one_entry_that_differ_only_by_fragment_are_one_list_for_the_model_and_share_the_page_number():
+    n = Numbers({"calendar.example": SiteEntry(lists=["/calendar/a/0/day#a", "/calendar/a/0/day#b"], older=OLDER)})
+    assert isinstance(n.step(LIST, 1), Turn) and n.on(LIST) == n.on(LIST + "/") == 1
+    n.page[LIST] = 3
+    assert n.on(LIST + "/") == 3
+
+
+async def test_expand_email_for_a_row_of_page_two_of_an_entry_with_a_fragment_replays_the_click(book):
+    book.numbers.sites = FRAG_SITES
+    await book.show("a", "b")
+    n = next(iter(book.numbers.row))
+    url, _, key = book.numbers.row[n]
+    book.numbers.row[n] = (url, 2, key)
+
+    async def opening(step):
+        step.turn.clicked = True
+        return Outcome("failed", why="moved")
+
+    book.visit = opening
+    got = await book.expand.run(n=n)
+    assert got.error == MOVED_LATER.format(page=2) and book.calls[-1][1].turn.count == 1 and book.calls[-1][1].turn.site == FRAG
+
+
+async def test_the_tool_description_names_the_plain_address_of_an_entry_that_has_a_fragment(desk):
+    info = desk.make(AccountReadTool, Numbers(FRAG_SITES)).info()
+    assert browser_signin.PAGING.format(n=5, at=LIST) in info.description and "#box" not in info.description
+
+
+def test_the_docs_say_an_address_carries_its_fragment_and_where_to_look_when_a_turn_stops_before_its_first_click():
+    docs = (Path(__file__).parents[2] / "docs" / "plugins" / "browser.md").read_text()
+    assert ("Each address is the list's path as the address bar shows it once the list has loaded, with its # fragment if it has one: letters, digits and "
+            ". _ ~ - between slashes, at most 80 characters with the fragment, and up to four of them; never a ? part.") in docs
+    assert ("If a page turn stops before its first click, compare the entry's list address with the address bar once the list has loaded: a # part the "
+            "site adds must be in the entry.") in docs

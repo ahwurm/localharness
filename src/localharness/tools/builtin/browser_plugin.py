@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -27,11 +28,18 @@ if TYPE_CHECKING:
 def _address(value: str) -> str:
     from localharness.tools.builtin import browser_grant as bg
 
+    path, hash_, fragment = value.partition("#")
     try:
-        bg.plain_path(value)
+        bg.plain_path(path)
     except ValueError:
-        raise PydanticCustomError("address", "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part") from None
-    return value
+        pass
+    else:
+        if not hash_ or _FRAGMENT.fullmatch(fragment):
+            return value
+    raise PydanticCustomError("address", "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part, and may end in # and a fragment of letters, digits and / _ . -")
+
+
+_FRAGMENT = re.compile(r"[A-Za-z0-9/_.-]{1,40}")
 
 
 def _name(value: str) -> str:
@@ -64,7 +72,7 @@ class BrowserConfig(BaseModel):
     sandbox: bool = Field(True, json_schema_extra=GLOBAL_ONLY,
                           description="Launch Chromium sandboxed; false accepts an unsandboxed browser.")
     site_entries: dict[str, SiteEntry] = Field(default_factory=dict, json_schema_extra=GLOBAL_ONLY,
-                                               description="Machine-level only. For each site host, which addresses are a list and the button that shows its older items.")
+                                               description="Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one) and the button that shows its older items.")
 
     @field_validator("site_entries")
     @classmethod
@@ -217,7 +225,7 @@ def _sign_in_rows(ctx: PluginContext) -> list[Check]:
 def _entry_rows(ctx: PluginContext) -> list[Check]:
     """One row per entry of `browser.site_entries`: valid and in the file, not that its name ever matched a page."""
     from localharness.tools.builtin import browser_grant as bg
-    from localharness.tools.builtin.browser_pages import entry
+    from localharness.tools.builtin.browser_pages import entry, lists_plain
     from localharness.tools.builtin.browser_signin import plain_url
 
     grants = [g for f in bg.root(ctx.paths.global_config_dir).glob("*") for g in bg.read_grants(f)]
@@ -232,7 +240,7 @@ def _entry_rows(ctx: PluginContext) -> list[Check]:
             said, hint = f"{detail}; no reader can use it", (
                 f"localharness browser expand {first.name} --agent {first.agent} lets that reader use it" if first else
                 f"no sign-in reads {host}: run localharness browser login <name> --agent <agent> --site {host}/<path> first")
-        elif not any(plain_url(g.sites, a) for g in using for a in site.lists):
+        elif not any(plain_url(g.sites, a) for g in using for a in lists_plain(site)):
             said, hint = f"{detail}; its lists lie outside every page a reader may read", "change the entry's lists, or the sign-in's --site"
         else:
             said, hint = f"{detail}; read by {', '.join(sorted({g.agent for g in using}))}; not yet matched on a page", ""

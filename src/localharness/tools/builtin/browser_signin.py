@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
-from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry, turn_line
+from localharness.tools.builtin.browser_pages import NO_CLICKS, NO_LEAVE, entry, lists_plain, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S, serve
 from localharness.tools.builtin.browser_tool import (
     _ARGS, _CAPPED, _INIT, _LAUNCH_ERRORS, _SKIPPED_TYPES, _STILL_LOADING, MISSING_LIBS, RenderError, RouteFlags, _now,
@@ -291,7 +291,7 @@ class AccountReadTool(Tool):
         grant = bg.read_grant(self._folder, self._agent)
         pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
         numbered = NUMBERED if grant and grant.expand and self._numbers is not None else ""
-        paging = {" or ".join(e.lists) for h, _ in map(bg.split_site, grant.sites) if (e := entry(self._numbers.sites, h))} if numbered else set()
+        paging = {" or ".join(sorted(lists_plain(e))) for h, _ in map(bg.split_site, grant.sites) if (e := entry(self._numbers.sites, h))} if numbered else set()
         cannot = "you cannot click, type or leave those pages yourself" if paging else "it cannot click, type or leave those pages"
         turning = PAGING.format(n=bg.PAGE_CALLS, at=", ".join(sorted(paging))) if paging else ""
         return ToolSchema(

@@ -1824,7 +1824,8 @@ def test_the_key_is_machine_level_only_and_the_example_entry_loads():
 
 
 HOST_LINE = "{}: the host must be exact: lower-case ASCII letters, digits, hyphens and dots, no wildcard, port or path"
-ADDRESS_LINE = "each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part"
+ADDRESS_LINE = ("each address is a path from / of letters, digits and . _ ~ - with no empty, . or .. part, and may end in # and a fragment of letters, "
+                "digits and / _ . -")
 NAME_LINE = "must have no control character and no space at either end"
 AT = ("site_entries", "lists.example")
 
@@ -1834,7 +1835,7 @@ AT = ("site_entries", "lists.example")
     for host in ("Lists.example", "lists.example.", "*.example", "lists.example:8443", "lists.example/box", "liſts.example")
 ] + [
     (entry_with(lists=[path]), (*AT, "lists", 0), ADDRESS_LINE)
-    for path in ("box/u/0/", "/box//u/", "/box/./u/", "/box/../u/", "/box/u/0?x=1", "/box/u/0#p", "/box/%20", "/box/u/0//")
+    for path in ("box/u/0/", "/box//u/", "/box/./u/", "/box/../u/", "/box/u/0?x=1", "/box/%20", "/box/u/0#", "/box/u/0#a b", "/box/u/0#a?b", "/box/u/0#" + "a" * 41, "/box/u/0?x#a", "/box/u/0#a#b", "/box/u/0#\u00e9", "/box/u/0//")
 ] + [
     (entry_with(older={"role": "button", "name": name}), (*AT, "older", "name"), NAME_LINE)
     for name in (" Older", "Older ", "Old\ner", "Old\x1ber")
@@ -1935,3 +1936,21 @@ def test_doctor_warns_when_no_reader_with_expand_has_the_host_and_when_its_lists
     assert row.status == "warn" and row.detail.endswith("; its lists lie outside every page a reader may read")
     assert row.hint == "change the entry's lists, or the sign-in's --site"
     assert entry_rows(machine, {}) == []
+
+
+@pytest.mark.parametrize("path", ["/box/u/0/#box", "/box/u/0#p", "/box/u/0/#a/b_c.d-e", "/box/u/0/#" + "a" * 40, "/box/u/0/#/"])
+def test_an_address_may_end_in_a_fragment_of_letters_digits_and_four_marks(path):
+    assert BrowserConfig.model_validate({"site_entries": entry_with(lists=[path])}).site_entries["lists.example"].lists == [path]
+
+
+def test_the_field_description_says_an_address_may_carry_the_fragment_the_site_shows():
+    assert BrowserConfig.model_fields["site_entries"].description == (
+        "Machine-level only. For each site host: which addresses are a list (a path, with the fragment the site shows for it, if it has one) "
+        "and the button that shows its older items.")
+
+
+def test_doctor_shows_an_entry_with_a_fragment_as_written_and_tests_the_path_a_reader_covers(machine):
+    (row,) = entry_rows(machine, {"mail.example": {**MAIL_ENTRY["mail.example"], "lists": ["/mail/inbox/#box"]}})
+    assert (row.status, row.hint) == ("pass", "") and "lists at https://mail.example/mail/inbox#box;" in row.detail
+    (row,) = entry_rows(machine, {"mail.example": {**MAIL_ENTRY["mail.example"], "lists": ["/other/#box"]}})
+    assert row.status == "warn" and row.detail.endswith("; its lists lie outside every page a reader may read")

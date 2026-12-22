@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Fixed
+- **The page turn of 0.40.0 did not work on a site whose list address carries a # fragment after the list loads** — it stopped before its first click. An entry's list address may now end in that fragment, and the click and its proof still need the page's address to be exactly the entry's. If your page turn stopped before its first click, add the # part the address bar shows after the list loads to the entry's list address.
+
 ## [0.40.0] — 2026-12-21
 
 ### Added

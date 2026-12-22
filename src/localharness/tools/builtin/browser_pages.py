@@ -41,6 +41,8 @@ TURN_LINES = {
                 "this turn; tell the person, the entry or the page may need checking."),
     "slow": ("Turning the page ran out of time on {host} before a different page showed. The site may be slow, or its control may "
              "add rows instead of replacing them. This does not say the list ends. Do not retry in this turn; tell the person."),
+    "unlisted": ("The page at {host} was not at a list address your entry names, so nothing was clicked. The entry may lack the # part the site shows. "
+                 "Do not retry; tell the person to check the entry's list address against the address bar."),
     "stopped": ("The page at {host} left the list's address or the click made it try to open another document, so the harness "
                 "stopped and returned nothing. Do not retry in this turn; tell the person."),
 }
@@ -52,15 +54,27 @@ BUSY = ("input[type=checkbox]:checked, [role=checkbox][aria-checked=true], [role
 
 
 def entry(sites: Mapping[str, SiteEntry], host: str) -> Site | None:
-    return (Site(tuple(f"https://{host}{path.removesuffix('/')}" for path in e.lists), e.older) if (e := sites.get(host)) else None)
+    return Site(tuple(bare(f"https://{host}{path}") for path in e.lists), e.older) if (e := sites.get(host)) else None
 
 
 def bare(url: str) -> str:
-    return url.removesuffix("/")
+    """The one normal form of a list's address: one closing slash gone from the end of its path, and its fragment as written."""
+    path, hash_, fragment = url.partition("#")
+    return path.removesuffix("/") + hash_ + fragment
+
+
+def lists_plain(site: Site) -> set[str]:
+    return {address.partition("#")[0] for address in site.lists}
 
 
 def listed(site: Site, url: str) -> bool:
+    """Whether the loaded page's address is exactly one of the entry's, fragment included."""
     return bare(url) in site.lists
+
+
+def asked(site: Site, url: str) -> bool:
+    """Whether the plain address the model gave is the path of one of the entry's lists."""
+    return bare(url) in lists_plain(site)
 
 
 def turned(earlier: Iterable[frozenset[str]], new: frozenset[str]) -> bool:

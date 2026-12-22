@@ -64,8 +64,8 @@ def test_no_rows_is_no_page_and_an_earlier_page_with_no_rows_says_nothing():
 def test_the_fixed_lines_say_what_each_means_and_those_that_end_a_path_say_not_to_retry():
     assert "{at}" in browser_pages.NO_WHERE and "{name}" in browser_pages.NO_LEAVE
     assert all(line.endswith("Do not retry in this turn.") for line in (browser_pages.NO_ROWS, browser_pages.NO_NEXT))
-    assert set(TURN_LINES) == {"last", "unknown", "not-one", "slow", "stopped"} and all("Do not retry" in line for line in TURN_LINES.values())
-    assert {why for why, line in TURN_LINES.items() if "does not say the list ends" not in line} == {"last", "stopped"}
+    assert set(TURN_LINES) == {"last", "unknown", "not-one", "slow", "stopped", "unlisted"} and all("Do not retry" in line for line in TURN_LINES.values())
+    assert {why for why, line in TURN_LINES.items() if "does not say the list ends" not in line} == {"last", "stopped", "unlisted"}
     assert "may end here" in TURN_LINES["last"] and "probably" in TURN_LINES["last"] and "cannot tell" in TURN_LINES["unknown"]
 
 
@@ -216,3 +216,45 @@ async def test_the_element_about_to_be_clicked_is_vetted_for_its_place_and_for_a
 async def test_a_second_control_that_drew_after_the_first_look_is_counted_again_before_the_click_and_not_one():
     assert await vetted(Page([Node(), Node()]), SITE, Handle(False)) is False
     assert await vetted(Page([Node(), Node(visible=False)]), SITE, Handle(False)) is True
+
+
+@pytest.mark.parametrize("url, want", [
+    ("https://lists.example/box/u/0", "https://lists.example/box/u/0"), ("https://lists.example/box/u/0/", "https://lists.example/box/u/0"),
+    ("https://lists.example/box/u/0/#box", "https://lists.example/box/u/0#box"), ("https://lists.example/box/u/0#box", "https://lists.example/box/u/0#box"),
+    ("https://lists.example/box/u/0/#box/", "https://lists.example/box/u/0#box/"), ("https://lists.example/box/u/0//", "https://lists.example/box/u/0/"),
+])
+def test_bare_takes_one_closing_slash_off_the_path_and_leaves_the_fragment_as_written(url, want):
+    assert browser_pages.bare(url) == want
+
+
+FRAGMENTED = {"lists.example": SiteEntry(lists=["/box/u/0/#box", "/box/u/1"], older=OLDER)}
+
+
+def test_entry_builds_each_list_through_bare_and_lists_plain_is_the_set_of_their_paths():
+    site = entry(FRAGMENTED, "lists.example")
+    assert site.lists == ("https://lists.example/box/u/0#box", "https://lists.example/box/u/1")
+    assert browser_pages.lists_plain(site) == {"https://lists.example/box/u/0", "https://lists.example/box/u/1"}
+    assert browser_pages.lists_plain(entry({"lists.example": SiteEntry(lists=["/box/u/0#a", "/box/u/0/#b"], older=OLDER)}, "lists.example")) == {"https://lists.example/box/u/0"}
+
+
+@pytest.mark.parametrize("url, want", [
+    ("https://lists.example/box/u/0#box", True), ("https://lists.example/box/u/0/#box", True), ("https://lists.example/box/u/0#other", False),
+    ("https://lists.example/box/u/0", False), ("https://lists.example/box/u/0/", False), ("https://lists.example/box/u/0?a=1#box", False),
+    ("https://other.example/box/u/0#box", False), ("https://lists.example/box/u/9#box", False), ("https://lists.example/box/u/1", True),
+    ("https://lists.example/box/u/1#box", False)])
+def test_listed_is_exact_for_the_loaded_address_fragment_included(url, want):
+    assert listed(entry(FRAGMENTED, "lists.example"), url) is want
+
+
+def test_asked_is_true_for_the_plain_path_of_an_entry_with_a_fragment_and_false_for_a_path_with_one():
+    site = entry(FRAGMENTED, "lists.example")
+    assert browser_pages.asked(site, "https://lists.example/box/u/0") and browser_pages.asked(site, "https://lists.example/box/u/0/")
+    assert browser_pages.asked(site, "https://lists.example/box/u/1") and not browser_pages.asked(site, "https://lists.example/box/u/0#box")
+    assert not browser_pages.asked(site, "https://lists.example/box/u/2")
+
+
+def test_the_unlisted_line_names_the_host_and_says_nothing_was_clicked_and_where_to_look():
+    line = TURN_LINES["unlisted"].format(host="lists.example")
+    assert line == ("The page at lists.example was not at a list address your entry names, so nothing was clicked. The entry may lack the # part "
+                    "the site shows. Do not retry; tell the person to check the entry's list address against the address bar.")
+    assert browser_pages.turn_line("unlisted", entry(FRAGMENTED, "lists.example"), "lists.example") == line
