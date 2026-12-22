@@ -26,7 +26,7 @@ CHOOSE, CLOSE = "Enter", "Escape"
 STATE_S, MENU_S, MOVE_S, SETTLE_S, TAIL_S = 3, 3, 10, 3, 55
 PUT_S = NAV_TIMEOUT_S + 60
 CAUSES: dict[str, tuple[str, str]] = {
-    "address": ("the page was not one of your entry's list addresses", "compare your entry's lists with the address bar"),
+    "address": ("the page was not one of your entry's list addresses", "compare your entry's lists, with any # part the site adds once the list has loaded, against the address bar"),
     "state": ("the page was not clear: something was ticked, typed in or open as a dialog, or its state could not be read",
               "nothing in your entry is wrong; close or untick it and try again"),
     "box": ("no single tick box was found in the row, or its tick did not show",
@@ -242,11 +242,14 @@ class Moving(Reads):
     async def _run(self, page, clean: Callable[[], bool], api) -> str:
         if self.turn and (why := await self.turn(api, page, clean)):
             if why == "unlisted":
-                self.stopped = "address"
+                self._stop("address")
             return why
         if self.turn and self.turn.until - _now() < TAIL_S:
             return "slow"
-        if not (clean() and listed(self.site, page.url) and bg.list_ok(self.url)):
+        async def here() -> bool:
+            return clean() and listed(self.site, page.url)
+
+        if not (bg.list_ok(self.url) and await _within(STATE_S, here, page)):
             return self._stop("address")
         if len(bg.moved_since(self.folder)) >= bg.MOVES_DAY:
             return "limit"

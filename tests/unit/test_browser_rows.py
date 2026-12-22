@@ -352,7 +352,7 @@ def test_the_scripts_two_new_functions_are_defined_as_the_first_two_are_and_read
     for name in ("__lh_box", "__lh_state", "__lh_menu", "__lh_values", "__lh_holder"):
         assert f"fixed('{name}'" in br.ROWS_INIT
     for word in (".forEach", ".map(", ".filter(", ".join(", "document.activeElement", ".querySelector(", ".matches("):
-        assert word not in br.ROWS_INIT, word
+        assert word not in br.ROWS_INIT.replace("Map.prototype.forEach", ""), word
 
 
 MENU = {"field": True, "entries": ["Taxes", "Receipts"], "active": "Taxes"}
@@ -374,29 +374,48 @@ async def test_a_page_that_raises_has_no_menu():
     assert await page_menu(Page(RuntimeError("the page's script threw"))) is None
 
 
+class Prop:
+    def __init__(self, value) -> None:
+        self.value = value
+
+    async def json_value(self):
+        return self.value
+
+    def as_element(self):
+        return self.value
+
+
+class Pair:
+    def __init__(self, count, row) -> None:
+        self.props = {"0": Prop(count), "1": Prop(row)}
+
+    async def get_properties(self):
+        return self.props
+
+
 class Whole:
     def __init__(self, count, row=None) -> None:
         self.count, self.row, self.asked = count, row, []
 
-    async def evaluate(self, expression, asked):
-        self.asked.append(json.loads(asked))
-        return str(self.count)
-
-    async def evaluate_handle(self, expression, asked):
-        self.asked.append(json.loads(asked))
-        return Handle(self.row)
+    async def evaluate_handle(self, expression):
+        self.asked.append(json.loads(json.loads(expression[len("() => window.__lh_holder("):-1])))
+        return Pair(self.count, self.row)
 
 
-async def test_the_rows_that_hold_an_id_are_counted_by_the_kept_function_and_the_one_rows_tick_box_is_given():
+async def test_the_rows_that_hold_an_id_are_counted_by_the_kept_function_in_one_call_with_the_one_rows_tick_box():
     row = Row2("x")
     row.query_selector_all = lambda selector: asyncio.sleep(0, ["box"])
     page = Whole(1, row)
-    assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (1, "box") and page.asked == [["data-thread", "18c2f0a1b3", False], ["data-thread", "18c2f0a1b3", True]]
+    assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (1, "box") and page.asked == [["data-thread", "18c2f0a1b3"]]
     for count in (0, 2):
-        page = Whole(count, row)
-        assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (count, None) and page.asked == [["data-thread", "18c2f0a1b3", False]]
+        assert await box_by_ident(Whole(count, row), "data-thread", "18c2f0a1b3") == (count, None)
     assert await box_by_ident(Whole(1, Row2("x", boxes=2)), "data-thread", "18c2f0a1b3") == (1, None)
     assert await box_by_ident(Whole(1, None), "data-thread", "18c2f0a1b3") == (1, None)
+
+
+@pytest.mark.parametrize("count", ["1", -1, 1.5, None, True])
+async def test_a_count_that_is_not_a_whole_number_of_rows_is_no_row(count):
+    assert await box_by_ident(Whole(count, Row2("x")), "data-thread", "18c2f0a1b3") == (0, None)
 
 
 async def test_an_attribute_or_an_id_that_is_not_the_shape_of_one_is_never_sent_to_the_page():

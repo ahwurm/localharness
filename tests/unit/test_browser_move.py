@@ -891,3 +891,24 @@ async def test_a_move_on_a_list_that_carries_its_fragment_runs_and_one_that_does
 async def test_a_replay_that_ends_unlisted_is_stamped_with_the_address_cause_and_ticks_nothing(stage):
     step, got = await run(stage, moving(stage, Replay("unlisted")))
     assert (got, step.stopped) == ("unlisted", "address") and "click" not in stage.log and stage.keys == []
+
+
+async def test_a_move_on_page_one_waits_for_the_listed_address_as_a_later_page_does(stage):
+    stage.page.url = LIST
+    step = moving(stage)
+    step.site = FRAG
+
+    async def late(ms):
+        stage.clock += ms / 1000
+        if stage.clock >= 1.0:
+            stage.page.url = LIST + "#box"
+
+    stage.page.wait_for_timeout = late
+    assert (await run(stage, step))[1] == "done"
+
+
+async def test_a_move_on_page_one_whose_address_never_gets_its_fragment_stops_at_the_address_after_the_wait(stage):
+    stage.page.url = LIST
+    step = moving(stage)
+    step.site = FRAG
+    assert (await run(stage, step))[1] == "shut" and step.stopped == "address" and stage.clock >= browser_move.STATE_S and "click" not in stage.log

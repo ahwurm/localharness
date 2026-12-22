@@ -218,7 +218,7 @@ When a move stops before its key, the agent is told only that the row could not 
 
 | Cause | What it means | What to check |
 |---|---|---|
-| `address` | `the page was not one of your entry's list addresses` | `compare your entry's lists with the address bar` |
+| `address` | `the page was not one of your entry's list addresses` | `compare your entry's lists, with any # part the site adds once the list has loaded, against the address bar` |
 | `state` | `the page was not clear: something was ticked, typed in or open as a dialog, or its state could not be read` | `nothing in your entry is wrong; close or untick it and try again` |
 | `box` | `no single tick box was found in the row, or its tick did not show` | `read the row's tick box in the developer tools: it needs role checkbox and an aria-checked that a click sets` |
 | `id` | `no one id was read from the row: no element has id_attr "{id_attr}", its elements carry different values, or the value does not fit` | `compare id_attr with an attribute of the row in the developer tools` |

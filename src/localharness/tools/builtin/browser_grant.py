@@ -32,6 +32,7 @@ NO_BROWSER = ("No Chrome or Chromium that can show a window is installed (the pl
 MAX_REFUSED, WITHHOLD_MAX, READERS_MAX, EXPAND_CALLS, PAGE_CALLS, TURN_CLICKS = 8, 200, 8, 5, 5, 50
 MOVE_CALLS, MOVES_DAY, MOVES_KEPT, RECORD_MAX, LIST_MAX, PLACE_MAX = 10, 50, 200, 128 << 10, 200, 40
 IDENT = re.compile(r"[0-9a-z]{8,40}")
+ATTR = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _LIST = re.compile(r"https://[a-z0-9.-]+/[A-Za-z0-9._~/-]*")
 KEY = re.compile(r"[a-z0-9#!?/.,*=-]")

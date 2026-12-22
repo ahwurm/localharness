@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from itertools import accumulate
 from typing import NamedTuple
 
-from localharness.tools.builtin.browser_grant import IDENT
+from localharness.tools.builtin.browser_grant import ATTR, IDENT
 from localharness.tools.builtin.web_tool import FETCH_MAX_CHARS
 
 ROW_MAX, ROWS_MAX, ITEMS_MAX = 2000, 2000, 500
@@ -90,20 +90,20 @@ ROWS_INIT = r"""
     }
     return value === null ? 'none' : value;
   });
+  const each = Map.prototype.forEach;
   fixed('__lh_holder', asked => {
-    let name = '', ident = '', want = false;
-    try { const triple = parse(asked); name = triple[0]; ident = triple[1]; want = triple[2] === true; } catch (e) {}
-    const named = apply(all, document, ['[' + name + ']']), good = new Held(), order = {};
-    let planted = 0, n = 0;
+    let name = '', ident = '';
+    try { const pair = parse(asked); name = pair[0]; ident = pair[1]; } catch (e) {}
+    const named = apply(all, document, ['[' + name + ']']), good = new Held();
+    let planted = 0, count = 0, found = null;
     for (let i = 0, m = apply(size, named, []); i < m; i++) {
       const match = apply(attr, named[i], [name]) === ident, row = apply(closest, named[i], [ROWS]);
       if (!row) { if (match) planted++; continue; }
-      if (!apply(holds, good, [row])) { apply(put, good, [row, match]); order[n++] = row; }
-      else if (!match) apply(put, good, [row, false]);
+      apply(put, good, [row, apply(holds, good, [row]) ? apply(get, good, [row]) && match : match]);
     }
-    let count = planted, found = null;
-    for (let i = 0; i < n; i++) if (apply(get, good, [order[i]])) { count++; found = order[i]; }
-    return want ? (count === 1 && !planted ? found : null) : String(count);
+    apply(each, good, [(ok, row) => { if (ok) { count++; found = row; } }]);
+    count += planted;
+    return [count, count === 1 && !planted ? found : null];
   });
   fixed('__lh_box', asked => {
     let found = 'none', i = -1, t = null;
@@ -159,8 +159,7 @@ _ROWS = "() => window.__lh_rows()"
 _LINK = "asked => window.__lh_link(asked)"
 _BOX = "asked => window.__lh_box(asked)"
 _VALUES = "(row, name) => window.__lh_values(row, name)"
-_HOLDER = "asked => window.__lh_holder(asked)"
-_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")
+_HOLDER = "() => window.__lh_holder({asked})"
 _STATE = "() => window.__lh_state()"
 _MENU = "() => window.__lh_menu()"
 _ROW_OF = "xpath=ancestor-or-self::*[self::tr or self::li or @role='row' or @role='listitem'][1]"
@@ -290,7 +289,7 @@ async def box_text(box) -> str | None:
 async def ident_of(box, attr: str) -> str:
     """The one value all the elements of the box's row that carry `attr` agree on, when it is the shape of an id, else `none`, `several` or `shape`."""
     try:
-        row = await _row_of(box) if _NAME.fullmatch(attr) else None
+        row = await _row_of(box) if ATTR.fullmatch(attr) else None
         value = "none" if row is None else await asyncio.wait_for(row.evaluate(_VALUES, attr), 5)
     except Exception:  # noqa: BLE001
         return "none"
@@ -328,12 +327,14 @@ async def page_menu(page) -> MenuState | None:
 async def box_by_ident(page, attr: str, ident: str) -> tuple[int, object]:
     """How many rows have every element that carries `attr` equal to `ident` (an element in no row counts as one), and the one tick box of the row when there is one."""
     try:
-        if not (_NAME.fullmatch(attr) and IDENT.fullmatch(ident)):
+        if not (ATTR.fullmatch(attr) and IDENT.fullmatch(ident)):
             return 0, None
-        count = int(await asyncio.wait_for(page.evaluate(_HOLDER, json.dumps([attr, ident, False])), 5))
-        if count != 1:
-            return count, None
-        row = (await asyncio.wait_for(page.evaluate_handle(_HOLDER, json.dumps([attr, ident, True])), 5)).as_element()
+        got = await asyncio.wait_for(page.evaluate_handle(_HOLDER.format(asked=json.dumps(json.dumps([attr, ident])))), 5)
+        held = await asyncio.wait_for(got.get_properties(), 5)
+        count = await asyncio.wait_for(held["0"].json_value(), 5)
+        if type(count) is not int or count != 1:
+            return (count if type(count) is int and count >= 0 else 0), None
+        row = held["1"].as_element()
         boxes = [] if row is None else await asyncio.wait_for(row.query_selector_all(_BOXES), 5)
         return 1, boxes[0] if len(boxes) == 1 else None
     except Exception:  # noqa: BLE001

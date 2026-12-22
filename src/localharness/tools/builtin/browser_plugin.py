@@ -21,7 +21,6 @@ from pydantic_core import PydanticCustomError
 
 from localharness.plugins.api import (
     GLOBAL_ONLY, Availability, Check, CliDescriptor, Plugin, PluginContext, PluginManifest)
-
 if TYPE_CHECKING:
     from localharness.tools.base import ToolProtocol
 
@@ -67,7 +66,7 @@ class Move(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archive_key: Key
     menu_key: Key
-    id_attr: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{0,39}$")
+    id_attr: str
     back_entry: Word
     not_places: list[Word] = Field(default_factory=list, max_length=12)
     archive_view: str | None = None
@@ -78,6 +77,15 @@ class Move(BaseModel):
         if self.archive_key == self.menu_key:
             raise PydanticCustomError("keys", "the archive key and the menu key must differ")
         return self
+
+    @field_validator("id_attr")
+    @classmethod
+    def _attr(cls, value: str) -> str:
+        from localharness.tools.builtin.browser_grant import ATTR
+
+        if not ATTR.fullmatch(value):
+            raise PydanticCustomError("string_pattern_mismatch", "String should match pattern '^{pattern}$'", {"pattern": ATTR.pattern})
+        return value
 
     @field_validator("archive_view", "label_view")
     @classmethod

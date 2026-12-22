@@ -382,3 +382,18 @@ async def test_a_put_back_on_the_view_of_a_list_whose_entry_names_a_fragment_fin
     step, why = await put(lab, v, listed_as="#box")
     got = await log(v)
     assert why == "done" and step.changed and got["keys"] == ["m", "Enter"] and got["inputs"] == ["Home"]
+
+
+HOSTILE = ("<script>for (const k of ['0', '1', 'length']) Object.defineProperty(Object.prototype, k, {get() { return 7; }, set(v) {}, configurable: true});"
+           " window.String = () => '0'; for (const k of ['get', 'set', 'has', 'forEach']) Map.prototype[k] = () => false;"
+           " for (const k of ['push', 'filter', 'map', 'join']) Array.prototype[k] = () => 0; Array.prototype.length = 9; JSON.parse = () => ['x', 'y'];</script>")
+
+
+async def test_a_page_that_replaces_what_the_counting_function_could_lean_on_cannot_change_the_count_or_the_row_it_gives(lab):
+    html = page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2), outside='<div data-thread="18c2f0a1b3c4d5e9"></div>').replace("<body>", "<body>" + HOSTILE)
+    v = await lab.view(PATH, html, read=False)
+    count, box = await box_by_ident(v.page, "data-thread", ID)
+    assert count == 1 and box is not None and "mail 1 subject" in (await box_text(box) or "")
+    assert await box_by_ident(v.page, "data-thread", "18c2f0a1b3c4d5aa") == (0, None)
+    assert await box_by_ident(v.page, "data-thread", "18c2f0a1b3c4d5e9") == (1, None)
+    assert await ident_of(box, "data-thread") in (ID, "none")
