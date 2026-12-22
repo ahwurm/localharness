@@ -81,6 +81,25 @@ localharness start --channel discord --autostart status   # shows the schedule, 
 
 `on` prints the cron, the zone, the whole task (for an entry already approved among several, its first line) and what the session's mode means for it, and asks once; the answer defaults to no, and no still turns the session on, without the schedule. It asks again only when the cron, the zone or the task of an entry has changed. A schedule that is first seen is armed and runs from its next time, not at once. A changed one runs nothing until you approve it again. A time missed while the session was down or the machine asleep runs once, late, with a line sent first saying when it was due. The run's output, and a call it holds, go to the owner's direct messages, under the session's mode: see [SECURITY.md](../../SECURITY.md) for what that means in `auto`. Discord does not let a bot message an account that shares no server with it, and an account that does not allow direct messages from server members may not receive them.
 
+An entry may carry `quiet`, so a check that usually finds nothing messages you only when it found something:
+
+```yaml
+schedule:
+  - cron: "0 * * * *"
+    task: Look at the new items in the tracker. Tell me only about one that needs me today.
+    quiet: nothing
+```
+
+The word is one line of at most 40 characters; choose one a real reply would not be (a reply of `ok` would match `quiet: ok`). `quiet: true` and `quiet: yes` are refused: the field is the word itself. On the Discord channel the model is given your task, a blank line and this sentence: "If there is nothing the owner needs to be told, reply with exactly: nothing and nothing else." A run whose whole reply is that word sends you nothing. The match ignores case, one pair of surrounding quotes or backticks, and closing `.`, `!` and `…`, so `Nothing.` and `"nothing"` match; `nothing to report` and a two-line reply do not, and are sent. A look-alike letter or a zero-width character in the reply is sent too. A reply is held back only when review raised nothing against it: an unproven, revised or asked-about reply, a failed run and a step of a task are sent even if they say the word.
+
+The trade: you are not told every time, and you are not told when the model judges wrongly. `on` shows the word and what it means, and `quiet` is part of what you approve: adding, changing or removing it makes the entry wait for approval again. An older release refuses an agent file that holds `quiet`.
+
+A steered run is the residual. In `auto` and `unattended`, a run that text it read has steered can make the calls the mode allows without a question, then answer with the quiet word; you see nothing unless you look at `status` or the log. What still reaches you in a quiet run: every permission question, every refusal, every error, a stuck or budget wrap-up, and any reply the review did not clear. The calls a mode allows are not announced.
+
+`status` shows how an entry with `quiet` last ended, after `last fired`: `last run: stayed quiet` or `last run: was sent to you`. The second also covers an error, a failed run and a question; there is no line until the run has ended. Each run that stayed quiet also writes one line to the session's log, with the cron and the due time and no reply text: `scheduled run stayed quiet: cron=0 * * * * due=2026-12-03 09:00`. Read it with `journalctl --user -u localharness-session-discord.service`.
+
+When a quiet entry's run starts late, the line saying when it was due is the first line of the first reply that is sent, above a blank line, and a run that stays quiet sends none. A late run that fails goes out without it.
+
 If a scheduled run is due and no model server answers, the session sends you one line in your direct messages, once for each outage: "The model server is not answering, so your scheduled run is waiting. It starts when the server is back." The run goes out when the server answers. `localharness model --autostart on` starts one at login. After a turn that used all four of its owner messages the line is dropped, and the cut line "cut at N characters; ask for the rest." may show once instead. `start --channel discord --autostart on` also warns you at the terminal when the model server is on this machine, model autostart is off and nothing answers there.
 
 ## What it adds

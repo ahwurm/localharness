@@ -39,3 +39,24 @@ def test_the_dispatch_page_names_pairing_the_permissions_and_the_invite_number()
 def test_the_dispatch_page_says_a_cut_code_block_is_closed_and_opened_again():
     assert ("replies in pieces of at most 2000 characters (when a piece ends inside a code block, the block is closed there "
             "and opened again, with its language, at the start of the next)") in _text("docs/plugins/dispatch.md")
+
+
+def test_the_dispatch_page_states_the_quiet_entry_its_trade_and_its_residual():
+    page = _text("docs/plugins/dispatch.md")
+    for needle in (
+        "    quiet: nothing\n",
+        "If there is nothing the owner needs to be told, reply with exactly: nothing and nothing else.",
+        "`Nothing.` and `\"nothing\"` match; `nothing to report` and a two-line reply do not",
+        "The trade: you are not told every time, and you are not told when the model judges wrongly.",
+        "A steered run is the residual.", "can make the calls the mode allows without a question",
+        "every permission question, every refusal, every error", "The calls a mode allows are not announced.",
+        "`last run: stayed quiet` or `last run: was sent to you`", "also covers an error, a failed run and a question",
+        "scheduled run stayed quiet: cron=", "journalctl --user -u localharness-session-discord.service",
+        "first line of the first reply that is sent", "A late run that fails goes out without it.",
+        "An older release refuses an agent file that holds `quiet`.",
+    ):
+        assert needle in page, needle
+
+
+def test_security_notes_say_a_quiet_run_can_end_unseen():
+    assert "A `quiet` entry's run can end unseen; `status` and the log show it ran." in _text("SECURITY.md")
