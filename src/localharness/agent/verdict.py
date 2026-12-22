@@ -2060,13 +2060,19 @@ def _at_or_below(path: Path, folders: tuple[str, ...]) -> bool:
     return any(text == folder or text.startswith(folder + os.sep) for folder in folders)
 
 
+def _cwd_hit(anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path]:
+    """The working directory when a bare wildcard run there could reach a sign-in folder: inside one, or the config folder holding it."""
+    here = os.path.realpath(anchor).casefold() if anchor is not None else ""
+    return anchor if here and (_at_or_below(Path(here), sign_ins) or here in map(os.path.dirname, sign_ins)) else None
+
+
 def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path]:
+    """The path a target names at or below a sign-in folder, a wildcard or a variable cut to its literal part."""
     cut = re.search(r"[*?\[{$]", raw := os.path.expanduser(_expand_home(raw)))
     if cut is None:
         return next((p for p in _named_file(raw, anchor) if _at_or_below(p, sign_ins)), None)
     if not (literal := raw[:cut.start()]):
-        here = os.path.realpath(anchor).casefold() if anchor is not None and raw[0] != "$" else ""
-        return anchor if here and (_at_or_below(Path(here), sign_ins) or here in map(os.path.dirname, sign_ins)) else None
+        return None if raw[0] == "$" else _cwd_hit(anchor, sign_ins)
     if anchor is None and not os.path.isabs(literal):
         return None
     head, tail = os.path.split(os.path.join(anchor or "", literal))
