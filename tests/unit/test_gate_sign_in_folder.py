@@ -112,3 +112,14 @@ def test_the_folders_are_a_subset_of_the_protected_entries_and_are_the_name_the_
 def test_a_project_folder_called_browser_under_dot_localharness_is_not_a_sign_in_folder(g, proj, tmp_path):
     path = proj / ".localharness" / "browser" / "grant.json"
     assert verdict.harness_config_target("write", {"path": str(path), "content": "x"}, _gate(tmp_path, proj, "auto").context(), SETTINGS) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, refused", [
+    ("rm {f}/sign-ins/*/moves.jsonl", True), ("rm -rf {g}/br*", True), ("rm {g}/browser/*", True), ("rm {f}/$ID/moves.jsonl", True),
+    ("rm {g}/*/x", True), ("rm {g}/agents/*", False), ("rm {g}/skills/br*", False), ("rm {g}/browser-x*", False),
+])
+async def test_a_glob_or_a_variable_is_refused_when_it_could_reach_the_folder_even_where_the_mode_allows_the_ask(command, refused, g, proj, tmp_path):
+    outcome = await _gate(tmp_path, proj, "unattended").check(
+        "bash_exec", {"command": command.format(g=g, f=folder(g))}, SHELL, agent_id="a", session_id="s")
+    assert ("is a browser sign-in's folder" in outcome.reason) is refused, outcome.reason

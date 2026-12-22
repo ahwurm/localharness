@@ -1985,8 +1985,7 @@ def _name_of(source: str) -> str:
 
 
 def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settings: GateSettings) -> Optional[Path]:
-    """The machine's or a project's config.yaml / overrides.yaml, or anything at or below one of the machine's
-    :data:`HARNESS_CONFIG_FOLDERS`, this call would write or delete, or None. Reads the builtin write/edit tools' path and every write and destructive target of a
+    """The machine's or a project's config.yaml / overrides.yaml this call would write or delete, or None. Reads the builtin write/edit tools' path and every write and destructive target of a
     `bash_exec` command the classifier can read — the operands of a plain `rm`, `truncate` or
     `chmod` too, which the classifier reads but does not flag destructive — realpathed (a symlink
     to one of the files is caught) and as the entry it names; a shell path starting with `$HOME`
@@ -2033,22 +2032,18 @@ def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settin
             return None
         config_dirs = {str(folder).casefold() for folder in _config_dirs(ctx)}
         sign_ins = tuple(f"{folder}{os.sep}{name}" for folder in config_dirs for name in HARNESS_CONFIG_FOLDERS)
-        for raw in removed:
-            for path in _named_file(raw, anchor):
-                if _at_or_below(path, sign_ins):
-                    return path
+        hit = next((p for raw in [*removed, *targets, *(r for r, _ in folders)]
+                    if (p := _sign_in_hit(raw, anchor, sign_ins)) is not None), None)
+        if hit is not None:
+            return hit
         for raw in targets:
             for path in _named_file(raw, anchor):
-                if _at_or_below(path, sign_ins):
-                    return path
                 if path.name.casefold() in HARNESS_CONFIG_FILES and (
                         str(path.parent).casefold() in config_dirs
                         or path.parent.name.casefold() == WORKSPACE_DIR_NAME):
                     return path
         for raw, names in folders:
             for path in _named_file(raw, anchor):
-                if _at_or_below(path, sign_ins):
-                    return path
                 if str(path).casefold() in config_dirs or path.name.casefold() == WORKSPACE_DIR_NAME:
                     if names is None:
                         return path  # an unpack or a server-named download: not known in advance
@@ -2063,6 +2058,21 @@ def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settin
 def _at_or_below(path: Path, folders: tuple[str, ...]) -> bool:
     text = str(path).casefold()
     return any(text == folder or text.startswith(folder + os.sep) for folder in folders)
+
+
+def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path]:
+    cut = re.search(r"[*?\[$]", raw)
+    if cut is None:
+        return next((p for p in _named_file(raw, anchor) if _at_or_below(p, sign_ins)), None)
+    literal = raw[:cut.start()]
+    if not os.path.isabs(literal):
+        if anchor is None:
+            return None
+        literal = os.path.join(anchor, literal)
+    text = literal.casefold()
+    if _at_or_below(Path(text), sign_ins):
+        return Path(literal)
+    return next((Path(folder) for folder in sign_ins if folder.startswith(text)), None)
 
 
 def in_sign_in_folder(path: Path, ctx: GateContext) -> bool:
