@@ -432,8 +432,12 @@ class FakePage:
         self.last = request
         return True
 
+    async def wait_for_load_state(self, state, timeout=None):
+        self.world.waited_for = (state, timeout)
+
     async def goto(self, url, wait_until=None, timeout=None):
         w = self.world
+        w.goto_waited_for = wait_until
         if url in w.unreachable or not await self.navigate(url):
             self.url = "chrome-error://chromewebdata/"
             raise FakeError("net::ERR_FAILED at " + url)
@@ -553,6 +557,16 @@ async def test_a_read_inside_the_prefix_returns_the_text_through_a_hardened_laun
     assert launch["proxy"]["bypass"] == "<-loopback>" and "PATH" in launch["env"] and not any(
         k.startswith(("CHROME_", "LD_", "DYLD_")) or k == "CHROMIUM_FLAGS" for k in launch["env"])
     assert world.closed == 1 and world.stopped == 1
+
+
+async def test_a_page_that_never_fires_its_load_event_is_read_once_its_content_is_there(world, monkeypatch):
+    async def never(self, state, timeout=None):
+        world.waited_for = (state, timeout)
+        raise FakeError("Timeout exceeded")
+
+    monkeypatch.setattr(FakePage, "wait_for_load_state", never)
+    assert await read() == Outcome("ok", "the day's events")
+    assert world.goto_waited_for == "domcontentloaded" and world.waited_for == ("load", browser_signin.LOAD_GRACE_S * 1000)
 
 
 async def test_a_capped_or_still_growing_page_says_so_after_its_text(world):

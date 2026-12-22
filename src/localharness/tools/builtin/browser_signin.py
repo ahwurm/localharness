@@ -32,6 +32,7 @@ _API: Any = None  # the tests' stand-in for playwright.async_api
 log = logging.getLogger(__name__)
 _URL = re.compile(r"https://([a-z0-9.-]+)(/.*)")
 NO_CACHE = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
+LOAD_GRACE_S = 8  # a page may hold its load event back for as long as it lives; its content is read after this
 NOT_PLAIN = "account_read reads only: {sites} (a plain address, no ? or #)."
 IN_USE = "Sign-in {name} is in use by a login window or another read. Do not retry in this turn."
 LAPSED = "Sign-in {name} has lapsed. Sign in again on the machine: localharness browser login {name}"
@@ -220,13 +221,21 @@ async def wire_page(api, context, page, grant: bg.Grant) -> Wired:
                  lambda: (nav.refused, nav.closed, nav.posted))
 
 
+async def _loaded(api, page, url: str):
+    """The response of a load of `url`, once the page's content is there and its load event has had a short wait."""
+    response = await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_S * 1000)
+    with contextlib.suppress(api.Error):
+        await page.wait_for_load_state("load", timeout=LOAD_GRACE_S * 1000)
+    return response
+
+
 async def fresh_load(api, page, grant: bg.Grant, nav: _Nav, inside: Callable[[], bool], address: str) -> bool:
     """Loads a listed `address` again on `page`, the one second load a visit allows; whether it answered under 400 and stayed on the listed pages."""
     if not plain_url(grant.sites, address):
         return False
     nav.expected = bare(address)
     try:
-        response = await page.goto(address, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
+        response = await _loaded(api, page, address)
         return (response.status if response else 200) < 400 and inside()
     except api.Error:
         return False
@@ -244,7 +253,7 @@ async def _visit(api, context, proxy, grant: bg.Grant, url: str, sandbox: bool, 
     status, got, rows, why, clean = 0, None, (), "", inside
 
     with contextlib.suppress(api.Error, RenderError):
-        response = await page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
+        response = await _loaded(api, page, url)
         status = response.status if response else 200
         if inside() and status < 400:
             if step is not None:
