@@ -141,3 +141,20 @@ async def test_a_target_is_read_through_the_home_forms_dot_dot_and_braces_and_a_
     outcome = await _gate(tmp_path, proj, "unattended").check(
         "bash_exec", {"command": command.format(g=home.resolve() / ".localharness", proj=proj)}, SHELL, agent_id="a", session_id="s")
     assert ("is a browser sign-in's folder" in outcome.reason) is refused, outcome.reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where, target, refused", [
+    ("~/.localharness/browser", "*", True), ("~/.localharness/browser/sign-ins", ".*", True), ("~/.localharness/browser", "?", True),
+    ("~/.localharness", "*", True), ("~", "*", False), ("~/.localharness/skills", "*", False),
+])
+async def test_a_bare_wildcard_is_read_from_the_working_directory_it_runs_in(where, target, refused, proj, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".localharness" / "browser" / "sign-ins").mkdir(parents=True)
+    (home / ".localharness" / "skills").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("LOCALHARNESS_HOME", str(home / ".localharness"))
+    monkeypatch.delenv("LOCALHARNESS_DIR", raising=False)
+    hit = verdict.harness_config_target(
+        "bash_exec", {"command": f"rm -rf {target}", "working_dir": where.replace("~", str(home))}, _gate(tmp_path, proj, "unattended").context(), SETTINGS)
+    assert (hit is not None) is refused
