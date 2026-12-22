@@ -727,7 +727,8 @@ REVIEW_LINE = ("  each move waits for your approval on your Discord channel: the
                "sender and subject (text from the mail), and nothing moves unless you approve that call there")
 REVIEW_ON = ("Sign-in {name} now asks you before {agent} moves a mail, on your Discord channel; the card carries the mail's sender and subject to that "
              "channel. Each card waits {minutes} minutes for your answer. To take it back: localharness browser move {name}{who} --no-review")
-NO_OWNER = "No owner is set for your channel, so every move is refused until one is."
+NO_OWNER = ("No owner is set for your channel (set dispatch.discord.owner, or allow just one id in dispatch.discord.allow): a move waits for your "
+            "approval only in a session on Discord with an owner set, and everywhere else it is refused.")
 
 
 def _places_line(grant: bg.Grant, labels: bool, move) -> str:
@@ -808,7 +809,6 @@ def move(
 
 
 def _review(base: Path, name: str, agent: str | None, config_dir: str | None, on: bool) -> None:
-    from localharness.agent.gate_types import OWNER_REVIEW_WAIT_S
     from localharness.cli.workspace import local_operator
 
     def change(g: bg.Grant) -> bg.Grant:
@@ -820,7 +820,7 @@ def _review(base: Path, name: str, agent: str | None, config_dir: str | None, on
         name, agent, config_dir, change,
         same=lambda g: f"Sign-in {name} {'already asks' if on else 'does not ask'} you before {g.agent} moves a mail.",
         terminal="", question=lambda old, g: [], prompt=lambda old, g: "",
-        said=lambda g, alone: [REVIEW_ON.format(name=name, agent=g.agent, minutes=OWNER_REVIEW_WAIT_S // 60, who="" if alone else f" --agent {g.agent}")
+        said=lambda g, alone: [REVIEW_ON.format(name=name, agent=g.agent, minutes=bg.ask_wait_s(base, g.agent) // 60, who="" if alone else f" --agent {g.agent}")
                                if on else f"Sign-in {name} no longer asks you before {g.agent} moves a mail.",
                                *([NO_OWNER] if on and not bg.owner_set(base) else [])])
 
@@ -828,14 +828,14 @@ def _review(base: Path, name: str, agent: str | None, config_dir: str | None, on
 CHECK_PLAN = ("Checking sign-in {name}: it will load {address}, tick the first mail below the list's first row, press {key} to open the menu, and close it with "
               "Escape. It presses no other key, chooses nothing and moves nothing.")
 CHECK_ENDS = {
-    "done": ("acts", 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key {key} gave the menu's field focus ({count} entries were read), and the "
-                       "check closed it with Escape. Whether the site marks a highlighted entry cannot be seen without typing, so the entries and the archive key were "
-                       "not tried. Nothing was chosen, moved or recorded."),
+    "done": ("acts", 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key {key} gave the menu's field focus, and the check closed it "
+                       "with Escape. The archive key and the menu's entries were not tried. Nothing was chosen, moved or recorded."),
     "field": ("field", 1, "The menu key {key} opened a menu but the harness saw no text field take focus. The shortcuts seem to work; nothing in your entry sets the "
                           "field, so this site's menu may need a change in the harness. Nothing was chosen, moved or recorded."),
     "menu": ("nothing", 1, "The menu key {key} did nothing that was seen: no menu showed within the wait. The site's keyboard shortcuts are probably off, or {key} is not "
                            "the site's menu key: turn the shortcuts on in the site's settings (docs/plugins/browser.md, \"Moving one mail\") and compare menu_key in your "
                            "entry, then run this check again. Nothing was chosen, moved or recorded."),
+    "closed": ("closed", 2, "The check could not run to its end: the page closed after the menu key {key} was pressed. Nothing was chosen, moved or recorded."),
     "nomail": ("no mail", 2, "The check could not run: no second row that is a mail was seen. Nothing was ticked."),
     "failed": ("failed", 2, "The check could not run: the page could not be loaded. Nothing was done."),
 }
@@ -877,7 +877,7 @@ def _check(base: Path, name: str, agent: str | None) -> None:
         phrase=CAUSES[got.cause][0].format(id_attr=site.move.id_attr, menu_key=key, place=""), check=CAUSES[got.cause][1])) if got.kind == "cause" else (
         ("lapsed", 2, LAPSED.format(name=name) + " Nothing was done.") if got.kind == "lapsed" else CHECK_ENDS[got.kind])
     _audit(base, name, mine.agent, None, {"check": "menu", "key": key, "result": result})
-    typer.echo(line.format(key=key, count=got.count))
+    typer.echo(line.format(key=key))
     if code:
         raise typer.Exit(code)
 

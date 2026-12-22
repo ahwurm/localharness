@@ -496,3 +496,10 @@ async def test_a_check_on_a_menu_that_shows_but_whose_field_never_takes_focus_is
     v, step, got = await checked(lab, html)
     log_ = await log(v)
     assert (got, step.seen) == ("field", "field") and log_["keys"] == ["m", "Escape"] and log_["inputs"] == [] and "Enter" not in log_["keys"]
+
+
+async def test_a_check_on_a_page_with_a_menu_that_was_there_before_the_key_and_did_not_change_is_menu_and_not_field(lab):
+    html = page(ROWS).replace('role="menu" hidden', 'role="menu"').replace("e.key === 'm' && !typed()", "e.key === 'no-such-key' && !typed()")
+    v, step, got = await checked(lab, html)
+    log_ = await log(v)
+    assert (got, step.seen) == ("menu", "menu") and log_["keys"] == ["m", "Escape"] and log_["inputs"] == []

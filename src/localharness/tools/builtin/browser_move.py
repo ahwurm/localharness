@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -12,7 +11,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import unquote_plus, urldefrag, urlsplit
 
-from localharness.agent.gate_types import OWNER_REVIEW_WAIT_S
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
@@ -78,15 +76,14 @@ ROW_UNPROVED = ("move_email pressed the key for [{n}] and could not see its row 
 
 
 APPROVED = "The owner approved moving [{n}], but it was not made: "
-CARD = ("{agent} asks to move mail [{n}] to {to}. text from the mail: `{text}`. No answer within {minutes} minutes: not moved, "
-        "and no more are asked in this run.")
+CARD = "{agent} asks to move mail [{n}] to {to}. text from the mail: `{text}`"
 REVIEW_HINT = ("Tell the person: run it where a channel can ask, or turn the review off for this tool "
                "(for a reader's moves: localharness browser move {sign_in} --no-review).")
 
 
 def _plain(line: str) -> str:
-    """The line without control or format characters (bidi marks too) and backticks, cut at 60."""
-    return "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf") and c != "`")[:60]
+    """The line's printable characters without backticks, cut at 60."""
+    return "".join(c for c in line if c.isprintable() and c != "`")[:60]
 
 
 def the_places(place: str) -> str:
@@ -187,12 +184,18 @@ async def _fielded(page) -> bool:
     return bool((now := await page_menu(page)) and now.field)
 
 
-async def _open(page, site: Site) -> str:
-    """Presses the menu key and waits for the menu's field to take focus: empty when it did, `field` when a menu showed without one, `menu` when none showed."""
-    await _key(page, site.move.menu_key)
+async def _opened(page, before) -> str:
+    """Empty once the menu's field took focus; `field` when entries appeared or changed without one, `menu` when they did not."""
     if await _within(MENU_S, partial(_fielded, page), page):
         return ""
-    return "field" if (now := await page_menu(page)) and now.entries else "menu"
+    return "field" if (now := await page_menu(page)) and now.entries and (not before or now.entries != before.entries) else "menu"
+
+
+async def _open(page, site: Site) -> str:
+    """Presses the menu key and waits for the menu's field to take focus: see `_opened`."""
+    before = await page_menu(page)
+    await _key(page, site.move.menu_key)
+    return await _opened(page, before)
 
 
 async def _menu(page, site: Site, place: str, key: str, before_enter: Callable[[], Awaitable[str]]) -> str:
@@ -370,8 +373,8 @@ class Checking(Reads):
     site: Site
     ident: str = ""
     seen: str = ""
-    count: int = 0
     opened: bool = False
+    keyed: bool = False
 
     async def _run(self, page, clean: Callable[[], bool]) -> str:
         here, rows, at = _listed(self.site, page, clean), [], 0
@@ -389,8 +392,10 @@ class Checking(Reads):
         if cause := await _ticked(self, page, here, rows, at):
             return self._stop("box" if cause == "moved" else cause)
         self.opened = True
-        self.seen = await _open(page, self.site)
-        self.count = len(now.entries) if (now := await page_menu(page)) else 0
+        before = await page_menu(page)
+        await _key(page, self.site.move.menu_key)
+        self.keyed = True
+        self.seen = await _opened(page, before)
         await _key(page, CLOSE)
         return self.seen or "done"
 
@@ -401,6 +406,8 @@ class Checking(Reads):
             if self.opened:
                 with contextlib.suppress(api.Error):
                     await _key(page, CLOSE)
+            if self.keyed:
+                return "closed"
             return self._stop(self.stopped or ("box" if self.ticked else "state"))
 
 
@@ -450,7 +457,7 @@ class MoveEmailTool(AccountReadTool):
         except ValueError:
             return None
         text = ": ".join(w for w in map(_plain, numbers.lines[n]) if w)
-        return CARD.format(agent=self._agent, n=n, to=to, text=text, minutes=OWNER_REVIEW_WAIT_S // 60) if text else None
+        return CARD.format(agent=self._agent, n=n, to=to, text=text) if text else None
 
     def review_hint(self) -> str:
         return REVIEW_HINT.format(sign_in=self.sign_in)
@@ -584,7 +591,6 @@ class PuttingBack(Reads):
 class Checked(NamedTuple):
     kind: str
     cause: str = ""
-    count: int = 0
 
 
 def check_address(grant: bg.Grant, site: Site) -> str | None:
@@ -604,8 +610,8 @@ def check_keys(config_dir: Path, folder: Path, grant: bg.Grant, site: Site, addr
     if out.kind == "lapsed":
         return Checked("lapsed")
     if out.kind == "ok":
-        return Checked("done", count=step.count)
-    if out.why in ("field", "menu", "nomail"):
+        return Checked("done")
+    if out.why in ("field", "menu", "nomail", "closed"):
         return Checked(out.why)
     return Checked("cause", step.stopped) if out.why == "shut" and step.stopped else Checked("failed")
 

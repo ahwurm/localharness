@@ -355,7 +355,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
     state += f", last read withheld {judged[0]} of {judged[1]} items" if counted else ""
     extra = (f" (+{len(g.contacts)} hosts)" if g.contacts else "") + (", withholding" if g.withhold else "") + (", opens rows" + (" and pages" if {bg.split_site(x)[0] for x in g.sites} & ctx.config.site_entries.keys() else "") if g.expand else "") + (f", moves to {', '.join(g.places)}" if g.places else "") + (" (each move asked of you)" if g.places and g.review else "")
     if g.review and not bg.owner_set(base):
-        hints.append("no owner is set for your channel: every move of this reader is refused until one is")
+        hints.append(f"no owner is set for your channel: every move of this reader is refused outside a Discord session with an owner; set dispatch.discord.owner or allow just one id in dispatch.discord.allow, or localharness browser move {g.name} --agent {g.agent} --no-review")
     return Check(name=f"sign-in {g.name}", status="warn" if hints else "pass",
                  detail=f"{g.agent} reads {', '.join(g.sites)}{extra}; {state}", hint="; ".join(hints))
 

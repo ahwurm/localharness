@@ -445,8 +445,7 @@ async def test_the_card_for_a_row_the_run_knows_is_the_exact_line_with_no_key(ma
     await mail.show("a")
     n = number(mail, "a")
     assert mail.move.review_card({"n": n, "to": "archive"}) == (
-        f"{AGENT} asks to move mail [{n}] to archive. text from the mail: `a: subject a`. No answer within 30 minutes: not moved, "
-        "and no more are asked in this run.")
+        f"{AGENT} asks to move mail [{n}] to archive. text from the mail: `a: subject a`")
 
 
 async def test_the_card_cleans_the_mails_text_of_control_format_characters_and_backticks_and_cuts_each_line(mail):

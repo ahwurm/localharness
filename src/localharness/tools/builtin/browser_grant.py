@@ -206,14 +206,25 @@ def write_grants(folder: Path, grants: Sequence[Grant], replace: bool = False) -
 
 
 def owner_set(config_dir: Path) -> bool:
-    """Whether `dispatch.discord.owner` is set; false when the dispatch plugin or the field is missing."""
-    from localharness.config.loader import ConfigLoader
+    """Whether the dispatch config has an owner (`dispatch.discord.owner`, or the one id on `allow`); false when the dispatch plugin, the field or the config is missing."""
+    from localharness.config.loader import ConfigError, ConfigLoader
     from localharness.plugins.resolve import resolve
 
     try:
-        return bool(resolve(ConfigLoader(config_dir=config_dir)).settings.get("dispatch").config.discord.owner)
-    except AttributeError:
+        return bool(resolve(ConfigLoader(config_dir=config_dir)).settings.get("dispatch").config.discord.resolved_owner())
+    except (AttributeError, ConfigError, OSError, ValueError):
         return False
+
+
+def ask_wait_s(config_dir: Path, agent: str) -> int:
+    """The seconds a review card waits: `permissions.ask.timeout_s` of `agent`, else the default; the default when the config cannot be loaded."""
+    from localharness.agent.gate_types import review_wait_s
+    from localharness.config.loader import ConfigError, ConfigLoader
+
+    try:
+        return review_wait_s(ConfigLoader(config_dir=config_dir).load_agent(agent).permissions.ask.timeout_s)
+    except (ConfigError, OSError, ValueError):
+        return review_wait_s(None)
 
 
 def grants(config_dir: Path) -> list[Grant]:

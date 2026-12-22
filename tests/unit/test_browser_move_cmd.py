@@ -522,7 +522,7 @@ def checking(desk, cfg, monkeypatch):  # noqa: F811
 
     folder = two(cfg, places=("archive",))
     (cfg / "config.yaml").write_text(LABELS)
-    desk.checked, desk.got, desk.folder = [], browser_move.Checked("done", count=9), folder
+    desk.checked, desk.got, desk.folder = [], browser_move.Checked("done"), folder
     monkeypatch.setattr(browser_move, "check_keys", lambda base, f, grant, site, address, sandbox=True: (desk.checked.append((grant.agent, address)), desk.got)[1])
     return desk
 
@@ -552,26 +552,26 @@ def test_a_check_refuses_with_the_three_refusals_of_move_before_anything_is_load
 
 
 @pytest.mark.parametrize("got, code, last", [
-    (("done", "", 9), 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key m gave the menu's field focus (9 entries were read), and the check closed it "
-                         "with Escape. Whether the site marks a highlighted entry cannot be seen without typing, so the entries and the archive key were not tried. "
-                         "Nothing was chosen, moved or recorded."),
-    (("field", "", 0), 1, "The menu key m opened a menu but the harness saw no text field take focus. The shortcuts seem to work; nothing in your entry sets the field, "
+    (("done", ""), 0, "The site's keyboard shortcuts are on: with a mail ticked, the menu key m gave the menu's field focus, and the check closed it with Escape. "
+                         "The archive key and the menu's entries were not tried. Nothing was chosen, moved or recorded."),
+    (("field", ""), 1, "The menu key m opened a menu but the harness saw no text field take focus. The shortcuts seem to work; nothing in your entry sets the field, "
                           "so this site's menu may need a change in the harness. Nothing was chosen, moved or recorded."),
-    (("menu", "", 0), 1, "The menu key m did nothing that was seen: no menu showed within the wait. The site's keyboard shortcuts are probably off, or m is not the site's "
+    (("menu", ""), 1, "The menu key m did nothing that was seen: no menu showed within the wait. The site's keyboard shortcuts are probably off, or m is not the site's "
                          "menu key: turn the shortcuts on in the site's settings (docs/plugins/browser.md, \"Moving one mail\") and compare menu_key in your entry, then run "
                          "this check again. Nothing was chosen, moved or recorded."),
-    (("nomail", "", 0), 2, "The check could not run: no second row that is a mail was seen. Nothing was ticked."),
-    (("failed", "", 0), 2, "The check could not run: the page could not be loaded. Nothing was done."),
-    (("lapsed", "", 0), 2, "Sign-in google has lapsed. Sign in again on the machine: localharness browser login google Nothing was done."),
-    (("cause", "box", 0), 2, "The check could not run: no single tick box was found in the row, or its tick did not show. read the row's tick box in the developer tools: "
+    (("closed", ""), 2, "The check could not run to its end: the page closed after the menu key m was pressed. Nothing was chosen, moved or recorded."),
+    (("nomail", ""), 2, "The check could not run: no second row that is a mail was seen. Nothing was ticked."),
+    (("failed", ""), 2, "The check could not run: the page could not be loaded. Nothing was done."),
+    (("lapsed", ""), 2, "Sign-in google has lapsed. Sign in again on the machine: localharness browser login google Nothing was done."),
+    (("cause", "box"), 2, "The check could not run: no single tick box was found in the row, or its tick did not show. read the row's tick box in the developer tools: "
                              "it needs role checkbox and an aria-checked that a click sets"),
-    (("cause", "id", 0), 2, 'The check could not run: no one id was read from the row: no element has id_attr "data-thread", its elements carry different values, or the '
+    (("cause", "id"), 2, 'The check could not run: no one id was read from the row: no element has id_attr "data-thread", its elements carry different values, or the '
                             "value does not fit. compare id_attr with an attribute of the row in the developer tools"),
 ])
 def test_each_ending_of_a_check_prints_its_line_and_its_exit_status_and_one_audit_entry_and_moves_and_records_nothing(checking, cfg, got, code, last):
     from localharness.tools.builtin import browser_move
 
-    checking.got = browser_move.Checked(got[0], got[1], got[2])
+    checking.got = browser_move.Checked(got[0], got[1])
     before = bg.read_grants(checking.folder)
     result = run(cfg, "move", "google", "--agent", MAIL, "--check")
     lines = result.output.splitlines()
@@ -605,7 +605,8 @@ def test_a_sign_in_in_use_or_changed_is_could_not_run_and_writes_no_audit_entry(
 
 ON = ("Sign-in google now asks you before mail-reader moves a mail, on your Discord channel; the card carries the mail's sender and subject to that "
       "channel. Each card waits 30 minutes for your answer. To take it back: localharness browser move google --agent mail-reader --no-review")
-NO_OWNER = "No owner is set for your channel, so every move is refused until one is."
+NO_OWNER = ("No owner is set for your channel (set dispatch.discord.owner, or allow just one id in dispatch.discord.allow): a move waits for your "
+            "approval only in a session on Discord with an owner set, and everywhere else it is refused.")
 REVIEW_LINE = ("  each move waits for your approval on your Discord channel: the card shows the reader, the place, the mail's number and the mail's "
                "sender and subject (text from the mail), and nothing moves unless you approve that call there")
 
@@ -693,6 +694,33 @@ def test_owner_set_is_false_without_the_dispatch_plugin_or_the_field(cfg):  # no
     assert bg.owner_set(cfg) is False
 
 
+def test_owner_set_reads_the_one_allowlisted_id_as_the_owner(cfg):  # noqa: F811
+    cfg.mkdir(exist_ok=True)
+    (cfg / "config.yaml").write_text("dispatch:\n  enabled: true\n  discord:\n    allow: ['1234']\n")
+    assert bg.owner_set(cfg) is True
+    (cfg / "config.yaml").write_text("dispatch:\n  enabled: true\n  discord:\n    allow: ['1234', '5678']\n")
+    assert bg.owner_set(cfg) is False
+    (cfg / "config.yaml").write_text("dispatch:\n  enabled: true\n  discord:\n    allow: ['1234', '5678']\n    owner: '5678'\n")
+    assert bg.owner_set(cfg) is True
+
+
+def test_owner_set_is_false_when_the_config_cannot_be_loaded(cfg):  # noqa: F811
+    cfg.mkdir(exist_ok=True)
+    (cfg / "config.yaml").write_text("a: [unclosed\n")
+    assert bg.owner_set(cfg) is False
+
+
+def test_the_wait_is_the_asks_timeout_when_set_else_the_default(cfg, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from localharness.config.loader import ConfigLoader
+
+    assert bg.ask_wait_s(cfg, MAIL) == 1800
+    for timeout, wait in ((600, 600), (0, 1800), (None, 1800)):
+        monkeypatch.setattr(ConfigLoader, "load_agent", lambda self, name, timeout=timeout: SimpleNamespace(permissions=SimpleNamespace(ask=SimpleNamespace(timeout_s=timeout))))
+        assert bg.ask_wait_s(cfg, MAIL) == wait
+
+
 def test_the_reader_row_says_each_move_is_asked_of_you_and_hints_when_no_owner_is_set(rows, cfg, monkeypatch):  # noqa: F811
     folder = two(cfg, expand=True, places=("archive",))
     assert "asked of you" not in rows()[1].detail and "no owner" not in rows()[1].hint
@@ -702,4 +730,5 @@ def test_the_reader_row_says_each_move_is_asked_of_you_and_hints_when_no_owner_i
     assert f"{MAIL} reads mail.example/mail, opens rows, moves to archive (each move asked of you);" in got.detail
     assert "no owner is set" not in got.hint
     monkeypatch.setattr(bg, "owner_set", lambda config_dir: False)
-    assert "no owner is set for your channel: every move of this reader is refused until one is" in rows()[1].hint
+    assert ("no owner is set for your channel: every move of this reader is refused outside a Discord session with an owner; "
+            "set dispatch.discord.owner or allow just one id in dispatch.discord.allow, or localharness browser move google --agent " + MAIL + " --no-review") in rows()[1].hint

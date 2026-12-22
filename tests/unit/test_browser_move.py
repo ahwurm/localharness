@@ -977,7 +977,7 @@ async def check(stage, step=None, clean=lambda: True):
 
 async def test_a_check_ticks_the_first_mail_below_the_first_row_presses_the_menu_key_and_closes_the_menu_and_nothing_else(stage):
     step, got = await check(stage)
-    assert (got, step.seen, step.stopped) == ("done", "", "") and step.count == 2 and step.ident == ID
+    assert (got, step.seen, step.stopped) == ("done", "", "") and step.ident == ID
     assert stage.keys == ["m", "Escape"] and stage.typed == [] and stage.log.count("click") == 1 and not (stage.folder / "moves.jsonl").exists()
     assert step.moves is False and step.pressed == "" and stage.opened is False
 
@@ -1020,7 +1020,7 @@ async def test_a_check_that_cannot_tick_stops_with_the_cause_and_presses_no_key(
     assert (got, step.stopped) == ("shut", cause) and stage.keys == []
 
 
-async def test_a_visit_that_fails_after_the_key_still_closes_the_menu(stage, monkeypatch):
+async def test_a_visit_that_fails_after_the_key_still_closes_the_menu_and_says_the_key_was_pressed(stage, monkeypatch):
     step = checking(stage)
     calls = []
 
@@ -1032,7 +1032,33 @@ async def test_a_visit_that_fails_after_the_key_still_closes_the_menu(stage, mon
 
     monkeypatch.setattr(browser_move, "page_menu", broken)
     got = (await check(stage, step))[1]
-    assert got == "shut" and stage.keys == ["m", "Escape"]
+    assert got == "closed" and stage.keys == ["m", "Escape"]
+
+
+async def test_a_visit_that_fails_before_the_key_is_not_told_as_closed_after_it(stage, monkeypatch):
+    step = checking(stage)
+
+    async def broken(page):
+        raise FakeError("closed")
+
+    monkeypatch.setattr(browser_move, "page_menu", broken)
+    got = (await check(stage, step))[1]
+    assert got == "shut" and "m" not in stage.keys
+
+
+@pytest.mark.parametrize("after, seen", [(("Inbox", "Taxes"), "menu"), (("Inbox", "Taxes", "Bills"), "field")])
+async def test_a_menu_that_was_there_before_the_key_is_a_menu_that_opened_only_when_its_entries_changed(stage, monkeypatch, after, seen):
+    step, pressed = checking(stage), []
+
+    async def menu(page):
+        return MenuState(False, after if pressed else ("Inbox", "Taxes"), None)
+
+    async def key(page, name):
+        pressed.append(name)
+
+    monkeypatch.setattr(browser_move, "page_menu", menu)
+    monkeypatch.setattr(browser_move, "_key", key)
+    assert (await check(stage, step))[1] == seen and pressed == ["m", "Escape"]
 
 
 def test_open_presses_the_menu_key_and_checking_open_and_ticked_name_no_key_but_that_one():
