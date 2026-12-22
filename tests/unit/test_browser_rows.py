@@ -296,9 +296,15 @@ async def test_a_page_that_raises_or_never_answers_has_no_state(page, monkeypatc
 
 
 class Row2(Around):
-    def __init__(self, text, boxes=1, named=(), **kw) -> None:
+    def __init__(self, text, boxes=1, named=(), value="none", **kw) -> None:
         super().__init__(text, **kw)
-        self.boxes, self.named = boxes, named
+        self.boxes, self.named, self.value, self.asked_values = boxes, named, value, []
+
+    async def evaluate(self, expression, name):
+        self.asked_values.append((expression, name))
+        if isinstance(self.value, BaseException):
+            raise self.value
+        return self.value
 
     async def query_selector_all(self, selector):
         return [object()] * self.boxes if selector == "[role=checkbox]" else list(self.named)
@@ -330,19 +336,20 @@ async def test_a_box_that_is_not_the_one_checkbox_of_a_row_or_whose_row_cannot_b
 
 @pytest.mark.parametrize("value, want", [("18c2f0a1b3c4d5e6", "18c2f0a1b3c4d5e6"), ("18c2f0a1", "18c2f0a1"), ("a" * 40, "a" * 40), ("a" * 41, "shape"),
                                          ("a" * 7, "shape"), ("18C2F0A1B3", "shape"), ("18c2f0a1'b3", "shape"), ("18c2f0a1 b3", "shape"),
-                                         ("18c2f0a1\nb3", "shape"), (None, "shape")])
-async def test_the_id_of_a_row_is_kept_only_in_the_shape_of_an_id(value, want):
-    assert await ident_of(boxed(Row2("x", named=[Named(value)])), "data-thread") == want
+                                         ("18c2f0a1\nb3", "shape"), (None, "shape"), ("none", "none"), ("several", "several")])
+async def test_the_id_of_a_row_is_the_value_its_elements_agree_on_and_kept_only_in_the_shape_of_an_id(value, want):
+    row = Row2("x", value=value)
+    assert await ident_of(boxed(row), "data-thread") == want
+    assert row.asked_values == [("(row, name) => window.__lh_values(row, name)", "data-thread")]
 
 
-async def test_a_row_with_no_element_that_names_it_has_no_id_and_two_have_several():
-    assert await ident_of(boxed(Row2("x")), "data-thread") == "none"
-    assert await ident_of(boxed(Row2("x", named=[Named("18c2f0a1b3"), Named("18c2f0a1b4")])), "data-thread") == "several"
-    assert await ident_of(boxed(Row2("x", boxes=2, named=[Named("18c2f0a1b3")])), "data-thread") == "none"
-
-
+async def test_a_row_that_is_not_the_boxs_only_one_or_whose_read_fails_or_whose_attribute_is_no_name_has_no_id():
+    assert await ident_of(boxed(Row2("x", boxes=2, value="18c2f0a1b3")), "data-thread") == "none"
+    assert await ident_of(boxed(Row2("x", value=RuntimeError("detached"))), "data-thread") == "none"
+    row = Row2("x", value="18c2f0a1b3")
+    assert await ident_of(boxed(row), "x'] [y") == "none" and row.asked_values == []
 def test_the_scripts_two_new_functions_are_defined_as_the_first_two_are_and_read_nothing_through_a_method_of_the_page():
-    for name in ("__lh_box", "__lh_state", "__lh_menu"):
+    for name in ("__lh_box", "__lh_state", "__lh_menu", "__lh_values", "__lh_holder"):
         assert f"fixed('{name}'" in br.ROWS_INIT
     for word in (".forEach", ".map(", ".filter(", ".join(", "document.activeElement", ".querySelector(", ".matches("):
         assert word not in br.ROWS_INIT, word
@@ -368,32 +375,31 @@ async def test_a_page_that_raises_has_no_menu():
 
 
 class Whole:
-    def __init__(self, named) -> None:
-        self.named, self.asked = named, []
+    def __init__(self, count, row=None) -> None:
+        self.count, self.row, self.asked = count, row, []
 
-    async def query_selector_all(self, selector):
-        self.asked.append(selector)
-        return self.named
+    async def evaluate(self, expression, asked):
+        self.asked.append(json.loads(asked))
+        return str(self.count)
 
-
-class Found:
-    def __init__(self, row) -> None:
-        self.row = row
-
-    async def query_selector(self, selector):
-        return self.row
+    async def evaluate_handle(self, expression, asked):
+        self.asked.append(json.loads(asked))
+        return Handle(self.row)
 
 
-async def test_a_box_is_found_by_the_id_of_the_one_element_that_has_it_and_the_count_is_told():
+async def test_the_rows_that_hold_an_id_are_counted_by_the_kept_function_and_the_one_rows_tick_box_is_given():
     row = Row2("x")
     row.query_selector_all = lambda selector: asyncio.sleep(0, ["box"])
-    page = Whole([Found(row)])
-    assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (1, "box") and page.asked == ["[data-thread='18c2f0a1b3']"]
-    assert await box_by_ident(Whole([]), "data-thread", "18c2f0a1b3") == (0, None)
-    assert await box_by_ident(Whole([Found(None), Found(None)]), "data-thread", "18c2f0a1b3") == (2, None)
-    assert await box_by_ident(Whole([Found(Row2("x", boxes=2))]), "data-thread", "18c2f0a1b3") == (1, None)
+    page = Whole(1, row)
+    assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (1, "box") and page.asked == [["data-thread", "18c2f0a1b3", False], ["data-thread", "18c2f0a1b3", True]]
+    for count in (0, 2):
+        page = Whole(count, row)
+        assert await box_by_ident(page, "data-thread", "18c2f0a1b3") == (count, None) and page.asked == [["data-thread", "18c2f0a1b3", False]]
+    assert await box_by_ident(Whole(1, Row2("x", boxes=2)), "data-thread", "18c2f0a1b3") == (1, None)
+    assert await box_by_ident(Whole(1, None), "data-thread", "18c2f0a1b3") == (1, None)
 
 
-async def test_an_id_that_is_not_the_shape_of_one_is_never_put_in_a_selector():
-    page = Whole([Found(None)])
-    assert await box_by_ident(page, "data-thread", "x'] , [data-thread='y") == (0, None) and page.asked == []
+async def test_an_attribute_or_an_id_that_is_not_the_shape_of_one_is_never_sent_to_the_page():
+    page = Whole(1, Row2("x"))
+    assert await box_by_ident(page, "data-thread", "x'] , [data-thread='y") == (0, None) and await box_by_ident(page, "x'] [y", "18c2f0a1b3") == (0, None)
+    assert page.asked == []

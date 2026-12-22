@@ -403,3 +403,11 @@ async def test_a_stop_that_has_a_cause_stamps_it_for_doctor_and_a_timeout_after_
     mail.visit = late
     got = await ask(mail, "b")
     assert "the page could not be read after the key" in got.error and "another mail may also have left" not in got.error and "Recorded as move 1" in got.error
+
+
+async def test_a_number_on_a_list_whose_entry_names_a_fragment_is_asked_by_its_plain_address(mail):
+    mail.numbers.sites = {"calendar.example": SiteEntry(lists=["/calendar/a/0/day#box"], older=OLDER, move=MOVE)}
+    await mail.show("a", "b")
+    mail.visit = pressing()
+    got = await ask(mail, "a")
+    assert got.success and mail.calls[-1][0] == LIST

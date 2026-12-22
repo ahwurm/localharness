@@ -162,7 +162,7 @@ A reader that you allow can move one conversation of a list it has read to a pla
 **The harness ships no site's entry**, so `localharness browser move` refuses every sign-in until you write one. To write the move part, in order:
 
 1. Turn the site's keyboard shortcuts on (a setting of the site).
-2. Copy each value from your own browser: the key the site's own help names for archive and for opening its move menu, the attribute that names a conversation (read in the developer tools), the menu's entry that sends a mail back, the names of the site's own entries that must never be a place, and, optionally, the view addresses. A wrong view only makes a later put-back say it did not find the mail, but a malformed one turns the whole browser plugin off until it is fixed.
+2. Copy each value from your own browser: the key the site's own help names for archive and for opening its move menu, the attribute that names a conversation (read in the developer tools; it may sit on more than one element of a row, if they all carry the same id), the menu's entry that sends a mail back, the names of the site's own entries that must never be a place, and, optionally, the view addresses. A wrong view only makes a later put-back say it did not find the mail, but a malformed one turns the whole browser plugin off until it is fixed.
 3. Put it under the site's entry in `~/.localharness/config.yaml`; quote the single-character keys. A key is one of the lower-case letters, digits and a few marks (`# ! ? / . , * = -`), never a chord, a named key or an upper-case letter, and the two keys differ.
 
 ```yaml
@@ -221,7 +221,7 @@ When a move stops before its key, the agent is told only that the row could not 
 | `address` | `the page was not one of your entry's list addresses` | `compare your entry's lists with the address bar` |
 | `state` | `the page was not clear: something was ticked, typed in or open as a dialog, or its state could not be read` | `nothing in your entry is wrong; close or untick it and try again` |
 | `box` | `no single tick box was found in the row, or its tick did not show` | `read the row's tick box in the developer tools: it needs role checkbox and an aria-checked that a click sets` |
-| `id` | `no single id was read from the row (id_attr "{id_attr}" in your entry)` | `compare id_attr with an attribute of the row in the developer tools` |
+| `id` | `no one id was read from the row: no element has id_attr "{id_attr}", its elements carry different values, or the value does not fit` | `compare id_attr with an attribute of the row in the developer tools` |
 | `menu` | `the menu's field did not take focus after the key "{menu_key}"` | `check menu_key, and that the site's keyboard shortcuts are on` |
 | `entry` | `the menu showed no one highlighted entry named {place}` | `check the label's name, and your entry's back_entry and not_places` |
 | `record` | `the record of moves could not be written` | `check that moves.jsonl in the sign-in's folder can be read and written by you` |
@@ -242,7 +242,7 @@ It has been tested on an invented page in a real browser, with its own tick boxe
 Do these in order, on mails you name. The first six change nothing in your account; the last four write and each is put back.
 
 1. Read the site's help: whether keyboard shortcuts are on by default, the key that archives, the key that opens the move menu, which row the archive key acts on when the cursor is on another row, and whether moving to a label takes the mail out of the list.
-2. On the list page, in the developer tools, count only. For each row: elements with role checkbox and whether each has `aria-checked`. Which attribute names the conversation, and whether the ids differ and are 8 to 40 lower-case letters and digits. What has focus and whether a dialog is open after the load. Whether `document.hasFocus()` is true. Any checkbox outside a row. The page language.
+2. On the list page, in the developer tools, count only. For each row: elements with role checkbox and whether each has `aria-checked`. Which attribute names the conversation, on how many elements of a row, whether they carry one value, and whether the ids differ and are 8 to 40 lower-case letters and digits. What has focus and whether a dialog is open after the load. Whether `document.hasFocus()` is true. Any checkbox outside a row. The page language.
 3. Load the archive's view address and a label's (one with a space, one with a non-ASCII letter). Does each list, show the row's id exactly once, and which address and fragment does it show?
 4. Click the older-items button once and twice. Note the address, the rows, that nothing is ticked or typed in, and whether the tick box and id attribute are the same on a later page.
 5. With the harness, tick one row you name. Check that exactly one box is ticked, then the address, the focus, the unread marks and counts, and the row's text before and after.

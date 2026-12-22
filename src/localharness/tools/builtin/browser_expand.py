@@ -120,7 +120,7 @@ class Numbers:
             return Refused(NO_NUMBER.format(n=str(n)[:20]), None, True)
         if n in self._spent:
             return Refused(SPENT.format(n=n), None, True)
-        if not (site and site.move and listed(site, known[0])):
+        if not (site and site.move and asked(site, known[0])):
             return Refused(NO_MOVE_HERE.format(host=host), None, True)
         if self._halt is not None:
             return Refused(HALTED.format(m=self._halt), None, False)

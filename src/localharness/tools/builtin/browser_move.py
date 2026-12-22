@@ -14,7 +14,7 @@ from localharness.core.filelock import LockHeld
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
 from localharness.tools.builtin.browser_expand import _SAME, VIEW_S, Refused, Turn, click_once
-from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, entry, listed, turn_line
+from localharness.tools.builtin.browser_pages import DAY_FULL, NO_MOVE, POLL_MS, RECORD_LOST, Site, asked, entry, listed, turn_line
 from localharness.tools.builtin.browser_proxy import NAV_TIMEOUT_S
 from localharness.tools.builtin.browser_rows import (
     box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key)
@@ -31,7 +31,7 @@ CAUSES: dict[str, tuple[str, str]] = {
               "nothing in your entry is wrong; close or untick it and try again"),
     "box": ("no single tick box was found in the row, or its tick did not show",
             "read the row's tick box in the developer tools: it needs role checkbox and an aria-checked that a click sets"),
-    "id": ('no single id was read from the row (id_attr "{id_attr}" in your entry)',
+    "id": ('no one id was read from the row: no element has id_attr "{id_attr}", its elements carry different values, or the value does not fit',
            "compare id_attr with an attribute of the row in the developer tools"),
     "menu": ('the menu\'s field did not take focus after the key "{menu_key}"', "check menu_key, and that the site's keyboard shortcuts are on"),
     "entry": ("the menu showed no one highlighted entry named {place}", "check the label's name, and your entry's back_entry and not_places"),
@@ -241,6 +241,8 @@ class Moving(Reads):
 
     async def _run(self, page, clean: Callable[[], bool], api) -> str:
         if self.turn and (why := await self.turn(api, page, clean)):
+            if why == "unlisted":
+                self.stopped = "address"
             return why
         if self.turn and self.turn.until - _now() < TAIL_S:
             return "slow"
@@ -382,7 +384,7 @@ class MoveEmailTool(AccountReadTool):
 def view_url(site: Site, line: dict) -> str | None:
     """The list's address with the entry's fragment for the archive or the label; None when the line or the entry gives none."""
     try:
-        if not (site.move and listed(site, line["list"]) and bg.IDENT.fullmatch(line["id"]) and bg.place_ok(line["place"])):
+        if not (site.move and asked(site, line["list"]) and bg.IDENT.fullmatch(line["id"]) and bg.place_ok(line["place"])):
             return None
         place = line["place"]
         view = site.move.archive_view if place == "archive" else site.move.label_view and site.move.label_view.format(name=place.replace(" ", "+"))
@@ -407,7 +409,7 @@ class PuttingBack(Reads):
     async def _run(self, page, clean: Callable[[], bool]) -> str:
         move = self.site.move
         base, fragment = urldefrag(page.url)
-        if not (clean() and listed(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)):
+        if not (clean() and asked(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)):
             self.stopped = "view"
             return "view"
         found, box = await box_by_ident(page, move.id_attr, self.ident)

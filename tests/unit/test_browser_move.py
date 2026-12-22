@@ -852,3 +852,42 @@ def test_a_put_back_whose_write_failed_says_so_exits_not_done_and_writes_no_back
     assert putback.done() is False and "back" not in bg.read_moves(putback.folder)[0]
     putback.state.failed, putback.state.changed = False, False
     assert putback.run().startswith("Move 1: the keys were sent and its row in archive did not change")
+
+
+# --- a list whose address carries the fragment the site shows for it --------------------------------------
+
+FRAG = entry({"lists.example": SiteEntry(lists=["/box/u/0/#box"], older=Control(role="button", name="Show earlier items"),
+                                         move=MOVE.model_copy(update={"archive_view": "#everything"}))}, "lists.example")
+
+
+def test_a_view_is_built_from_the_plain_address_of_a_list_whose_entry_names_a_fragment_and_not_from_any_other():
+    assert browser_move.view_url(FRAG, line()) == LIST + "#everything"
+    assert browser_move.view_url(FRAG, line(list="https://lists.example/box/u/0/#box")) is None
+    assert browser_move.view_url(FRAG, line(list="https://lists.example/box/u/9/")) is None
+
+
+async def test_a_put_back_on_a_view_of_a_list_whose_entry_names_a_fragment_finds_its_row(stage):
+    view(stage)
+    stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
+    stage.after_enter = lambda s: setattr(s, "row_text", "Sender A\nSubject A\nHome")
+    step = browser_move.PuttingBack(ID, "archive", FRAG, "everything", HOSTS)
+    assert await step(API, stage.page, lambda: True) == "done" and step.changed and stage.keys == ["m", "Enter"]
+    stage.page.url = "https://lists.example/box/u/0/#inbox"
+    assert await browser_move.PuttingBack(ID, "archive", FRAG, "everything", HOSTS)(API, stage.page, lambda: True) == "view"
+
+
+async def test_a_move_on_a_list_that_carries_its_fragment_runs_and_one_that_does_not_stops_with_the_address_cause(stage):
+    stage.page.url = LIST + "#box"
+    step = moving(stage)
+    step.site = FRAG
+    assert (await run(stage, step))[1] == "done"
+    stage.page.url = LIST
+    stage.rows, stage.ticked, stage.log = list(ROWS), False, []
+    step = moving(stage)
+    step.site = FRAG
+    assert (await run(stage, step))[1] == "shut" and step.stopped == "address" and "click" not in stage.log
+
+
+async def test_a_replay_that_ends_unlisted_is_stamped_with_the_address_cause_and_ticks_nothing(stage):
+    step, got = await run(stage, moving(stage, Replay("unlisted")))
+    assert (got, step.stopped) == ("unlisted", "address") and "click" not in stage.log and stage.keys == []

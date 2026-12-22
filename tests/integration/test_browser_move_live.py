@@ -10,7 +10,7 @@ from localharness.tools.builtin.browser_expand import Turn
 from localharness.tools.builtin.browser_move import Moving, PuttingBack
 from localharness.tools.builtin.browser_pages import entry
 from localharness.tools.builtin.browser_plugin import Control, Move, SiteEntry
-from localharness.tools.builtin.browser_rows import box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key
+from localharness.tools.builtin.browser_rows import box_by_ident, box_text, ident_of, page_box, page_menu, page_rows, page_state, row_key
 from localharness.tools.builtin.browser_tool import rest_pointer
 from tests.integration import test_browser_expand_live as live
 
@@ -27,9 +27,9 @@ def apart(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
 
-def site(key: str = "y"):
+def site(key: str = "y", fragment: str = ""):
     move = Move(archive_key=key, menu_key="m", id_attr="data-thread", back_entry="Home", not_places=["Dump"])
-    return entry({HOST: SiteEntry(lists=[PATH], older=OLDER, move=move)}, HOST)
+    return entry({HOST: SiteEntry(lists=[PATH + fragment], older=OLDER, move=move)}, HOST)
 
 
 STYLE = ("<style>[role=checkbox]{display:inline-block;width:16px;height:16px;border:1px solid} [role=row]:hover .a{display:none} "
@@ -76,7 +76,7 @@ function row(id, name) {
   const r = document.createElement('div');
   r.setAttribute('role', 'row');
   r.innerHTML = '<div role="checkbox" aria-checked="false" tabindex="0"></div><span role="link" data-thread="' + id + '">Invented ' + name +
-    ' subject</span><span class="a"> plain</span><span class="b"> hovered</span>';
+    ' subject</span><i data-thread="' + id + '"></i><span class="a"> plain</span><span class="b"> hovered</span>';
   r.firstChild.onclick = () => r.firstChild.setAttribute('aria-checked', r.firstChild.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
   return r;
 }
@@ -102,7 +102,7 @@ def page(rows: str = "", outside: str = "", entries: tuple[str, ...] = ("Inbox",
 def row(ident: str, n: int, ticked: bool = False, extra: str = "") -> str:
     return (f'<div role="row"><div role="checkbox" aria-checked="{str(ticked).lower()}" tabindex="0" onclick="this.setAttribute(\'aria-checked\', '
             f'this.getAttribute(\'aria-checked\') === \'true\' ? \'false\' : \'true\')"></div><span role="link" data-thread="{ident}">'
-            f'Invented mail {n} subject</span><span class="a"> plain {n}</span><span class="b"> hovered {n}</span>{extra}</div>')
+            f'Invented mail {n} subject</span><i data-thread="{ident}"></i><span class="a"> plain {n}</span><span class="b"> hovered {n}</span>{extra}</div>')
 
 
 ROWS = "".join(row(f"18c2f0a1b3c4d5{n:02d}", n) for n in range(10, 14))
@@ -121,10 +121,10 @@ def untouched(got: dict, keys: set[str], inputs: list[str] = ()) -> None:
     assert all(c in ("checkbox", "older") for c in got["clicks"])
 
 
-async def moving(lab, v, folder: Path, n: int = 0, key: str = "y", turn: Turn | None = None, place: str = "archive"):
+async def moving(lab, v, folder: Path, n: int = 0, key: str = "y", turn: Turn | None = None, place: str = "archive", fragment: str = ""):
     await rest_pointer(v.page)
     rows = await page_rows(v.page)
-    step = Moving(row_key(rows[n].text), place, site(key), 1, folder, "mail-reader", LIST, HOSTS, n, turn)
+    step = Moving(row_key(rows[n].text), place, site(key, fragment), 1, folder, "mail-reader", LIST, HOSTS, n, turn)
     return step, await step(lab.api, v.page, v.clean)
 
 
@@ -298,9 +298,9 @@ async def test_the_menu_says_its_field_its_entries_and_the_highlighted_one_and_n
 
 # --- put-back ------------------------------------------------------------------------------------------
 
-async def put(lab, v, fragment: str = "everything"):
+async def put(lab, v, fragment: str = "everything", listed_as: str = ""):
     await rest_pointer(v.page)
-    step = PuttingBack(ID, "archive", site(), "everything", HOSTS)
+    step = PuttingBack(ID, "archive", site(fragment=listed_as), "everything", HOSTS)
     await v.page.evaluate(f"location.hash = '#{fragment}'")
     return step, await step(lab.api, v.page, v.clean)
 
@@ -331,3 +331,54 @@ async def test_a_put_back_menu_with_no_back_entry_is_closed_and_enter_is_never_p
     v = await opened(lab, page(row(ID, 1), entries=("Inbox", "Taxes")))
     step, why = await put(lab, v)
     assert why == "shut" and step.stopped == "entry" and (await log(v))["keys"] == ["m", "Escape"] and not step.changed
+
+
+DISAGREE = "18c2f0a1b3c4d5ff"
+
+
+async def test_a_row_whose_elements_carry_different_ids_is_not_ticked_and_the_cause_is_the_id(lab, tmp_path):
+    v = await opened(lab, page(row(ID, 1).replace(f'<i data-thread="{ID}">', f'<i data-thread="{DISAGREE}">') + ROWS))
+    step, why = await moving(lab, v, tmp_path, 0)
+    got = await log(v)
+    assert (why, step.stopped) == ("shut", "id") and got["keys"] == [] and got["clicks"] == []
+
+
+async def test_an_element_that_carries_the_id_in_no_row_makes_a_second_match_and_the_put_back_stops_before_any_tick(lab):
+    v = await opened(lab, page(row(ID, 1), outside=f'<div data-thread="{ID}"></div>'))
+    step, why = await put(lab, v)
+    got = await log(v)
+    assert why == "twice" and got["keys"] == [] and got["clicks"] == []
+
+
+async def test_the_id_of_a_row_is_the_value_both_its_elements_carry_and_a_row_with_one_element_or_none_is_read_as_before(lab):
+    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2).replace('<i data-thread="18c2f0a1b3c4d5e7"></i>', "") +
+                               row("18c2f0a1b3c4d5e8", 3).replace("data-thread", "data-x")))
+    rows = await page_rows(v.page)
+    got = [await ident_of(await page_box(v.page, i, r.text), "data-thread") for i, r in enumerate(rows)]
+    assert got == [ID, "18c2f0a1b3c4d5e7", "none"]
+    count, box = await box_by_ident(v.page, "data-thread", ID)
+    assert count == 1 and box is not None and await box_by_ident(v.page, "data-thread", "18c2f0a1b3c4d5e9") == (0, None)
+
+
+# --- a list whose address carries the fragment the site shows for it --------------------------------------------
+
+HASH = "<script>location.hash = '#box';</script>"
+
+
+async def test_a_move_on_a_list_whose_address_gets_a_fragment_on_load_runs_when_the_entry_names_it_and_stops_at_the_address_when_it_does_not(lab, tmp_path):
+    v = await opened(lab, page(ROWS).replace("</body>", HASH + "</body>"))
+    step, why = await moving(lab, v, tmp_path, 2, fragment="#box")
+    got = await log(v)
+    assert why == "done" and got["keys"] == ["y"] and got["clicks"] == ["checkbox"]
+    untouched(got, {"y"})
+    v = await opened(lab, page(ROWS).replace("</body>", HASH + "</body>"))
+    step, why = await moving(lab, v, tmp_path, 2)
+    got = await log(v)
+    assert (why, step.stopped) == ("shut", "address") and got["keys"] == [] and got["clicks"] == []
+
+
+async def test_a_put_back_on_the_view_of_a_list_whose_entry_names_a_fragment_finds_and_moves_the_row(lab):
+    v = await opened(lab, page(row(ID, 1) + row("18c2f0a1b3c4d5e7", 2)))
+    step, why = await put(lab, v, listed_as="#box")
+    got = await log(v)
+    assert why == "done" and step.changed and got["keys"] == ["m", "Enter"] and got["inputs"] == ["Home"]
