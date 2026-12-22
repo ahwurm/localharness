@@ -392,12 +392,19 @@ def _sign_in(base: Path, folder: Path, agent: str | None, sites: tuple[str, ...]
                      f"Signed in. {g.agent} can now read {', '.join(g.sites)}.", alone=len(readers) == 1)
 
 
+ENDED_STEPS = {"lapsed": "Sign in until the page you want is on the screen, then close the window.",
+               "in-use": "Close any other window of this sign-in, then run the same command again."}
+NOT_LOADED_STEP = ("Run the same command once more. If it ends the same way, open {host} in an ordinary browser to see whether it "
+                   "loads there.")
+
+
 def _say_ended(reads: Sequence[Sequence[Outcome]], sites: Sequence[Sequence[str]]) -> None:
-    """The first read that was not ok, and for a lapse what to do."""
+    """The first read that was not ok, and what to do about it."""
     if bad := next(((s, r) for ss, rs in zip(sites, reads) for s, r in zip(ss, rs) if r.kind != "ok"), None):
-        typer.echo(f"The check read of {bg.split_site(bad[0])[0]} ended: {ended(bad[1])}.")
-        if bad[1].kind == "lapsed":
-            typer.echo("Sign in until the page you want is on the screen, then close the window.")
+        host, out = bg.split_site(bad[0])[0], bad[1]
+        typer.echo(f"The check read of {host} ended: {ended(out)}.")
+        if step := ENDED_STEPS.get(out.kind) or ("" if out.place or out.status else NOT_LOADED_STEP.format(host=host)):
+            typer.echo(step)
 
 
 def _add_reader(base: Path, folder: Path, readers: tuple[bg.Grant, ...], new: bg.Grant, layer: Path | None) -> None:

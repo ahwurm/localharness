@@ -1164,6 +1164,9 @@ def test_a_sign_in_not_made_says_how_its_check_read_ended(signing, cfg, read, wo
     got = login(cfg)
     assert got.exit_code == 2 and f"The check read of {SITES[0].split('/')[0]} ended: {words}." in got.output.splitlines()
     assert ("Sign in until the page you want is on the screen, then close the window." in got.output) == (read.kind == "lapsed")
+    assert ("Close any other window of this sign-in, then run the same command again." in got.output) == (read.kind == "in-use")
+    assert ("open %s in an ordinary browser to see whether it loads there." % SITES[0].split("/")[0] in got.output) == (
+        read.kind == "failed" and not read.place and not read.status)
 
 
 def test_a_browser_that_ends_with_an_error_is_said(signing, cfg):
