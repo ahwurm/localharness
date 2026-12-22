@@ -912,3 +912,50 @@ async def test_a_move_on_page_one_whose_address_never_gets_its_fragment_stops_at
     step = moving(stage)
     step.site = FRAG
     assert (await run(stage, step))[1] == "shut" and step.stopped == "address" and stage.clock >= browser_move.STATE_S and "click" not in stage.log
+
+
+async def test_a_view_that_changes_after_the_address_check_and_before_the_key_stops_the_move_with_no_key(stage):
+    stage.page.url = LIST + "#box"
+    real = stage.click
+
+    async def click(timeout):
+        await real(timeout)
+        stage.page.url = LIST + "#other"
+
+    stage.box.click = click
+    step = moving(stage)
+    step.site = FRAG
+    got = (await run(stage, step))[1]
+    assert (got, step.stopped, step.pressed) == ("shut", "address", "") and stage.keys == [] and not (stage.folder / "moves.jsonl").exists()
+
+
+@pytest.mark.parametrize("place", ["archive", "Taxes"])
+async def test_a_view_that_changes_between_the_last_look_and_the_line_writes_no_line_and_presses_no_key(stage, place):
+    stage.page.url = LIST + "#box"
+    stage.menu = True
+    real = stage.state
+    seen = []
+
+    async def state(page):
+        got = await real(page)
+        seen.append(1)
+        if stage.ticked and len(seen) >= 4:
+            stage.page.url = LIST + "#other"
+        return got
+
+    browser_move.page_state = state
+    step = moving(stage, place=place)
+    step.site = FRAG
+    try:
+        got = (await run(stage, step))[1]
+    finally:
+        browser_move.page_state = real
+    assert got == "shut" and step.stopped in ("address", "entry") and "Enter" not in stage.keys and "y" not in stage.keys and not (stage.folder / "moves.jsonl").exists()
+
+
+async def test_a_put_back_whose_view_changes_after_the_check_presses_no_enter(stage):
+    view(stage)
+    stage.menu, stage.entries, stage.active = True, ["Home"], "Home"
+    stage.after_text = lambda s: setattr(s.page, "url", LIST + "#inbox")
+    step = putting()
+    assert await step(API, stage.page, lambda: True) == "shut" and "Enter" not in stage.keys and not step.pressed

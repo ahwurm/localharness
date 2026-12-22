@@ -228,8 +228,10 @@ class Moving(Reads):
     async def _keys(self, page) -> list[str]:
         return [row_key(r.text) for r in await page_rows(page)]
 
-    async def _go(self, page, ident: str, key: str, word: str) -> str:
-        """Writes the move's line and starts counting the page's writes; the cause `record` when the line cannot be written."""
+    async def _go(self, page, ident: str, key: str, word: str, here: Callable[[], bool]) -> str:
+        """Writes the move's line and starts counting the page's writes; the cause `address` when the page is no longer the list, `record` when the line cannot be written."""
+        if not here():
+            return "address"
         try:
             self.seq = bg.open_move(self.folder, {"agent": self.agent, "place": self.place, "key": key, "word": word, "id": ident,
                                                   "list": self.url, "page": self.page})
@@ -246,10 +248,13 @@ class Moving(Reads):
             return why
         if self.turn and self.turn.until - _now() < TAIL_S:
             return "slow"
-        async def here() -> bool:
+        def here() -> bool:
             return clean() and listed(self.site, page.url)
 
-        if not (bg.list_ok(self.url) and await _within(STATE_S, here, page)):
+        async def waiting() -> bool:
+            return here()
+
+        if not (bg.list_ok(self.url) and await _within(STATE_S, waiting, page)):
             return self._stop("address")
         if len(bg.moved_since(self.folder)) >= bg.MOVES_DAY:
             return "limit"
@@ -267,7 +272,7 @@ class Moving(Reads):
         if not bg.IDENT.fullmatch(ident := await ident_of(box, self.site.move.id_attr)):
             return self._stop("id")
         self.ident = ident
-        if why := await _select(self, page, find, self.key, self.site.move.id_attr, ident, clean):
+        if why := await _select(self, page, find, self.key, self.site.move.id_attr, ident, here):
             return why if why == "moved" else self._stop(why)
         cause = "state"
 
@@ -278,7 +283,7 @@ class Moving(Reads):
 
         if not await _within(STATE_S, shown, page):
             return self._stop(cause)
-        if not clean():
+        if not here():
             return self._stop("address")
         self.before = await self._keys(page)
         if self.before.count(self.key) != 1:
@@ -287,10 +292,10 @@ class Moving(Reads):
             return self._stop(cause)
         move = self.site.move
         if self.place == "archive":
-            if cause := await self._go(page, ident, move.archive_key, ""):
+            if cause := await self._go(page, ident, move.archive_key, "", here):
                 return self._stop(cause)
             await _key(page, self.site.move.archive_key)
-        elif cause := await _menu(page, self.site, self.place, self.key, partial(self._go, page, ident, move.menu_key, self.place)):
+        elif cause := await _menu(page, self.site, self.place, self.key, partial(self._go, page, ident, move.menu_key, self.place, here)):
             return self._stop(cause)
         least = _now() + SETTLE_S
 
@@ -411,8 +416,11 @@ class PuttingBack(Reads):
 
     async def _run(self, page, clean: Callable[[], bool]) -> str:
         move = self.site.move
-        base, fragment = urldefrag(page.url)
-        if not (clean() and asked(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)):
+        def viewing() -> bool:
+            base, fragment = urldefrag(page.url)
+            return clean() and asked(self.site, base) and unquote_plus(fragment) == unquote_plus(self.expect)
+
+        if not viewing():
             self.stopped = "view"
             return "view"
         found, box = await box_by_ident(page, move.id_attr, self.ident)
@@ -427,7 +435,7 @@ class PuttingBack(Reads):
 
         if (got := await page_state(page)) is None or got.typing or got.dialog or got.all:
             return self._stop("state")
-        if why := await _select(self, page, find, key, move.id_attr, self.ident, clean):
+        if why := await _select(self, page, find, key, move.id_attr, self.ident, viewing):
             return why if why == "moved" else self._stop(why)
         cause = "state"
 
@@ -441,6 +449,8 @@ class PuttingBack(Reads):
         before = [row_key(r.text) for r in await page_rows(page)]
 
         async def sent() -> str:
+            if not viewing():
+                return "view"
             self.pressed = self.place
             _watch(self, page)
             return ""

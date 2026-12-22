@@ -21,6 +21,7 @@ from pydantic_core import PydanticCustomError
 
 from localharness.plugins.api import (
     GLOBAL_ONLY, Availability, Check, CliDescriptor, Plugin, PluginContext, PluginManifest)
+
 if TYPE_CHECKING:
     from localharness.tools.base import ToolProtocol
 
