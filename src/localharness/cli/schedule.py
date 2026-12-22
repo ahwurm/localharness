@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from localharness.config.loader import ConfigLoader
-from localharness.config.models import MAX_SCHEDULES
+from localharness.config.models import MAX_SCHEDULES, ScheduleConfig
 from localharness.core.cron import next_due, resolve_zone, zone_shown
 from localharness.core.filelock import LockHeld, try_lock
 from localharness.core.private_files import atomic_write_text, open_private_dir, read_private_text
@@ -419,7 +419,7 @@ class Keeper:
             await self._sleep(TICK_CAP_S)
             return None
 
-    async def fire(self, due: datetime) -> Any:
+    async def fire(self, due: datetime) -> ScheduleConfig | None:
         if not self._slots:
             return None
         try:

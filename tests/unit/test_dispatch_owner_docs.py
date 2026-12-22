@@ -52,7 +52,7 @@ def test_the_dispatch_page_states_the_quiet_entry_its_trade_and_its_residual():
         "every permission question, every refusal, every error", "The calls a mode allows are not announced.",
         "`last run: stayed quiet` or `last run: was sent to you`", "also covers an error and a failed run", "the last one decides the line",
         "scheduled run stayed quiet: cron=", "journalctl --user -u localharness-session-discord.service",
-        "first line of the first reply that is sent", "A late run that fails goes out without it.",
+        "first line of the first reply that is sent", "A late run that ends in an error goes out without it.",
         "An older release refuses an agent file that holds `quiet`.",
     ):
         assert needle in page, needle

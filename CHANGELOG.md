@@ -7,7 +7,8 @@ All notable changes to LocalHarness are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **A scheduled run can stay quiet: give a schedule entry `quiet: nothing` and a run whose whole reply is that word sends you nothing.** An hourly check then messages you only when it found something. The model is told, after your task, to reply with exactly that word when there is nothing to tell you; case, one pair of quotes and a closing `.`, `!` or `…` are ignored, anything more is sent, and so is a reply the review did not clear, a failed run, an error, a refusal and every question. `quiet` is part of what you approve, `on` shows what it means and `status` says whether the last run stayed quiet or was sent to you; each quiet run also leaves one line in the session's log. The limits: a run the model gets wrong is silent too, a run steered by text it read can make the calls its mode allows and still answer with the word, and an older release refuses a file that holds `quiet`.
+- **A scheduled run can stay quiet: give a schedule entry `quiet: nothing` and a run whose whole reply is that word sends you nothing.** An hourly check then messages you only when it found something. The model is told, after your task, to reply with exactly that word when there is nothing to tell you; case, one pair of quotes and a closing `.`, `!` or `…` are ignored, anything more is sent, and so is a reply the review did not clear, a failed run, an error, a refusal and every question. `quiet` is part of what you approve, `on` shows what it means and `status` says whether the last run stayed quiet or was sent to you; each quiet run also leaves one line in the session's log.
+- **Limits of a quiet run:** A run the model gets wrong is silent too, a run steered by text it read can make the calls its mode allows and still answer with the word, and an older release refuses a file that holds `quiet`.
 
 ## [0.41.0] — 2026-12-22
 

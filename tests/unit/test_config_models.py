@@ -553,7 +553,7 @@ def test_a_quiet_word_of_up_to_forty_characters_loads():
 
 
 @pytest.mark.parametrize("quiet, message", [
-    ("x" * 41, "at most 40"), ("nothing" + "." * 80, "at most 80"), ("a\nb", "one line"), ("a\x07b", "invisible character"),
+    ("x" * 41, "one short word or phrase"), ("nothing" + "." * 80, "one short word or phrase"), ("a\nb", "one line"), ("a\x07b", "invisible character"),
     ("a\u200bb", "invisible character"), ("a\u2028b", "invisible character"), ("a\u2029b", "invisible character"),
     ("", "not only punctuation"), ('"."', "not only punctuation"), ("…", "not only punctuation"),
     (True, QUIET_BOOL), (False, QUIET_BOOL)])

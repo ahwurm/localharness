@@ -828,7 +828,8 @@ class OrchestratorREPL:
         keeps = getattr(self._channel, "keeps_quiet", False)
         quiet = keeps and schedule.quiet is not None
         late = late_line(due, datetime.now(UTC))
-        bracket = await self._open_bracket("schedule", due, **({"quiet": schedule.quiet, "late": late} if quiet else {}))
+        bracket = await (self._open_bracket("schedule", due, quiet=schedule.quiet, late=late) if quiet
+                         else self._open_bracket("schedule", due))
         try:
             if late is not None and not quiet:
                 try:

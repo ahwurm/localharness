@@ -1362,3 +1362,14 @@ async def test_a_question_and_an_error_in_a_late_quiet_run_carry_no_late_line(fa
         assert not any(LATE in r[2] for r in _unprompted(fake)) and len(_unprompted(fake)) == 2
     finally:
         await ch.stop()
+
+
+@pytest.mark.parametrize("verdict", [None, "pass", "unreviewed", "blocked"])
+@pytest.mark.parametrize("ending", [None, "fixed", "asked", "unread"])
+@pytest.mark.parametrize("finding", ["", "review is off", "a text"])
+def test_a_reply_is_proven_when_the_plain_notice_has_no_line_and_no_revision_or_question_happened(verdict, ending, finding):
+    from localharness.channels.base import proven, reply_line
+
+    event = _completed(verdict=verdict, ending=ending, finding=finding, blockers=1)
+    silent = reply_line(event, rows=False) == (None, None)
+    assert proven(event) == (silent and ending is None)
