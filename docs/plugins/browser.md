@@ -227,7 +227,7 @@ When a move stops before its key, the agent is told only that the row could not 
 | `box` | `no single tick box was found in the row, or its tick did not show` | `read the row's tick box in the developer tools: it needs role checkbox and an aria-checked that a click sets` |
 | `id` | `no one id was read from the row: no element has id_attr "{id_attr}", its elements carry different values, or the value does not fit` | `compare id_attr with an attribute of the row in the developer tools` |
 | `menu` | `the menu's field did not take focus after the key "{menu_key}"` | `check menu_key, and that the site's keyboard shortcuts are on` |
-| `entry` | `the menu showed no one highlighted entry named {place}` | `a menu whose entries carry no mark for the highlighted one cannot be read by the harness yet, and the archive does not need the menu; otherwise check the label's name and your entry's back_entry and not_places` |
+| `entry` | `the menu showed no one highlighted entry named {place}` | `check that the menu shows exactly one entry equal to the label's name and highlights it, and your entry's back_entry and not_places` |
 | `record` | `the record of moves could not be written` | `check that moves.jsonl in the sign-in's folder can be read and written by you` |
 | `view` | `the site did not show the view your entry names` | `compare archive_view and label_view with the address bar of the place's view` |
 
