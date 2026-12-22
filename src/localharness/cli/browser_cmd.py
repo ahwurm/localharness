@@ -139,7 +139,7 @@ def _audit(config_dir: Path, name: str, agent: str | None, before: Any, after: A
 
 def _summary(grant: bg.Grant | None) -> dict | None:
     return {"agent": grant.agent, "sites": list(grant.sites), "contacts": list(grant.contacts),
-            "withhold": grant.withhold, "expand": grant.expand, "places": list(grant.places)} if grant else None
+            "withhold": grant.withhold, "expand": grant.expand, "places": list(grant.places), "review": grant.review} if grant else None
 
 
 def _quoted(line: str) -> str:
@@ -723,6 +723,13 @@ def _config_file(config_dir: Path) -> str:
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
 
 
+REVIEW_LINE = ("  each move waits for your approval on your Discord channel: the card shows the reader, the place, the mail's number and the mail's "
+               "sender and subject (text from the mail), and nothing moves unless you approve that call there")
+REVIEW_ON = ("Sign-in {name} now asks you before {agent} moves a mail, on your Discord channel; the card carries the mail's sender and subject to that "
+             "channel. Each card waits {minutes} minutes for your answer. To take it back: localharness browser move {name}{who} --no-review")
+NO_OWNER = "No owner is set for your channel, so every move is refused until one is."
+
+
 def _places_line(grant: bg.Grant, labels: bool, move) -> str:
     refused = ", ".join((move.back_entry, *move.not_places))
     return f"  to these places only: {', '.join(grant.places)}" + (f"; never list a place the entry refuses ({refused})" if labels else "")
@@ -743,7 +750,7 @@ def _move_question(config_dir: Path, old: bg.Grant, grant: bg.Grant) -> list[str
             + ("s." if labels else "."),
             f"  it presses only {'these keys' if labels else 'this key'}{keys}",
             *([f'  it uses these words of that entry\'s menu: "{move.back_entry}" is the entry that puts a mail back; a label\'s name is typed into the menu\'s own field'] if labels else []),
-            _places_line(grant, labels, move), *([LABEL_LINE] if labels else []), *MOVE_LINES,
+            _places_line(grant, labels, move), *([LABEL_LINE] if labels else []), *MOVE_LINES, *([REVIEW_LINE] if grant.review else []),
             f"  each move is kept, without text, with the key that was pressed: localharness browser moves {grant.name} lists them, "
             "and put-back puts one back if it is recent",
             f"{MOVE_NEEDS}; answer no unless {move.archive_key}{f' and {move.menu_key}' if labels else ''} {'are' if labels else 'is'} what the site does on your account today"]
@@ -756,9 +763,13 @@ def move(
     place: Annotated[Optional[list[str]], typer.Option("--place", help="A place it may move mails to: archive, or a label of yours (repeatable).")] = None,
     off: Annotated[bool, typer.Option("--off", help="Take it back.")] = False,
     check: Annotated[bool, typer.Option("--check", help="Tick one mail, press the entry's menu key, see whether the menu opens and close it: whether the site's keyboard shortcuts are on. Moves nothing.")] = False,
+    review: Annotated[bool, typer.Option("--review", help="Each move waits for your approval on your Discord channel.")] = False,
+    no_review: Annotated[bool, typer.Option("--no-review", help="Take the review off; needs you at a terminal.")] = False,
     config_dir: ConfigDir = None,
 ) -> None:
-    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. It cannot create a label. --place replaces the list. --off takes it back. --check tests the site's menu key."""
+    """Let a sign-in's agent move one mail at a time of a list it has read to the places you name, with move_email: archive, or a label of yours. It cannot create a label. --place replaces the list. --off takes it back. --check tests the site's menu key. --review makes each move wait for your approval on your Discord channel; --no-review takes that off."""
+    if (review or no_review) and (check or off or place or (review and no_review)):
+        _fail("Give --review or --no-review alone, not with --place, --off or --check.")
     if check and (off or place):
         _fail("Give --check alone, not with --place or --off.")
     if off and place:
@@ -766,6 +777,8 @@ def move(
     base = resolve_config_dir(config_dir)
     if check:
         return _check(base, name, agent)
+    if review or no_review:
+        return _review(base, name, agent, config_dir, review)
 
     def change(g: bg.Grant) -> bg.Grant:
         asked = tuple(dict.fromkeys(place or ()))
@@ -792,6 +805,24 @@ def move(
                                f"Sign-in {name} no longer lets {g.agent} move mails."],
         show=lambda g: f"Sign-in {name} lets {g.agent} move mails to {', '.join(g.places)}." if g.places else
                        f"Sign-in {name} does not let {g.agent} move mails.")
+
+
+def _review(base: Path, name: str, agent: str | None, config_dir: str | None, on: bool) -> None:
+    from localharness.agent.gate_types import OWNER_REVIEW_WAIT_S
+    from localharness.cli.workspace import local_operator
+
+    def change(g: bg.Grant) -> bg.Grant:
+        if g.review and not on and not local_operator(False):
+            _fail("Taking the review off needs you at a terminal, with no pipe on its input or output.")
+        return dataclasses.replace(g, review=on)
+
+    _change(
+        name, agent, config_dir, change,
+        same=lambda g: f"Sign-in {name} {'already asks' if on else 'does not ask'} you before {g.agent} moves a mail.",
+        terminal="", question=lambda old, g: [], prompt=lambda old, g: "",
+        said=lambda g, alone: [REVIEW_ON.format(name=name, agent=g.agent, minutes=OWNER_REVIEW_WAIT_S // 60, who="" if alone else f" --agent {g.agent}")
+                               if on else f"Sign-in {name} no longer asks you before {g.agent} moves a mail.",
+                               *([NO_OWNER] if on and not bg.owner_set(base) else [])])
 
 
 CHECK_PLAN = ("Checking sign-in {name}: it will load {address}, tick the first mail below the list's first row, press {key} to open the menu, and close it with "

@@ -411,3 +411,96 @@ async def test_a_number_on_a_list_whose_entry_names_a_fragment_is_asked_by_its_p
     mail.visit = pressing()
     got = await ask(mail, "a")
     assert got.success and mail.calls[-1][0] == LIST
+
+
+# --- the owner's review ------------------------------------------------------------------------------
+
+def set_review(d, value) -> None:
+    import json
+    path = d.folder / "grant.json"
+    data = json.loads(path.read_text())
+    data["readers"][0]["review"] = value
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("value, family", [(True, "review"), (False, "allow"), ("yes", "review"), (0, "review"), (None, "review")])
+def test_info_declares_review_for_the_switch_and_for_a_field_that_is_not_a_plain_boolean(mail, value, family):
+    set_review(mail, value)
+    assert mail.move.info().gate_family == family
+
+
+def test_info_declares_review_when_the_grant_cannot_be_read_and_allow_when_the_field_is_absent(mail):
+    import json
+    path = mail.folder / "grant.json"
+    data = json.loads(path.read_text())
+    del data["readers"][0]["review"]
+    path.write_text(json.dumps(data))
+    assert mail.move.info().gate_family == "allow"
+    path.write_text("{")
+    assert mail.move.info().gate_family == "review"
+
+
+async def test_the_card_for_a_row_the_run_knows_is_the_exact_line_with_no_key(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    n = number(mail, "a")
+    assert mail.move.review_card({"n": n, "to": "archive"}) == (
+        f"{AGENT} asks to move mail [{n}] to archive. text from the mail: `a: subject a`. No answer within 30 minutes: not moved, "
+        "and no more are asked in this run.")
+
+
+async def test_the_card_cleans_the_mails_text_of_control_format_characters_and_backticks_and_cuts_each_line(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    n = number(mail, "a")
+    mail.numbers.lines[n] = ("ev\u202eil`\x07`x" + "s" * 80, "``\u200b")
+    got = mail.move.review_card({"n": n, "to": "archive"})
+    assert got.split("`")[1] == "evilx" + "s" * 55 and got.count("`") == 2
+    mail.numbers.lines[n] = ("only one",)
+    assert "`only one`" in mail.move.review_card({"n": n, "to": "archive"})
+    mail.numbers.lines[n] = ("`\u202e",)
+    assert mail.move.review_card({"n": n, "to": "archive"}) is None
+
+
+async def test_the_card_is_refused_for_a_number_or_a_place_the_run_does_not_know(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    n = number(mail, "a")
+    for bad in ({"n": True, "to": "archive"}, {"n": str(n), "to": "archive"}, {"n": n + 1, "to": "archive"}, {"n": n, "to": "Taxes"},
+                {"n": n, "to": 3}, {"n": n}, {"to": "archive"}, {"n": n, "to": "archive`"}):
+        assert mail.move.review_card(bad) is None
+    mail.numbers.live.discard(n)
+    assert mail.move.review_card({"n": n, "to": "archive"}) is None
+
+
+async def test_the_rows_first_two_lines_are_kept_in_memory_only(mail):
+    await mail.show("a")
+    n = number(mail, "a")
+    assert mail.numbers.lines[n] == ("a", "subject a")
+    assert "subject a" not in (mail.folder / "grant.json").read_text()
+
+
+def test_the_hint_names_the_sign_in(mail):
+    assert mail.move.review_hint() == ("Tell the person: run it where a channel can ask, or turn the review off for this tool "
+                                       "(for a reader's moves: localharness browser move google --no-review).")
+
+
+async def test_a_held_call_that_never_reaches_execute_counts_nothing_toward_the_ten(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    assert mail.move.review_card({"n": number(mail, "a"), "to": "Taxes"}) is None
+    assert mail.numbers._asked == 0 and len(mail.calls) == 1
+
+
+async def test_an_approved_call_the_moves_own_limits_refuse_is_told_with_the_approval_words(mail):
+    mail.set(review=True)
+    await mail.show("a")
+    mail.numbers._asked = 10
+    got = await ask(mail)
+    assert got.error == "The owner approved moving [" + str(number(mail, "a")) + "], but it was not made: " + MOVE_MANY.format(calls=10)
+
+
+async def test_a_call_with_no_review_is_told_by_the_moves_own_line(mail):
+    await mail.show("a")
+    mail.numbers._asked = 10
+    assert (await ask(mail)).error == MOVE_MANY.format(calls=10)

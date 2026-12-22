@@ -57,6 +57,7 @@ class Grant:
     expand: bool = False
     places: tuple[str, ...] = ()
     refused: tuple[str, ...] = ()
+    review: bool = False
 
     @property
     def numbered(self) -> bool:
@@ -182,7 +183,7 @@ def read_grants(folder: Path) -> tuple[Grant, ...]:
         d = json.loads((folder / "grant.json").read_text())
         grants = tuple(Grant(name_ok(d["name"]), agent_ok(r["agent"]), tuple(map(site, r["sites"])), tuple(map(host, r["contacts"])),
                              str(r["signed_out"]), str(d["browser"]), str(d["created"]), withhold_ok(r.get("withhold", "")),
-                             r.get("expand") is True, *_places(r.get("places")))
+                             r.get("expand") is True, *_places(r.get("places")), r.get("review", False) is not False)
                        for r in (d["readers"] if "readers" in d else [d]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return ()
@@ -198,10 +199,21 @@ def write_grants(folder: Path, grants: Sequence[Grant], replace: bool = False) -
     """Written once by a sign-in; replaced only to add or remove a reader or to change what one withholds."""
     if not replace and (folder / "grant.json").exists():
         raise FileExistsError(folder / "grant.json")
-    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold, "expand": g.expand, "places": g.places}
+    readers = [{"agent": g.agent, "sites": g.sites, "contacts": g.contacts, "signed_out": g.signed_out, "withhold": g.withhold, "expand": g.expand, "places": g.places, "review": g.review}
                for g in grants]
     atomic_write_text(folder / "grant.json", json.dumps(
         {"name": grants[0].name, "browser": grants[0].browser, "created": grants[0].created, "readers": readers}, indent=1))
+
+
+def owner_set(config_dir: Path) -> bool:
+    """Whether `dispatch.discord.owner` is set; false when the dispatch plugin or the field is missing."""
+    from localharness.config.loader import ConfigLoader
+    from localharness.plugins.resolve import resolve
+
+    try:
+        return bool(resolve(ConfigLoader(config_dir=config_dir)).settings.get("dispatch").config.discord.owner)
+    except AttributeError:
+        return False
 
 
 def grants(config_dir: Path) -> list[Grant]:

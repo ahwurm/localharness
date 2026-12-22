@@ -244,7 +244,7 @@ def test_the_doctor_row_the_grant_page_and_the_audit_summary_show_it(rows, desk,
     assert "opens rows" not in first.detail and f"{MAIL} reads mail.example/mail, withholding, opens rows;" in second.detail
     rows.ctx.config.site_entries = {"mail.example": object()}
     assert f"{MAIL} reads mail.example/mail, withholding, opens rows and pages;" in rows()[1].detail
-    asked = {"agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "withhold": "codes", "expand": True, "places": []}
+    asked = {"agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "withhold": "codes", "expand": True, "places": [], "review": False}
     assert browser_cmd._summary(bg.read_grant(folder, MAIL)) == asked
     shown = [line.strip() for line in browser_cmd.EXPANDS.splitlines()]
     page = browser_cmd._grant_page(bg.read_grants(folder))

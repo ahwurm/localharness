@@ -61,6 +61,7 @@ class Numbers:
         self.of: dict[tuple[str, int, str], int] = {}
         self.row: dict[int, tuple[str, int, str]] = {}
         self.live: set[int] = set()
+        self.lines: dict[int, tuple[str, ...]] = {}
         self.calls = 0
         self.page: dict[str, int] = {}
         self.keys: dict[str, dict[int, frozenset[str]]] = {}
@@ -169,6 +170,7 @@ class Numbers:
                 self.live.discard(self.of.get(pair, 0))
             elif rows[index].opens and once[keys[index]] == 1 and (n := self._number(pair)):
                 self.live.add(n)
+                self.lines[n] = tuple(w[:60] for w in [" ".join(x.split()) for x in rows[index].text.split("\n")] if w)[:2]
                 text = f"{text[:at]}[{n}] {text[at:]}"
         return text
 

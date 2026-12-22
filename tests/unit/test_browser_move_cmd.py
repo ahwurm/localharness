@@ -219,7 +219,7 @@ def test_the_line_under_a_printed_login_command_gives_the_places_back_with_each_
 def test_the_grant_page_the_audit_summary_and_the_doctor_row_show_the_places(desk, cfg):  # noqa: F811
     folder = two(cfg, places=("archive",))
     assert browser_cmd._summary(bg.read_grant(folder, MAIL)) == {
-        "agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "withhold": "", "expand": False, "places": ["archive"]}
+        "agent": MAIL, "sites": ["mail.example/mail"], "contacts": [], "withhold": "", "expand": False, "places": ["archive"], "review": False}
     page = browser_cmd._grant_page(bg.read_grants(folder))
     assert page.count("moves mails of its pages to") == 1 and "to these places only: archive" in page
     assert "moves mails" not in browser_cmd._grant_page((mail(),))
@@ -599,3 +599,107 @@ def test_a_sign_in_in_use_or_changed_is_could_not_run_and_writes_no_audit_entry(
     got = run(cfg, "move", "google", "--agent", MAIL, "--check")
     assert got.exit_code == 2 and got.output.splitlines()[-1] == "Sign-in google changed while you were reading; nothing was checked. Run the command again."
     assert not checking.audit.exists() or '"check"' not in checking.audit.read_text()
+
+
+# --- the owner's review ------------------------------------------------------------------------
+
+ON = ("Sign-in google now asks you before mail-reader moves a mail, on your Discord channel; the card carries the mail's sender and subject to that "
+      "channel. Each card waits 30 minutes for your answer. To take it back: localharness browser move google --agent mail-reader --no-review")
+NO_OWNER = "No owner is set for your channel, so every move is refused until one is."
+REVIEW_LINE = ("  each move waits for your approval on your Discord channel: the card shows the reader, the place, the mail's number and the mail's "
+               "sender and subject (text from the mail), and nothing moves unless you approve that call there")
+
+
+def reviewing(folder) -> bool:
+    return bg.read_grant(folder, MAIL).review
+
+
+def test_review_needs_no_terminal_and_says_where_the_card_goes_and_that_no_owner_is_set(desk, cfg, monkeypatch):  # noqa: F811
+    folder = two(cfg, places=("archive",))
+    desk.there = False
+    monkeypatch.setattr(bg, "owner_set", lambda config_dir: False)
+    got = run(cfg, "move", "google", "--agent", MAIL, "--review")
+    assert (got.exit_code, got.output.splitlines()) == (0, [ON, NO_OWNER]) and reviewing(folder) and desk.asked == []
+    assert '"review":true' in desk.audit.read_text()
+    desk.there = True
+    run(cfg, "move", "google", "--agent", MAIL, "--no-review")
+    monkeypatch.setattr(bg, "owner_set", lambda config_dir: True)
+    assert run(cfg, "move", "google", "--agent", MAIL, "--review").output.splitlines() == [ON]
+
+
+def test_a_reader_alone_is_named_without_the_option_in_the_way_back(desk, cfg):  # noqa: F811
+    saved(cfg)
+    assert run(cfg, "move", "google", "--review").output.splitlines()[0].endswith("localharness browser move google --no-review")
+
+
+def test_no_review_needs_a_terminal_and_asks_no_question(desk, cfg):  # noqa: F811
+    folder = two(cfg, places=("archive",))
+    run(cfg, "move", "google", "--agent", MAIL, "--review")
+    desk.there = False
+    got = run(cfg, "move", "google", "--agent", MAIL, "--no-review")
+    assert (got.exit_code, got.output) == (1, "Taking the review off needs you at a terminal, with no pipe on its input or output.\n") and reviewing(folder)
+    desk.there = True
+    got = run(cfg, "move", "google", "--agent", MAIL, "--no-review")
+    assert (got.exit_code, got.output) == (0, "Sign-in google no longer asks you before mail-reader moves a mail.\n")
+    assert not reviewing(folder) and desk.asked == []
+
+
+def test_a_second_run_changes_nothing_and_a_run_with_no_terminal_still_says_so(desk, cfg):  # noqa: F811
+    folder = two(cfg, places=("archive",))
+    desk.there = False
+    off = run(cfg, "move", "google", "--agent", MAIL, "--no-review")
+    assert (off.exit_code, off.output) == (0, "Sign-in google does not ask you before mail-reader moves a mail.\n") and not desk.audit.exists()
+    run(cfg, "move", "google", "--agent", MAIL, "--review")
+    written = (folder / "grant.json").read_text()
+    on = run(cfg, "move", "google", "--agent", MAIL, "--review")
+    assert (on.exit_code, on.output) == (0, "Sign-in google already asks you before mail-reader moves a mail.\n") and (folder / "grant.json").read_text() == written
+
+
+@pytest.mark.parametrize("extra", [["--place", "archive"], ["--off"], ["--check"], ["--no-review"]])
+def test_review_alone_not_with_place_off_check_or_no_review(desk, cfg, extra):  # noqa: F811
+    folder = two(cfg, places=("archive",))
+    for flag in ("--review", "--no-review"):
+        if flag == extra[0]:
+            continue
+        got = run(cfg, "move", "google", "--agent", MAIL, flag, *extra)
+        assert (got.exit_code, got.output) == (1, "Give --review or --no-review alone, not with --place, --off or --check.\n")
+    assert not reviewing(folder)
+
+
+def test_the_question_for_a_reader_with_review_gains_the_line_and_the_confirmation_of_place_is_unchanged(desk, cfg):  # noqa: F811
+    folder = two(cfg)
+    (cfg / "config.yaml").write_text(ENTRY)
+    run(cfg, "move", "google", "--agent", MAIL, "--review")
+    got = run(cfg, "move", "google", "--agent", MAIL, "--place", "archive")
+    assert got.output.splitlines() == [*question(cfg)[:-2], REVIEW_LINE, *question(cfg)[-2:], got.output.splitlines()[-1]]
+    assert got.output.splitlines()[-1].startswith("Sign-in google now lets mail-reader move mails to archive, from the next time it is asked.")
+    assert reviewing(folder)
+    assert REVIEW_LINE not in "\n".join(question(cfg))
+
+
+def test_the_grants_review_is_written_for_every_reader_and_read_closed(cfg):  # noqa: F811
+    folder = two(cfg)
+    assert [r["review"] for r in json.loads((folder / "grant.json").read_text())["readers"]] == [False, False]
+    bg.write_grants(folder, (make_grant(), mail(review=True)), replace=True)
+    assert [g.review for g in bg.read_grants(folder)] == [False, True]
+    for value, got in ((True, True), (False, False), ("no", True), (0, True), (1, True), (None, True), ([], True)):
+        raw(folder, lambda d: d["readers"][1].update(review=value))
+        assert reviewing(folder) is got
+    raw(folder, lambda d: d["readers"][1].pop("review"))
+    assert reviewing(folder) is False
+
+
+def test_owner_set_is_false_without_the_dispatch_plugin_or_the_field(cfg):  # noqa: F811
+    assert bg.owner_set(cfg) is False
+
+
+def test_the_reader_row_says_each_move_is_asked_of_you_and_hints_when_no_owner_is_set(rows, cfg, monkeypatch):  # noqa: F811
+    folder = two(cfg, expand=True, places=("archive",))
+    assert "asked of you" not in rows()[1].detail and "no owner" not in rows()[1].hint
+    bg.write_grants(folder, (make_grant(), mail(expand=True, places=("archive",), review=True)), replace=True)
+    monkeypatch.setattr(bg, "owner_set", lambda config_dir: True)
+    got = rows()[1]
+    assert f"{MAIL} reads mail.example/mail, opens rows, moves to archive (each move asked of you);" in got.detail
+    assert "no owner is set" not in got.hint
+    monkeypatch.setattr(bg, "owner_set", lambda config_dir: False)
+    assert "no owner is set for your channel: every move of this reader is refused until one is" in rows()[1].hint

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import unquote_plus, urldefrag, urlsplit
 
+from localharness.agent.gate_types import OWNER_REVIEW_WAIT_S
 from localharness.core.filelock import LockHeld
 from localharness.tools.base import ToolResult, ToolSchema
 from localharness.tools.builtin import browser_grant as bg
@@ -73,6 +75,18 @@ ROW_OTHER = ("After the key for [{n}] a different row left the list, so a differ
 ROW_UNPROVED = ("move_email pressed the key for [{n}] and could not see its row leave the list. It may or may not have moved{also}; do "
                 "not ask again, and no more moves are made in this run. Read the list again and look in {where} and in "
                 "the list for it. If nothing moved, the site's keyboard shortcuts may be off. Tell the person. Recorded as move {seq}.")
+
+
+APPROVED = "The owner approved moving [{n}], but it was not made: "
+CARD = ("{agent} asks to move mail [{n}] to {to}. text from the mail: `{text}`. No answer within {minutes} minutes: not moved, "
+        "and no more are asked in this run.")
+REVIEW_HINT = ("Tell the person: run it where a channel can ask, or turn the review off for this tool "
+               "(for a reader's moves: localharness browser move {sign_in} --no-review).")
+
+
+def _plain(line: str) -> str:
+    """The line without control or format characters (bidi marks too) and backticks, cut at 60."""
+    return "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cf") and c != "`")[:60]
 
 
 def the_places(place: str) -> str:
@@ -415,7 +429,7 @@ class MoveEmailTool(AccountReadTool):
         places = grant.places if grant else ()
         pages = f" It reads: {', '.join(grant.sites)}." if grant else ""
         return ToolSchema(
-            name=self.name, group="web", gate_family="allow", ingest="untrusted", host="safe", result_origin="untrusted",
+            name=self.name, group="web", gate_family="review" if grant is None or grant.review else "allow", ingest="untrusted", host="safe", result_origin="untrusted",
             description=(f"Move one conversation of a list you read with account_read in this run to one of the places the person allowed: "
                          f"{', '.join(places)} (slow). Give the number shown as [n] in front of its row and the place. The harness ticks "
                          "that one row and presses the site's own key; it creates nothing. A move it cannot prove is not repeated. You "
@@ -427,7 +441,28 @@ class MoveEmailTool(AccountReadTool):
                 "required": ["n", "to"]},
             destructive=True, estimated_tokens=200)
 
+    def review_card(self, params: dict) -> str | None:
+        grant, numbers, n, to = bg.read_grant(self._folder, self._agent), self._numbers, params.get("n"), params.get("to")
+        if not (grant and type(n) is int and n in numbers.row and n in numbers.live and numbers.lines.get(n) and type(to) is str and to in grant.places):
+            return None
+        try:
+            bg.place_ok(to)
+        except ValueError:
+            return None
+        text = ": ".join(w for w in map(_plain, numbers.lines[n]) if w)
+        return CARD.format(agent=self._agent, n=n, to=to, text=text, minutes=OWNER_REVIEW_WAIT_S // 60) if text else None
+
+    def review_hint(self) -> str:
+        return REVIEW_HINT.format(sign_in=self.sign_in)
+
     async def _execute(self, n: Any, to: Any) -> ToolResult:
+        got = await self._move(n, to)
+        grant = bg.read_grant(self._folder, self._agent)
+        if got.success or (grant and not grant.review):
+            return got
+        return got.model_copy(update={"error": APPROVED.format(n=str(n)[:20]) + (got.error or "")})
+
+    async def _move(self, n: Any, to: Any) -> ToolResult:
         until, numbers, grant = _now() + self.timeout_s, self._numbers, bg.read_grant(self._folder, self._agent)
         known = numbers.row.get(n) if type(n) is int else None
         host = urlsplit(known[0]).hostname or "" if known else bg.split_site(grant.sites[0])[0] if grant else ""
