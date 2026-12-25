@@ -192,7 +192,7 @@ class TaskRequest(BaseEvent):
 
 
 class TaskComplete(BaseEvent):
-    """Published by the agentic loop when the task finishes."""
+    """Published by the agent loop when the task finishes."""
 
     event_type: str = "TaskComplete"
     agent_id: AgentID
@@ -377,7 +377,7 @@ class PermissionStaged(BaseEvent):
     """Published when `auto` PARKS a blocked call for a human instead of asking (2026-09-12).
 
     The staged twin of PermissionAsked, and the only way a channel learns that something is owed:
-    the agentic loop holds no channel handle — it surfaces a denial by writing
+    the agent loop holds no channel handle — it surfaces a denial by writing
     `DENIED_OBSERVATION_PREFIX` onto the Observation and letting each channel match it — so a
     notice that is ABOUT the queue rather than about one tool result has to travel on its own
     event. A channel subscribes to this and renders `ChannelAdapter.send_pending_notice`.
@@ -611,7 +611,7 @@ class ScenarioCompleted(BaseEvent):
 
 
 class ParseFailed(BaseEvent):
-    """Published by the agentic loop when a tool-call parse attempt fails and parse_retries is bumped.
+    """Published by the agent loop when a tool-call parse attempt fails and parse_retries is bumped.
 
     SCEN-02 derives `parse_failures` per scenario by counting these events for the run's session.
     """
@@ -714,7 +714,7 @@ class MemoryGateFired(BaseEvent):
     """Prediction-error write-gate decision (WRITE-03/06). Emitted by memory.gate.WriteGate
     on every gated auto-capture — the fork-(b) live observability surface for gate density
     and precision (fire counts per tier, watched instead of pre-measured). Fire-and-forget;
-    the gate never blocks or fails the agentic loop."""
+    the gate never blocks or fails the agent loop."""
 
     event_type: str = "MemoryGateFired"
     agent_id: AgentID
@@ -824,7 +824,7 @@ class ModelSwitched(BaseEvent):
 
 
 class AffordanceCued(BaseEvent):
-    """The agentic loop cued the model toward a skill."""
+    """The agent loop cued the model toward a skill."""
 
     event_type: str = "AffordanceCued"
     name: str
