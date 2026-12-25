@@ -570,7 +570,7 @@ class ChannelAdapter(ABC):
     async def on_permission_staged(self, event: Any) -> None:
         """Default handler for PermissionStaged: draw the one-line notice.
 
-        This event is the ONLY way a channel hears that a call was parked. The agent loop has no
+        This event is the ONLY way a channel hears that a call was parked. The agentic loop has no
         channel handle — it surfaces an ordinary denial by writing `DENIED_OBSERVATION_PREFIX`
         onto the Observation and letting `on_observation` match it — and a queue notice is not
         about one tool result, so it travels on its own event instead. A channel subscribes to it

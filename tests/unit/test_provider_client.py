@@ -127,7 +127,7 @@ async def test_stream_finish_reason_absent_is_none():
 # #18 — XML tool-call mode must stream at the transport level. `_complete_xml` /
 # `_complete_xml_fallback` accepted a `stream` parameter and IGNORED it, so any
 # model whose capability probe falls back to XML mode silently issued whole-
-# response requests for the entire agent loop (read timeout races the whole
+# response requests for the entire agentic loop (read timeout races the whole
 # generation; a cancel leaves vLLM decoding into the void). No log signal.
 # ---------------------------------------------------------------------------
 

@@ -1234,7 +1234,7 @@ class AgentConfig(BaseModel):
     """
     Complete configuration for one agent.
 
-    This is the model that the agent loop receives after inheritance resolution.
+    This is the model that the agentic loop receives after inheritance resolution.
     All fields have their final resolved values — no inheritance placeholders remain.
     """
     model_config = ConfigDict(frozen=False, extra="forbid")
@@ -2078,7 +2078,7 @@ class ProviderConfig(BaseModel):
         ge=0.0,
         le=86400.0,
         description=(
-            "The longest (seconds) the agent loop waits for the model server to come back after a "
+            "The longest (seconds) the agentic loop waits for the model server to come back after a "
             "dropped connection before it ends the turn. 0 turns the wait off and keeps one short "
             "retry. A workspace may set it, like timeout_seconds, because it can only lengthen or "
             "shorten a wait for a dead server and never reach a new address (liveness only). Not "

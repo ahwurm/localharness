@@ -2082,7 +2082,7 @@ class AgentLoop:
             ))
             return summary
         except Exception as exc:
-            log.exception("Unhandled error in agent loop for %s", self._config.name)
+            log.exception("Unhandled error in agentic loop for %s", self._config.name)
             session.terminated_reason = "error"
             self.last_terminated_reason = "error"
             summary = _format_error_summary(session, exc)

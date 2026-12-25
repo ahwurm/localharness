@@ -30,7 +30,7 @@ class MessageProvenance(TypedDict):
 
 
 class ToolOutcome(TypedDict):
-    """What became of one tool call, written by the agent loop and never shown to the model.
+    """What became of one tool call, written by the agentic loop and never shown to the model.
 
     ``call`` is the call-only signature of the tool name and arguments, ``ok`` is
     whether the call ran and succeeded, ``denied`` whether the permission gate refused

@@ -38,7 +38,7 @@ def _make_mock_orchestrator():
 
 
 def _make_mock_agent_loop():
-    """Agent-loop double for the OrchestratorREPL routing tests.
+    """Agentic-loop double for the OrchestratorREPL routing tests.
 
     ``_llm = None`` is the point of the helper. ``run()`` always fires the best-effort /model
     prefetch, which reads ``_llm.config.base_url`` and hands it to ``model_ops.list_live_models``
@@ -292,7 +292,7 @@ def test_start_no_agents_runs_async(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_repl_slash_help():
-    """REPL /help shows help text without calling agent loop."""
+    """REPL /help shows help text without calling agentic loop."""
     from localharness.cli.repl import OrchestratorREPL
     from localharness.cli.slash_commands import help_text
 
@@ -322,7 +322,7 @@ def test_repl_slash_help():
 
     # send_message should have been called with the table's /help render
     mock_channel.send_message.assert_any_call(help_text(), metadata={"style": "system.info"})
-    # Agent loop should NOT have been called
+    # Agentic loop should NOT have been called
     mock_loop.run_turn.assert_not_called()
 
 
@@ -428,7 +428,7 @@ def test_repl_slash_agents_with_cards():
 
 def test_repl_unknown_slash_rejected_deterministically():
     """#48: an unknown single-token slash command is rejected CLIENT-SIDE (no LLM turn),
-    not passed through to the agent loop. (This test previously asserted the pass-through,
+    not passed through to the agentic loop. (This test previously asserted the pass-through,
     which was the bug #48 fixes — a /frobnicate burned a full non-deterministic turn.)"""
     from localharness.cli.repl import OrchestratorREPL
 
@@ -641,7 +641,7 @@ def test_repl_creation_intent_starts_workflow():
     # Channel should show the creation start message
     calls = mock_channel.send_message.call_args_list
     assert any("I'd like to help you create an agent" in str(c) for c in calls)
-    # Agent loop should NOT have been called
+    # Agentic loop should NOT have been called
     mock_loop.run_turn.assert_not_called()
 
 
@@ -679,7 +679,7 @@ def test_repl_active_workflow_routes_to_creation_handler():
 
     # workflow.transition should have been called with the input
     mock_workflow.transition.assert_called_once_with("it should handle stock analysis")
-    # Agent loop should NOT have been called
+    # Agentic loop should NOT have been called
     mock_loop.run_turn.assert_not_called()
     # Channel should show "Tell me more" message (DISCUSS state)
     calls = mock_channel.send_message.call_args_list

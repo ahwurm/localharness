@@ -1,4 +1,4 @@
-"""AUDIT-02: scenario budgets/limits are loaded but never applied to the real agent loop.
+"""AUDIT-02: scenario budgets/limits are loaded but never applied to the real agentic loop.
 
 `bench/runner.py::_build_agent_loop` builds a default `AgentConfig` when the bench threads
 no `agent_config` (runner.py:273-279). That config carries the DEFAULT `BudgetConfig`

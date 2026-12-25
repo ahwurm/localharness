@@ -183,7 +183,7 @@ def test_agent_creation_e2e_writes_real_config(tmp_path, mock_llm_client):
     assert any("finance-helper" in m for m in channel.sent)
     assert any("Agent deployed to" in m for m in channel.sent)
     assert orch.active_workflow is None  # workflow completed and cleared
-    agent.run_turn.assert_not_called()  # generation bypasses the agent loop
+    agent.run_turn.assert_not_called()  # generation bypasses the agentic loop
     bus.publish.assert_not_called()  # workflow traffic stays out of memory
 
 

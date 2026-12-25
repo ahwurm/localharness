@@ -2,8 +2,8 @@
 `localharness model` CLI.
 
 The full REPL swap — live client mutation, TokenCounter rebind, managed-server restart,
-channel I/O — stays in ``repl.py``; it is agent-loop-coupled and cannot run without a live
-session. What is extracted here is the agent-loop-INDEPENDENT decision + persistence layer:
+channel I/O — stays in ``repl.py``; it is agentic-loop-coupled and cannot run without a live
+session. What is extracted here is the agentic-loop-INDEPENDENT decision + persistence layer:
 which models exist, and how a chosen default is durably + atomically recorded (mirroring the
 `components set` overlay path, issue #22) and which loaded agents a persisted switch will NOT
 reach because their per-agent yaml pins a concrete model.

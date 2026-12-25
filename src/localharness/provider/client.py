@@ -786,7 +786,7 @@ class LLMClient:
             **({} if _TRANSPORT is None else {"http_client": httpx.AsyncClient(transport=_TRANSPORT)}),
             # Local single-tenant GPU: a timed-out generation will time out again on
             # retry — the SDK's silent default (2 retries) turned one 600s failure
-            # into 30 min of dead air. Fail fast and let the agent loop react.
+            # into 30 min of dead air. Fail fast and let the agentic loop react.
             max_retries=0 if c.is_local else 2,
         )
 

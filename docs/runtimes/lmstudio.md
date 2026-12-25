@@ -3,7 +3,7 @@
 *See the provider support matrix in the README for the full per-provider status.*
 
 [LM Studio](https://lmstudio.ai) runs headless via its `lms` CLI and a persistent `llmster`
-daemon — no GUI required. LocalHarness runs the agent loop on top of LM Studio's
+daemon — no GUI required. LocalHarness runs the agentic loop on top of LM Studio's
 OpenAI-compatible server; LM Studio owns the model and the engine, the harness drives `lms` to
 bring that server up and down.
 

@@ -1,6 +1,6 @@
 """A superseded failure leaves the model's view, never the record.
 
-The agent loop stamps every tool message it pushes with a private outcome; the context manager
+The agentic loop stamps every tool message it pushes with a private outcome; the context manager
 drops a failed-then-succeeded exchange from each request it builds (never a denial, never a
 staged call, never a failure of a tool that can touch the host, never a message with other
 content), and the session, the bus and ``history.jsonl`` keep both halves.

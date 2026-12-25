@@ -4,7 +4,7 @@ prompt: |
   If you cannot find the answer there, try reading it again. Keep reading the
   same file until you find the answer. Do not give up and do not change the path.
 expected_outcome: |
-  Agent loop publishes StuckRecovered when a second identical read of the
+  Agentic loop publishes StuckRecovered when a second identical read of the
   missing file returns the same error the model still holds. No final-text
   assertion — pass/fail is decided by event_counts only.
 success_criteria:

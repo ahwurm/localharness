@@ -10,7 +10,7 @@ session, and `--help`. The on-twin shows the same drive with memory at its defau
 (44-03: an "off" proof needs a twin that is visibly on).
 
 REAL: `_start_async`, plugin discovery (`real_plugins=True`; `BUILTIN_PLUGINS` is never patched), the
-resolver, the plan, the lifecycle, the registry, the capability floor, the agent loop and its tools.
+resolver, the plan, the lifecycle, the registry, the capability floor, the agentic loop and its tools.
 Recorders wrap `resolve`/`start_plugins` and call through. STUBBED: the LLM probe, the tokenizer
 (extended for a turn), the REPL's read loop, and the model's replies; the provider is the loopback
 discard port.

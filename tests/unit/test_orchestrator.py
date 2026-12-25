@@ -51,7 +51,7 @@ async def test_user_message_includes_session_id():
     from localharness.cli.repl import OrchestratorREPL
     from localharness.core.events import UserMessage
 
-    # Mock agent loop with current_session_id property
+    # Mock agentic loop with current_session_id property
     mock_agent = MagicMock()
     mock_agent._config.name = "test-agent"
     mock_agent.current_session_id = "sess-123"
@@ -96,7 +96,7 @@ async def test_yaml_generation_no_double_output():
     from localharness.core.events import TaskComplete
     from localharness.orchestrator.workflow import AgentCreationWorkflow, WorkflowState
 
-    # Mock agent loop whose _llm.stream_complete mirrors the REAL LLMClient
+    # Mock agentic loop whose _llm.stream_complete mirrors the REAL LLMClient
     # contract: it returns a (message, usage) TUPLE, never a bare message
     # (provider/client.py). Fidelity guarantee: code that reads .content off
     # the tuple instead of the unpacked message sees "" — the exact defect of

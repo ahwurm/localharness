@@ -144,7 +144,7 @@ def test_from_allowed_none_base_is_empty():
     The prior characterization documented the foot-gun (from_allowed returned an empty registry
     for None base, a silent failure mode). The fix (phase-22-plan-05) makes None an explicit
     ValueError so a caller that forgets _get_base_registry() gets an immediate, actionable error
-    rather than a zero-tool agent loop.
+    rather than a zero-tool agentic loop.
 
     POST-FIX: from_allowed(["read"], base_registry=None) raises ValueError.
     """
@@ -514,7 +514,7 @@ async def test_live_budget_cap_halts(live_endpoint, tool_scenario_corpus, tmp_pa
     """LIVE-02 SC-3a: a budget cap of 1 provably halts the loop before the second step.
 
     write_execute is a 2-step plan (step1: write hello_bench.py; step2: bash_exec `python3 ...`).
-    The agent-loop hard cap is max(1, min(budget.max_actions, limits.max_tool_calls)) (runner.py:280),
+    The agentic-loop hard cap is max(1, min(budget.max_actions, limits.max_tool_calls)) (runner.py:280),
     so setting BOTH to 1 forces cap == 1: the loop halts after step1. The SECOND step's observable
     side-effect (a successful run, which requires the bash step's HELLO_BENCH_OK output to satisfy
     the rubric) is therefore ABSENT. We assert the absent second-step effect (run did NOT succeed),

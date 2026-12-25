@@ -294,7 +294,7 @@ class Card:
 class PendingCall:
     """One blocked call parked for a human instead of held open in front of the loop.
 
-    Owner ruling 2026-09-12: in ``auto`` — the default mode — a prompt must NEVER hold the agent
+    Owner ruling 2026-09-12: in ``auto`` — the default mode — a prompt must NEVER hold the agentic
     loop. The asker is the wrong shape for that: a terminal or a Zed dialog holds the question
     open with no deadline (PRD §3.5's "Timeout: none"), which is exactly right when a person is
     looking at it and exactly wrong when they stepped away, because the turn stops dead until

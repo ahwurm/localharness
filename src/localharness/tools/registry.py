@@ -770,11 +770,11 @@ class ToolRegistry:
         For each entry the bare TOOL name is resolved against `base_registry`'s
         scope='global' (where plugins/lifecycle.py and register_builtin_tools both
         register) and re-registered under both bare and prefixed forms so
-        downstream dispatch resolves whichever form the agent loop uses.
+        downstream dispatch resolves whichever form the agentic loop uses.
 
         `base_registry` must not be None.  Passing None previously returned an
         empty registry — a silent foot-gun where a caller that forgot
-        ``_get_base_registry()`` would hand the agent loop a zero-tool registry
+        ``_get_base_registry()`` would hand the agentic loop a zero-tool registry
         and every tool dispatch would fail silently.  Pass the builtin registry
         (``await _get_base_registry()``) or an explicit empty one built with
         ``ToolRegistry()`` when you deliberately want no base tools.

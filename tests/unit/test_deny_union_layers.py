@@ -137,7 +137,7 @@ def test_overrides_layers_also_contribute_denies(layers) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Enforcement — the composition the agent loop performs
+# Enforcement — the composition the agentic loop performs
 # ---------------------------------------------------------------------------
 
 def test_enforcement_denies_a_global_only_pattern_in_a_workspace_session(layers) -> None:

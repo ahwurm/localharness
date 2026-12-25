@@ -3,7 +3,7 @@
 *See the provider support matrix in the README for the full per-provider status.*
 
 [Ollama](https://ollama.com) is a model-management daemon: it pulls, stores, and lazily loads
-GGUF checkpoints behind its own API. LocalHarness runs the agent loop on top of Ollama's
+GGUF checkpoints behind its own API. LocalHarness runs the agentic loop on top of Ollama's
 OpenAI-compatible surface — Ollama serves the model, the harness is the thing calling it in a
 loop, managing tools, and watching the context budget.
 

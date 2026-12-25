@@ -53,7 +53,7 @@ class PythonExecTool(Tool):
 
     def __init__(self, namespace: dict[str, Any] | None = None) -> None:
         # Per-instance, persistent namespace; a caller seeds e.g. {"ctx": <body>} for code over it.
-        # One instance per session/agent-loop keeps state from leaking across sessions.
+        # One instance per session/agentic-loop keeps state from leaking across sessions.
         self._ns: dict[str, Any] = namespace if namespace is not None else {}
 
     def info(self) -> ToolSchema:

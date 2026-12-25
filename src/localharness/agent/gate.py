@@ -115,7 +115,7 @@ None."""
 
 STAGING_MODES: frozenset[str] = frozenset({"auto", "unattended"})
 """The modes in which an ASK is PARKED for a human instead of put to one (owner ruling
-2026-09-12: a blacklisted call must never block the agent loop in the default mode).
+2026-09-12: a blacklisted call must never block the agentic loop in the default mode).
 
 ``auto`` is the mode a person gets without choosing it, it asks about a handful of irreversible
 things (:data:`~localharness.agent.gate_types.AUTO_BLACKLIST`), and its whole design goal is "the
@@ -877,7 +877,7 @@ class PermissionGate:
 
         It does not run anything by itself. The call is re-issued by the MODEL, nudged by
         whatever surface took the approval (``cli/repl`` pushes a user nudge into the running
-        turn, or submits one as a fresh turn when the session is idle) — which keeps the agent
+        turn, or submits one as a fresh turn when the session is idle) — which keeps the agentic
         loop the only thing that ever dispatches a tool.
 
         Raises ``KeyError`` when ``n`` names no parked call, or when nothing is parked at all.

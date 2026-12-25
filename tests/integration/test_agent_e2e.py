@@ -1,4 +1,4 @@
-"""End-to-end integration tests for the agent loop with mock LLM.
+"""End-to-end integration tests for the agentic loop with mock LLM.
 
 Tests: natural completion, validation error recovery, stuck escalation, budget enforcement.
 """

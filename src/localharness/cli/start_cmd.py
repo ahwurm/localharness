@@ -3522,7 +3522,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
             affordances = Affordances(skill_set, memory_slot, eviction_store, cfg_path / "affordance" if bundled_memory else None)
             affordances.warm()
 
-        # --- 10. Agent loop ---
+        # --- 10. Agentic loop ---
         # #35: resolve the kill-file value against THIS config dir (a bare default 'KILL' lands at
         # <cfg_path>/KILL — i.e. ~/.localharness/KILL in a default setup). None = kill switch off,
         # left for AgentLoop's own fallback. Passing it here keeps agent/loop.py config-dir-agnostic.

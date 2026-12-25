@@ -234,7 +234,7 @@ async def test_pin_expires_at_turn_rollover():
     convo, restored = await _looping_turn(cm, store, msgs)
     await cm.build_messages(convo)  # same turn: pinned
 
-    cm.reset_compaction_guard()  # the agent loop's per-turn reset = a new user turn
+    cm.reset_compaction_guard()  # the agentic loop's per-turn reset = a new user turn
     built3, _ = await cm.build_messages(convo)
 
     restored_msg = next(m for m in built3 if m.get("tool_call_id") == "get-1")

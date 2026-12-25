@@ -367,7 +367,7 @@ async def _try_connect(repl: Any, config: MCPServerConfig) -> bool:
 
 
 def _session_agent_name(repl: Any) -> str:
-    """The session's agent name (from the agent loop's config)."""
+    """The session's agent name (from the agentic loop's config)."""
     agent = getattr(repl, "_agent", None)
     if agent is not None:
         config = getattr(agent, "_config", None)

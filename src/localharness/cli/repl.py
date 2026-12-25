@@ -356,7 +356,7 @@ class OrchestratorREPL:
 
     Slash commands are deterministic (no LLM). When agent-creation intent is
     detected, drives the AgentCreationWorkflow state machine through conversation.
-    All other input is dispatched to the agent loop.
+    All other input is dispatched to the agentic loop.
     """
     _skills: SkillSession | None = None
     _switch: ModelSwitch | None = None
@@ -705,7 +705,7 @@ class OrchestratorREPL:
         return bool(getattr(term, "inputbox_enabled", True))
 
     async def _run_classic(self) -> None:
-        """Main REPL loop: slash commands, agent-creation workflows, then the agent loop."""
+        """Main REPL loop: slash commands, agent-creation workflows, then the agentic loop."""
         await self._channel.start()
         await self._establish_workspace_trust()
         # Lines typed ahead of a /plugins restart play first; the ones a replayed /plugins leaves
@@ -983,7 +983,7 @@ class OrchestratorREPL:
         # keeps passing None — it has never streamed answer text — so this adds live text to the
         # mobile channel without touching what any existing surface does.
         on_token = self._channel.on_token if getattr(self._channel, "streams_tokens", False) else None
-        # `images=` only when there are any: every agent-loop stand-in that takes (task, on_token)
+        # `images=` only when there are any: every agentic-loop stand-in that takes (task, on_token)
         # keeps working, and a text-only line is the call it always was.
         extra = {"images": images} if images else {}
         turn = self._agent.run_turn(task=text, on_token=on_token, subtype=subtype, **extra)
@@ -1832,7 +1832,7 @@ class OrchestratorREPL:
 
         The gate only records the answer; nothing is dispatched here. An approval reaches the
         MODEL as words — a nudge into the running turn, or a fresh user turn when the session is
-        idle — so the agent loop stays the only thing that ever runs a tool. A denial needs no
+        idle — so the agentic loop stays the only thing that ever runs a tool. A denial needs no
         turn of its own: there is nothing for an idle session to do about it.
         """
         command, verb = PENDING_COMMANDS[approve]

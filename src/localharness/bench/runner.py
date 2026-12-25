@@ -1,4 +1,4 @@
-"""SCEN-02 + BENCH-03: bench runner — per-run agent loop wrapper + sequential sampling driver."""
+"""SCEN-02 + BENCH-03: bench runner — per-run agentic loop wrapper + sequential sampling driver."""
 from __future__ import annotations
 
 import asyncio
@@ -229,7 +229,7 @@ async def execute_one_run(
     Documented in ScenarioCompleted docstring (11-01).
 
     internal_latencies note (CONTEXT.md Claude's Discretion): the internal latency
-    breakdown (model_gen, tool_exec, mcp) is NOT instrumented in v1.0.2 — the agent
+    breakdown (model_gen, tool_exec, mcp) is NOT instrumented in v1.0.2 — the agentic
     loop does not currently emit per-segment timing events. internal_latencies stays
     an empty dict in ScenarioCompleted for now; populating it is a follow-up phase
     once the loop is instrumented. This is intentional, not a bug.
@@ -345,7 +345,7 @@ async def execute_one_run(
 
 
 # -------------------------------------------------------------------------
-# Agent loop builder (overridable shim — keeps execute_one_run testable)
+# Agentic loop builder (overridable shim — keeps execute_one_run testable)
 # -------------------------------------------------------------------------
 
 _BASE_REGISTRY: Any = None
@@ -722,7 +722,7 @@ def _render_prompt(prompt: str) -> str:
 
 
 async def _run_loop(loop: Any, prompt: str, on_token: Callable) -> None:
-    """Invoke the agent loop on the given prompt. Wraps the per-loop entry method.
+    """Invoke the agentic loop on the given prompt. Wraps the per-loop entry method.
 
     The loop's public entry method is `run_turn(task, on_token=...)` in current
     LocalHarness. If it diverges, update this shim only.

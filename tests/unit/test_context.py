@@ -300,7 +300,7 @@ def test_token_counter_llamacpp_shape(monkeypatch):
 
 def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatch):
     """Server killed mid-session (live 2026-08-10: llama-server took two SIGINTs mid-turn):
-    count() must fail loud as ProviderConnectionError NAMING the transport cause, so the agent
+    count() must fail loud as ProviderConnectionError NAMING the transport cause, so the agentic
     loop renders "model server unreachable" calmly instead of an internal-error traceback —
     and never substitutes an approximate count. A server that ANSWERS badly (HTTP 500) is a
     contract failure, not unreachability: that stays RuntimeError."""

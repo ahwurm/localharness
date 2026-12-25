@@ -200,7 +200,7 @@ def test_the_new_chat_verb_discards_a_sleeping_thread(tmp_path, monkeypatch, fak
 
 def test_a_sleeping_server_holds_nothing_of_the_session(tmp_path, monkeypatch, fake_home):
     """The point of sleeping: the memory plugin, its embedding engine (the model, about 1.2 GB
-    resident once loaded), the agent loop and the tool registry all become garbage once the
+    resident once loaded), the agentic loop and the tool registry all become garbage once the
     session has slept and the channel has reset. Found the first time by measuring the real
     server, which stayed at 1.8 GB: the REPL's resolvers on the channel kept the whole chain."""
     import gc

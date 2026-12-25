@@ -22,7 +22,7 @@ launch a second server onto an accelerator that is already full.
 take `GUARDRAILS.md` or `DIVISION.md` — those are read from the global directory in every session,
 so a project cannot rewrite the org's safety instructions, and it cannot blank them by simply not
 having the file. That one is proven here mid-session, with decoy files planted in the workspace:
-`DIVISION.md` at the LIVE store, and `GUARDRAILS.md` at the live session's agent loop, which is
+`DIVISION.md` at the LIVE store, and `GUARDRAILS.md` at the live session's agentic loop, which is
 where core reads it since SAFE-04 (v0.16) took that reader away from memory.
 
 Everything below drives the REAL `_start_async` offline from inside a project, reusing the harness
@@ -437,7 +437,7 @@ async def test_the_running_session_reads_its_guardrails_from_the_global_dir(tmp_
     reader's directory ever followed the state directory, the session would read the decoys —
     which is exactly how a project would silence the org's instructions.
 
-    The reads are real and they happen mid-session: the stubbed REPL loop calls the live agent
+    The reads are real and they happen mid-session: the stubbed REPL loop calls the live agentic
     loop's own guardrails reader (SAFE-04: core reads GUARDRAILS.md, every turn) and the live
     store's `load_context()` (which still supplies DIVISION.md) while the database is open — the
     same two reads a real turn makes to build its system prompt. A path assertion alone would only

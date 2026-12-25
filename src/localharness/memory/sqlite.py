@@ -865,7 +865,7 @@ class MemoryStore:
         await self._db.execute("PRAGMA synchronous = NORMAL")
         await self._db.execute("PRAGMA foreign_keys = ON")
         await self._db.execute("PRAGMA temp_store = MEMORY")
-        # Overlapping writers (agent loop vs idle consolidation) wait instead of throwing
+        # Overlapping writers (agentic loop vs idle consolidation) wait instead of throwing
         # "database is locked" (critic CONS-02 groundwork).
         await self._db.execute("PRAGMA busy_timeout = 5000")
         # The one salience currency as a registered scalar (SQLite has no ln of its

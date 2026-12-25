@@ -526,7 +526,7 @@ def _out_of_view_note(messages: list[Message], max_context_tokens: int) -> str:
 
 
 def _tool_outcome(message: Message) -> dict[str, Any] | None:
-    """The private outcome the agent loop stamped on a tool message, or None (unstamped)."""
+    """The private outcome the agentic loop stamped on a tool message, or None (unstamped)."""
     stamp = message.get("_lh")
     outcome = stamp.get("outcome") if isinstance(stamp, dict) else None
     return outcome if isinstance(outcome, dict) else None
@@ -833,7 +833,7 @@ class TokenCounter:
     (logged) instead of hard-failing. Only when NEITHER shape answers is it an error.
 
     cl100k undercounts Qwen by ~1.85x on digit/code text, so the remote path is the only
-    accurate source for non-cl100k models. The remote call is sync (urllib) — the agent loop
+    accurate source for non-cl100k models. The remote call is sync (urllib) — the agentic loop
     is serial and model-bottlenecked, so a ~9ms round-trip is acceptable — and is probed once
     at construction. A runtime KNOWN to serve /tokenize (vllm/llamacpp) that is unreachable is
     a HARD error (doctor's check 5c reports the same); an UNKNOWN runtime degrades to labeled
@@ -1107,7 +1107,7 @@ class TokenCounter:
     def _tokenize_failure(self, what: str) -> Exception:
         """Build the mid-session fail-loud error for a counting miss. Transport-level causes
         (connection refused / reset / timeout — the server was killed or restarted underneath
-        the session) become ProviderConnectionError so the agent loop surfaces "model server
+        the session) become ProviderConnectionError so the agentic loop surfaces "model server
         unreachable" calmly, on the same llm_error path as a failed completion — NOT an
         internal-error traceback (live 2026-08-10: llama-server took two SIGINTs mid-turn and
         the resulting spew read as a harness bug). Everything else — an HTTP status, bad JSON,
@@ -2195,11 +2195,11 @@ class ContextManager:
         self._pre_turn_restore_ids: set[str] | None = None
 
     def set_iteration(self, iteration: int) -> None:
-        """Allow the agent loop to bump iteration so CompactionTriggered events carry it."""
+        """Allow the agentic loop to bump iteration so CompactionTriggered events carry it."""
         self._iteration = int(iteration)
 
     def set_session_id(self, session_id: str) -> None:
-        """Allow the agent loop to set the session so CompactionTriggered events carry it."""
+        """Allow the agentic loop to set the session so CompactionTriggered events carry it."""
         self._session_id = str(session_id)
 
     def tool_output_cap_chars(self) -> int:
@@ -2253,7 +2253,7 @@ class ContextManager:
         return self.max_context_tokens
 
     def reset_compaction_guard(self) -> None:
-        """The agent loop's per-turn reset (the only turn-boundary signal the manager gets).
+        """The agentic loop's per-turn reset (the only turn-boundary signal the manager gets).
         MOVE 0c: the summary-compaction fire cap re-arms (a new turn earns fresh attempts).
         #134: restore pins expire — the next turn re-baselines, so a body restored in a past
         turn is ordinary evictable content again and pins never become permanent bloat.

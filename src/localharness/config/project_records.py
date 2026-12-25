@@ -6,7 +6,7 @@ which notices were last shown for that root. It is a file of its own, apart from
 ``trusted_workspaces.yaml`` (that one stays for outside workspaces only): a record here says
 "these bytes were shown or named to a person", a trust record says "this tree may run tools".
 
-The agent loop holds a handle built on this module and never imports it at runtime; the harness
+The agentic loop holds a handle built on this module and never imports it at runtime; the harness
 never writes an instructions file. The only files this module writes are the store and its lock
 sidecar, and a candidate is only ever opened ``O_RDONLY``.
 

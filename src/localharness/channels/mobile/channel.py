@@ -614,7 +614,7 @@ class MobileChannel(ChannelAdapter):
         Synchronous and non-blocking on purpose: this runs inside a bus handler, and the bus
         isolates handlers but still awaits them under a 30-second timeout. A slow or absent
         consumer must never be able to slow the publisher down, so a full queue drops the client
-        to a resync instead of applying backpressure to the agent loop.
+        to a resync instead of applying backpressure to the agentic loop.
         """
         for client in list(self._clients.values()):
             if client.lagged:

@@ -627,7 +627,7 @@ which is the point of the mode — so the fixture has to leave the boundary to s
 
 @pytest.mark.asyncio
 async def test_auto_stages_instead_of_asking(tmp_path):
-    """The owner ruling of 2026-09-12: a blacklisted call must never hold the agent loop.
+    """The owner ruling of 2026-09-12: a blacklisted call must never hold the agentic loop.
 
     Everything in one test because they are one behaviour: nobody is awaited, the model is told
     to carry on, the call is parked under a number, and the human hears about it on the bus.

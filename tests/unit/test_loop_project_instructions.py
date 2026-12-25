@@ -1,4 +1,4 @@
-"""The agent loop holds the project instructions handle (11-05; D-09, D-11, D-27, D-37, D-38).
+"""The agentic loop holds the project instructions handle (11-05; D-09, D-11, D-27, D-37, D-38).
 
 The handle is a test double here (`_FakeHandle`): the loop calls only `candidates`, `recorded_path`,
 `state.name`, `mark_pending()` and `section(window, *, cancelled=False)`, and these tests pin exactly

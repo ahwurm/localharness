@@ -1149,7 +1149,7 @@ class AcpChannel(ChannelAdapter):
         `None` means the command is finished — `/pending`, any error, a denial, and an approval
         that reached a running turn as a nudge. A string means the approval had no turn to nudge,
         so the caller runs it as an ordinary user turn; that is the only way an approval reaches
-        the model on an idle session, and it keeps the agent loop the one thing that dispatches a
+        the model on an idle session, and it keeps the agentic loop the one thing that dispatches a
         tool.
 
         Honest about the nudge path: a Zed client sends one `session/prompt` at a time, so

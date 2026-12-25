@@ -640,7 +640,7 @@ def bench_fixtures_staged():
     standalone bench invocation.
 
     Used by bench/scenarios/02_single_read.yaml, 05_file_exploration.yaml (and future fixtures)
-    which reference that absolute path so the agent loop's tools can find them at scenario-run
+    which reference that absolute path so the agentic loop's tools can find them at scenario-run
     time without dynamic-path injection.
     """
     from localharness.bench.fixtures import stage_bench_fixtures
