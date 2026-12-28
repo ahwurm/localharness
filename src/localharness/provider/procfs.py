@@ -31,6 +31,7 @@ import ipaddress
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -480,27 +481,48 @@ def read_process(pid: int) -> ProcRecord | ProcRefusal:
         os.close(fd)
 
 
+UNREADABLE_LINE = "has no readable command line"
+EXEC_SETTLE = 1.0  # seconds: a Mac process this young may still be in an exec (a framework Python's launcher does one)
+EXEC_PAUSE = 0.01
+
+
 def _read_process_mac(pid: int) -> ProcRecord | ProcRefusal:
-    """`read_process` from macOS's own calls. The first answer is asked for again at the end, so a pid reused meanwhile
-    is a refusal, as on Linux. It has no cgroup, and which GGUFs are mapped is not read."""
+    """`_read_process_mac_once`, read again every `EXEC_PAUSE` while the command line is unreadable and the process,
+    the same one each time, is younger than `EXEC_SETTLE`; an older one is refused at once."""
+    got, start = _read_process_mac_once(pid)
+    if start is None:
+        return got
+    deadline = time.monotonic() + min(EXEC_SETTLE, EXEC_SETTLE - (time.time() - start / 1e6))
+    while got == ProcRefusal(UNREADABLE_LINE) and time.monotonic() < deadline:
+        time.sleep(EXEC_PAUSE)
+        got, again = _read_process_mac_once(pid)
+        if again != start:
+            return got if isinstance(got, ProcRefusal) else ProcRefusal("is gone")
+    return got
+
+
+def _read_process_mac_once(pid: int) -> tuple[ProcRecord | ProcRefusal, int | None]:
+    """`read_process` from macOS's own calls, and the start time it read (None before it read one). The first answer
+    is asked for again at the end, so a pid reused meanwhile is a refusal, as on Linux. It has no cgroup, and which
+    GGUFs are mapped is not read."""
     first = macproc.info(pid)
     if first is None or first[2]:
-        return ProcRefusal("is gone")
+        return ProcRefusal("is gone"), None
     uid, start, _ = first
     if uid != os.getuid():
-        return ProcRefusal("is owned by another uid")
+        return ProcRefusal("is owned by another uid"), start
     exe, told = macproc.executable(pid), macproc.arguments(pid)
     try:
         session = os.getsid(pid)
     except OSError:
-        return ProcRefusal("is gone")
+        return ProcRefusal("is gone"), start
     if macproc.info(pid) != first:
-        return ProcRefusal("is gone")
+        return ProcRefusal("is gone"), start
     if exe is None or told is None:
-        return ProcRefusal("has no readable command line")
+        return ProcRefusal(UNREADABLE_LINE), start
     argv, ports = told
     return ProcRecord(pid=pid, uid=uid, argv=argv, exe=exe, cwd=None, start_time=start, unit=None, environ=ports,
-                      mapped_ggufs=(), sid=session)
+                      mapped_ggufs=(), sid=session), start
 
 
 def _read_process_at(pid: int, fd: int) -> ProcRecord | ProcRefusal:

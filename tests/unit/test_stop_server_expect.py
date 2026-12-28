@@ -131,14 +131,15 @@ def test_a_process_that_fails_any_part_of_the_identity_is_not_signalled(tmp_path
     assert proc.killpg == [] and pidfile.exists()
 
 
-def test_a_process_proc_will_not_show_is_named_with_a_question_mark(tmp_path, proc):
-    proc.state["read"] = ProcRefusal("is gone")
+@pytest.mark.parametrize("why", ["is gone", procfs.UNREADABLE_LINE])
+def test_a_process_that_could_not_be_read_is_named_by_why(tmp_path, proc, why):
+    proc.state["read"] = ProcRefusal(why)
     write_pidfile(tmp_path)
 
     with pytest.raises(RuntimeError) as refused:
         server.stop_server(tmp_path, expect=LLAMA)
 
-    assert str(refused.value) == refusal_line(tmp_path, "?")
+    assert str(refused.value) == refusal_line(tmp_path, why)
     assert proc.killpg == []
 
 
