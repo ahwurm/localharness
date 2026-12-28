@@ -47,15 +47,25 @@ is your user folder:
   too; the other rules do not read a variable. In a file tool, `~` is always your user folder. When the two homes
   differ, the protected folders in your home, such as `.ssh`, are protected in both.
 
+A path with a stream name (`notes.txt:name`, `notes.txt::$DATA`) or a device path (`\\?\C:\…`, `\\.\C:\…`, `//?/C:/…`,
+`//./C:/…`) names a file by a route the gate does not read. The gate refuses a write or an edit to such a path in
+every mode; read, glob, grep and load_document refuse it themselves. In a shell command, the gate asks about a word
+with a device path, in auto too (unattended allows it, as it allows the plain path's ask). Where it refuses the plain
+path, as in the config-file rule, it refuses a device path to a drive (`//?/C:/…`) as the path after the prefix, and
+it reads a folder that `cd` or `pushd` changes into through a device path to a drive as the folder after the prefix,
+so what the command does there is judged as in the plain folder. Git's bash itself makes no stream: a `:` in a name it
+writes is an ordinary character. Other programs, such as PowerShell, cmd or an interpreter, can still write to a
+stream or a device path: those run code, and the gate does not read what code does.
+
 These are not translated, so the gate may judge a different file from the one Git's bash or Windows opens:
 
 - Git's bash's other folders, such as `/etc`, `/usr` and `/home`. The gate reads them as folders at the root of the
   current drive, not as the folders inside the Git install.
 - `/cygdrive/…` and `/mnt/…`. In Git's bash they name folders inside the Git install, not drives.
-- Administrative shares such as `//localhost/c$/…`.
+- Administrative shares such as `//localhost/c$/…`, also when written through a device prefix as
+  `//?/UNC/localhost/c$/…`. The gate does not read one as the drive it names (`C:/…`).
 - Short 8.3 names such as `PROGRA~1`, and a name that ends in a dot or a space.
 - An empty `HOME`. Git's bash then uses another folder, while the gate uses your user folder.
-- Device paths such as `\\?\C:\…` and `\\.\C:\…`.
 
 ## What to test in an update
 

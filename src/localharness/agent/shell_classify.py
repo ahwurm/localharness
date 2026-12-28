@@ -63,6 +63,7 @@ from .gate_types import (
     UNPARSED_SHELL_SIGNATURE,
     ShellSegment,
 )
+from localharness.tools.builtin.paths import without_device_prefix
 
 # --------------------------------------------------------------------------- constants
 
@@ -1813,12 +1814,13 @@ class _Cwd:
 
 
 def _apply_cd(cwd: _Cwd, argv: list[str]) -> None:
-    """Move ``cwd`` the way this ``cd``/``pushd`` moves the shell (PRD §3.2 step 6, finding R2a)."""
+    """Move ``cwd`` the way this ``cd``/``pushd`` moves the shell (PRD §3.2 step 6, finding R2a). On Windows a folder
+    named through a device prefix (``//?/C:/x``) is read as the plain folder after it, as Git Bash opens it."""
     arguments = [
         token for token in argv[1:]
         if token == PREVIOUS_DIRECTORY or not token.startswith("-")
     ]
-    target = arguments[0] if arguments else None
+    target = without_device_prefix(arguments[0]) if arguments else None
     if target is None:
         cwd.path, cwd.unresolvable = HOME_DIRECTORY, False
         return

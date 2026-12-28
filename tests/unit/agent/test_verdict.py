@@ -267,6 +267,33 @@ def test_a_git_bash_drive_spelling_is_judged_where_git_bash_writes(ws, case):
     assert inside.verdict is Verdict.ALLOW
 
 
+@pytest.mark.skipif(os.name != "nt", reason="a device path is a Windows form")
+@pytest.mark.parametrize("prefix", ["//?/", "\\\\\\\\?\\", "\\??\\"], ids=["slashes", "backslashes", "nt"])
+def test_on_windows_a_shell_word_through_a_device_prefix_is_asked_about_in_auto(ws, prefix):
+    """Git Bash opens `//?/C:/...`, `\\\\?\\C:\\...` (typed with each backslash doubled: the command line halves them)
+    and `\\??\\C:\\...` as the file after the prefix; the gate asks about such a word, where the plain spelling of a
+    protected path asks, even in auto."""
+    target = ws / ".git" / "config"
+    word = f"{prefix}{target.as_posix() if prefix == '//?/' else target}"
+
+    result = evaluate("bash_exec", {"command": f"echo x > '{word}'"}, SHELL_META, make_ctx(ws, mode="auto"), SETTINGS)
+
+    assert result.verdict is Verdict.ASK
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a device path is a Windows form")
+@pytest.mark.parametrize("change", ["cd", "pushd"])
+def test_on_windows_a_folder_changed_into_through_a_device_prefix_is_read_as_the_plain_folder(ws, change):
+    """Git Bash opens `//?/C:/...` as `C:/...`: after `cd` or `pushd` into `.ssh` through the prefix, a write to
+    authorized_keys is judged in `.ssh` and asks in auto, as the plain spelling does."""
+    ssh = (Path(os.environ["HOME"]) / ".ssh").as_posix()
+
+    result = evaluate("bash_exec", {"command": f"{change} '//?/{ssh}' && echo x > authorized_keys"}, SHELL_META,
+                      make_ctx(ws, mode="auto"), SETTINGS)
+
+    assert result.verdict is Verdict.ASK and result.request.klass == "protected-path"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Python's `~` is USERPROFILE on Windows, Git Bash's is HOME")
 def test_on_windows_both_homes_stay_protected(ws, tmp_path, monkeypatch):
     """With HOME (Git Bash's home) and USERPROFILE (Python's) apart, `.ssh` is protected under both."""

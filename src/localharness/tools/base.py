@@ -127,6 +127,11 @@ class ToolVetoed(Exception):
     """Raised by a pre_tool hook to veto execution."""
 
 
+class UnsupportedPath(ValueError):
+    """A path a file tool refuses by its form (:func:`localharness.tools.builtin.paths.unsupported_reason`):
+    :meth:`Tool.run` returns it as a refusal with its message, not as a crash."""
+
+
 from typing import Protocol, runtime_checkable
 
 
@@ -255,6 +260,8 @@ class Tool(ABC):
                 error=f"Tool '{self.info().name}' timed out after {timeout}s",
                 error_type="timeout_error",
             )
+        except UnsupportedPath as exc:
+            return self.err(str(exc), error_type="validation_error")
         except Exception as exc:
             return ToolResult(
                 output="",

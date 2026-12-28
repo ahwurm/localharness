@@ -1,10 +1,13 @@
 """Shared user-path resolution for builtin file tools."""
 
+import ntpath
 import os
 import posixpath
 import re
 import tempfile
 from pathlib import Path
+
+from localharness.tools.base import UnsupportedPath
 
 
 class FileTooLarge(Exception):
@@ -27,7 +30,8 @@ def read_user_file(path: str | Path, cap: int) -> bytes:
 
 def resolve_user_path(path: str) -> Path:
     """expanduser + resolve, with Windows-only remaps (:func:`git_bash_path`): POSIX-absolute
-    `/tmp/...` goes to the OS temp dir instead of `<drive>\\tmp`, and `/c/...` to drive `C:`.
+    `/tmp/...` goes to the OS temp dir instead of `<drive>\\tmp`, and `/c/...` to drive `C:`; a device path or
+    a stream name is refused (:func:`user_path`).
 
     Models and scenario prompts speak POSIX `/tmp`. On Windows, pathlib anchors that at the
     current drive's root while git-bash (the bash_exec interpreter) mounts `/tmp` at %TEMP% —
@@ -37,7 +41,47 @@ def resolve_user_path(path: str) -> Path:
     Mapping `/tmp` to tempfile.gettempdir() puts every native tool in the one place bash
     already looks. POSIX behavior is unchanged.
     """
-    return Path(git_bash_path(path)).expanduser().resolve()
+    return Path(user_path(path)).expanduser().resolve()
+
+
+def user_path(path: str) -> str:
+    """A file tool's path as Windows spells it (:func:`git_bash_path`), or :class:`UnsupportedPath` when the text
+    as typed names a file by another route (:func:`unsupported_reason`)."""
+    if (reason := unsupported_reason(path)) is not None:
+        raise UnsupportedPath(reason)
+    return git_bash_path(path)
+
+
+_DEVICE_PREFIX = re.compile(r"(?:[\\/]{2,}[?.]|[\\/]+\?\?)[\\/]+")
+"""A Windows device path's prefix: `\\\\?\\`, `\\\\.\\`, `//?/`, `//./` and `\\??\\`, with either slash and with more of
+them (a bash_exec command reaches Git Bash with each `\\\\` halved)."""
+
+
+def is_device_path(path: str) -> bool:
+    """Whether `path` starts with a device path's prefix; never off Windows, where these are ordinary names."""
+    return os.name == "nt" and _DEVICE_PREFIX.match(path) is not None
+
+
+def unsupported_reason(path: str) -> str | None:
+    """Why a file tool refuses `path` as typed, before any mapping, or None. Windows only: a device path
+    (`\\\\?\\C:\\...`, `\\\\.\\C:\\...`, `//?/C:/...`, `//./C:/...`) reaches a file by a route the gate's
+    reading does not follow, and a `:` after the drive names an NTFS stream (`config.yaml::$DATA` is config.yaml
+    itself; `resolve()` drops the name). `C:/...`, drive-relative `C:x` and UNC `//server/share/...` pass."""
+    if os.name != "nt":
+        return None
+    if is_device_path(path):
+        return f"device paths are not supported: {path!r}"
+    if ":" in ntpath.splitdrive(path)[1]:
+        return f"stream names are not supported: {path!r} (a `:` after the drive names an NTFS stream)"
+    return None
+
+
+def without_device_prefix(path: str) -> str:
+    """A shell word that names a drive through a device prefix (`//?/C:/x`, `\\\\?\\C:\\x`, `\\??\\C:\\x`,
+    `//./C:/x`) read as the plain path after it (`C:/x`): Git Bash opens `//?/C:/x` and `\\??\\C:\\x` as that
+    file. Anything else, and any path off Windows, as is."""
+    prefix = _DEVICE_PREFIX.match(path) if os.name == "nt" else None
+    return path[prefix.end():] if prefix and re.match(r"[A-Za-z]:", path[prefix.end():]) else path
 
 
 _GIT_BASH_DRIVE = re.compile(r"(?:/proc/cygdrive)?/([A-Za-z])(?=/|$)")
