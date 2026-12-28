@@ -1381,7 +1381,7 @@ def pytest_ignore_collect(collection_path, config):
 
 
 def pytest_collection_modifyitems(items):
-    """A listed test has to fail. One that passes fails the run until its line is deleted, so a list only shrinks."""
+    """A listed test has to fail (a line without [params] names every parameter of it). One that passes fails the run until its line is deleted, so a list only shrinks."""
     for item in items:
-        if item.nodeid in KNOWN_FAILURES:
+        if item.nodeid in KNOWN_FAILURES or item.nodeid.partition("[")[0] in KNOWN_FAILURES:
             item.add_marker(pytest.mark.xfail(reason="listed in tests/known_failures", strict=True))
