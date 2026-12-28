@@ -1413,14 +1413,11 @@ def pytest_collection_modifyitems(config, items):
     A line that names no test of a file collected in full fails the run as well."""
     found = set()
     for item in items:
-        line = item.nodeid if item.nodeid in KNOWN_FAILURES else item.nodeid.partition("[")[0]
-        if line in KNOWN_FAILURES:
+        if (line := item.nodeid) in KNOWN_FAILURES:
             found.add(line)
             _SEEN["tests"] += 1
-            split = "" if line == item.nodeid else (
-                " That line names every parametrization: if only some pass, replace it with the ids of those that still fail.")
             item.add_marker(pytest.mark.xfail(strict=True, reason=(
-                f"listed in {_LIST} line {KNOWN_FAILURES[line]}; if it passes on {sys.platform} now, delete that line.{split}")))
+                f"listed in {_LIST} line {KNOWN_FAILURES[line]}; if it passes on {sys.platform} now, delete that line.")))
     picked = {_repo_path(Path(config.invocation_params.dir, arg.partition("::")[0]), config) for arg in config.args if "::" in arg}
     whole = {item.nodeid.partition("::")[0] for item in items} - picked
     stale = [f"{_LIST} line {n}: {line} is not a test of {line.partition('::')[0]}: delete that line, or correct it"
@@ -1432,4 +1429,5 @@ def pytest_collection_modifyitems(config, items):
 def pytest_terminal_summary(terminalreporter):
     if KNOWN_FAILURES:
         terminalreporter.write_line(
-            f"{_LIST}: {_SEEN['files']} listed files not imported, {_SEEN['tests']} listed tests expected to fail")
+            f"{_LIST}: {_SEEN['files']} listed files not imported, {_SEEN['tests']} listed tests expected to fail. "
+            "A failure not on the list: fix it, or mark the test in its own file with a reason; the lists only shrink.")

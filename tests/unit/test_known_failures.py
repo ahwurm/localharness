@@ -35,6 +35,12 @@ def test_every_listed_test_is_in_a_file_that_exists(system):
     assert sorted(path for path in named if not (ROOT / path).is_file()) == []
 
 
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_no_line_of_a_list_is_longer_than_300_characters(system):
+    lines = (ROOT / "tests" / "known_failures" / f"{system}.txt").read_text(encoding="utf-8").splitlines()
+    assert [f"line {n}: {line[:120]}..." for n, line in enumerate(lines, 1) if len(line) > 300] == [], "give that case a short id"
+
+
 def _entries(text: str) -> set[str]:
     return {line for line in text.splitlines() if line and not line.startswith("#")}
 

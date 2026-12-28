@@ -34,7 +34,8 @@ def test_a_root_that_is_not_a_plain_positive_int_reads_as_none(tmp_path, root):
     assert cached_floor(tmp_path) is None
 
 
-@pytest.mark.parametrize("body", [b"not json", b"[]", b'"x"', b"", b"{" + b" " * (64 * 1024) + b'"root": 9000}'])
+@pytest.mark.parametrize("body", [b"not json", b"[]", b'"x"', b"", b"{" + b" " * (64 * 1024) + b'"root": 9000}'],
+                         ids=["not-json", "a-list", "a-string", "empty", "64-kib-of-spaces"])
 def test_a_malformed_or_oversized_file_reads_as_none(tmp_path, body):
     (tmp_path / FLOOR_FILE).write_bytes(body)
 
