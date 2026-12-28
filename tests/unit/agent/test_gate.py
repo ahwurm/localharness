@@ -679,6 +679,21 @@ async def test_a_different_target_is_a_different_pending(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_full_queue_refuses_the_new_call_and_keeps_the_old_ones(tmp_path, monkeypatch):
+    """A person may be about to approve an old one, so the new one is what gives way (#188)."""
+    monkeypatch.setattr("localharness.agent.gate.PENDING_MAX", 2)
+    gate = _auto_gate(tmp_path, asker=_answer("allow_once"))
+    for folder in ("notes", "photos"):
+        await _check(gate, "bash_exec", {"command": f"rm -rf ~/{folder}"})
+    refused = await _check(gate, "bash_exec", {"command": "rm -rf ~/music"})
+    assert not refused.allowed and refused.pending is None and "2 calls already wait" in refused.reason
+    assert sorted(gate.pending) == [1, 2]
+
+    await gate.deny(1)
+    assert (await _check(gate, "bash_exec", {"command": "rm -rf ~/music"})).pending.id == 3
+
+
+@pytest.mark.asyncio
 async def test_approve_allows_exactly_one_re_run(tmp_path):
     """`/approve` answers the command the human read, not its class — so the ticket is spent by
     the next matching call and the one after that stages afresh."""

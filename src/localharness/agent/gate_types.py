@@ -353,6 +353,12 @@ CALL_NOT_SHOWN_REASON = (
     "the owner cannot be sent a notice about this call now: leave it and say so in your answer."
 )
 
+PENDING_MAX = 100
+PENDING_FULL_REASON = (
+    "{n} calls already wait for a person, so this one was refused and not queued. Do not retry it; go on with "
+    "work that needs no approval, and say in your answer that the queue is full."
+)
+
 PENDING_REPEAT_OBSERVATION = "already pending as #{id}; do not retry it, continue without it."
 """The same call, staged again. Shorter on purpose: the long instruction above was already given
 once, and a model that is re-trying is a model that is looping, so the only new information is
