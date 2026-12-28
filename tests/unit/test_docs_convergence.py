@@ -832,7 +832,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]`, `## [0.41.1]`, `## [0.41.0]`, `## [0.40.1]`, `## [0.40.0]`, `## [0.39.0]`, `## [0.38.0]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]`, `## [0.41.2]`, `## [0.41.1]`, `## [0.41.0]`, `## [0.40.1]`, `## [0.40.0]`, `## [0.39.0]`, `## [0.38.0]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -841,7 +841,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.41.1]") + entry("## [0.41.0]") + entry("## [0.40.1]") + entry("## [0.40.0]") + entry("## [0.39.0]") + entry("## [0.38.0]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.41.2]") + entry("## [0.41.1]") + entry("## [0.41.0]") + entry("## [0.40.1]") + entry("## [0.40.0]") + entry("## [0.39.0]") + entry("## [0.38.0]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1886,6 +1886,38 @@ def test_the_0_41_1_changelog_entry_bites():
         assert check_0_41_1_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.41.1 entry does not say {needle}"], needle
     missing = [f"CHANGELOG has no {RELEASE_0_41_1_HEADER} entry"]
     assert check_0_41_1_entry(_swap(good, RELEASE_0_41_1_HEADER, "## [0.41.1] — 2026-12-11")) == missing
+
+
+RELEASE_0_41_2_HEADER = "## [0.41.2] — 2026-12-28"
+RELEASE_0_41_2_NEEDLES = (
+    "### Fixed",
+    "**A model server the harness started on a Mac can be stopped and switched**",
+    "(#199)",
+    "### Known limitations",
+    "**Stopping a model server on macOS was tested on GitHub's macOS runner,",
+    "**`cruncher_exec` has no memory limit on Windows.**",
+)
+
+
+def check_0_41_2_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.41.2 entry exists and names the macOS fix, its pull request and the known limitations."""
+    found = re.search(rf"^{re.escape(RELEASE_0_41_2_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_41_2_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.41.2 entry does not say {n}" for n in RELEASE_0_41_2_NEEDLES if n not in flat]
+
+
+def test_the_0_41_2_changelog_entry_live():
+    assert check_0_41_2_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_41_2_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_41_2_NEEDLES:
+        assert check_0_41_2_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.41.2 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_41_2_HEADER} entry"]
+    assert check_0_41_2_entry(_swap(good, RELEASE_0_41_2_HEADER, "## [0.41.2] — 2026-12-11")) == missing
 
 
 def _good_changelog() -> str:

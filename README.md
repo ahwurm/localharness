@@ -94,7 +94,7 @@ A skill is a folder holding a `SKILL.md` in the open [Agent Skills](https://agen
 
 ## Status
 
-Early stage (v0.41.1, pre-1.0). Interfaces and config schema may change without notice. Each release's known limitations are listed in the [CHANGELOG](CHANGELOG.md).
+Early stage (v0.41.2, pre-1.0). Interfaces and config schema may change without notice. Each release's known limitations are listed in the [CHANGELOG](CHANGELOG.md).
 
 ## Links
 
