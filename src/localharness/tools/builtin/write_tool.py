@@ -27,6 +27,11 @@ def overwrite_diff_stat(old: str, new: str) -> tuple[int, int, int]:
     return added, removed, len(old_lines)
 
 
+def _write(target: Path, mode: str, content: str) -> None:
+    with target.open(mode, encoding="utf-8") as f:
+        f.write(content)
+
+
 class WriteTool(Tool):
     def info(self) -> ToolSchema:
         return ToolSchema(
@@ -139,9 +144,7 @@ class WriteTool(Tool):
                     text = await self.file_read_hook(target) + content
                 await self.file_write_hook(target, text)
             else:
-                await loop.run_in_executor(
-                    None, lambda: target.open(open_mode, encoding="utf-8").write(content)
-                )
+                await loop.run_in_executor(None, _write, target, open_mode, content)
         except PermissionError:
             return self.err(f"Permission denied: {target}", error_type="permission_denied")
         except OSError as exc:

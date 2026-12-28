@@ -82,6 +82,29 @@ def _build_validator_model(tool_name: str, parameters: dict[str, Any]) -> type[B
     return create_model(f"_{tool_name}_Args", **field_definitions)
 
 
+def _hold_to_limits(arguments: dict[str, Any], parameters: dict[str, Any]) -> list[str]:
+    """Hold a call's arguments to the limits its schema declares, and say what moved (#185).
+
+    A number outside `minimum`/`maximum` moves to the nearest one, because refusing it would cost a
+    whole model turn. A value outside an `enum`, or NaN, has no nearest one and raises ValueError."""
+    moved = []
+    for name, declared in parameters.get("properties", {}).items():
+        value = arguments.get(name)
+        if value is None:
+            continue
+        if (allowed := declared.get("enum")) and value not in allowed:
+            raise ValueError(f"{name}: {value!r} is not one of {', '.join(repr(a) for a in allowed)}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if value != value:
+            raise ValueError(f"{name}: NaN is not a number it can use")
+        held = min(max(value, declared.get("minimum", value)), declared.get("maximum", value))
+        if held != value:
+            arguments[name] = held
+            moved.append(f"[{name} moved from {value:g} to {held:g}, its limit]")
+    return moved
+
+
 def _bare_name(entry: str) -> str:
     """An allowed-list entry's TOOL name: `mcp:TOOL` and `plugin:PLUGIN.TOOL` strip to TOOL."""
     from localharness.bench.schema import parse_tool_name
@@ -598,6 +621,17 @@ class ToolRegistry:
         validated = self._validate_arguments(name, arguments, schema)
         if isinstance(validated, ToolResult):
             return validated
+        moved: list[str] = []
+        if name not in self._tools["mcp"]:  # an MCP server holds its own limits
+            try:
+                moved = _hold_to_limits(validated, schema.parameters)
+            except ValueError as exc:
+                return ToolResult(
+                    output="",
+                    success=False,
+                    error=f"Tool '{name}' argument validation failed: {exc}",
+                    error_type="validation_error",
+                )
 
         # Ingest gate (owner ruling 2026-09-17): an agent DENIED the web verbs may not fetch
         # remote content through an exec tool instead. Keyed off the agent's own DESIGNATION at
@@ -636,6 +670,8 @@ class ToolRegistry:
                 pass
 
         result = await tool.run(**validated)
+        if moved and result.success:
+            result = result.model_copy(update={"output": "\n".join([*moved, result.output])})
         if self._masker is not None:
             try:
                 result = self._masker.result(name, validated, result)
