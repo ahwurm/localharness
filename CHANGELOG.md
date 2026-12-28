@@ -4,6 +4,22 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.41.2] — 2026-12-28
+
+One fix, for macOS.
+
+### Fixed
+- **A model server the harness started on a Mac can be stopped and switched** — the harness could start one but not stop it, or switch it with `/model`: it refused with `pidfile names pid … which is not a harness launch`, because the proof that the pidfile's process is its own launch came only from `/proc`, which macOS does not have. It now asks macOS for the same facts: the user, the exact arguments, the program, the start time and whether the process has ended. An answer that is missing or out of shape is still a refusal, and a pidfile an older version wrote on a Mac still stops its server (#199).
+
+### Known limitations
+- **On macOS the harness cannot tell which process or model file is behind a server that is already running;** it can use one by its address. That still needs `/proc`.
+- **Stopping a model server on macOS was tested on GitHub's macOS runner, with Python processes standing in for a server,** not on a Mac with a real model server.
+- **`cruncher_exec` has no memory limit on Windows.**
+- **The phone server's inbound queue has no cap.**
+- **`cruncher_exec` keeps its exception from the rule that code execution asks after untrusted input,** on purpose (the second point of #183).
+- **The config-file rule reads what the gate already reads;** the routes SECURITY.md says bypass it still do.
+- **The known limitations of 0.41.0 stand.**
+
 ## [0.41.1] — 2026-12-28
 
 Fixes for the issues filed against 0.41.0 (#182 to #188), and two found while checking them on Windows.
