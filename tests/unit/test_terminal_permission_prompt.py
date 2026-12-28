@@ -409,8 +409,11 @@ async def test_the_persistent_box_is_restored_after_a_question():
         await ch.start_input_box(queue, on_interrupt=lambda: None)
         try:
             assert ch._box_active is True
+            asking = asyncio.create_task(ch.ask_permission(_request()))
+            while (ch._box_active or ch._box_task is not None) and not asking.done():  # sooner, the box can take the key (Windows)
+                await asyncio.sleep(0.01)
             inp.send_text("y")
-            decision = await asyncio.wait_for(ch.ask_permission(_request()), timeout=10.0)
+            decision = await asyncio.wait_for(asking, timeout=10.0)
             assert decision.kind == "allow_once"
             assert ch._box_active is True, "the input box was not restarted"
         finally:
