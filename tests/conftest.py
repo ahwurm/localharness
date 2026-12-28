@@ -296,6 +296,7 @@ def _socketpair_that_dials_nothing(family=socket.AF_INET, type=socket.SOCK_STREA
     with socket.socket(family, type, proto) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
+        listener.settimeout(10)  # a connect that went wrong raises here rather than hanging the run
         client = socket.socket(family, type, proto)
         _REAL_CONNECT(client, listener.getsockname())
         server, _ = listener.accept()
