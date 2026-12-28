@@ -17,7 +17,7 @@ build for 3.15 yet. Use `uv sync --extra dev --python 3.14`.
 
 | Part | On macOS |
 |---|---|
-| Stopping a model server | Does not work in 0.41.1. The harness can start one but cannot stop or switch it. It refuses with `pidfile names pid … which is not a harness launch`. Stop the server yourself, then start again. The fix is PR #199. |
+| Stopping a model server | Works from 0.41.2: the harness can stop and switch a server it started. In 0.41.1 it refused with `pidfile names pid … which is not a harness launch`; there, stop the server yourself, then start again. Fixed by PR #199. |
 | vLLM | The harness does not set it up here. Use llama.cpp, Ollama or LM Studio. |
 | Autostart | Not available, because it needs systemd. |
 | Finding a server that is already running | The harness can use one by its address, but cannot tell which process or model file is behind it. |
@@ -32,7 +32,7 @@ CI runs the test suite on Ubuntu only, so nothing runs on a Mac before a release
 |---|---|
 | Install the new build and run `localharness --version` and `localharness init --plan` | Print the version and a plan that names Apple silicon |
 | Run `localharness start` with llama.cpp installed and no server running | Start a server and answer |
-| Switch models with `/model` | In 0.41.1, refuse as the table above says. Once PR #199 ships, stop the old server and start the new one |
+| Switch models with `/model` | From 0.41.2, stop the old server and start the new one. In 0.41.1 it refuses, as the table above says |
 | Press Ctrl-C while it answers, and again while it runs `sleep 60` | Stop and take your next message, with no `sleep` left in Activity Monitor |
 | Run `localharness start --private`, say hello, then `/exit` | Leave no folder for the session under `.localharness/run` |
 | Copy an image and paste it into the prompt | Attach it |
