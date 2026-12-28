@@ -9,10 +9,12 @@ then delegates over-window analysis to the cruncher with grant_handles=[<handle>
 
 Origin is TRUSTED (a local file the agent was pointed at, like `read`), except a page saved from the
 web, whose handle is untrusted and keeps its path so reading it back marks the reader."""
+import asyncio
 import os
 
 from localharness.agent.context import ContentStore
 from localharness.agent.taint import under_downloads
+from localharness.tools.builtin.paths import FileTooLarge, read_user_file
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
 _MAX_DOC_BYTES = 50 * 1024 * 1024  # 50MB sanity cap
@@ -57,11 +59,13 @@ class LoadDocumentTool(Tool):
                 return self.err(
                     f"Document is {size} bytes (> {_MAX_DOC_BYTES} cap).", error_type="execution_error"
                 )
-            with open(p, encoding="utf-8", errors="replace") as f:
-                body = f.read()
+            raw = await asyncio.to_thread(read_user_file, p, _MAX_DOC_BYTES)
+        except FileTooLarge:
+            return self.err(f"Document is over the {_MAX_DOC_BYTES} byte cap.", error_type="execution_error")
         except OSError as exc:
             return self.err(f"Could not read '{path}': {exc}", error_type="execution_error")
 
+        body = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
         real = os.path.realpath(p)
         saved = under_downloads(real)
         handle = self._store.put(body, origin="untrusted" if saved else "trusted", source=real if saved else None)

@@ -1,9 +1,15 @@
 """GlobTool: Find files matching a glob pattern."""
+import asyncio
+import heapq
+import threading
 from pathlib import Path
 
 from localharness.tools.builtin.paths import resolve_user_path
 
 from localharness.tools.base import Tool, ToolResult, ToolSchema
+
+SCAN_BUDGET = 200_000  # matches one walk goes through before it stops and says so
+CUT_NOTE = "[the walk stopped after {budget} matches, so some may be missing; narrow the pattern]"
 
 
 class GlobTool(Tool):
@@ -70,7 +76,33 @@ class GlobTool(Tool):
         # unanchored leading '*' to catch every shape (see config/models.py deny_patterns).
         if pattern == "**" or pattern.endswith("/**"):
             pattern = pattern + "/*"
-        matches = sorted(base.glob(pattern))[:limit]
+        stop = threading.Event()
+        try:
+            matches, cut = await asyncio.to_thread(_first_sorted, base, pattern, limit, stop)
+        finally:
+            stop.set()
         if not matches:
             return self.ok("(no matches)")
-        return self.ok("\n".join(str(p) for p in matches), match_count=len(matches))
+        lines = [str(p) for p in matches]
+        if cut:
+            lines.append(CUT_NOTE.format(budget=SCAN_BUDGET))
+        return self.ok("\n".join(lines), match_count=len(matches))
+
+
+def _first_sorted(base: Path, pattern: str, limit: int, stop: threading.Event) -> tuple[list[Path], bool]:
+    """The first `limit` matches in sorted order, and whether the walk stopped at SCAN_BUDGET. `stop` ends it early."""
+    seen = 0
+    cut = False
+
+    def walk():
+        nonlocal seen, cut
+        for p in base.glob(pattern):
+            if stop.is_set():
+                return
+            if seen == SCAN_BUDGET:
+                cut = True
+                return
+            seen += 1
+            yield p
+
+    return heapq.nsmallest(limit, walk()), cut

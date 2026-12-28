@@ -4,7 +4,7 @@ from collections.abc import Callable
 from itertools import accumulate, takewhile
 
 from localharness.tools.builtin.grep_tool import BINARY_SNIFF_BYTES
-from localharness.tools.builtin.paths import resolve_user_path
+from localharness.tools.builtin.paths import FileTooLarge, read_user_file, resolve_user_path
 
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
@@ -17,6 +17,7 @@ MAX_RETURNED_CHARS = 100_000   # hard char cap, independent of offset/limit (lin
 # SQLite memory.db returned ~287,000 chars of replacement-character soup in one call,
 # instantly overflowing the context budget — this cap is the defense-in-depth backstop
 # for ANY oversized single result, binary or not.
+MAX_READ_BYTES = 50 * 1024 * 1024  # a file larger than this is refused rather than loaded whole
 NEXT_LINES = "[lines {first}-{last} of {total}; read {what} with offset={next}]"
 LONG_LINE = (
     "[line {n} of {total} truncated at {shown} of its {length} characters, "
@@ -137,7 +138,7 @@ class ReadTool(Tool):
             if self.file_read_hook is not None:
                 text = await self.file_read_hook(target)
             else:
-                raw = await loop.run_in_executor(None, target.read_bytes)
+                raw = await loop.run_in_executor(None, read_user_file, target, MAX_READ_BYTES)
                 if _looks_binary(raw[:BINARY_SNIFF_BYTES]):
                     head = (f"{target} looks like a binary file (a NUL byte in the first "
                             f"{BINARY_SNIFF_BYTES} bytes) — refusing to read it as text. ")
@@ -153,6 +154,12 @@ class ReadTool(Tool):
                         error_type="validation_error",
                     )
                 text = raw.decode("utf-8", "replace")
+        except FileTooLarge:
+            return self.err(
+                f"{target} is over {MAX_READ_BYTES} bytes, too large to read whole. Use grep to find what you "
+                "need, or bash_exec with head, tail or sed -n to see part of it.",
+                error_type="validation_error",
+            )
         except PermissionError:
             return self.err(f"Permission denied: {target}", error_type="permission_denied")
         except OSError as exc:
