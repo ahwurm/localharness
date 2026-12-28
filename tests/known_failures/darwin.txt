@@ -6,7 +6,6 @@
 # A line that names no test of a file the run collected in full fails the run.
 tests/integration/test_private_session_e2e.py::test_a_saved_page_lands_in_the_run_folder_and_goes_with_it
 tests/integration/test_private_session_e2e.py::test_a_task_the_model_opened_and_the_person_cleared_leaves_nothing
-tests/unit/test_browser_rows.py::test_the_items_of_the_longest_page_are_found_in_seconds
 tests/unit/test_doctor_tuning_row.py::test_a_strata_record_plans_through_strata_and_names_its_window
 tests/unit/test_init_adoption.py::test_the_guided_vllm_record_is_adopted_the_same_way
 tests/unit/test_init_writes_records.py::test_no_flags_line_when_the_profile_has_no_extra_args
