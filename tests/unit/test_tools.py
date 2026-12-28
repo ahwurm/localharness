@@ -10,13 +10,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from localharness.agent.card import SECRET_REFUSAL, change_text
-from localharness.agent.gate_types import GateSettings, PermissionRequest
+from localharness.agent.gate_types import GateSettings, PermissionRequest, ToolMeta, Verdict
 from localharness.agent.taint import DOWNLOADS, under_downloads
-from localharness.agent.verdict import GateContext, call_paths
+from localharness.agent.verdict import GateContext, call_paths, evaluate
 from localharness.config.models import ToolConfig
 from localharness.tools.builtin import builtin_tools, paths
 from localharness.tools.builtin.glob_tool import GlobTool
-from localharness.tools.builtin.paths import git_bash_path, resolve_user_path
+from localharness.tools.builtin.paths import git_bash_path, resolve_user_path, unsupported_reason
 from localharness.tools.secret_files import is_secret
 from tests.unit.git_bash_support import spelled
 from localharness.tools import (
@@ -1411,25 +1411,49 @@ class _Resolved(Exception):
     """Stops a tool right after it read its path: nothing is written, read or run."""
 
 
+_REFUSED = {"::$DATA": "stream names are not supported", "\\\\?\\": "device paths are not supported"}
+"""Windows forms that name a file by another route, a stream name after a file and a device prefix before a drive,
+with the words the file tools refuse them in."""
+
+
+def _refused_spelling(folder: Path, form: str) -> str:
+    return f"{folder.as_posix()}/f.txt{form}" if form == "::$DATA" else f"{form}{folder / 'f.txt'}"
+
+
+def _gate_reading(raw: str, ctx: GateContext) -> Path | str:
+    """Where the gate judges a write tool's path to land, or "refused"."""
+    params = {"path": raw, "content": "x"}
+    if evaluate("write", params, ToolMeta(group="fs.write", destructive=True), ctx, GateSettings()).verdict is Verdict.DENY:
+        return "refused"
+    (path,) = call_paths("write", params, None, ctx, GateSettings())[1]
+    return path
+
+
 @pytest.mark.parametrize("spelling", ["C:/", pytest.param("/c/", marks=_WINDOWS_ONLY), pytest.param("/C/", marks=_WINDOWS_ONLY),
-                                      pytest.param("/proc/cygdrive/c/", marks=_WINDOWS_ONLY), "/tmp/", "~/"])
+                                      pytest.param("/proc/cygdrive/c/", marks=_WINDOWS_ONLY), "/tmp/", "~/",
+                                      *(pytest.param(form, marks=_WINDOWS_ONLY) for form in _REFUSED)])
 async def test_the_gate_reads_every_file_tools_path_where_the_tool_resolves_it(spelling, tmp_path, fake_home, monkeypatch):
     """One table of spellings, every built-in tool that takes a path: the tool resolves it through the shared
-    reader, to the file the gate judges for a file tool's path. A `~` is Python's for both, HOME set elsewhere."""
+    reader, to the file the gate judges for a file tool's path, or both refuse it (a stream name, a device path).
+    A `~` is Python's for both, HOME set elsewhere."""
     fake_home((tmp_path / "profile").resolve(), clear_overrides=False)
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))  # on Windows Git Bash's home, not a tool's
     folder = Path(os.path.expanduser("~")).resolve() if spelling == "~/" else tmp_path.resolve()
     (folder / "f.txt").write_text("x", encoding="utf-8")
-    raw = f"{spelled(folder, spelling)}/f.txt"
-    ctx = GateContext(workspace=tmp_path, boundary=tmp_path, grants=lambda *a: None, has_review_surface=True, mode="guarded")
-    gate = call_paths("write", {"path": raw, "content": "x"}, None, ctx, GateSettings())[1]
-    assert gate == (folder / "f.txt",)
+    refused = spelling in _REFUSED
+    raw = _refused_spelling(folder, spelling) if refused else f"{spelled(folder, spelling)}/f.txt"
+    ctx = GateContext(workspace=tmp_path, boundary=tmp_path, grants=lambda *a: None, has_review_surface=True, mode="auto")
+    gate = _gate_reading(raw, ctx)
+    assert gate == ("refused" if refused else folder / "f.txt")
 
-    read: list[Path] = []
+    read: list[Path | str] = []
 
     def spy(path: str) -> Path:
-        read.append(paths.resolve_user_path(path))
+        try:
+            read.append(paths.resolve_user_path(path))
+        except paths.UnsupportedPath:
+            read.append("refused")
         raise _Resolved
 
     tools = [(tool, name) for tool in builtin_tools(lambda: 10_000)
@@ -1440,10 +1464,42 @@ async def test_the_gate_reads_every_file_tools_path_where_the_tool_resolves_it(s
             spies.setattr(sys.modules[type(tool).__module__], "resolve_user_path", spy)  # fails if the tool skips the reader
             read.clear()
             await tool.run(**{**{n: "x" for n in tool.info().parameters.get("required", ())}, name: raw})
-        assert read == list(gate), tool.info().name
+        assert read == [gate], tool.info().name
 
     listed = await GlobTool().run(pattern=raw)  # an absolute pattern's anchor is a path too
-    assert [os.path.normcase(line) for line in listed.output.splitlines()] == [os.path.normcase(str(folder / "f.txt"))]
+    if refused:
+        assert not listed.success and _REFUSED[spelling] in (listed.error or "")
+    else:
+        assert [os.path.normcase(line) for line in listed.output.splitlines()] == [os.path.normcase(str(folder / "f.txt"))]
+
+
+@_WINDOWS_ONLY
+@pytest.mark.parametrize("form", _REFUSED)
+async def test_on_windows_a_file_tool_refuses_a_stream_name_or_a_device_path(form, tmp_path):
+    """`f.txt::$DATA` is f.txt itself to Windows, and `\\\\?\\C:\\...\\f.txt` reaches f.txt past the gate's reading:
+    the write tool says the form is not supported, as a refusal and not a crash, and leaves the file as it was. The
+    agreement table above holds every other file tool to the same reader."""
+    from localharness.tools.builtin.write_tool import WriteTool
+
+    target = tmp_path.resolve() / "f.txt"
+    target.write_text("old\n", encoding="utf-8")
+
+    result = await WriteTool().run(path=_refused_spelling(tmp_path.resolve(), form), content="new\n")
+
+    assert not result.success and _REFUSED[form] in (result.error or "") and "raised" not in result.metadata
+    assert target.read_text(encoding="utf-8") == "old\n"
+
+
+@_WINDOWS_ONLY
+def test_on_windows_the_file_tools_refuse_by_the_path_as_typed_and_pass_the_plain_forms():
+    """The refusal reads the text before any mapping: a `:` after the drive (`/c/x:s` too) and a device prefix in
+    either slash are refused; a drive path, a drive-relative path, UNC and Git Bash's `/c/` pass."""
+    for raw in ("C:/x:s", "/c/x:s", "x::$DATA"):
+        assert (unsupported_reason(raw) or "").startswith("stream names are not supported"), raw
+    for raw in ("\\\\?\\C:\\x", "//?/C:/x", "\\\\.\\C:\\x", "//./C:/x"):
+        assert (unsupported_reason(raw) or "").startswith("device paths are not supported"), raw
+    for raw in ("C:/x", "C:x", "//server/share/x", "/c/x", "relative/x"):
+        assert unsupported_reason(raw) is None, raw
 
 
 @pytest.mark.parametrize("spelling", ["C:/", pytest.param("/c/", marks=_WINDOWS_ONLY),

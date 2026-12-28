@@ -449,6 +449,41 @@ def test_the_default_config_folder_is_caught_through_git_bash_s_drive_spelling(p
         assert hit is not None and os.path.normcase(hit) == os.path.normcase(folder / entry), command
 
 
+@pytest.mark.skipif(os.name != "nt", reason="a stream name and a device path are Windows forms")
+@pytest.mark.parametrize("form", ["::$DATA", "\\\\?\\"], ids=["stream", "device"])
+async def test_on_windows_a_write_to_a_settings_file_with_a_stream_name_or_a_device_path_is_never_allowed(form, g, proj, tmp_path):
+    """`config.yaml::$DATA` is config.yaml itself, and `\\\\?\\C:\\...\\config.yaml` reaches it past the gate's
+    reading: the gate refuses both as the write tool does, in auto, and nobody is asked."""
+    target = g / "config.yaml"
+    raw = f"{target.as_posix()}{form}" if form == "::$DATA" else f"{form}{target}"
+
+    outcome = await _check(_gate(tmp_path, proj, "auto", _never), "write", {"path": raw, "content": "x"})
+
+    assert not outcome.allowed
+
+
+@_GIT_BASH
+def test_a_config_folder_reached_through_a_device_prefix_is_caught_as_itself(lhconf, proj, tmp_path):
+    """Git Bash opens `//?/C:/...` as `C:/...`: the config-file rule reads the path after the prefix."""
+    ctx = _gate(tmp_path, proj, "unattended", _never).context()
+
+    hit = verdict.harness_config_target("bash_exec", {"command": f"rm '//?/{lhconf.as_posix()}/config.yaml'"}, ctx, SETTINGS)
+
+    assert hit is not None and os.path.normcase(hit) == os.path.normcase(lhconf / "config.yaml")
+
+
+@_GIT_BASH
+def test_a_config_folder_changed_into_through_a_device_prefix_is_caught_as_itself(lhconf, proj, tmp_path):
+    """After `cd '//?/C:/...'` Git Bash is in `C:/...`: the folder is read after the prefix, so a write to
+    config.yaml there is the settings file."""
+    ctx = _gate(tmp_path, proj, "unattended", _never).context()
+
+    hit = verdict.harness_config_target(
+        "bash_exec", {"command": f"cd '//?/{lhconf.as_posix()}' && echo x > config.yaml"}, ctx, SETTINGS)
+
+    assert hit is not None and os.path.normcase(hit) == os.path.normcase(lhconf / "config.yaml")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Python on Windows reads USERPROFILE for `~`; Git Bash reads HOME")
 @pytest.mark.parametrize("command,home,config_under,caught", [
     ('rm "$HOME/lhc/config.yaml"', "windows", "home", True),

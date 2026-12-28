@@ -70,7 +70,9 @@ from localharness.config.paths import CANDIDATE_NAMES, RUN_DIR_NAME, WORKSPACE_D
 from localharness.core.run_folder import SCRATCH_VAR, TMP_DIR, TMP_VAR
 from localharness.core.sanitize import one_line
 from localharness.tools.base import GateFamily
-from localharness.tools.builtin.paths import git_bash_home, git_bash_path
+from localharness.tools.builtin.paths import (
+    git_bash_home, git_bash_path, is_device_path, unsupported_reason, without_device_prefix,
+)
 
 GrantLookup = Callable[[Path, str, str], Optional[Grant]]
 """``(workspace, klass, key) -> Grant | None`` — ``config.grants.GrantStore.lookup`` in
@@ -279,6 +281,12 @@ Under ``unattended`` this ask becomes an ALLOW like every other ask (PRD §3.4) 
 "nobody is watching, run it", and carving out an exception here would make bench and cron
 behave differently from every other ungrantable class. Under ``read-only`` it DENIES: a command
 that cannot be read cannot be shown to be a read."""
+
+DEVICE_PATH_SHELL_REASON = "names a path through a device prefix (//?/, \\\\?\\, \\??\\), which the gate does not follow"
+"""A shell word starting with a device prefix (Windows, :func:`~localharness.tools.builtin.paths.is_device_path`):
+asked about with no key, so ``auto`` asks too. The refusals (the config-file rule, harness state) read the plain path
+after the prefix (:func:`_placed`); the rules that ask do not, so this ask stands in for them. The folder a ``cd`` or ``pushd`` changes into is no word of a
+segment: the classifier reads it as the plain folder (:func:`~localharness.agent.shell_classify._apply_cd`)."""
 
 NON_STRING_URL_REASON = "url argument {param} is not a string; cannot name a host"
 """The third instance of the same split, in the network branch. It only binds when
@@ -518,7 +526,9 @@ def _typed_text(target: str, *, tool: bool) -> str:
 
 def _placed(target: str, anchor: Optional[Path], *, tool: bool) -> Optional[Path]:
     """`target` read (:func:`_typed_text`, then ``expanduser``) and placed against `anchor`, nothing
-    resolved; None when it cannot be placed. Raises what ``expanduser`` raises."""
+    resolved; None when it cannot be placed. Raises what ``expanduser`` raises. A device prefix before a drive
+    (``//?/C:/...``) is read off first (:func:`~localharness.tools.builtin.paths.without_device_prefix`)."""
+    target = without_device_prefix(target)
     if any(ch in target for ch in UNRESOLVABLE_TARGET_CHARS):
         return None
     path = Path(_typed_text(target, tool=tool)).expanduser()
@@ -1527,6 +1537,8 @@ def _evaluate_write(
         )], salient="")
     raw = _write_target(tool_name, params)
     if raw:
+        if (refused := unsupported_reason(raw)) is not None:  # what the file tools refuse as typed, the gate refuses
+            return VerdictResult(Verdict.DENY, refused)
         denied = _private_deny(((raw, False),), Path(ctx.workspace), ctx, tool=True) or _run_text_deny((raw,), ctx)
         if denied is not None:
             return denied
@@ -1695,6 +1707,10 @@ def _evaluate_shell(
         return denied
 
     asks: list[_Ask] = []
+    device = next((word for segment in classified.segments
+                   for word in (*segment.argv, *segment.write_targets, *segment.read_targets) if is_device_path(word)), None)
+    if device is not None:
+        asks.append(_ask_record("shell-unfamiliar", None, DEVICE_PATH_SHELL_REASON, grantable=False, detail=device))
     destructive = {s.signature for s in classified.segments if s.destructive}
     for signature in sorted(destructive):
         entries = [
@@ -2088,6 +2104,7 @@ def _cwd_hit(anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path
 
 def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...], *, tool: bool) -> Optional[Path]:
     """The path a target names at or below a sign-in folder, a wildcard or a variable cut to its literal part."""
+    raw = without_device_prefix(raw)  # before the cut: the `?` of `//?/C:/...` is not a wildcard
     cut = re.search(r"[*?\[{$]", raw)
     if cut is None:
         return next((p for p in _named_file(raw, anchor, tool=tool) if _at_or_below(p, sign_ins)), None)

@@ -4,7 +4,7 @@ import heapq
 import threading
 from pathlib import Path
 
-from localharness.tools.builtin.paths import git_bash_path, resolve_user_path
+from localharness.tools.builtin.paths import resolve_user_path, user_path
 
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
@@ -54,8 +54,8 @@ class GlobTool(Tool):
 
     async def _execute(self, pattern: str, base_dir: str = ".", limit: int = 500) -> ToolResult:
         # Models routinely pass ~ or absolute patterns (observed live) — normalize both, and spell
-        # Git Bash's `/c/...` and `/tmp/...` as the other file tools read them.
-        pattern = git_bash_path(pattern)
+        # Git Bash's `/c/...` and `/tmp/...` as the other file tools read them, and refuse what they refuse.
+        pattern = user_path(pattern)
         if pattern.startswith("~"):
             pattern = str(Path(pattern).expanduser())
         anchor = Path(pattern).anchor
