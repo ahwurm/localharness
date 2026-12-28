@@ -89,7 +89,7 @@ to keep its exception. Every other code tool, a plugin's included, asks after un
 |---|---|---|
 | **`write` wiped the file unless `mode` was exactly `append`.** `"a"`, `"Append"` and `"nonsense"` each replaced the contents and reported success (`tools/builtin/write_tool.py:129`). Ran. | 2 | #190 |
 | Two more places read whole session logs: `channels/mobile/server.py:681` and `channels/mobile/replay.py:246`. Read. | 4 | #197 |
-| **On a Mac, the harness cannot stop or switch a model server it started** (`provider/server.py:1211`). The proof that a process is its own came only from `/proc`, which macOS lacks. Read. | 1 | #199, ships in 0.41.2 |
+| **On a Mac, the harness could not stop or switch a model server it started** (`provider/server.py:1211`). The proof that a process is its own came only from `/proc`, which macOS lacks. Read. | 1 | #199, fixed in 0.41.2 |
 | `cruncher_exec` has no memory limit on Windows, which lacks the `resource` module (`tools/builtin/cruncher_exec.py:68`). Read. | 1 | Open; in the [Windows guide](docs/platforms/windows.md) |
 | **The rule that protects the harness's own config file did not follow a `cd`.** `cd <config folder> && rm config.yaml` got past it: allowed in `unattended` mode, only asked about in `auto`. On every operating system, not only Windows. Ran. | alone | #200 |
 | **On Windows, a named time zone in the config, such as `Europe/Berlin`, was refused.** Windows has no system time-zone database, and the `tzdata` package was not a dependency. Ran. | 1 | #201 |
