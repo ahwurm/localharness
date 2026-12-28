@@ -25,6 +25,7 @@ from localharness.agent.gate import PermissionGate, call_identity
 from localharness.agent.gate_types import MODE_STRICTNESS, Decision, GateSettings, ToolMeta, Verdict
 from localharness.agent.verdict import GateContext, evaluate
 from localharness.config.grants import GrantStore
+from tests.unit.git_bash_support import spelled
 
 SETTINGS = GateSettings()
 MODES = sorted(MODE_STRICTNESS)
@@ -402,3 +403,72 @@ def test_a_cd_into_the_folder_leads_a_removal_to_the_settings_file(command, driv
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
     assert verdict.harness_config_target("bash_exec", {"command": command.format(g=folder)}, ctx, SETTINGS) is not None
+
+
+@pytest.fixture
+def lhconf(tmp_path, monkeypatch) -> Path:
+    """A machine config folder NOT named `.localharness` (LOCALHARNESS_HOME), so only its path can catch it."""
+    folder = (tmp_path / "lhconf").resolve()
+    (folder / "browser").mkdir(parents=True)
+    (folder / "config.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.delenv("LOCALHARNESS_DIR", raising=False)
+    monkeypatch.setenv("LOCALHARNESS_HOME", str(folder))
+    return folder
+
+
+@pytest.mark.parametrize("spelling,command,entry", [
+    ("C:/", "rm {f}/config.yaml", "config.yaml"),
+    pytest.param("/c/", "rm {f}/config.yaml", "config.yaml", marks=_GIT_BASH),
+    pytest.param("/C/", "rm {f}/config.yaml", "config.yaml", marks=_GIT_BASH),
+    pytest.param("/proc/cygdrive/c/", "rm {f}/config.yaml", "config.yaml", marks=_GIT_BASH),
+    pytest.param("/c/", "cp /tmp/config.yaml {f}/", "config.yaml", marks=_GIT_BASH),
+    pytest.param("/c/", "rm -rf {f}/browser", "browser", marks=_GIT_BASH),
+], ids=["C:", "lower", "upper", "proc-cygdrive", "cp-into-lower", "rm-sign-in-folder-lower"])
+def test_a_config_folder_of_any_name_is_caught_in_every_spelling_git_bash_reads(spelling, command, entry, lhconf,
+                                                                               proj, tmp_path):
+    """`C:/...` and Git Bash's `/c/...`, `/C/...` and `/proc/cygdrive/c/...` name the same folder; a copy
+    into it and its sign-in folder are read through the same spelling."""
+    ctx = _gate(tmp_path, proj, "unattended", _never).context()
+
+    hit = verdict.harness_config_target("bash_exec", {"command": command.format(f=spelled(lhconf, spelling))}, ctx, SETTINGS)
+
+    assert hit is not None and os.path.normcase(hit) == os.path.normcase(lhconf / entry)
+
+
+@_GIT_BASH
+def test_the_default_config_folder_is_caught_through_git_bash_s_drive_spelling(proj, tmp_path, fake_home):
+    """`~/.localharness` reached as `/c/Users/.../.localharness`: its settings file is refused as itself (it was
+    refused naming `C:\\c\\Users\\...`), and its sign-in folder is refused (it was not caught)."""
+    folder = fake_home((tmp_path / "home").resolve()) / ".localharness"
+    (folder / "browser").mkdir(parents=True)
+    (folder / "config.yaml").write_text("{}\n", encoding="utf-8")
+    ctx = _gate(tmp_path, proj, "unattended", _never).context()
+
+    for command, entry in (("rm {f}/config.yaml", "config.yaml"), ("rm -rf {f}/browser", "browser")):
+        hit = verdict.harness_config_target("bash_exec", {"command": command.format(f=spelled(folder, "/c/"))}, ctx, SETTINGS)
+        assert hit is not None and os.path.normcase(hit) == os.path.normcase(folder / entry), command
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Python on Windows reads USERPROFILE for `~`; Git Bash reads HOME")
+@pytest.mark.parametrize("command,home,config_under,caught", [
+    ('rm "$HOME/lhc/config.yaml"', "windows", "home", True),
+    ('rm "$HOME/lhc/config.yaml"', "git-bash", "home", True),
+    ("rm ~/lhc/config.yaml", "windows", "home", True),
+    ("rm ~/lhc/config.yaml", None, "profile", True),
+    ("rm ~/lhc/config.yaml", "windows", "profile", False),
+], ids=["HOME-set", "HOME-set-as-git-bash-spells-it", "tilde-HOME-set", "tilde-HOME-unset", "tilde-HOME-elsewhere"])
+def test_on_windows_home_is_the_folder_git_bash_expands(command, home, config_under, caught, proj, tmp_path,
+                                                         fake_home, monkeypatch):
+    """`$HOME` and `~` in a shell command are HOME when it is set, USERPROFILE only when it is not."""
+    folders = {"profile": fake_home((tmp_path / "profile").resolve()), "home": (tmp_path / "home").resolve()}
+    folder = folders[config_under] / "lhc"
+    folder.mkdir(parents=True)
+    (folder / "config.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("LOCALHARNESS_HOME", str(folder))
+    if home is None:
+        monkeypatch.delenv("HOME", raising=False)
+    else:
+        monkeypatch.setenv("HOME", str(folders["home"]) if home == "windows" else spelled(folders["home"], "/c/"))
+    ctx = _gate(tmp_path, proj, "unattended", _never).context()
+
+    assert (verdict.harness_config_target("bash_exec", {"command": command}, ctx, SETTINGS) is not None) is caught

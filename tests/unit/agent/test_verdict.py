@@ -8,6 +8,7 @@ smoke test drives the real classifier under ``importorskip``.
 from __future__ import annotations
 
 import dataclasses
+import os
 import sys
 import types
 from pathlib import Path
@@ -34,6 +35,7 @@ from localharness.agent.verdict import (
     evaluate,
     narrow_boundary,
 )
+from tests.unit.git_bash_support import spelled
 
 SETTINGS = GateSettings()
 ALL_MODES = ("guarded", "trusted", "read-only", "unattended")
@@ -247,6 +249,38 @@ def test_workspace_protected_names_match_at_any_depth(ws, relative):
     assert result.verdict is Verdict.ASK
     assert result.request.klass == "protected-path"
     assert result.request.grantable is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash's own spelling of a drive and of the temp folder")
+@pytest.mark.parametrize("case", ["/c/", "/C/", "/proc/cygdrive/c/", "/tmp/", "/./c/", "/../c/", "/proc/./cygdrive/c/",
+                                  "/proc/cygdrive//c/", "/tmp/../c/", "/proc/cygdrive/C/"])
+def test_a_git_bash_drive_spelling_is_judged_where_git_bash_writes(ws, case):
+    """`/c/...`, `/C/...` and `/proc/cygdrive/c/...` are drive C: to Git Bash and `/tmp` is the temp folder, also
+    through `.`, `..` and a doubled slash (`cygpath -w` gives `C:\\...` for each), so a shell write there is the
+    protected path or the workspace file it names, not a folder at the drive's root."""
+    protected = evaluate("bash_exec", {"command": f"echo x > {spelled(ws / '.git' / 'config', case)}"},
+                         SHELL_META, make_ctx(ws), SETTINGS)
+    inside = evaluate("bash_exec", {"command": f"echo x > {spelled(ws / 'notes.txt', case)}"},
+                      SHELL_META, make_ctx(ws), SETTINGS)
+
+    assert protected.verdict is Verdict.ASK and protected.request.klass == "protected-path"
+    assert inside.verdict is Verdict.ALLOW
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Python's `~` is USERPROFILE on Windows, Git Bash's is HOME")
+def test_on_windows_both_homes_stay_protected(ws, tmp_path, monkeypatch):
+    """With HOME (Git Bash's home) and USERPROFILE (Python's) apart, `.ssh` is protected under both."""
+    home, profile = Path(os.environ["HOME"]), (tmp_path / "profile").resolve()
+    profile.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    ctx = make_ctx(ws)
+
+    for folder in (home, profile):
+        keys = (folder / ".ssh" / "authorized_keys").as_posix()
+        for tool, params, meta in (("bash_exec", {"command": f"echo x > {keys}"}, SHELL_META),
+                                   ("write", {"path": keys, "content": "x"}, WRITE_META)):
+            result = evaluate(tool, params, meta, ctx, SETTINGS)
+            assert result.verdict is Verdict.ASK and result.request.klass == "protected-path", (folder, tool)
 
 
 def test_home_protected_paths_are_ungrantable(ws):

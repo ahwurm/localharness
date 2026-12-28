@@ -22,6 +22,7 @@ from localharness.agent.gate_types import (
     review_wait_s,
 )
 from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
+from localharness.tools.builtin.paths import git_bash_path
 
 HELD_FALLBACK = "it needs your approval"
 HELD_FALLBACK_LONG = "The harness has no longer explanation for this kind of call."
@@ -263,7 +264,7 @@ def change_text(
     if request.tool_name == "edit" and not isinstance(old_string, str):
         return "", ""
     try:
-        target = Path(path).expanduser()
+        target = Path(git_bash_path(path)).expanduser()  # the file the write or edit tool opens
     except RuntimeError:
         target = Path(path)
     text, refusal = _read(target if target.is_absolute() else Path(workspace) / target, secret)

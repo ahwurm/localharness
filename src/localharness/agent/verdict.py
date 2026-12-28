@@ -70,6 +70,7 @@ from localharness.config.paths import CANDIDATE_NAMES, RUN_DIR_NAME, WORKSPACE_D
 from localharness.core.run_folder import SCRATCH_VAR, TMP_DIR, TMP_VAR
 from localharness.core.sanitize import one_line
 from localharness.tools.base import GateFamily
+from localharness.tools.builtin.paths import git_bash_home, git_bash_path
 
 GrantLookup = Callable[[Path, str, str], Optional[Grant]]
 """``(workspace, klass, key) -> Grant | None`` — ``config.grants.GrantStore.lookup`` in
@@ -503,7 +504,30 @@ def _bad_string_param(params: dict, names: tuple[str, ...]) -> Optional[str]:
     return None
 
 
-def _resolve(target: str, anchor: Optional[Path]) -> Optional[Path]:
+def _typed_text(target: str, *, tool: bool) -> str:
+    """A typed target spelled as the file it names, the one place a target is read: on Windows Git
+    Bash's ``/c/...`` is drive C: (:func:`~localharness.tools.builtin.paths.git_bash_path`), and a
+    shell word's leading ``~`` is Git Bash's home (:func:`~localharness.tools.builtin.paths.git_bash_home`);
+    a file tool's (``tool``), and any ``~`` off Windows, is left to ``expanduser``, as the tool reads it.
+    ``tool`` has no default here or in the helpers built on this, so every call site says which it reads."""
+    text = git_bash_path(target)
+    if not tool and (text == "~" or text.startswith("~/")) and (home := git_bash_home()) is not None:
+        return home + text[1:]
+    return text
+
+
+def _placed(target: str, anchor: Optional[Path], *, tool: bool) -> Optional[Path]:
+    """`target` read (:func:`_typed_text`, then ``expanduser``) and placed against `anchor`, nothing
+    resolved; None when it cannot be placed. Raises what ``expanduser`` raises."""
+    if any(ch in target for ch in UNRESOLVABLE_TARGET_CHARS):
+        return None
+    path = Path(_typed_text(target, tool=tool)).expanduser()
+    if path.is_absolute():
+        return path
+    return None if anchor is None else Path(anchor) / path
+
+
+def _resolve(target: str, anchor: Optional[Path], *, tool: bool) -> Optional[Path]:
     """Realpath a write target, or None when it cannot be resolved (PRD §3.2 step 8).
 
     ``anchor`` is the directory a RELATIVE target resolves against — the directory the call will
@@ -513,16 +537,11 @@ def _resolve(target: str, anchor: Optional[Path]) -> Optional[Path]:
     ``expanduser`` runs BEFORE the absoluteness test, so a target the classifier already joined
     onto a ``cd`` (``~/.ssh/authorized_keys``) is recognised as absolute and never gets the anchor
     prepended. A target holding a variable, glob or substitution resolves to None — outside.
+    ``tool`` says the target is a file tool's argument, not a shell word (:func:`_typed_text`).
     """
-    if any(ch in target for ch in UNRESOLVABLE_TARGET_CHARS):
-        return None
     try:
-        path = Path(target).expanduser()
-        if not path.is_absolute():
-            if anchor is None:
-                return None
-            path = Path(anchor) / path
-        return path.resolve()
+        path = _placed(target, anchor, tool=tool)
+        return None if path is None else path.resolve()
     except (OSError, ValueError, RuntimeError):
         # RuntimeError: `~+`, `~-` and `~unknownuser` name a directory only the shell knows ("Could not determine
         # home directory"). Unresolvable, so outside, not a crash that the gate would turn into an unexplained
@@ -551,7 +570,7 @@ def _shell_anchor(tool_name: str, params: dict, ctx: GateContext) -> Optional[Pa
     raw = params.get(name)
     if not isinstance(raw, str) or not raw.strip():
         return Path(ctx.workspace)
-    return _resolve(raw, Path(ctx.workspace))
+    return _resolve(raw, Path(ctx.workspace), tool=True)
 
 
 def _within(base: Optional[Path], path: Path) -> bool:
@@ -653,11 +672,14 @@ unit path does the same)."""
 
 def _home_protected_bases(raw: str) -> list[Path]:
     """The resolved base paths one ``protected_paths_home`` entry guards, read at evaluation time: the
-    ``~`` form, plus the same entry below ``$XDG_CONFIG_HOME`` / ``$XDG_DATA_HOME`` when its prefix is
+    ``~`` form under Python's home and, where the shell's differs (Windows with HOME set elsewhere), under
+    that one too, plus the same entry below ``$XDG_CONFIG_HOME`` / ``$XDG_DATA_HOME`` when its prefix is
     ``~/.config/`` / ``~/.local/share/`` and the variable is set to an ABSOLUTE path (an empty or relative
     value is ignored, as the XDG specification says). The settings stay the one list: nothing here is a
     second table of directories, so a layer that tightens the list is followed under the variable too."""
     forms = [raw]
+    if (shell := _typed_text(raw, tool=False)) not in (raw, os.path.expanduser(raw)):
+        forms.append(shell)  # Windows, HOME set elsewhere: the entry under Git Bash's home is guarded too
     for prefix, variable in _XDG_HOME_TWINS:
         root = os.environ.get(variable, "")
         if raw.startswith(prefix) and root and os.path.isabs(root):
@@ -810,12 +832,12 @@ def _removal_hit(
     if directory_lost and not absolute:
         return f"({raw}, unresolved)" if any(c in protected_names for c in comps) else None
     if not tainted:
-        resolved = _resolve(raw, anchor)
+        resolved = _resolve(raw, anchor, tool=False)
         if resolved is None:
             return f"({raw}, unresolved)" if any(c in protected_names for c in comps) else None
         return f"({resolved})" if _protected_config_entry(resolved, ctx, settings) else None
     first = tainted[0]
-    base = _resolve(str(PurePosixPath(*comps[:first])), anchor) if first else None
+    base = _resolve(str(PurePosixPath(*comps[:first])), anchor, tool=False) if first else None
     if base is None:
         # Genuinely unknown base: a literal `.localharness` followed by something that could be an entry.
         for index, comp in enumerate(comps):
@@ -857,7 +879,7 @@ def _removal_asks(
     def _add(raw: str, lost: bool, verb: str = "deletes") -> None:
         hit = _removal_hit(raw, lost, anchor, ctx, settings)
         if hit is not None:
-            resolved = None if lost else _resolve(raw, anchor)
+            resolved = None if lost else _resolve(raw, anchor, tool=False)
             kind = (resolved is not None and _protected(resolved, ctx, settings)) or "the harness's config"
             asks.append(_ask_record(
                 "protected-path", raw,
@@ -895,14 +917,14 @@ def _move_asks(segments, anchor: Optional[Path], ctx: GateContext, command: str,
         if _RUN_VARIABLE.search(destination):
             into = True
         else:
-            into = any((place := _resolve(raw, anchor)) is not None and _within(ctx.run, place)
+            into = any((place := _resolve(raw, anchor, tool=False)) is not None and _within(ctx.run, place)
                        for raw in (destination, *segment.write_targets)) or (
                 segment.unresolvable_write and cd_names_run)
         if not into:
             continue
         for source in segment.removal_targets:
             place = None if source == "{}" else (_run_spelled(source, ctx) if held else None) or (
-                None if segment.unresolvable_removal else _resolve(source, anchor))
+                None if segment.unresolvable_removal else _resolve(source, anchor, tool=False))
             if place is None or not _within(ctx.run, place):
                 asks.append(_ask_record(
                     "shell-destructive", source, MOVE_INTO_RUN_REASON.format(source=source),
@@ -1242,8 +1264,8 @@ def _run_spelled(target: str, ctx: GateContext) -> Optional[Path]:
     if match is None or ctx.scratch is None or ctx.run is None:
         return None
     base = ctx.scratch if SCRATCH_VAR in (match[1], match[2]) else Path(ctx.run) / TMP_DIR
-    spelled = _resolve(str(base) + target[match.end():], None)
-    return spelled if spelled is not None and _within(_resolve(str(base), None), spelled) else None
+    spelled = _resolve(str(base) + target[match.end():], None, tool=False)
+    return spelled if spelled is not None and _within(_resolve(str(base), None, tool=False), spelled) else None
 
 
 def _private_parts(path: Path, ctx: GateContext) -> Optional[tuple[str, ...]]:
@@ -1428,11 +1450,11 @@ def _no_trace_reason(word: str, place: Optional[Path], ctx: GateContext, removal
 
 
 def _private_deny(
-    targets: Iterable[tuple[str, bool]], anchor: Optional[Path], ctx: GateContext
+    targets: Iterable[tuple[str, bool]], anchor: Optional[Path], ctx: GateContext, *, tool: bool
 ) -> Optional[VerdictResult]:
     """DENY for the first ``(target, is_removal)`` that lands in harness state or another session's run folder, in every mode and ahead of every ask."""
     for raw, removal in targets:
-        for path in _named_file(raw, anchor):
+        for path in _named_file(raw, anchor, tool=tool):
             if not removal and under_downloads(path):
                 return VerdictResult(Verdict.DENY, DOWNLOADS_MCP_WRITE_REASON if under_downloads(path, ("mcp",)) else DOWNLOADS_WRITE_REASON)
             reason = _private_reason(path, ctx, removal)
@@ -1469,7 +1491,7 @@ def _link_sources(segment: ShellSegment, anchor: Optional[Path]) -> Iterable[str
             link = segment.write_targets[index if ops.into and index < len(segment.write_targets) else 0]
             if ops.destination is None:
                 folder = ""
-            elif ops.into or not ((place := _resolve(link, anchor)) is not None and place.is_dir()):
+            elif ops.into or not ((place := _resolve(link, anchor, tool=False)) is not None and place.is_dir()):
                 folder = posixpath.dirname(link)
             else:
                 folder = link
@@ -1505,10 +1527,10 @@ def _evaluate_write(
         )], salient="")
     raw = _write_target(tool_name, params)
     if raw:
-        denied = _private_deny(((raw, False),), Path(ctx.workspace), ctx) or _run_text_deny((raw,), ctx)
+        denied = _private_deny(((raw, False),), Path(ctx.workspace), ctx, tool=True) or _run_text_deny((raw,), ctx)
         if denied is not None:
             return denied
-    target = ((raw, _resolve(raw, ctx.workspace)),) if raw else ((MISSING_TARGET_DISPLAY, None),)
+    target = ((raw, _resolve(raw, ctx.workspace, tool=True)),) if raw else ((MISSING_TARGET_DISPLAY, None),)
     salient = raw or ""
     asks = _target_asks(ctx, settings, target, "edits")
     if not asks and not ctx.has_review_surface:
@@ -1573,7 +1595,7 @@ def _auto_blacklisted(
     if boundary is None:
         return signature
     for raw in segment.destructive_targets:
-        resolved = _resolve(raw, anchor)
+        resolved = _resolve(raw, anchor, tool=False)
         if resolved is None or _protected(resolved, ctx, settings):
             return signature
         if not _within(Path(boundary), resolved):
@@ -1600,12 +1622,12 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
     found: list[tuple[Path, str, int]] = []
     words = (segment.program or segment.argv[0], *segment.argv[1:])
     for position, word in enumerate(words):
-        path = _resolve(word, anchor)
+        path = _resolve(word, anchor, tool=False)
         if path is None:
             continue
         # Judged where it resolves, else by its own entry: a symlink in the tools folder to a file
         # elsewhere is still a tool script (resolving first let it run as an ordinary command).
-        named = path if _within(root, path) else _entry(word, anchor)
+        named = path if _within(root, path) else _entry(word, anchor, tool=False)
         try:
             is_script = named is not None and (named is path or _within(entry_root, named)) \
                 and path.is_file()
@@ -1617,18 +1639,12 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
     return found
 
 
-def _entry(target: str, anchor: Optional[Path]) -> Optional[Path]:
+def _entry(target: str, anchor: Optional[Path], *, tool: bool) -> Optional[Path]:
     """`target` as written — `~` expanded, placed against `anchor`, normalised — with NO symlink
     followed: the directory entry a command names. None when it cannot be placed."""
-    if any(ch in target for ch in UNRESOLVABLE_TARGET_CHARS):
-        return None
     try:
-        path = Path(target).expanduser()
-        if not path.is_absolute():
-            if anchor is None:
-                return None
-            path = Path(anchor) / path
-        return Path(os.path.abspath(path))
+        path = _placed(target, anchor, tool=tool)
+        return None if path is None else Path(os.path.abspath(path))
     except (OSError, ValueError):
         return None
 
@@ -1640,7 +1656,7 @@ def _run_paths(segment, anchor: Optional[Path], settings: GateSettings) -> list[
     words = [segment.program or segment.argv[0]]
     if Path(segment.argv[0]).name in settings.interpreter_commands or segment.argv[0] in ("source", "."):
         words += segment.argv[1:2]
-    return [path for word in words if (path := _resolve(word, anchor)) is not None]
+    return [path for word in words if (path := _resolve(word, anchor, tool=False)) is not None]
 
 
 def _evaluate_shell(
@@ -1668,12 +1684,12 @@ def _evaluate_shell(
 
     anchor = _shell_anchor(tool_name, params, ctx)
     words = tuple(_shell_words(classified.segments, anchor))
-    denied = _private_deny(((w, kind == "removal") for w, kind in words if kind in ("write", "removal")), anchor, ctx
-                           ) or _run_text_deny((w for w, _ in words), ctx
+    denied = _private_deny(((w, kind == "removal") for w, kind in words if kind in ("write", "removal")), anchor, ctx,
+                           tool=False) or _run_text_deny((w for w, _ in words), ctx
                            ) or _own_cli_denies(classified.segments, command, settings)
     if denied is None and ctx.leaves_no_trace:
         reason = next((r for w, kind in words if kind != "source"
-                       and (r := _no_trace_reason(w, _resolve(w, anchor), ctx, named=True))), None)
+                       and (r := _no_trace_reason(w, _resolve(w, anchor, tool=False), ctx, named=True))), None)
         denied = reason and VerdictResult(Verdict.DENY, reason)
     if denied is not None:
         return denied
@@ -1701,7 +1717,7 @@ def _evaluate_shell(
     held = ctx.scratch is not None and _run_variables_held(command, classified.segments)
     asks += _target_asks(ctx, settings, tuple(
         (target, (_run_spelled(target, ctx) if held else None)
-         or (None if segment.unresolvable_write else _resolve(target, anchor)))
+         or (None if segment.unresolvable_write else _resolve(target, anchor, tool=False)))
         for segment in classified.segments
         for target in segment.write_targets
     ), "runs a command that changes")
@@ -1894,16 +1910,17 @@ def _first_string(params: dict) -> str:
 
 # --------------------------------------------------------- the harness's own settings files
 
-def _named_file(raw: str, anchor: Optional[Path]) -> tuple[Path, ...]:
+def _named_file(raw: str, anchor: Optional[Path], *, tool: bool) -> tuple[Path, ...]:
     """Where a target lands: its realpath (a symlink TO a settings file is caught) and the
     directory entry it names (a settings file kept elsewhere through a symlink is caught too, and
     `mv` or `ln -sf` replace the entry itself). Empty when it cannot be resolved."""
-    real = _resolve(raw, anchor)
-    if real is None:
+    try:
+        path = _placed(raw, anchor, tool=tool)
+        real = None if path is None else path.resolve()
+    except (OSError, ValueError, RuntimeError):
         return ()
-    path = Path(raw).expanduser()
-    if not path.is_absolute():
-        path = Path(anchor) / path  # type: ignore[arg-type] — _resolve placed it, so anchor is set
+    if path is None or real is None:
+        return ()
     try:
         return real, path.parent.resolve() / path.name
     except (OSError, ValueError, RuntimeError):
@@ -1928,10 +1945,11 @@ _SERVER_NAMED = {"curl": ("-J", "--remote-header-name"),
 
 def _expand_home(raw: str) -> str:
     """A leading `$HOME` or `${HOME}` as the shell `bash_exec` starts would expand it — that shell
-    inherits this process's environment. Every other variable stays unexpanded, so unresolvable."""
+    inherits this process's environment, and on Windows it is Git Bash, whose home is HOME when it is set
+    (:func:`~localharness.tools.builtin.paths.git_bash_home`). Every other variable stays unexpanded, so unresolvable."""
     for var in ("${HOME}", "$HOME"):
         if raw == var or raw.startswith(var + "/"):
-            return os.path.expanduser("~") + raw[len(var):]
+            return (git_bash_home() or os.path.expanduser("~")) + raw[len(var):]
     return raw
 
 
@@ -2007,7 +2025,8 @@ def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settin
             return None
         folders: list[tuple[str, Optional[tuple[str, ...]]]] = []
         removed: list[str] = []
-        if tool_name in WRITE_TOOL_PATH_PARAMS:
+        tool = tool_name in WRITE_TOOL_PATH_PARAMS  # a file tool's `~` is Python's, a shell word's the shell's
+        if tool:
             raw = params.get(WRITE_TOOL_PATH_PARAMS[tool_name])
             targets = [raw] if isinstance(raw, str) and raw.strip() else []
             anchor: Optional[Path] = Path(ctx.workspace)
@@ -2034,17 +2053,17 @@ def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settin
         config_dirs = {str(folder).casefold() for folder in _config_dirs(ctx)}
         sign_ins = tuple(f"{folder}{os.sep}{name}" for folder in config_dirs for name in HARNESS_CONFIG_FOLDERS)
         hit = next((p for raw in [*removed, *targets, *(r for r, _ in folders)]
-                    if (p := _sign_in_hit(raw, anchor, sign_ins)) is not None), None)
+                    if (p := _sign_in_hit(raw, anchor, sign_ins, tool=tool)) is not None), None)
         if hit is not None:
             return hit
         for raw in targets:
-            for path in _named_file(raw, anchor):
+            for path in _named_file(raw, anchor, tool=tool):
                 if path.name.casefold() in HARNESS_CONFIG_FILES and (
                         str(path.parent).casefold() in config_dirs
                         or path.parent.name.casefold() == WORKSPACE_DIR_NAME):
                     return path
         for raw, names in folders:
-            for path in _named_file(raw, anchor):
+            for path in _named_file(raw, anchor, tool=tool):
                 if str(path).casefold() in config_dirs or path.name.casefold() == WORKSPACE_DIR_NAME:
                     if names is None:
                         return path  # an unpack or a server-named download: not known in advance
@@ -2067,17 +2086,17 @@ def _cwd_hit(anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path
     return anchor if here and (_at_or_below(Path(here), sign_ins) or here in map(os.path.dirname, sign_ins)) else None
 
 
-def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...]) -> Optional[Path]:
+def _sign_in_hit(raw: str, anchor: Optional[Path], sign_ins: tuple[str, ...], *, tool: bool) -> Optional[Path]:
     """The path a target names at or below a sign-in folder, a wildcard or a variable cut to its literal part."""
-    cut = re.search(r"[*?\[{$]", raw := os.path.expanduser(_expand_home(raw)))
+    cut = re.search(r"[*?\[{$]", raw)
     if cut is None:
-        return next((p for p in _named_file(raw, anchor) if _at_or_below(p, sign_ins)), None)
+        return next((p for p in _named_file(raw, anchor, tool=tool) if _at_or_below(p, sign_ins)), None)
     if not (literal := raw[:cut.start()]):
         return None if raw[0] == "$" else _cwd_hit(anchor, sign_ins)
-    if anchor is None and not os.path.isabs(literal):
+    head, tail = os.path.split(literal)  # the folder is read as every target is; the partial name after it is kept
+    if (place := _placed(head or ".", anchor, tool=tool)) is None:
         return None
-    head, tail = os.path.split(os.path.join(anchor or "", literal))
-    text = os.path.join(os.path.realpath(head), tail)
+    text = os.path.join(os.path.realpath(place), tail)
     if _at_or_below(Path(text.casefold()), sign_ins):
         return Path(text)
     return next((Path(folder) for folder in sign_ins if folder.startswith(text.casefold())), None)
@@ -2100,7 +2119,7 @@ def _shell_paths(
     written: list[Path] = []
     for segment in classify_shell(command, settings).segments:
         for word in (*segment.argv, *segment.read_targets):
-            path = _resolve(word, anchor)
+            path = _resolve(word, anchor, tool=False)
             if path is not None and path.parts[-2:] != DOWNLOADS:
                 read.append(path)
             elif path is None and folder in word:
@@ -2108,7 +2127,7 @@ def _shell_paths(
             elif path is None and anchor is not None and under_downloads(anchor):
                 read.append(anchor)
         if not segment.unresolvable_write:
-            written += [p for t in segment.write_targets if (p := _resolve(t, anchor)) is not None]
+            written += [p for t in segment.write_targets if (p := _resolve(t, anchor, tool=False)) is not None]
     return read, written
 
 
@@ -2120,7 +2139,7 @@ def call_paths(
         read = [Path(p) for p in (metadata or {}).get("paths", ())]
         written: list[Path] = []
         if tool_name in WRITE_TOOL_PATH_PARAMS and (raw := _write_target(tool_name, params)):
-            written += [p for p in (_resolve(raw, Path(ctx.workspace)),) if p is not None]
+            written += [p for p in (_resolve(raw, Path(ctx.workspace), tool=True),) if p is not None]
         elif tool_name in SHELL_COMMAND_PARAMS and isinstance(command := params.get("command"), str):
             shell_read, shell_written = _shell_paths(command, params, ctx, settings)
             read, written = read + shell_read, written + shell_written

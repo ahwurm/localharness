@@ -1,12 +1,24 @@
 """Unit tests for tools package: base types, registry, Pydantic dispatch, and built-ins."""
 import asyncio
 import os
+import subprocess
+import sys
 import pytest
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from localharness.agent.card import SECRET_REFUSAL, change_text
+from localharness.agent.gate_types import GateSettings, PermissionRequest
+from localharness.agent.taint import DOWNLOADS, under_downloads
+from localharness.agent.verdict import GateContext, call_paths
 from localharness.config.models import ToolConfig
+from localharness.tools.builtin import builtin_tools, paths
+from localharness.tools.builtin.glob_tool import GlobTool
+from localharness.tools.builtin.paths import git_bash_path, resolve_user_path
+from localharness.tools.secret_files import is_secret
+from tests.unit.git_bash_support import spelled
 from localharness.tools import (
     Tool,
     ToolProtocol,
@@ -1374,6 +1386,93 @@ def test_resolve_user_path_maps_posix_tmp_to_os_tempdir():
     assert resolve_user_path("/tmp") == tmp
     assert resolve_user_path("C:/Windows") == Path("C:/Windows").resolve()
     assert resolve_user_path("some/rel/dir").is_absolute()
+
+
+_WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Git Bash's spelling; elsewhere an ordinary folder")
+
+
+@_WINDOWS_ONLY
+def test_resolve_user_path_reads_a_git_bash_drive_as_the_drive():
+    """Windows: `/c/...` and `/proc/cygdrive/c/...` are drive C: to git-bash, so the file tools write where bash would."""
+    assert resolve_user_path("/c/Windows") == Path("C:/Windows").resolve()
+    assert resolve_user_path("/C/Windows") == Path("C:/Windows").resolve()
+    assert resolve_user_path("/proc/cygdrive/c/Windows") == Path("C:/Windows").resolve()
+    assert resolve_user_path("/c") == Path("C:/").resolve()
+    assert resolve_user_path("/cc/x") == Path("/cc/x").resolve()
+    assert resolve_user_path("/c\\Windows") == Path("C:/Windows").resolve()  # after a leading `/`, bash reads a backslash as a slash
+    assert git_bash_path("//c/x") == "//c/x" and git_bash_path("/\\c\\x") == "/\\c\\x"  # UNC, as in bash
+
+
+_PATH_PARAMS = ("path", "base_dir", "working_dir")
+"""The parameter names under which a built-in tool takes a file or folder path."""
+
+
+class _Resolved(Exception):
+    """Stops a tool right after it read its path: nothing is written, read or run."""
+
+
+@pytest.mark.parametrize("spelling", ["C:/", pytest.param("/c/", marks=_WINDOWS_ONLY), pytest.param("/C/", marks=_WINDOWS_ONLY),
+                                      pytest.param("/proc/cygdrive/c/", marks=_WINDOWS_ONLY), "/tmp/", "~/"])
+async def test_the_gate_reads_every_file_tools_path_where_the_tool_resolves_it(spelling, tmp_path, fake_home, monkeypatch):
+    """One table of spellings, every built-in tool that takes a path: the tool resolves it through the shared
+    reader, to the file the gate judges for a file tool's path. A `~` is Python's for both, HOME set elsewhere."""
+    fake_home((tmp_path / "profile").resolve(), clear_overrides=False)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))  # on Windows Git Bash's home, not a tool's
+    folder = Path(os.path.expanduser("~")).resolve() if spelling == "~/" else tmp_path.resolve()
+    (folder / "f.txt").write_text("x", encoding="utf-8")
+    raw = f"{spelled(folder, spelling)}/f.txt"
+    ctx = GateContext(workspace=tmp_path, boundary=tmp_path, grants=lambda *a: None, has_review_surface=True, mode="guarded")
+    gate = call_paths("write", {"path": raw, "content": "x"}, None, ctx, GateSettings())[1]
+    assert gate == (folder / "f.txt",)
+
+    read: list[Path] = []
+
+    def spy(path: str) -> Path:
+        read.append(paths.resolve_user_path(path))
+        raise _Resolved
+
+    tools = [(tool, name) for tool in builtin_tools(lambda: 10_000)
+             for name in _PATH_PARAMS if name in tool.info().parameters["properties"]]
+    assert {tool.info().name for tool, _ in tools} >= {"read", "write", "edit", "grep", "glob", "load_document", "bash_exec"}
+    for tool, name in tools:
+        with pytest.MonkeyPatch.context() as spies:
+            spies.setattr(sys.modules[type(tool).__module__], "resolve_user_path", spy)  # fails if the tool skips the reader
+            read.clear()
+            await tool.run(**{**{n: "x" for n in tool.info().parameters.get("required", ())}, name: raw})
+        assert read == list(gate), tool.info().name
+
+    listed = await GlobTool().run(pattern=raw)  # an absolute pattern's anchor is a path too
+    assert [os.path.normcase(line) for line in listed.output.splitlines()] == [os.path.normcase(str(folder / "f.txt"))]
+
+
+@pytest.mark.parametrize("spelling", ["C:/", pytest.param("/c/", marks=_WINDOWS_ONLY),
+                                      pytest.param("/proc/cygdrive/c/", marks=_WINDOWS_ONLY)])
+def test_the_card_and_the_saved_page_mark_read_a_typed_path_as_the_file_tools_do(spelling, tmp_path):
+    """The other readers of a path the model typed, the approval card (its diff, and its secret check through
+    `is_secret`) and the saved-page mark on a read (`under_downloads`), give the answer `C:/...` gets."""
+    folder = tmp_path.resolve()
+    typed = spelled(folder, spelling)
+    (folder / "notes.txt").write_text("old\n", encoding="utf-8")
+    (folder / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    page = folder.joinpath(*DOWNLOADS, "page.md")
+    page.parent.mkdir(parents=True)
+    page.write_text("x", encoding="utf-8")
+
+    def card(name: str) -> tuple[str, str]:
+        request = PermissionRequest(tool_name="write", tool_params={"path": f"{typed}/{name}", "content": "new\n"},
+                                    klass="edit-outside", key="write", grantable=True, reason="r", display="d")
+        return change_text(request, folder, lambda text: text, partial(is_secret, settings=GateSettings(), workspace=folder))
+
+    assert card("notes.txt")[0] == "+1 −1 lines"  # the file was read, not taken for a new one
+    assert SECRET_REFUSAL in card(".env")[1]
+    assert under_downloads(f"{typed}/{'/'.join(DOWNLOADS)}/page.md")
+
+
+def test_the_file_tools_reader_imports_ahead_of_the_gate_that_imports_it():
+    """The gate imports the file tools' reader, so the reader loads nothing of the harness when it is imported:
+    a tool module imported first, in a fresh interpreter, loads."""
+    subprocess.run([sys.executable, "-c", "import localharness.tools.builtin.read_tool"], check=True, timeout=120)
 
 
 def test_find_bash_rejects_wsl_stub(monkeypatch):

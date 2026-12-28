@@ -14,7 +14,7 @@ import os
 
 from localharness.agent.context import ContentStore
 from localharness.agent.taint import under_downloads
-from localharness.tools.builtin.paths import FileTooLarge, read_user_file
+from localharness.tools.builtin.paths import FileTooLarge, read_user_file, resolve_user_path
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
 _MAX_DOC_BYTES = 50 * 1024 * 1024  # 50MB sanity cap
@@ -50,7 +50,10 @@ class LoadDocumentTool(Tool):
         )
 
     async def _execute(self, path: str) -> ToolResult:
-        p = os.path.expanduser(path)
+        try:
+            p = resolve_user_path(path)
+        except RuntimeError:  # `~name` with no such user, which `expanduser` alone left as written
+            return self.err(f"No file at '{path}'.", error_type="not_found")
         if not os.path.isfile(p):
             return self.err(f"No file at '{path}'.", error_type="not_found")
         try:
