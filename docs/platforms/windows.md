@@ -73,6 +73,13 @@ CI runs the test suite on Windows, on Python 3.14, for every change. When it fir
 that cannot be imported and 1,374 tests that fail, the only failures allowed. Anyone may delete a line whose test now passes; only the owner adds lines. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
+A security triage of the 1,461 entries found 555 that might test a protection, and 17 of those do not. Of the other 538:
+291 fail because the test assumes Linux (shell path spelling, FIFOs, user ids, encodings, the console), and the product does
+the right thing. 216 test features that exist only on Linux or macOS and are refused or absent on Windows. 25 cover protections
+that are weaker on Windows than on Linux and are being worked on. 5 are fixed by a pending change to how the gate reads Git Bash paths.
+1 is undetermined. The other 906 entries (model-server launch and units, autostart, init and import, procfs, help-text drift,
+CRLF and encoding output) were not triaged line by line.
+
 | Do this | It should | This broke before |
 |---|---|---|
 | Install the new build and run `localharness --version` | Print the version, with no traceback | 0.38.0 to 0.41.0 (#182) |
