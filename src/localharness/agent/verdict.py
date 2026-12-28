@@ -2021,7 +2021,8 @@ def harness_config_target(tool_name: str, params: dict, ctx: GateContext, settin
             for segment in classify_shell(command, settings).segments:
                 targets += [*segment.write_targets, *segment.destructive_targets]
                 if not segment.read_only:  # a plain `rm` deletes, though it is not flagged
-                    targets += destructive_targets(segment.signature, segment.argv, settings) or []
+                    deleted = destructive_targets(segment.signature, segment.argv, settings) or []
+                    targets += [*deleted, *(segment.removal_targets if deleted else ())]  # as typed, and joined onto a `cd` before it
                 removed += removal_operands(segment.signature, segment.argv)
                 folders += _into_folder_writes(segment)
             targets = [_expand_home(t) for t in targets]
