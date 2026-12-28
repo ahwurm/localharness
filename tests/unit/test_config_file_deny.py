@@ -87,13 +87,13 @@ BLOCKED = {
     "shell-redirect-in-the-project": lambda g, p: (
         "bash_exec", {"command": "echo x > .localharness/overrides.yaml", "working_dir": str(p)},
         p / ".localharness/overrides.yaml"),
-    "shell-rm": lambda g, p: ("bash_exec", {"command": f"rm {g / 'config.yaml'}"}, g / "config.yaml"),
-    "shell-tee": lambda g, p: ("bash_exec", {"command": f"tee {g / 'config.yaml'}"}, g / "config.yaml"),
-    "shell-truncate": lambda g, p: ("bash_exec", {"command": f"truncate -s0 {g / 'overrides.yaml'}"},
+    "shell-rm": lambda g, p: ("bash_exec", {"command": f"rm {(g / 'config.yaml').as_posix()}"}, g / "config.yaml"),
+    "shell-tee": lambda g, p: ("bash_exec", {"command": f"tee {(g / 'config.yaml').as_posix()}"}, g / "config.yaml"),
+    "shell-truncate": lambda g, p: ("bash_exec", {"command": f"truncate -s0 {(g / 'overrides.yaml').as_posix()}"},
                                     g / "overrides.yaml"),
-    "shell-sed-in-place": lambda g, p: ("bash_exec", {"command": f"sed -i s/a/b/ {g / 'overrides.yaml'}"},
+    "shell-sed-in-place": lambda g, p: ("bash_exec", {"command": f"sed -i s/a/b/ {(g / 'overrides.yaml').as_posix()}"},
                                         g / "overrides.yaml"),
-    "shell-cp-after-cd": lambda g, p: ("bash_exec", {"command": f"cd {g} && cp /tmp/x overrides.yaml"},
+    "shell-cp-after-cd": lambda g, p: ("bash_exec", {"command": f"cd {g.as_posix()} && cp /tmp/x overrides.yaml"},
                                        g / "overrides.yaml"),
     "write-through-a-symlink": lambda g, p: ("write", {"path": str(p / "link.yaml"), "content": "x"},
                                              g / "config.yaml"),
@@ -146,7 +146,7 @@ async def test_a_config_file_kept_elsewhere_through_a_symlink_is_still_refused(m
     gate = _gate(tmp_path, proj, mode, _never)
 
     for tool, params in (("write", {"path": str(g / "config.yaml"), "content": "x"}),
-                         ("bash_exec", {"command": f"echo x > {g / 'config.yaml'}"})):
+                         ("bash_exec", {"command": f"echo x > {(g / 'config.yaml').as_posix()}"})):
         outcome = await _check(gate, tool, params)
         assert not outcome.allowed and "localharness components set" in outcome.reason, tool
 
@@ -157,21 +157,21 @@ async def test_a_config_file_kept_elsewhere_through_a_symlink_is_still_refused(m
 # server chooses, into the folder is refused as the folder (its contents are not known in advance).
 # `$HOME` paths are expanded. Each is refused in every mode, `unattended` included.
 INTO_THE_FOLDER = {
-    "cp-into-the-folder": lambda g, p, h: (f"cp /tmp/config.yaml {g}/", g / "config.yaml"),
-    "cp-into-the-folder-no-slash": lambda g, p, h: (f"cp /tmp/config.yaml {g}", g / "config.yaml"),
-    "mv-into-the-folder": lambda g, p, h: (f"mv /tmp/overrides.yaml {g}/", g / "overrides.yaml"),
-    "install-into-the-folder": lambda g, p, h: (f"install /tmp/config.yaml {g}", g / "config.yaml"),
-    "ln-into-the-folder": lambda g, p, h: (f"ln -sf /tmp/config.yaml {g}/", g / "config.yaml"),
-    "ln-target-directory": lambda g, p, h: (f"ln -sf -t {g} /tmp/config.yaml", g / "config.yaml"),
-    "ln-target-directory-in-a-cluster": lambda g, p, h: (f"ln -sft {g} /tmp/config.yaml",
+    "cp-into-the-folder": lambda g, p, h: (f"cp /tmp/config.yaml {g.as_posix()}/", g / "config.yaml"),
+    "cp-into-the-folder-no-slash": lambda g, p, h: (f"cp /tmp/config.yaml {g.as_posix()}", g / "config.yaml"),
+    "mv-into-the-folder": lambda g, p, h: (f"mv /tmp/overrides.yaml {g.as_posix()}/", g / "overrides.yaml"),
+    "install-into-the-folder": lambda g, p, h: (f"install /tmp/config.yaml {g.as_posix()}", g / "config.yaml"),
+    "ln-into-the-folder": lambda g, p, h: (f"ln -sf /tmp/config.yaml {g.as_posix()}/", g / "config.yaml"),
+    "ln-target-directory": lambda g, p, h: (f"ln -sf -t {g.as_posix()} /tmp/config.yaml", g / "config.yaml"),
+    "ln-target-directory-in-a-cluster": lambda g, p, h: (f"ln -sft {g.as_posix()} /tmp/config.yaml",
                                                          g / "config.yaml"),
-    "cp-target-directory-in-a-cluster": lambda g, p, h: (f"cp -rt {g} /tmp/overrides.yaml",
+    "cp-target-directory-in-a-cluster": lambda g, p, h: (f"cp -rt {g.as_posix()} /tmp/overrides.yaml",
                                                          g / "overrides.yaml"),
-    "cp-into-a-projects-folder": lambda g, p, h: (f"cp /tmp/config.yaml {p / '.localharness'}/",
+    "cp-into-a-projects-folder": lambda g, p, h: (f"cp /tmp/config.yaml {(p / '.localharness').as_posix()}/",
                                                   p / ".localharness" / "config.yaml"),
-    "wget-into-the-folder": lambda g, p, h: (f"wget -P {g} https://x.test/config.yaml",
+    "wget-into-the-folder": lambda g, p, h: (f"wget -P {g.as_posix()} https://x.test/config.yaml",
                                              g / "config.yaml"),
-    "curl-into-the-folder": lambda g, p, h: (f"curl --output-dir {g} -O https://x.test/overrides.yaml",
+    "curl-into-the-folder": lambda g, p, h: (f"curl --output-dir {g.as_posix()} -O https://x.test/overrides.yaml",
                                              g / "overrides.yaml"),
     "cp-to-home-dollar-path": lambda g, p, h: ("cp /tmp/x $HOME/.localharness/config.yaml",
                                                h / ".localharness" / "config.yaml"),
@@ -180,20 +180,20 @@ INTO_THE_FOLDER = {
     "redirect-to-braced-home": lambda g, p, h: ("echo x > ${HOME}/.localharness/overrides.yaml",
                                                 h / ".localharness" / "overrides.yaml"),
     # the folder itself: what lands there is not on the command line
-    "rsync-a-folders-contents": lambda g, p, h: (f"rsync -a /tmp/c/ {g}/", g),
-    "cp-a-folders-contents": lambda g, p, h: (f"cp -r /tmp/c/. {g}/", g),
-    "cp-no-target-directory": lambda g, p, h: (f"cp -rT /tmp/c {g}", g),
-    "tar-extract-into-the-folder": lambda g, p, h: (f"tar -xf a.tar -C {g}", g),
-    "tar-attached-directory": lambda g, p, h: (f"tar -xf a.tar -C{g}", g),
-    "tar-directory-long-form": lambda g, p, h: (f"tar --directory={g} -xf a.tar", g),
-    "tar-old-style-extract": lambda g, p, h: (f"tar xf a.tar -C {g}", g),
-    "bsdtar-extract": lambda g, p, h: (f"bsdtar -xf a.tar -C {g}", g),
-    "gtar-extract": lambda g, p, h: (f"gtar -xf a.tar --directory={g}", g),
-    "unzip-into-the-folder": lambda g, p, h: (f"unzip -o a.zip -d {g}", g),
-    "unzip-attached-directory": lambda g, p, h: (f"unzip -o a.zip -d{g}", g),
-    "7z-into-the-folder": lambda g, p, h: (f"7z x a.7z -o{g}", g),
-    "wget-server-named": lambda g, p, h: (f"wget --content-disposition -P {g} https://x.test/d", g),
-    "curl-server-named": lambda g, p, h: (f"curl --output-dir {g} -OJ https://x.test/d", g),
+    "rsync-a-folders-contents": lambda g, p, h: (f"rsync -a /tmp/c/ {g.as_posix()}/", g),
+    "cp-a-folders-contents": lambda g, p, h: (f"cp -r /tmp/c/. {g.as_posix()}/", g),
+    "cp-no-target-directory": lambda g, p, h: (f"cp -rT /tmp/c {g.as_posix()}", g),
+    "tar-extract-into-the-folder": lambda g, p, h: (f"tar -xf a.tar -C {g.as_posix()}", g),
+    "tar-attached-directory": lambda g, p, h: (f"tar -xf a.tar -C{g.as_posix()}", g),
+    "tar-directory-long-form": lambda g, p, h: (f"tar --directory={g.as_posix()} -xf a.tar", g),
+    "tar-old-style-extract": lambda g, p, h: (f"tar xf a.tar -C {g.as_posix()}", g),
+    "bsdtar-extract": lambda g, p, h: (f"bsdtar -xf a.tar -C {g.as_posix()}", g),
+    "gtar-extract": lambda g, p, h: (f"gtar -xf a.tar --directory={g.as_posix()}", g),
+    "unzip-into-the-folder": lambda g, p, h: (f"unzip -o a.zip -d {g.as_posix()}", g),
+    "unzip-attached-directory": lambda g, p, h: (f"unzip -o a.zip -d{g.as_posix()}", g),
+    "7z-into-the-folder": lambda g, p, h: (f"7z x a.7z -o{g.as_posix()}", g),
+    "wget-server-named": lambda g, p, h: (f"wget --content-disposition -P {g.as_posix()} https://x.test/d", g),
+    "curl-server-named": lambda g, p, h: (f"curl --output-dir {g.as_posix()} -OJ https://x.test/d", g),
     "unzip-into-home-dollar-folder": lambda g, p, h: ("unzip a.zip -d $HOME/.localharness",
                                                       h / ".localharness"),
 }
@@ -203,9 +203,8 @@ INTO_THE_FOLDER = {
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("case", sorted(INTO_THE_FOLDER))
 async def test_into_the_folder_and_home_shapes_are_refused_in_every_mode(case, mode, g, proj,
-                                                                        tmp_path, monkeypatch):
-    home = (tmp_path / "home").resolve()
-    monkeypatch.setenv("HOME", str(home))
+                                                                        tmp_path, fake_home):
+    home = fake_home((tmp_path / "home").resolve(), clear_overrides=False)  # Windows reads USERPROFILE
     command, target = INTO_THE_FOLDER[case](g, proj, home)
     gate = _gate(tmp_path, proj, mode, _never)
 
@@ -242,7 +241,7 @@ def test_a_copy_into_the_folder_of_anything_but_a_settings_file_is_left_to_the_v
     model to `components set`, which cannot copy a file. Only a settings file's name is refused."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
-    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g.as_posix())}, ctx,
                                               SETTINGS) is None
 
 
@@ -265,7 +264,7 @@ def test_reading_or_tidying_the_folder_is_not_a_settings_write(g, proj, tmp_path
     into its agents/ folder stay with the verdict, exactly as before."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
 
-    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=g.as_posix())}, ctx,
                                               SETTINGS) is None
 
 
@@ -281,10 +280,10 @@ UNTOUCHED = {
                                         "content": "x"}),
     "a-project-source-config": lambda g, p: ("write", {"path": str(p / "src" / "config.yaml"),
                                                        "content": "x"}),
-    "shell-read": lambda g, p: ("bash_exec", {"command": f"cat {g / 'config.yaml'}"}),
-    "shell-find-read": lambda g, p: ("bash_exec", {"command": f"find {g / 'config.yaml'} -maxdepth 0"}),
+    "shell-read": lambda g, p: ("bash_exec", {"command": f"cat {(g / 'config.yaml').as_posix()}"}),
+    "shell-find-read": lambda g, p: ("bash_exec", {"command": f"find {(g / 'config.yaml').as_posix()} -maxdepth 0"}),
     "interpreter-inline": lambda g, p: (
-        "bash_exec", {"command": f"python3 -c \"open('{g / 'config.yaml'}','w')\""}),
+        "bash_exec", {"command": f"python3 -c \"open('{(g / 'config.yaml').as_posix()}','w')\""}),
 }
 
 
@@ -381,7 +380,7 @@ def test_what_security_md_says_the_rule_reads_and_does_not(g, proj, tmp_path, co
     command the gate does not read as writing or deleting that file is not caught.
     A change here is a change to that paragraph."""
     ctx = _gate(tmp_path, proj, "auto", _once).context()
-    hit = verdict.harness_config_target("bash_exec", {"command": command.format(g=g)}, ctx,
+    hit = verdict.harness_config_target("bash_exec", {"command": command.format(g=g.as_posix())}, ctx,
                                              SETTINGS)
 
     assert (hit is not None) is caught

@@ -153,7 +153,7 @@ async def test_reject_always_refuses_every_key_the_call_asked_about(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     gate = _gate(tmp_path, asker=_answer("reject_always"))
-    command = f"cargo publish && touch {outside}/f"
+    command = f"cargo publish && touch {outside.as_posix()}/f"
     assert not (await _check(gate, "bash_exec", {"command": command})).allowed
 
     assert gate.grants.refused(gate.workspace, "shell-unfamiliar", "cargo publish") is not None
