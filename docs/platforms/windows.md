@@ -69,8 +69,8 @@ These are not translated, so the gate may judge a different file from the one Gi
 
 ## What to test in an update
 
-CI runs the test suite on Windows for every change. When it first ran there, `tests/known_failures/win32.txt` listed 87 files
-that cannot be imported and 1,374 tests that fail, the only failures allowed; the list may only shrink. Check by hand what a runner lacks, and
+CI runs the test suite on Windows, on Python 3.14, for every change. When it first ran there, `tests/known_failures/win32.txt` listed 87 files
+that cannot be imported and 1,374 tests that fail, the only failures allowed. Anyone may delete a line whose test now passes; only the owner adds lines. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
 | Do this | It should | This broke before |

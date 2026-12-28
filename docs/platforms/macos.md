@@ -26,9 +26,9 @@ build for 3.15 yet. Use `uv sync --extra dev --python 3.14`.
 
 ## What to test in an update
 
-CI runs the test suite on macOS on `main` and on demand (`gh workflow run ci.yml --ref <branch>`), not on a pull request.
-When it first ran there, `tests/known_failures/darwin.txt` listed 0 files that cannot be imported and 25 tests that fail,
-the only failures allowed. It has no real model or login session, so check those by hand.
+CI runs the test suite on macOS, on Python 3.14, on `main` and on demand (`gh workflow run ci.yml --ref <branch>`), not on a pull request.
+When it first ran there, `tests/known_failures/darwin.txt` listed 0 files that cannot be imported and 24 tests that fail,
+the only failures allowed. Anyone may delete a line whose test now passes; only the owner adds lines. It has no real model or login session, so check those by hand.
 
 | Do this | It should |
 |---|---|
