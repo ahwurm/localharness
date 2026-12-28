@@ -7,6 +7,7 @@ which every system checks, as macOS does not run on a pull request.
 from __future__ import annotations
 
 import importlib
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,8 +19,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("path", sorted(line for line in KNOWN_FAILURES if "::" not in line))
 def test_a_listed_file_still_cannot_be_imported(path):
-    with pytest.raises((ImportError, AttributeError, OSError, ValueError)):
+    try:
         importlib.import_module(path.removesuffix(".py").replace("/", "."))
+    except (ImportError, AttributeError, OSError, ValueError):
+        return
+    pytest.fail(f"tests/known_failures/{sys.platform}.txt line {KNOWN_FAILURES[path]}: this file imports now, delete that line.")
 
 
 @pytest.mark.parametrize("system", ["win32", "darwin"])
