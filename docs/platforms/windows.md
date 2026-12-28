@@ -25,9 +25,32 @@ If something looks wrong, `localharness doctor` checks each part and says what t
 | GPU | Read through `nvidia-smi`. AMD cards are not detected. |
 | Config and key files | As private as your user folder. On Linux and macOS the harness also makes them readable by you alone. |
 | `cruncher_exec` (off by default) | Has a time limit but no memory limit. |
-| `/tmp` | In the file tools, this means the Windows temp folder. |
+| Paths | Git's bash spells some folders its own way. See [Paths](#paths). |
 | New line in the prompt | Type `\` and then Enter. [Shift+Enter](../terminal-keys.md) is not covered in a native Windows console. |
 | `localharness update` | Finishes in the background, because Windows cannot replace a running program. |
+
+## Paths
+
+The permission gate and the file tools read these spellings as Git's bash reads them, except that a file tool's `~`
+is your user folder:
+
+- `/c/…`, `/C/…` and `/proc/cygdrive/c/…` mean drive C, in shell commands and in the file tools, also with `.`, `..`
+  or a doubled slash in the path, as in `/./c/…` or `/tmp/../c/…`. Every other drive letter works the same way.
+- `/tmp` means the Windows temp folder.
+- In a shell command, `~` means Git's bash home. That is `HOME` when it is set, and your user folder (`USERPROFILE`)
+  when it is not. The config-file rule, which guards the harness's own settings files, reads `$HOME` as that folder
+  too; the other rules do not read a variable. In a file tool, `~` is always your user folder. When the two homes
+  differ, the protected folders in your home, such as `.ssh`, are protected in both.
+
+These are not translated, so the gate may judge a different file from the one Git's bash or Windows opens:
+
+- Git's bash's other folders, such as `/etc`, `/usr` and `/home`. The gate reads them as folders at the root of the
+  current drive, not as the folders inside the Git install.
+- `/cygdrive/…` and `/mnt/…`. In Git's bash they name folders inside the Git install, not drives.
+- Administrative shares such as `//localhost/c$/…`.
+- Short 8.3 names such as `PROGRA~1`, and a name that ends in a dot or a space.
+- An empty `HOME`. Git's bash then uses another folder, while the gate uses your user folder.
+- Device paths such as `\\?\C:\…` and `\\.\C:\…`.
 
 ## What to test in an update
 
