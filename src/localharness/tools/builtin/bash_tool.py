@@ -38,6 +38,7 @@ _WINDOWS_ABNORMAL_EXIT_FLOOR = 0x8000_0000
 # The longest a single bash_exec call may run. One source for the schema maximum, the clamp and
 # the retry sentence a timed-out call carries.
 BASH_TIMEOUT_MAX_S = 300.0
+OUTPUT_KEPT_BYTES = 4 << 20  # held per command; the registry passes far less on to the model
 
 
 def _timeout_result(timeout: float, command: str) -> ToolResult:
@@ -130,6 +131,18 @@ def _find_bash() -> str | None:
         if c and os.path.isfile(c):
             return c
     return None
+
+
+async def _read_output(proc: asyncio.subprocess.Process) -> bytes:
+    """The command's output to its end, keeping the first OUTPUT_KEPT_BYTES and counting the rest (#185)."""
+    kept, total = bytearray(), 0
+    while chunk := await proc.stdout.read(1 << 16):
+        total += len(chunk)
+        kept += chunk[:OUTPUT_KEPT_BYTES - len(kept)]
+    await proc.wait()
+    if total > len(kept):
+        kept += f"\n[output cut: {total} bytes in all, the first {OUTPUT_KEPT_BYTES} kept]".encode()
+    return bytes(kept)
 
 
 def _decode_output(raw: bytes) -> str:
@@ -365,7 +378,7 @@ class BashExecTool(Tool):
             if job is not None:
                 job.assign(proc.pid)  # before bash can fork: it is still loading
             try:
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout = await asyncio.wait_for(_read_output(proc), timeout=timeout)
             except asyncio.TimeoutError:
                 return _timeout_result(timeout, command)
             finally:

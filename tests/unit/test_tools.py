@@ -1570,3 +1570,14 @@ async def test_existing_but_denied_tool_is_permission_denied_not_not_found():
     await reg.register(_DelegateTool(), scope="agent", agent_id="someone-else")
     other = await reg.dispatch("agent", {}, "agent-1", "div-1", ToolConfig(inherit=["global"]))
     assert other.error_type == "permission_denied"
+
+
+@pytest.mark.asyncio
+async def test_bash_exec_holds_only_the_start_of_a_long_output(monkeypatch):
+    """The pipe is read to its end, so the command finishes, but only the start is kept (#185)."""
+    from localharness.tools.builtin import bash_tool
+
+    monkeypatch.setattr(bash_tool, "OUTPUT_KEPT_BYTES", 1000)
+    result = await bash_tool.BashExecTool().run(command="head -c 3000000 /dev/zero | tr '\\0' 'a'; echo; echo done >&2")
+    assert result.success and result.output.startswith("a" * 1000 + "\n[output cut: ")
+    assert len(result.output) < 1100 and "the first 1000 kept]" in result.output
