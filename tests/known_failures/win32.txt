@@ -127,8 +127,6 @@ tests/unit/agent/test_auto_mode.py::test_moving_the_config_folder_away_and_the_i
 tests/unit/agent/test_auto_mode.py::test_moving_the_config_folder_away_and_the_indirect_removals_ask_in_auto[unlink {c}]
 tests/unit/agent/test_card.py::test_a_fifo_and_a_large_file_are_not_read
 tests/unit/agent/test_card.py::test_a_protected_path_names_what_it_touches[bash_exec-params12-your saved permissions]
-tests/unit/agent/test_verdict.py::test_a_grant_on_home_does_not_cover_a_protected_path
-tests/unit/agent/test_verdict.py::test_home_protected_paths_are_ungrantable
 tests/unit/agent/test_verdict.py::test_the_verifiers_repro_asks_once_with_both_signatures
 tests/unit/channels/test_mobile_push.py::test_the_vapid_private_key_is_not_world_readable
 tests/unit/channels/test_mobile_server.py::test_the_history_list_skips_the_links_a_clone_names_and_still_answers

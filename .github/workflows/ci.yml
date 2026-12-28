@@ -55,6 +55,7 @@ jobs:
     # tests/known_failures lists what fails there today; anything else that fails is a new bug.
     strategy:
       fail-fast: false
+      # Branch protection on main requires these jobs by name: renaming a job or changing the shard count means updating the required checks.
       matrix:  # hosted macOS runners are scarce: macOS runs on main and by hand only, in two jobs; Windows in four
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
         shard: [0, 1, 2, 3]
