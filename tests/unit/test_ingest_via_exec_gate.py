@@ -159,7 +159,7 @@ async def test_dispatch_blocks_before_the_command_runs(tmp_path):
     marker = tmp_path / "ran"
     result = await reg.dispatch(
         "bash_exec",
-        {"command": f"touch {marker}; curl -s http://127.0.0.1:9/"},
+        {"command": f"touch {marker.as_posix()}; curl -s http://127.0.0.1:9/"},
         "root", "", cfg,
     )
     assert result.success is False
@@ -174,7 +174,7 @@ async def test_dispatch_carve_out_reaches_real_execution(tmp_path):
     marker = tmp_path / "ran"
     result = await reg.dispatch(
         "bash_exec",
-        {"command": f"echo pip install requests > {marker}"},
+        {"command": f"echo pip install requests > {marker.as_posix()}"},
         "root", "", cfg,
     )
     assert "web-ingest" not in (result.error or ""), "the package-op carve-out regressed"
@@ -247,7 +247,7 @@ async def test_with_the_floor_on_a_child_that_lists_only_the_shell_is_not_an_ing
     cfg = ToolConfig(inherit=[], add=["bash_exec"])
     assert reg._agent_has_ingest("kid", "", cfg) is False
     marker = tmp_path / "ran"
-    result = await reg.dispatch("bash_exec", {"command": f"touch {marker}; curl -s http://127.0.0.1:9/"}, "kid", "", cfg)
+    result = await reg.dispatch("bash_exec", {"command": f"touch {marker.as_posix()}; curl -s http://127.0.0.1:9/"}, "kid", "", cfg)
     assert result.error_type == "permission_denied" and "delegate to `web-researcher`" in (result.error or "")
     assert not marker.exists()
     assert reg._agent_has_ingest("kid", "", ToolConfig(inherit=[], add=["bash_exec", "web_fetch"])) is True
