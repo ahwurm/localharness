@@ -102,12 +102,16 @@ def test_every_third_party_import_in_src_is_declared():
     assert undeclared == {}
 
 
+# Declared for its data, never imported: `zoneinfo` reads `tzdata` on a system with no zone files (Windows).
+_DATA_ONLY = {"tzdata"}
+
+
 def test_every_declared_main_dependency_is_imported():
     """A dead main dependency cannot come back: bubus sat in pyproject.toml with no import."""
     imported = set(_imports_in_src())
     main = [_dist_name(r) for r in _project()["dependencies"]]
 
-    dead = [dist for dist in main if _import_name(dist) not in imported]
+    dead = [dist for dist in main if _import_name(dist) not in imported and dist not in _DATA_ONLY]
     assert dead == []
 
 
