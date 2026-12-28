@@ -16,7 +16,6 @@ from localharness.config.models import ToolConfig
 from localharness.tools.base import ToolSchema
 from localharness.tools.builtin import register_builtin_tools
 from localharness.tools.builtin.bash_tool import BashExecTool
-from localharness.tools.builtin.python_tool import PythonExecTool
 from localharness.tools.builtin.write_tool import WriteTool
 from localharness.tools.capabilities import (
     IngestViaExecError,
@@ -31,7 +30,8 @@ from localharness.tools.registry import ToolRegistry
 from tests.unit.test_capabilities import _Bare, _builtin_registry, _decl
 
 # The gate takes the tool's SCHEMA: it reads the declaration, never the name.
-_SCHEMAS = {s.name: s for s in (BashExecTool().info(), PythonExecTool().info(), WriteTool().info())}
+_PLUGIN_CODE = _decl("python_exec", host="dangerous").model_copy(update={"gate_family": "code"})  # as a plugin would declare one
+_SCHEMAS = {s.name: s for s in (BashExecTool().info(), _PLUGIN_CODE, WriteTool().info())}
 
 
 # --- Membership pins ------------------------------------------------------
@@ -43,7 +43,7 @@ async def test_exec_tools_is_the_fetch_capable_subset():
     # family. cruncher_exec is code but declares host: safe (a sandboxed, stateless cell).
     schemas = {s.name: s for s in (await _builtin_registry()).global_schemas()}
     exec_tools = {n for n, s in schemas.items() if is_exec(s)}
-    assert exec_tools == {"bash_exec", "python_exec"}
+    assert exec_tools == {"bash_exec"}
     assert exec_tools < {n for n, s in schemas.items() if is_host_dangerous(s)}
     assert not is_exec(schemas["cruncher_exec"])
 

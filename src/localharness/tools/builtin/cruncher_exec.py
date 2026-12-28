@@ -1,6 +1,6 @@
 """CruncherExecTool: a TRUSTED, restricted, cancellable Python exec for the cruncher capability.
 
-Distinct from PythonExecTool (a general STATEFUL REPL): this is a STATELESS, sandboxed cell run in
+A STATELESS, sandboxed cell run in
 a cancellable subprocess (spawn — fresh interpreter, no inherited globals) with:
   - restricted builtins: eval/exec/compile/input/__import__/open removed (the reference keeps
     __import__/open — insufficient); no `import` in-cell, so the safe stdlib is PRE-SEEDED instead;

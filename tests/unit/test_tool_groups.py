@@ -28,7 +28,6 @@ EXPECTED_GROUPS = {
     "write": "fs.write",
     "edit": "fs.write",
     "bash_exec": "shell",
-    "python_exec": "code",
     "cruncher_exec": "code",
     "agent": "delegate",
     "task": "task",
@@ -77,15 +76,14 @@ async def test_registered_builtins_match_the_ruled_taxonomy():
         assert schema.group == EXPECTED_GROUPS[name], f"{name}: {schema.group}"
 
 
-@pytest.mark.parametrize("name", ["python_exec", "cruncher_exec", "agent", "task", "git_read"])
+@pytest.mark.parametrize("name", ["cruncher_exec", "agent", "task", "git_read"])
 def test_the_conditionally_registered_tools_name_a_group(name, tmp_path):
-    """python_exec, cruncher_exec and agent are wired by the subagent/start paths rather than by
+    """cruncher_exec and agent are wired by the subagent/start paths rather than by
     `register_builtin_tools`, so the sweep above cannot see them. They carry the same obligation.
     git_read is registered by `register_builtin_tools` only when handed a boundary (start does)."""
     from localharness.tools.builtin.agent_tool import AgentTool
     from localharness.tools.builtin.cruncher_exec import CruncherExecTool
     from localharness.tools.builtin.git_read_tool import GitReadTool
-    from localharness.tools.builtin.python_tool import PythonExecTool
     from localharness.tools.builtin.task_tool import TaskTool
     from tests.unit.task_support import make_flow
 
@@ -93,7 +91,6 @@ def test_the_conditionally_registered_tools_name_a_group(name, tmp_path):
         return ""
 
     tools = {
-        "python_exec": PythonExecTool(),
         "cruncher_exec": CruncherExecTool(seed={}),
         "agent": AgentTool(agent_runner=_runner),
         "task": TaskTool(make_flow(tmp_path)[0]),

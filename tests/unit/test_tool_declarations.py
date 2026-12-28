@@ -31,7 +31,7 @@ from localharness.tools.capabilities import fetches, is_exec
 # Today's name sets (tools/capabilities.py:23-24, agent/context.py:141 on main @ 75ad038), kept
 # ONLY here as the oracle that no builtin changed class — SAFE-02.
 OLD_UNTRUSTED_INGEST = frozenset({"web_search", "web_fetch", "web_page_query"})
-OLD_HOST_DANGEROUS = frozenset({"bash_exec", "write", "edit", "python_exec"})
+OLD_HOST_DANGEROUS = frozenset({"bash_exec", "write", "edit"})
 OLD_MEMORY_TOOLS = frozenset({"memory_search", "memory_get"})
 
 DECLARATION = ("gate_family", "ingest", "host", "result_origin")
@@ -49,7 +49,6 @@ EXPECTED: dict[str, tuple[str, str, str, str]] = {  # tool name -> DECLARATION v
     "write": ("write", "none", "dangerous", "trusted"),
     "edit": ("write", "none", "dangerous", "trusted"),
     "bash_exec": ("shell", "none", "dangerous", "trusted"),
-    "python_exec": ("code", "none", "dangerous", "trusted"),
     "cruncher_exec": ("code", "none", "safe", "trusted"),
     "agent": ("delegate", "none", "safe", "trusted"),
     "web_search": ("network", "untrusted", "safe", "untrusted"),
@@ -69,7 +68,6 @@ async def _builtin_schemas() -> dict[str, ToolSchema]:
     from localharness.tools.builtin.agent_tool import AgentTool
     from localharness.tools.builtin.cruncher_exec import CruncherExecTool
     from localharness.tools.builtin.git_read_tool import GitReadTool
-    from localharness.tools.builtin.python_tool import PythonExecTool
     from localharness.tools.registry import ToolRegistry
 
     async def _runner(*args, **kwargs):  # pragma: no cover - never invoked
@@ -83,10 +81,10 @@ async def _builtin_schemas() -> dict[str, ToolSchema]:
     for _mt in (MemorySearchTool(_mem), MemoryGetTool(_mem), MemoryRememberTool(_mem)):
         await registry.register(_mt, scope="global")
     tools = [*registry._tools["global"].values(),
-             PythonExecTool(), CruncherExecTool(seed={}), AgentTool(agent_runner=_runner),
+             CruncherExecTool(seed={}), AgentTool(agent_runner=_runner),
              GitReadTool(Path("."))]
     schemas = {tool.info().name: tool.info() for tool in tools}
-    assert len(tools) == len(schemas) == 19 and set(schemas) == set(EXPECTED), sorted(schemas)
+    assert len(tools) == len(schemas) == 18 and set(schemas) == set(EXPECTED), sorted(schemas)
     return schemas
 
 
@@ -285,7 +283,7 @@ async def test_each_name_table_agrees_with_that_builtins_declaration():
               "code": v.CODE_EXEC_TOOLS, "delegate": v.DELEGATE_TOOLS, "network": v.NETWORK_URL_PARAMS}
     schemas = await _builtin_schemas()
     for branch, names in tables.items():
-        for name in names:
+        for name in set(names) - {"python_exec"}:  # a plugin's name to take; no builtin has it
             assert schemas[name].gate_family == branch, name
 
 

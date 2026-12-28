@@ -88,7 +88,7 @@ BUILTIN_TOOL_FAMILIES: Mapping[str, GateFamily] = {
     "chunk": "allow", "tool_result_get": "allow",
     "write": "write", "edit": "write",
     "bash_exec": "shell",
-    "python_exec": "code", "cruncher_exec": "code",
+    "cruncher_exec": "code",
     "agent": "delegate",
     "web_search": "network", "web_fetch": "network", "web_page_query": "network",
     "memory_search": "allow", "memory_get": "allow", "remember": "allow",

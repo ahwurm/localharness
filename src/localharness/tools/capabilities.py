@@ -42,7 +42,7 @@ def is_host_dangerous(schema: ToolSchema) -> bool:
 
 def is_exec(schema: ToolSchema) -> bool:
     """An exec surface an agent could fetch remote content through: host-dangerous AND a shell or
-    code family — or no declared family, which fails closed (bash_exec, python_exec; not
+    code family — or no declared family, which fails closed (bash_exec; not
     cruncher_exec, which declares host: safe; not write/edit, which declare the write family)."""
     return is_host_dangerous(schema) and schema.gate_family in ("shell", "code", None)
 

@@ -490,7 +490,7 @@ def test_the_security_notes_and_the_docs_say_what_a_running_session_keeps():
     docs = " ".join((_REPO / "docs" / "plugins" / "dispatch.md").read_text(encoding="utf-8").split())
     assert "admits an account or channel only while the lists it started with and `config.yaml` and `overrides.yaml`" in security
     assert "**Named gap:** a turn already running finishes and answers its account" in security
-    assert "`python_exec` is in the harness's own process) can put a removed id back" in security
+    assert "code the agent runs can put a removed id back" in security
     assert "admits an account or channel only while the lists it started with and the machine's `config.yaml`" in docs
     assert "An id you take out and put back before the next start is heard again at once" in docs
     assert "**A turn already running when its account is removed finishes**" in docs
