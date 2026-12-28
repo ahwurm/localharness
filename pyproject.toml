@@ -55,6 +55,7 @@ dependencies = [
     # `localharness acp` must work on a plain `uv tool install localharness`. Upper bound <0.13
     # because the SDK is pre-1.0 and the adapter is pinned to the 0.12 method signatures.
     "agent-client-protocol>=0.12,<0.13",
+    "tzdata>=2025.1; sys_platform == 'win32'",  # Windows has no time zones of its own, so a schedule could name none
 ]
 
 [project.optional-dependencies]
