@@ -4,9 +4,11 @@ Distinct from PythonExecTool (a general STATEFUL REPL): this is a STATELESS, san
 a cancellable subprocess (spawn — fresh interpreter, no inherited globals) with:
   - restricted builtins: eval/exec/compile/input/__import__/open removed (the reference keeps
     __import__/open — insufficient); no `import` in-cell, so the safe stdlib is PRE-SEEDED instead;
-  - RLIMIT_AS so a runaway allocation can't exhaust host memory;
-  - a per-cell wall-clock cap enforced by killing the subprocess (the old asyncio.to_thread exec was
-    uncancellable).
+  - RLIMIT_AS so a runaway allocation can't exhaust host memory (Windows has no such limit: there only
+    the time cap bounds a cell);
+  - an empty environment but for the agent-command marker, so no key or token of the harness's reaches it;
+  - a per-cell wall-clock cap, and a kill of the subprocess and whatever it started on every way out,
+    a cancelled turn included (#183).
 
 The STRUCTURAL injection floor is `bind_clean_origin_bodies`, which REFUSES to expose an untrusted
 (web/memory) handle: only CLEAN-ORIGIN bodies are ever bound into the namespace, so injected content
@@ -18,11 +20,18 @@ from __future__ import annotations
 import builtins as _builtins
 import contextlib
 import io
+import json
 import multiprocessing
+import os
+import threading
 import traceback
 from typing import Any
 
+from localharness.core.run_folder import COMMIT_MARKER, command_env, current
 from localharness.tools.base import Tool, ToolResult, ToolSchema
+
+MAX_REPLY_CHARS = 1_000_000
+MAX_REPLY_BYTES = 16 * MAX_REPLY_CHARS  # JSON spells one character in at most 12 bytes
 
 # Reference _SAFE_BUILTINS nulls eval/exec/compile/input; we ADDITIONALLY drop __import__ + open
 # (+ breakpoint). No imports in-cell — the safe stdlib is pre-seeded as names (see _SAFE_MODULES).
@@ -62,8 +71,10 @@ def _safe_builtins() -> dict[str, Any]:
     return {n: getattr(_builtins, n) for n in dir(_builtins) if n not in _BLOCKED_BUILTINS}
 
 
-def _child(code: str, seed: dict, mem_bytes: int, conn: Any) -> None:
+def _child(code: str, seed: dict, mem_bytes: int, conn: Any, marker: str) -> None:
     """Subprocess entrypoint: cap address space, build a restricted namespace, exec, ship stdout."""
+    if hasattr(os, "setsid"):
+        os.setsid()  # its own process group, so the kill reaches what the cell started
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
@@ -77,24 +88,41 @@ def _child(code: str, seed: dict, mem_bytes: int, conn: Any) -> None:
             ns[m] = importlib.import_module(m)
         except Exception:
             pass
+    os.environ.clear()
+    os.environ[COMMIT_MARKER] = marker
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
             exec(compile(code, "<cruncher_exec>", "exec"), ns)  # noqa: S102 — restricted ns, clean-origin data
-        conn.send((True, buf.getvalue() or "(no output)"))
+        _reply(conn, True, buf.getvalue() or "(no output)")
     except BaseException:  # noqa: BLE001 — a cell error (incl. MemoryError) is returned for self-correction
-        conn.send((False, (buf.getvalue() + "\n" + traceback.format_exc()).strip()))
+        _reply(conn, False, (buf.getvalue() + "\n" + traceback.format_exc()).strip())
     finally:
         conn.close()
 
 
-def _recv(conn: Any, proc: Any) -> tuple[bool, str]:
-    """Block for the child's (ok, output); EOF means it died without sending (RLIMIT_AS/OOM kill)."""
+def _reply(conn: Any, ok: bool, text: str) -> None:
+    if len(text) > MAX_REPLY_CHARS:
+        text = f"{text[:MAX_REPLY_CHARS]}\n[output cut: {len(text)} characters in all]"
+    conn.send_bytes(json.dumps([ok, text]).encode())
+
+
+def _recv(conn: Any, proc: Any, over: threading.Event) -> tuple[bool, str]:
+    """Wait for the child's (ok, output); EOF means it died without sending (RLIMIT_AS/OOM kill).
+
+    `over` ends the wait when the call does. EOF alone would not: on Windows a child killed while it
+    was still loading leaves its end of the pipe open in this process."""
     try:
-        return conn.recv()
-    except EOFError:
+        while not conn.poll(0.1):
+            if over.is_set():
+                return False, ""
+        ok, out = json.loads(conn.recv_bytes(MAX_REPLY_BYTES))  # JSON, never pickle: the child ran model code
+        return bool(ok), str(out)
+    except (EOFError, BrokenPipeError):
         return (False, f"[cruncher_exec subprocess exited (code {proc.exitcode}) without output "
                        "— likely hit the RLIMIT_AS memory cap]")
+    except (OSError, ValueError) as exc:
+        return (False, f"[cruncher_exec sent an answer that could not be read: {exc}]")
 
 
 class CruncherExecTool(Tool):
@@ -136,32 +164,36 @@ class CruncherExecTool(Tool):
     async def _execute(self, code: str) -> ToolResult:
         import asyncio
 
+        from localharness.tools.builtin.bash_tool import _kill_tree, _WindowsJob
+
         ctx = multiprocessing.get_context("spawn")  # fresh interpreter; no inherited parent globals
         parent_conn, child_conn = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=_child, args=(code, self._seed, self._mem_bytes, child_conn))
+        marker = command_env(current())[COMMIT_MARKER]
+        proc = ctx.Process(target=_child, args=(code, self._seed, self._mem_bytes, child_conn, marker), daemon=True)
+        job = _WindowsJob() if os.name == "nt" else None
+        over = threading.Event()
         proc.start()
+        if job is not None:
+            job.assign(proc.pid)  # before the cell can run: the child is still loading
         child_conn.close()  # parent drops its write-end copy so recv() EOFs if the child dies
         try:
             ok, out = await asyncio.wait_for(
-                asyncio.to_thread(_recv, parent_conn, proc), timeout=self._cell_timeout_s
+                asyncio.to_thread(_recv, parent_conn, proc, over), timeout=self._cell_timeout_s
             )
         except asyncio.TimeoutError:
-            # Kill the cell; the abandoned recv-thread unblocks (EOF) once the child is gone. Do not
-            # close parent_conn here — the thread may still be reading it; GC closes it after.
-            proc.terminate()
-            proc.join(2)
-            if proc.is_alive():
-                proc.kill()
-                proc.join()
             return ToolResult(
                 output=f"[cruncher_exec timed out after {self._cell_timeout_s:g}s — cell killed, partial discarded]",
                 success=True,
                 truncated=True,
             )
-        # Normal completion: the child sent its message and exited; reap it and free the pipe.
-        if proc.is_alive():
-            proc.terminate()
-        proc.join(1)
+        finally:
+            # Do not close parent_conn here: the recv-thread may still be reading it; GC closes it after.
+            over.set()
+            await _kill_tree(proc, job)
+            proc.kill()
+            proc.join(5)
+            if job is not None:
+                job.close()
         parent_conn.close()
         # A cell error (traceback) is success=True so the model can read it and self-correct.
         return self.ok(out) if ok else ToolResult(output=out, success=True)
