@@ -42,6 +42,62 @@ def test_an_answer_out_of_shape_is_none(raw):
     assert macproc.parse_arguments(raw) is None
 
 
+NOW = 1_000.0
+
+
+class _Clock:
+    """A clock that moves only when slept on, so the reads are counted, not timed."""
+
+    def __init__(self) -> None:
+        self.now, self.paused = NOW, []
+
+    def time(self) -> float:
+        return self.now
+
+    monotonic = time
+
+    def sleep(self, seconds: float) -> None:
+        self.paused.append(seconds)
+        self.now += seconds
+
+
+@pytest.mark.parametrize("age, unreadable, later, got, pauses", [
+    (0.01, 3, None, "record", 3),
+    (0.01, 10**6, None, procfs.UNREADABLE_LINE, "the bound"),
+    (5.0, 10**6, None, procfs.UNREADABLE_LINE, 0),
+    (0.01, 1, (501, 1), "is gone", 1),
+    (0.01, 1, (502, 0), "is owned by another uid", 1),
+], ids=["young-then-readable", "young-never-readable", "old-unreadable", "start-time-changes", "uid-changes"])
+def test_a_mac_command_line_is_read_again_only_while_the_process_is_young_and_the_same(
+        monkeypatch, age, unreadable, later, got, pauses):
+    """`unreadable` reads see no command line; `later` is the (uid, start-time shift) of every read after the first."""
+    clock, asked = _Clock(), []
+    start = int((NOW - age) * 1e6)
+
+    def info(pid):
+        asked.append(pid)  # twice a read: first and last
+        if later is not None and len(asked) > 2:
+            return later[0], start + later[1], False
+        return 501, start, False
+
+    monkeypatch.setattr(procfs, "time", clock)
+    monkeypatch.setattr(procfs.os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(procfs.os, "getsid", lambda pid: pid, raising=False)
+    monkeypatch.setattr(macproc, "info", info)
+    monkeypatch.setattr(macproc, "executable", lambda pid: "/x/python3.14")
+    monkeypatch.setattr(macproc, "arguments",
+                        lambda pid: None if len(asked) < 2 * unreadable else (("/x/python3.14", "-c", "x"), {}))
+    read = procfs._read_process_mac(42)
+    if got == "record":
+        assert isinstance(read, procfs.ProcRecord) and read.start_time == start, read
+    else:
+        assert read == procfs.ProcRefusal(got)
+    if pauses == "the bound":
+        assert abs(sum(clock.paused) - (procfs.EXEC_SETTLE - age)) <= procfs.EXEC_PAUSE + 1e-9
+    else:
+        assert clock.paused == [procfs.EXEC_PAUSE] * pauses
+
+
 # ------------------------------------------------------------------------------- real processes
 
 
@@ -87,6 +143,25 @@ def test_a_real_process_is_read_whole(children):
     assert abs(record.start_time / 1e6 - time.time()) < 30
     assert procfs.identity_mismatch(record, _identity()) is None
     assert "serves port 8123" in procfs.identity_mismatch(record, _identity(port=9))
+
+
+@on_a_mac
+def test_a_process_is_read_whole_from_the_moment_it_starts(monkeypatch):
+    """A framework build of Python, as the runner's is, starts as a launcher that execs the real interpreter."""
+    # It catches that exec's unreadable window (0.17-0.52 ms) by reading over and over. Without the re-read it
+    # failed 20 runs in 20 on GitHub's macOS runner unloaded, and 4 in 20 with the CPUs kept busy.
+    monkeypatch.setattr(procfs, "PROC_ROOT", "/proc")
+    child = subprocess.Popen([sys.executable, "-c", SLEEP], start_new_session=True)
+    try:
+        end, refused = time.monotonic() + 0.2, []
+        while time.monotonic() < end:
+            record = procfs.read_process(child.pid)
+            if not isinstance(record, procfs.ProcRecord):
+                refused.append(record)
+        assert not refused, refused
+    finally:
+        child.kill()
+        child.wait()
 
 
 @on_a_mac

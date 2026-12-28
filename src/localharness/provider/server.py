@@ -1182,7 +1182,7 @@ def server_pid(config_dir: Path) -> int | None:
 
 NOT_A_LAUNCH_LINE = "pidfile names pid {pid} ({exe}), which is not a harness launch — not signalled; stop it, or remove {pidfile}"
 """The one line a refused stop raises (D-27): the pidfile is a claim, not proof, and `exe` is the
-basename of the process's executable (`?` when `/proc` refused the read)."""
+basename of the process's executable, or why the process could not be read (`procfs.ProcRefusal.reason`)."""
 
 LIVE_LAUNCH_LINE = "pidfile {pidfile} names a live process (pid {pid}, {exe}) — not starting a second server beside it; stop that process first (deleting {pidfile} would leave it running with nothing able to stop it)"
 """What `refuse_live_launch` raises when the pidfile's process is still alive: a launch would replace the
@@ -1205,7 +1205,7 @@ def _launch_refusal(
     a start time, the process read here must repeat it: a pid reused between the caller's check and this
     read is another process, and it is refused. The returned record is what the rest of a stop pins."""
     record = procfs.read_process(pid)
-    exe = "?"
+    exe = record.reason if isinstance(record, procfs.ProcRefusal) else "?"
     if isinstance(record, procfs.ProcRecord):
         if record.exe is not None:
             exe = os.path.basename(record.exe)
