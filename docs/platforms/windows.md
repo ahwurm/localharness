@@ -71,7 +71,7 @@ These are not translated, so the gate may judge a different file from the one Gi
 
 CI runs the test suite on Windows, on Python 3.14, for every change.
 [`tests/known_failures/win32.txt`](../../tests/known_failures/win32.txt) is the inventory of what failed when testing on Windows
-began on 28 December 2026 (87 files that cannot be imported, 1,819 tests), not a place for new failures. Check by hand what a runner lacks, and
+began on 28 December 2026 (87 files that cannot be imported, 1,813 tests), not a place for new failures. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
 Some listed tests are tests of protections. A security triage of the list at 1,461 lines found 538 of them. 291 fail because
