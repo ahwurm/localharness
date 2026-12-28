@@ -7,6 +7,13 @@ a cancellable subprocess so a runaway cell is killed.
 """
 from __future__ import annotations
 
+import asyncio
+import multiprocessing
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from localharness.agent.context import ContentStore
@@ -105,3 +112,58 @@ async def test_exec_code_error_returned_for_self_correction():
     tool = CruncherExecTool({"handles": {}}, cell_timeout_s=20.0)
     r = await tool.run(code="print(1 / 0)")
     assert r.success and "ZeroDivisionError" in r.output
+
+
+# --- #183: the cell never outlives its call, and gets nothing of the harness's -------------------
+
+async def _started(tool: CruncherExecTool, code: str):
+    before = set(multiprocessing.active_children())
+    call = asyncio.create_task(tool.run(code=code))
+    while not (cells := set(multiprocessing.active_children()) - before):
+        await asyncio.sleep(0.02)
+    return call, cells
+
+
+@pytest.mark.asyncio
+async def test_exec_cancelled_call_kills_its_cell():
+    call, cells = await _started(CruncherExecTool({"handles": {}}, cell_timeout_s=60.0), "while True:\n    pass")
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not any(cell.is_alive() for cell in cells)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="reads a pid with signal 0, which Windows does not have")
+async def test_exec_kill_reaches_what_the_cell_started(tmp_path):
+    said = tmp_path / "pid"
+    seed = {"popen": subprocess.Popen, "said": said, "write": Path.write_text}
+    code = f"p = popen([{sys.executable!r}, '-c', 'import time; time.sleep(60)'])\nwrite(said, str(p.pid))\nwhile True:\n    pass"
+    call, _ = await _started(CruncherExecTool(seed, cell_timeout_s=60.0), code)
+    while not (said.exists() and said.read_text()):
+        await asyncio.sleep(0.02)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    for _ in range(100):  # init reaps it a moment after the kill
+        try:
+            os.kill(int(said.read_text()), 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("a process the cell started outlived the call")
+
+
+@pytest.mark.asyncio
+async def test_exec_cell_sees_no_environment_but_the_agent_marker(monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "a key of the harness's")
+    monkeypatch.delenv("LOCALHARNESS_COMMIT", raising=False)
+    tool = CruncherExecTool({"getenv": os.getenv}, cell_timeout_s=20.0)
+    r = await tool.run(code="print(getenv('SOME_API_KEY'), getenv('LOCALHARNESS_COMMIT'))")
+    assert r.output.split() == ["None", "1"]
+
+
+@pytest.mark.asyncio
+async def test_exec_output_is_cut_before_it_is_sent():
+    r = await CruncherExecTool({}, cell_timeout_s=20.0).run(code="print('x' * 3_000_000)")
+    assert r.success and len(r.output) < 1_000_100 and "output cut: 3000001 characters" in r.output
