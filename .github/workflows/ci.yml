@@ -71,6 +71,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev --extra dispatch --extra mobile
       - name: Install the wheel as a user does, and start it
+        if: matrix.shard == 0  # once per system
         shell: bash
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/dist"

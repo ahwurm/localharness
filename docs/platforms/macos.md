@@ -26,9 +26,11 @@ build for 3.15 yet. Use `uv sync --extra dev --python 3.14`.
 
 ## What to test in an update
 
-CI runs the test suite on macOS, on Python 3.14, on `main` and on demand (`gh workflow run ci.yml --ref <branch>`), not on a pull request.
-`tests/known_failures/darwin.txt` is an inventory, not a place for new failures:
-what failed when testing on macOS began on 28 December 2026, 24 tests. No other failure is allowed. Anyone may delete a line whose test now passes; nobody adds lines. The lists exist only to be emptied, and the list files and the hook are removed when they are. It has no real model or login session, so check those by hand.
+CI runs the test suite on macOS, on Python 3.14, on `main` after a merge and on manual dispatch
+(`gh workflow run ci.yml --ref <branch>`), not on a pull request. So a macOS-only failure first shows on `main`: whoever
+merged owns the fix, and listing the test does not fix it.
+[`tests/known_failures/darwin.txt`](../../tests/known_failures/darwin.txt) is the inventory of what failed when testing on macOS
+began on 28 December 2026 (26 tests), not a place for new failures. It has no real model or login session, so check those by hand.
 
 | Do this | It should |
 |---|---|

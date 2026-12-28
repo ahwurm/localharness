@@ -69,16 +69,15 @@ These are not translated, so the gate may judge a different file from the one Gi
 
 ## What to test in an update
 
-CI runs the test suite on Windows, on Python 3.14, for every change. `tests/known_failures/win32.txt` is an inventory, not a place for new failures:
-what failed when testing on Windows began on 28 December 2026, 87 files that cannot be imported and 1,374 tests. No other failure is allowed. Anyone may delete a line whose test now passes; nobody adds lines. The lists exist only to be emptied, and the list files and the hook are removed when they are. Check by hand what a runner lacks, and
+CI runs the test suite on Windows, on Python 3.14, for every change.
+[`tests/known_failures/win32.txt`](../../tests/known_failures/win32.txt) is the inventory of what failed when testing on Windows
+began on 28 December 2026 (87 files that cannot be imported, 1,819 tests), not a place for new failures. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
-A security triage of the 1,461 entries found 555 that might test a protection, and 17 of those do not. Of the other 538:
-291 fail because the test assumes Linux (shell path spelling, FIFOs, user ids, encodings, the console), and the product does
-the right thing. 216 test features that exist only on Linux or macOS and are refused or absent on Windows. 25 cover protections
-that are weaker on Windows than on Linux and are being worked on. 5 are fixed by a pending change to how the gate reads Git Bash paths.
-1 is undetermined. The other 906 entries (model-server launch and units, autostart, init and import, procfs, help-text drift,
-CRLF and encoding output) were not triaged line by line.
+Some listed tests are tests of protections. A security triage of the list at 1,461 lines found 538 of them. 291 fail because
+the test assumes Linux, and 216 because the feature is Linux-only by design and fails closed on Windows. 25 fail because the
+protection is weaker on Windows today, which is being worked on, and 6 are not settled. The rest of the list has not been
+looked at for this.
 
 | Do this | It should | This broke before |
 |---|---|---|
