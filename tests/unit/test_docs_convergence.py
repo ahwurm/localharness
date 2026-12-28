@@ -832,7 +832,7 @@ def test_plugins_table_bites():
 # ---------------------------------------------------------------- check 7: CHANGELOG
 
 def changelog_slice(text: str) -> str:
-    """`## [Unreleased]`, `## [0.41.2]`, `## [0.41.1]`, `## [0.41.0]`, `## [0.40.1]`, `## [0.40.0]`, `## [0.39.0]`, `## [0.38.0]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
+    """`## [Unreleased]`, `## [0.41.3]`, `## [0.41.2]`, `## [0.41.1]`, `## [0.41.0]`, `## [0.40.1]`, `## [0.40.0]`, `## [0.39.0]`, `## [0.38.0]`, `## [0.37.0]`, `## [0.36.0]`, `## [0.35.0]`, `## [0.34.2]`, `## [0.34.1]`, `## [0.34.0]`, `## [0.33.0]`, `## [0.32.0]`, `## [0.31.0]`, `## [0.30.0]`, `## [0.29.2]`, `## [0.29.1]` and `## [0.29.0]`, each up to the next `## [` heading, plus `## [0.16.0]` if that heading exists."""
     lines = text.splitlines()
 
     def entry(title: str) -> list[str]:
@@ -841,7 +841,7 @@ def changelog_slice(text: str) -> str:
             return []
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## [")), len(lines))
         return lines[start:end]
-    return "\n".join(entry("## [Unreleased]") + entry("## [0.41.2]") + entry("## [0.41.1]") + entry("## [0.41.0]") + entry("## [0.40.1]") + entry("## [0.40.0]") + entry("## [0.39.0]") + entry("## [0.38.0]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
+    return "\n".join(entry("## [Unreleased]") + entry("## [0.41.3]") + entry("## [0.41.2]") + entry("## [0.41.1]") + entry("## [0.41.0]") + entry("## [0.40.1]") + entry("## [0.40.0]") + entry("## [0.39.0]") + entry("## [0.38.0]") + entry("## [0.37.0]") + entry("## [0.36.0]") + entry("## [0.35.0]") + entry("## [0.34.2]") + entry("## [0.34.1]") + entry("## [0.34.0]") + entry("## [0.33.0]") + entry("## [0.32.0]") + entry("## [0.31.0]") + entry("## [0.30.0]") + entry("## [0.29.2]") + entry("## [0.29.1]") + entry("## [0.29.0]") + entry("## [0.16.0]"))
 
 
 IMAGE_FIRST_RELEASE = "- **Image generation, as a plugin"
@@ -1918,6 +1918,44 @@ def test_the_0_41_2_changelog_entry_bites():
         assert check_0_41_2_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.41.2 entry does not say {needle}"], needle
     missing = [f"CHANGELOG has no {RELEASE_0_41_2_HEADER} entry"]
     assert check_0_41_2_entry(_swap(good, RELEASE_0_41_2_HEADER, "## [0.41.2] — 2026-12-11")) == missing
+
+
+
+RELEASE_0_41_3_HEADER = "## [0.41.3] — 2026-12-28"
+RELEASE_0_41_3_NEEDLES = (
+    "### Fixed",
+    "**On Windows the permission gate reads Git Bash paths as the folders they name**",
+    "(#209)",
+    "**On Windows a stream name or a device path no longer reaches a file the gate judged under another name**",
+    "(#211)",
+    "**A stop or `/model` switch on a Mac that lands while the server process is in an exec is no longer refused**",
+    "(#212)",
+    "### Known limitations",
+    "**Other Git Bash folders are not translated:**",
+    "**A command that sets `HOME` itself is not followed;**",
+    "**Other programs, such as PowerShell, cmd or an interpreter, can still write through a stream name or a device path;**",
+)
+
+
+def check_0_41_3_entry(text: str) -> list[str]:
+    """CHANGELOG's 0.41.3 entry exists and names the two Windows fixes, the macOS fix, their pull requests and the known limitations."""
+    found = re.search(rf"^{re.escape(RELEASE_0_41_3_HEADER)}\n.*?(?=^## \[|\Z)", text, re.M | re.S)
+    if not found:
+        return [f"CHANGELOG has no {RELEASE_0_41_3_HEADER} entry"]
+    flat = " ".join(found.group(0).split())
+    return [f"CHANGELOG's 0.41.3 entry does not say {n}" for n in RELEASE_0_41_3_NEEDLES if n not in flat]
+
+
+def test_the_0_41_3_changelog_entry_live():
+    assert check_0_41_3_entry(_read("CHANGELOG.md")) == []
+
+
+def test_the_0_41_3_changelog_entry_bites():
+    good = _read("CHANGELOG.md")
+    for needle in RELEASE_0_41_3_NEEDLES:
+        assert check_0_41_3_entry(_swap(good, needle, "x")) == [f"CHANGELOG's 0.41.3 entry does not say {needle}"], needle
+    missing = [f"CHANGELOG has no {RELEASE_0_41_3_HEADER} entry"]
+    assert check_0_41_3_entry(_swap(good, RELEASE_0_41_3_HEADER, "## [0.41.3] — 2026-12-11")) == missing
 
 
 def _good_changelog() -> str:
