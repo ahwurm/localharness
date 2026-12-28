@@ -26,6 +26,7 @@ from pydantic import (
 )
 
 from localharness.agent.gate_types import DEFAULT_MODE, GateSettings, Mode
+from localharness.agent.permissions import split_deny_pattern
 from localharness.config.chords import ChordName
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS, MAX_CONFIGURABLE_MAX_TOKENS
 from localharness.core.cron import next_due
@@ -755,12 +756,11 @@ class PermissionConfig(BaseModel):
         """
         Validate deny pattern format: must be 'tool_name(arg_glob)' or 'tool_name'.
         """
-        pattern_re = re.compile(r"^[a-z_][a-z0-9_]*(\(.+\))?$")
         for p in patterns:
-            if not pattern_re.match(p):
+            if split_deny_pattern(p) is None:
                 raise ValueError(
                     f"Invalid deny pattern {p!r}. "
-                    f"Format: 'tool_name' or 'tool_name(argument_glob)'. "
+                    f"Format: 'tool_name' or 'tool_name(argument_glob)'; an MCP tool is 'server__tool'. "
                     f"Example: 'bash(sudo:*)'"
                 )
         return patterns
