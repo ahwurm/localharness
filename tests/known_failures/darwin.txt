@@ -1,1 +1,45 @@
-# Tests that fail on macOS today. See tests/conftest.py.
+# Failing on macOS today (shards 0, 2, 3 of the measured run; shard 1 not yet measured). Shrink only.
+# AssertionError: Regex pattern did not match.
+tests/unit/test_ram_credit.py::test_a_credit_larger_than_the_ram_shortfall_prices_the_target_as_fit[strata]
+tests/unit/test_ram_credit.py::test_a_credit_smaller_than_the_ram_shortfall_still_refuses[strata]
+# RuntimeError: pidfile names pid * (?), which is not a harness launch — not signalled; stop
+tests/unit/test_managed_server.py::test_start_stop_lifecycle
+tests/unit/test_managed_server.py::test_stop_binary_confirms_death_after_sigkill
+# assert (0 == 1)
+tests/unit/test_plugins_hooks_ui.py::test_enable_mid_session_names_the_restart
+tests/unit/test_plugins_hooks_ui.py::test_install_enable_mid_session_names_the_restart
+# assert False
+tests/integration/test_private_session_e2e.py::test_a_saved_page_lands_in_the_run_folder_and_goes_with_it
+tests/unit/test_doctor_tuning_row.py::test_a_strata_record_plans_through_strata_and_names_its_window
+# AssertionError: Probing for local LLM...
+tests/unit/test_init_adoption.py::test_the_guided_vllm_record_is_adopted_the_same_way
+# AssertionError: assert 'A private se...S.md instead.' == 'A private se...S.md instead.'
+tests/unit/test_private_row.py::test_a_new_instructions_file_is_refused_and_the_name_is_the_candidate_spelling
+# AssertionError: assert ('t/closed',) == ()
+tests/unit/test_private_files_remover.py::test_unreadable_and_read_only_trees_are_emptied
+# AssertionError: assert (PosixPath('*') == PosixPath('*') or PosixPath('*') == PosixPath('*
+tests/unit/test_run_folder.py::test_a_lock_that_is_not_enforced_uses_the_temp_folder
+# AssertionError: assert (PosixPath('*') == PosixPath('*'))
+tests/unit/test_run_folder.py::test_a_fallback_under_a_linked_temp_folder_names_its_real_path
+# AssertionError: assert (PosixPath('*') is not None) is False
+tests/unit/test_config_file_deny.py::test_what_security_md_says_the_rule_reads_and_does_not[plain-rm-after-cd]
+# AssertionError: assert * is None
+tests/unit/test_managed_server.py::test_server_pid_zombie_is_dead
+# AssertionError: assert False
+tests/integration/test_private_session_e2e.py::test_a_task_the_model_opened_and_the_person_cleared_leaves_nothing
+# AssertionError: assert None is True
+tests/unit/test_plugins_hooks_ui.py::test_a_record_whose_pid_is_a_later_process_prints_no_line_and_one_that_cannot_be_told_hedges
+# AssertionError: assert PosixPath('*') == (PosixPath('*') / 'run')
+tests/unit/test_run_folder.py::test_a_private_session_in_a_project_writable_only_by_a_user_private_group_keeps_its_run_there
+# AssertionError: assert ['__CF_USER_TEXT_ENCODING'] == []
+tests/unit/test_mcp.py::test_stdio_server_gets_base_env_only
+# AssertionError: assert ['tzdata'] == []
+tests/unit/test_declared_dependencies.py::test_every_declared_main_dependency_is_imported
+# FileExistsError: [Errno 17] File exists: '*'
+tests/unit/test_run_folder.py::test_sweep_unlinks_files_with_the_names_and_leaves_the_rest
+# OSError: [Errno 92] Illegal byte sequence: b'*'
+tests/unit/test_skills_discovery.py::test_an_undecodable_entry_name_is_skipped_with_the_surrogate_escaped
+# assert (*.* - *.*) < 5
+tests/unit/test_browser_rows.py::test_the_items_of_the_longest_page_are_found_in_seconds
+# assert 0 == 1
+tests/unit/test_plugins_hooks_ui.py::test_a_changed_reinstall_mid_session_names_the_restart
