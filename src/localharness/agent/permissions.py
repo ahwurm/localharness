@@ -26,6 +26,19 @@ MEMORY_STORE_DENY_GUIDANCE = (
 )
 
 
+_DENY_PATTERN = re.compile(r"([a-z_][a-z0-9_]*|[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+)(?:\((.+)\))?")
+
+
+def split_deny_pattern(pattern: str) -> tuple[str, str | None] | None:
+    """A deny pattern as (tool name, argument glob or None), or None when it is not one.
+
+    The one reading of it, for the check at load and the match at run time (#186). A name is a built-in
+    or plugin tool's, or an MCP tool's as the registry holds it, `<server>__<tool>`, whose halves may
+    have capitals, hyphens and dots. `Bash(...)` is neither, so a misspelt built-in is still refused."""
+    match = _DENY_PATTERN.fullmatch(pattern)
+    return (match.group(1), match.group(2)) if match else None
+
+
 def deny_reason(pattern: str) -> str:
     """The agent-facing sentence for a matched deny pattern — the redirect, where one exists."""
     base = f"Matches deny pattern: {pattern}"
@@ -57,10 +70,11 @@ class PermissionEvaluator:
         for pattern in deny_patterns:
             if pattern in self.waived:
                 continue
-            match = re.match(r"^([a-z_][a-z0-9_]*)(?:\((.+)\))?$", pattern)
-            if not match:
-                continue
-            tool_name_pattern, arg_glob = match.group(1), match.group(2)
+            rule = split_deny_pattern(pattern)
+            if rule is None:  # the config check refuses these; one that got past it must not be a rule that does nothing
+                return PermissionResult(
+                    denied=True, reason=f"deny pattern {pattern!r} cannot be read, so every call is refused until it is fixed")
+            tool_name_pattern, arg_glob = rule
             if tool_call.name != tool_name_pattern:
                 continue
             if arg_glob is None:

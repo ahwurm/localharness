@@ -579,3 +579,40 @@ def test_quiet_needs_a_cron_and_a_task():
 
     with pytest.raises(ValidationError, match="quiet needs a cron and a task"):
         ScheduleConfig(quiet="nothing")
+
+
+@pytest.mark.parametrize("pattern, name, glob", [
+    ("write(*/.env)", "write", "*/.env"),
+    ("my-server__delete_all", "my-server__delete_all", None),
+    ("srv__Get.Item(*prod*)", "srv__Get.Item", "*prod*"),
+    ("a.b-C__d__E", "a.b-C__d__E", None),
+])
+def test_a_deny_pattern_reads_the_same_at_load_and_at_run_time(pattern, name, glob):
+    """An MCP tool's name keeps the server's hyphens, capitals and dots, and a rule can name it (#186)."""
+    from localharness.agent.permissions import PermissionEvaluator, split_deny_pattern
+    from localharness.config.models import PermissionConfig
+    from localharness.core.types import ToolCall
+
+    assert split_deny_pattern(pattern) == (name, glob)
+    denied = PermissionEvaluator().evaluate(
+        ToolCall(name=name, arguments={"x": "/prod/.env"}), PermissionConfig(deny_patterns=[pattern]))
+    assert denied.denied
+
+
+@pytest.mark.parametrize("pattern", ["Bash(rm:*)", "my-tool", "srv__*", "srv__a b"])
+def test_a_deny_pattern_that_could_never_match_is_refused_at_load(pattern):
+    from localharness.config.models import PermissionConfig
+
+    with pytest.raises(ValidationError):
+        PermissionConfig(deny_patterns=[pattern])
+
+
+def test_an_unreadable_deny_pattern_past_the_check_refuses_every_call_and_names_itself():
+    from types import SimpleNamespace
+
+    from localharness.agent.permissions import PermissionEvaluator
+    from localharness.core.types import ToolCall
+
+    denied = PermissionEvaluator().evaluate(
+        ToolCall(name="read", arguments={}), SimpleNamespace(deny_patterns=["not a rule!"]))
+    assert denied.denied and "not a rule!" in denied.reason
