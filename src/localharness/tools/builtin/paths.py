@@ -4,6 +4,24 @@ import os
 import tempfile
 from pathlib import Path
 
+from localharness.core.private_files import open_regular
+
+
+class FileTooLarge(Exception):
+    """A file the person or the model named holds more than one read may bring in."""
+
+
+def read_user_file(path: str | Path, cap: int) -> bytes:
+    """The bytes of a file the person or the model named, links followed (#187).
+
+    `open_regular` refuses a pipe or a device without blocking on it. The read itself stops at `cap`,
+    because a file can grow after a size check and a /proc file reports size 0."""
+    with os.fdopen(open_regular(path), "rb") as f:
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        raise FileTooLarge(str(path))
+    return data
+
 
 def resolve_user_path(path: str) -> Path:
     """expanduser + resolve, with one Windows-only remap: POSIX-absolute `/tmp/...` goes to
