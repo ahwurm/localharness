@@ -47,13 +47,29 @@ def new_entries(base: dict[str, str] | None, head: dict[str, str]) -> dict[str, 
     return {name: entries for name, entries in added.items() if entries}
 
 
+def compared_here(event: str | None, system: str, parents: int) -> tuple[str, str] | None:
+    """None where the lists are compared with their base, else ("skip" or "fail", why).
+
+    Only the Ubuntu job of a pull request compares (its checkout fetches the merge commit's base); there, a HEAD
+    without both parents fails, so the check never passes by not running.
+    """
+    if event != "pull_request" or system != "linux":
+        return "skip", "only the Ubuntu job of a pull request compares the lists with the base"
+    if parents != 2:
+        return "fail", f"HEAD has {parents} parents here, not a merge commit's two: the Ubuntu checkout needs fetch-depth: 2"
+    return None
+
+
 def _lists_at(rev: str) -> dict[str, str] | None:
+    """The list files at `rev`; None only when git shows `rev` has no tests/known_failures. Raises if git cannot read it."""
     def git(*args):
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    names = git("ls-tree", "--name-only", f"{rev}:tests/known_failures")
-    if names.returncode:
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        if done.returncode:
+            raise LookupError(f"git {' '.join(args)}: {done.stderr.strip()}")
+        return done.stdout
+    if not git("ls-tree", rev, "tests/known_failures").strip():
         return None
-    return {name: git("show", f"{rev}:tests/known_failures/{name}").stdout for name in names.stdout.split()}
+    return {name: git("show", f"{rev}:tests/known_failures/{name}") for name in git("ls-tree", "--name-only", f"{rev}:tests/known_failures").split()}
 
 
 def test_an_added_entry_is_named_and_a_reordered_list_or_the_first_inventory_adds_none():
@@ -65,12 +81,26 @@ def test_an_added_entry_is_named_and_a_reordered_list_or_the_first_inventory_add
     assert new_entries(None, {"win32.txt": "tests/c.py::u\n"}) == {}
 
 
-@pytest.mark.skipif(os.environ.get("GITHUB_EVENT_NAME") != "pull_request", reason="compares a pull request's merge commit with its base")
+def test_the_check_runs_only_on_a_pull_requests_ubuntu_job_and_fails_there_when_it_cannot_compare():
+    assert compared_here("pull_request", "linux", 2) is None
+    assert compared_here("pull_request", "linux", 0)[0] == "fail"
+    assert compared_here("pull_request", "linux", 1)[0] == "fail"
+    assert compared_here("pull_request", "win32", 0)[0] == "skip"
+    assert compared_here("push", "linux", 1)[0] == "skip"
+    assert compared_here(None, "linux", 2)[0] == "skip"
+    assert _lists_at("4b825dc642cb6eb9a060e54bf8d69288fbee4904") is None  # git's empty tree: positively no folder
+    with pytest.raises(LookupError):
+        _lists_at("0" * 40)  # a base git cannot read is not taken for a missing folder
+
+
 def test_a_pull_request_adds_no_entry_to_a_list():
-    parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.split()
-    if len(parents) != 3:
-        pytest.skip("HEAD is not a merge commit with both parents fetched (the checkout needs fetch-depth: 2)")
-    added = new_entries(_lists_at("HEAD^1"), _lists_at("HEAD") or {})
+    parents = len(subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.split()) - 1
+    if (verdict := compared_here(os.environ.get("GITHUB_EVENT_NAME"), sys.platform, parents)) is not None:
+        (pytest.skip if verdict[0] == "skip" else pytest.fail)(verdict[1])
+    try:
+        added = new_entries(_lists_at("HEAD^1"), _lists_at("HEAD") or {})
+    except LookupError as e:
+        pytest.fail(f"cannot compare the lists with the base: {e}")
     named = "; ".join(f"{name}: {', '.join(entry[:200] for entry in entries)}" for name, entries in added.items())
     assert not added, (f"new entries in tests/known_failures: {named}. The lists only shrink: fix the test or the product, "
                        "and if a test cannot run on this system, mark it in its own file with a reason.")
