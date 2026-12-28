@@ -16,6 +16,8 @@ jobs:
       UV_PYTHON: "3.12"  # the lowest Python pyproject allows; the runner's own python3 is newer
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit's base too: test_known_failures checks a pull request adds no list entry
       - uses: astral-sh/setup-uv@v5
       - name: Sync dependencies
         # mobile extra (thanks @mjdufresne, #164 — his fix shipped first): the
