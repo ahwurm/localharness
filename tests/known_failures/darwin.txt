@@ -33,8 +33,6 @@ tests/unit/test_plugins_hooks_ui.py::test_a_record_whose_pid_is_a_later_process_
 tests/unit/test_run_folder.py::test_a_private_session_in_a_project_writable_only_by_a_user_private_group_keeps_its_run_there
 # AssertionError: assert ['__CF_USER_TEXT_ENCODING'] == []
 tests/unit/test_mcp.py::test_stdio_server_gets_base_env_only
-# AssertionError: assert ['tzdata'] == []
-tests/unit/test_declared_dependencies.py::test_every_declared_main_dependency_is_imported
 # FileExistsError: [Errno 17] File exists: '*'
 tests/unit/test_run_folder.py::test_sweep_unlinks_files_with_the_names_and_leaves_the_rest
 # OSError: [Errno 92] Illegal byte sequence: b'*'

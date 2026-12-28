@@ -1671,8 +1671,6 @@ tests/unit/test_lifecycle_swap.py::test_with_nothing_to_stop_the_swap_still_repo
 tests/unit/test_repl_model_cmd.py::test_model_cold_peer_heavy_swap_stops_incumbent_launches_rebinds
 # AssertionError: assert ['stop:docker...tore-wait-ok'] == ['stop:docker...tore-wait-ok']
 tests/unit/test_repl_model_cmd.py::test_model_cold_peer_launch_failure_restores_incumbent
-# AssertionError: assert ['tzdata'] == []
-# AssertionError: assert ['◆ model lau... · GPU freed'] == ['◆ model lau...lling native']
 tests/unit/test_model_swap_lines.py::test_a_swap_is_launching_stopped_ready_switched_each_line_naming_a_model_once_and_the_speed_once
 # AssertionError: assert ['◆ model lau...g flash-next'] == ['◆ model lau...del switched']
 tests/unit/test_model_swap_lines.py::test_a_swap_that_stopped_nothing_has_no_stopped_line
