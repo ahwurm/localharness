@@ -142,6 +142,7 @@ def _may_have_holes(f) -> None:
         ioctl(ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x900C4, None, 0, None, 0, ctypes.byref(ctypes.c_ulong()), None)
 
 
+# The fakes are up to 39.8 GB; on windows-latest without this a 21.9 GB one took 79-94 s and seven files hit the 120 s timeout (run 52295821943).
 def grow(path: Path, size: int) -> None:
     """Extend a file to `size` with a hole. Windows' own truncate fills it with zeros, so there the last byte is written instead."""
     if os.name == "nt" and size > path.stat().st_size:
