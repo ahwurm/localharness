@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:  # gh workflow run ci.yml --ref <branch> runs macOS too
 
 permissions:
   contents: read
@@ -52,14 +53,12 @@ jobs:
     # tests/known_failures lists what fails there today; anything else that fails is a new bug.
     strategy:
       fail-fast: false
-      matrix:  # hosted macOS runners are scarce, so macOS takes the suite in two jobs and Windows in four
-        include:
-          - {os: windows-latest, shard: 0, of: 4}
-          - {os: windows-latest, shard: 1, of: 4}
-          - {os: windows-latest, shard: 2, of: 4}
-          - {os: windows-latest, shard: 3, of: 4}
-          - {os: macos-latest, shard: 0, of: 2}
-          - {os: macos-latest, shard: 1, of: 2}
+      matrix:  # hosted macOS runners are scarce: macOS runs on main and by hand only, in two jobs; Windows in four
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        shard: [0, 1, 2, 3]
+        exclude:
+          - {os: macos-latest, shard: 2}
+          - {os: macos-latest, shard: 3}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -78,4 +77,4 @@ jobs:
           "$(uv tool dir --bin)/localharness" validate examples/agents/hn-monitor.yaml
       - name: Run its share of the test files
         shell: bash
-        run: uv run pytest -q --basetemp="$RUNNER_TEMP/t" $(git ls-files 'tests/**/test_*.py' | awk 'NR % ${{ matrix.of }} == ${{ matrix.shard }}')
+        run: uv run pytest -q --basetemp="$RUNNER_TEMP/t" $(git ls-files 'tests/**/test_*.py' | awk 'NR % ${{ matrix.os == 'macos-latest' && 2 || 4 }} == ${{ matrix.shard }}')
