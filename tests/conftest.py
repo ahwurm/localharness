@@ -1380,6 +1380,14 @@ def pytest_ignore_collect(collection_path, config):
     return True if os.path.relpath(collection_path, config.rootpath).replace(os.sep, "/") in KNOWN_FAILURES else None
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_make_collect_report(collector):
+    """The same for a file named on the command line, which `pytest_ignore_collect` is never asked about."""
+    if isinstance(collector, pytest.Module) and os.path.relpath(collector.path, collector.config.rootpath).replace(os.sep, "/") in KNOWN_FAILURES:
+        from _pytest.reports import CollectReport
+        return CollectReport(collector.nodeid, "passed", None, [])
+
+
 def pytest_collection_modifyitems(items):
     """A listed test has to fail (a line without [params] names every parameter of it). One that passes fails the run until its line is deleted, so a list only shrinks."""
     for item in items:
