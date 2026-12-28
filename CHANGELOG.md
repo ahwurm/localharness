@@ -4,6 +4,39 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.41.1] — 2026-12-28
+
+Fixes for the issues filed against 0.41.0 (#182 to #188), and two found while checking them on Windows.
+
+### Fixed
+- **Every command starts on Windows again** — from 0.38.0 to 0.41.0 every `localharness` command stopped with `ModuleNotFoundError: No module named 'pwd'` before doing anything. The import now sits in the one function that needs it, and a test imports every module with the POSIX-only ones taken away, so the same mistake fails on Linux too (#182, reported by @XORandom).
+- **A tool's declared limits hold for every call** — the registry dropped the minimum, maximum and enum a tool's schema declares, so `write` with `mode="a"` replaced the file it was asked to add to and reported success, and `bash_exec` took a timeout of -1. A number outside its limits now moves to the nearest one and the result says so; a value outside an enum, or NaN, is refused. An MCP server still holds its own limits (#185, #188, reported by @siweina).
+- **Cancelling a turn ends a running `cruncher_exec` cell** — only a timeout killed the cell; a cancelled turn left it running, and the harness could then not exit. Every way out of the call now ends the cell and whatever it started (#183, reported by @siweina).
+- **A `cruncher_exec` cell's answer comes back as size-capped JSON instead of pickle** (#183, reported by @siweina).
+- **`bash_exec` keeps the first 4 MiB of a command's output and says how much there was** — it held the whole output in memory. The command still runs to its end, and the model is passed far less than that, as before (#185, reported by @siweina).
+- **A deny pattern can name an MCP tool with hyphens, capitals or dots** — an MCP tool is `<server>__<tool>` and keeps the server's spelling, but a deny pattern allowed only lower case. `Bash(...)` is still refused at load, and a pattern that cannot be read but got past the check now refuses every call and names itself, where it was skipped (#186, reported by @siweina).
+- **At most 100 calls wait for approval** — past that a new one is refused, not queued, and the model is told why. An older one is never dropped (#188, reported by @siweina).
+- **`read` and `load_document` take at most 50 MiB and refuse a pipe or a device without blocking on it,** and `load_document` no longer reads on the event loop. `glob` walks in a worker thread, stops after going through 200,000 matches and says so, and stops when its call is cancelled (#187, #188, reported by @siweina).
+- **Phone push goes only to public addresses** — a push endpoint is checked when a phone subscribes and again at every send, as `web_fetch` checks a URL, and a refused address drops the subscription (#188, reported by @siweina).
+- **The phone server bounds request bodies, log reads and clients** — a body is cut off at its limit while it arrives, a session log is read in blocks off the event loop, and the 33rd client gets a 503 while no existing one is dropped. A damaged `seq` is skipped, and a trashed chat never takes another one's name (#188, reported by @siweina).
+- **A `cd` into the config folder does not get a removal past the config-file rule** — `cd <folder> && rm config.yaml` is refused as `rm <folder>/config.yaml` already was (#200).
+- **A schedule can name a time zone on Windows** — every named zone, `UTC` included, was refused, because Windows has no time-zone data Python can read. `tzdata` is now a dependency on Windows only (#201).
+
+### Removed
+- **`python_exec`** — no shipped agent has offered it to a model since June, and only tests built it. Its timeout could not stop its thread, and it captured the whole harness's output while it ran. Its name stays in the deny patterns and the gate's lists, for a plugin that ships a tool called that (#184, reported by @siweina).
+
+### Changed
+- **The rule that code execution asks after untrusted input covers every code tool, a plugin's included, except `cruncher_exec`** — it named `python_exec` alone, so with that tool gone it would have covered nothing (#184).
+- **A `cruncher_exec` cell no longer inherits the harness's environment,** only the marker that says an agent started it. A cell that read an environment variable set for the harness no longer finds it (#183).
+
+### Known limitations
+- **Stopping a model server from the harness does not work on macOS yet.** The fix is PR #199, for the next release.
+- **`cruncher_exec` has no memory limit on Windows.**
+- **The phone server's inbound queue has no cap.**
+- **`cruncher_exec` keeps its exception from the rule that code execution asks after untrusted input,** on purpose (the second point of #183).
+- **The config-file rule reads what the gate already reads;** the routes SECURITY.md says bypass it still do.
+- **The known limitations of 0.41.0 stand.**
+
 ## [0.41.0] — 2026-12-23
 
 ### Added
