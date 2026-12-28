@@ -385,3 +385,21 @@ def test_what_security_md_says_the_rule_reads_and_does_not(g, proj, tmp_path, co
                                              SETTINGS)
 
     assert (hit is not None) is caught
+
+
+_GIT_BASH = pytest.mark.skipif(os.name != "nt", reason="Git Bash's own spelling of a drive")
+
+
+@pytest.mark.parametrize("drive", ["", pytest.param("lower", marks=_GIT_BASH), pytest.param("upper", marks=_GIT_BASH)])
+@pytest.mark.parametrize("command", [
+    "cd {g} && rm config.yaml", 'cd "{g}" && rm config.yaml', "pushd {g} && rm config.yaml",
+    "(cd {g} && rm config.yaml)", "cd {g}; rm -- config.yaml",
+])
+def test_a_cd_into_the_folder_leads_a_removal_to_the_settings_file(command, drive, g, proj, tmp_path):
+    """`cd <folder> && rm config.yaml` is refused as `rm <folder>/config.yaml` is, `/c/Users/...` included."""
+    folder = g.as_posix()
+    if drive:
+        folder = f"/{getattr(folder[0], drive)()}{folder[2:]}"
+    ctx = _gate(tmp_path, proj, "auto", _once).context()
+
+    assert verdict.harness_config_target("bash_exec", {"command": command.format(g=folder)}, ctx, SETTINGS) is not None
