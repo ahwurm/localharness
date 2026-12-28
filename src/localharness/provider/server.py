@@ -39,7 +39,7 @@ from localharness.config.models import ManagedServerConfig
 from localharness.core import private_files
 from localharness.core.private_files import NotRegularFile, open_regular
 from localharness.core.which import which_outside_cwd
-from localharness.provider import procfs
+from localharness.provider import macproc, procfs
 from localharness.provider.runtimes import RUNTIMES, Runtime, row_of
 
 logger = structlog.get_logger(__name__)
@@ -1068,6 +1068,8 @@ def _reap_unrecorded(proc: "subprocess.Popen[bytes]", container: str | None = No
 
 def _read_proc_stat(pid: int) -> bytes | None:
     """The raw `/proc/<pid>/stat`, or None when it cannot be read. The seam tests patch."""
+    if sys.platform == "darwin":
+        return macproc.stat_line(pid)
     try:
         with open(f"/proc/{pid}/stat", "rb") as fh:
             return fh.read()
@@ -1078,8 +1080,8 @@ def _read_proc_stat(pid: int) -> bytes | None:
 def _is_zombie(pid: int) -> bool:
     """Linux: a zombie is DEAD for lifecycle purposes. os.kill(pid, 0) succeeds on one —
     a crashed `docker run --rm` client sits unreaped under the REPL (nothing wait()s it),
-    which defeated wait_ready's fail-fast until the full timeout (#99). Non-Linux: False
-    (managed-server lifecycle is POSIX-only; /proc is the cheap authoritative check)."""
+    which defeated wait_ready's fail-fast until the full timeout (#99). macOS answers through
+    `macproc`; elsewhere False (managed-server lifecycle is POSIX-only)."""
     raw = _read_proc_stat(pid)
     if raw is None:
         return False

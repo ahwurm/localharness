@@ -30,12 +30,14 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
 from localharness.core import private_files
+from localharness.provider import macproc
 
 __all__ = [
     "PROC_ROOT", "NET_TCP_CAP", "PID_SCAN_CAP", "FD_SCAN_CAP", "FD_TOTAL_CAP", "PROC_ENTRY_CAP",
@@ -132,6 +134,11 @@ class ProcRefusal:
 
     reason: str
     unit: str | None = None
+
+
+def on_mac() -> bool:
+    """Whether macOS's own calls (`macproc`) stand in for `/proc`: not under a `PROC_ROOT` a test pointed elsewhere."""
+    return sys.platform == "darwin" and PROC_ROOT == "/proc"
 
 
 def _proc_path(*parts: str) -> str:
@@ -460,6 +467,8 @@ def read_process(pid: int) -> ProcRecord | ProcRefusal:
     One directory fd for the whole read; the start time is read before the other files and again
     after them, so a pid reused meanwhile is a refusal and never a mixed record. Never raises for a
     vanished or unreadable process."""
+    if on_mac():
+        return _read_process_mac(pid)
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_CLOEXEC
     try:
         fd = os.open(_proc_path(str(pid)), flags)
@@ -469,6 +478,29 @@ def read_process(pid: int) -> ProcRecord | ProcRefusal:
         return _read_process_at(pid, fd)
     finally:
         os.close(fd)
+
+
+def _read_process_mac(pid: int) -> ProcRecord | ProcRefusal:
+    """`read_process` from macOS's own calls. The first answer is asked for again at the end, so a pid reused meanwhile
+    is a refusal, as on Linux. It has no cgroup, and which GGUFs are mapped is not read."""
+    first = macproc.info(pid)
+    if first is None or first[2]:
+        return ProcRefusal("is gone")
+    uid, start, _ = first
+    if uid != os.getuid():
+        return ProcRefusal("is owned by another uid")
+    exe, told = macproc.executable(pid), macproc.arguments(pid)
+    try:
+        session = os.getsid(pid)
+    except OSError:
+        return ProcRefusal("is gone")
+    if macproc.info(pid) != first:
+        return ProcRefusal("is gone")
+    if exe is None or told is None:
+        return ProcRefusal("has no readable command line")
+    argv, ports = told
+    return ProcRecord(pid=pid, uid=uid, argv=argv, exe=exe, cwd=None, start_time=start, unit=None, environ=ports,
+                      mapped_ggufs=(), sid=session)
 
 
 def _read_process_at(pid: int, fd: int) -> ProcRecord | ProcRefusal:
@@ -716,6 +748,8 @@ def read_pidfile(config_dir: Path | str) -> tuple[int, int | None, int | None] |
 
 def _stat_bytes(pid: int) -> bytes | None:
     """The raw `<PROC_ROOT>/<pid>/stat`, or None when unreadable or over `STAT_CAP`."""
+    if on_mac():
+        return macproc.stat_line(pid)
     try:
         with open(_proc_path(str(pid), "stat"), "rb") as fh:
             raw = fh.read(STAT_CAP + 1)
