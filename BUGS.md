@@ -94,3 +94,4 @@ to keep its exception. Every other code tool, a plugin's included, asks after un
 | **The rule that protects the harness's own config file did not follow a `cd`.** `cd <config folder> && rm config.yaml` got past it: allowed in `unattended` mode, only asked about in `auto`. On every operating system, not only Windows. Ran. | alone | #200 |
 | **On Windows, a named time zone in the config, such as `Europe/Berlin`, was refused.** Windows has no system time-zone database, and the `tzdata` package was not a dependency. Ran. | 1 | #201 |
 | The phone's queue of incoming messages has no cap (`channels/mobile/channel.py:313`). Read. | 5 | Open |
+| **The locked-paths check had never run.** Every run since 2026-12-02 ended in `startup_failure`: GitHub restricts `pull_request_target` on public repositories by default (`.github/workflows/locked-paths.yml`). Read the run annotations. | alone | This pull request |

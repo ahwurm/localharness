@@ -1,6 +1,8 @@
 name: locked-paths
+# GitHub blocks pull_request_target on public repositories by default; this job never checks out code.
+# So it runs the pull request's own copy of this file: a change under .github/ is read in review (it is locked).
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 permissions:
   pull-requests: read
