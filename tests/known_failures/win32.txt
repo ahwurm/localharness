@@ -747,27 +747,6 @@ tests/unit/test_trust_structural_cli.py::test_run_swap_is_called_under_cli_only_
 tests/unit/test_trust_structural_cli.py::test_the_one_allowlisted_ask_exists_and_is_the_only_ask_literal_under_cli
 tests/unit/test_unit_target_structural.py::test_the_unit_target_path_is_spelled_only_in_units_py
 tests/unit/test_unit_target_structural.py::test_write_target_is_called_only_from_unit_strategy_activate
-# AssertionError: assert '* <value>`' == '* <value>`'
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-to-home-dollar-path-auto]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-to-home-dollar-path-guarded]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-to-home-dollar-path-read-only]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-to-home-dollar-path-trusted]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-to-home-dollar-path-unattended]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-braced-home-auto]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-braced-home-guarded]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-braced-home-read-only]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-braced-home-trusted]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-braced-home-unattended]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-home-dollar-path-auto]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-home-dollar-path-guarded]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-home-dollar-path-read-only]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-home-dollar-path-trusted]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[redirect-to-home-dollar-path-unattended]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[unzip-into-home-dollar-folder-auto]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[unzip-into-home-dollar-folder-guarded]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[unzip-into-home-dollar-folder-read-only]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[unzip-into-home-dollar-folder-trusted]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[unzip-into-home-dollar-folder-unattended]
 # AttributeError: <module 'os' (frozen)> has no attribute 'killpg'
 tests/unit/test_plugins_install.py::test_a_clone_of_a_few_thousand_files_finishes_and_one_past_the_bound_is_stopped
 tests/unit/test_plugins_install.py::test_clone_arguments_and_caps
@@ -790,20 +769,6 @@ tests/unit/test_server_pidfile_start_time.py::test_the_sigkill_gate_holds_when_l
 tests/unit/test_server_pidfile_start_time.py::test_the_sigterm_gate_holds_even_when_server_pid_is_faked
 # AssertionError: assert not True
 tests/unit/test_browser_signin.py::test_no_screen_and_no_usable_browser_are_refused
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-into-a-projects-folder-auto]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-into-a-projects-folder-trusted]
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-into-a-projects-folder-unattended]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-rm-auto]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-rm-trusted]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-rm-unattended]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-sed-in-place-auto]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-sed-in-place-trusted]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-sed-in-place-unattended]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-tee-auto]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-tee-trusted]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-tee-unattended]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-truncate-auto]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-truncate-unattended]
 tests/unit/test_confirm_launch.py::test_a_marker_of_the_live_invocation_is_removed_whatever_the_outcome
 tests/unit/test_confirm_launch.py::test_confirm_launch_never_raises_when_the_ledger_write_fails
 tests/unit/test_server_pidfile_start_time.py::test_a_malformed_pidfile_is_removed_and_reads_as_no_server
@@ -1122,12 +1087,6 @@ tests/unit/test_doctor_git_read_row.py::test_a_linked_worktree_names_the_git_dir
 tests/unit/test_doctor_git_read_row.py::test_a_symlinked_dot_git_to_an_outside_repository_names_the_git_dir
 tests/unit/test_init_existing_install.py::test_a_stopped_unit_on_another_port_is_not_the_providers_server
 tests/unit/test_init_existing_install.py::test_nothing_listening_and_a_stopped_unit_that_names_a_model_is_imported
-# AssertionError: assert 'not permitte...ead-only mode' == '* <value>`'
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-into-a-projects-folder-read-only]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-rm-read-only]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-sed-in-place-read-only]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-tee-read-only]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-truncate-read-only]
 # AssertionError: assert True is False
 tests/unit/test_git_read_exec.py::test_read_past_the_timeout_is_killed
 tests/unit/test_git_read_exec.py::test_signalled_git_is_a_failure_naming_the_signal
@@ -1220,9 +1179,6 @@ tests/unit/test_git_read_confinement.py::test_a_symlinked_root_keeps_the_outside
 tests/unit/test_preset_record.py::test_llamacpp_only_field_is_refused_on_other_runtimes[api_key_file-lmstudio]
 tests/unit/test_preset_record.py::test_llamacpp_only_field_is_refused_on_other_runtimes[api_key_file-ollama]
 tests/unit/test_preset_record.py::test_llamacpp_only_field_is_refused_on_other_runtimes[api_key_file-vllm]
-# AssertionError: asked: bash_exec: truncate -s0 *  (shell-destructive — destructive shell c
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-truncate-guarded]
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-truncate-trusted]
 # AssertionError: assert '*' == '*'
 tests/unit/test_filelock.py::test_a_crash_never_blocks_the_next_lock
 tests/unit/test_plugin_commands.py::test_skill_dir_and_the_skill_header_name_one_folder
@@ -1351,14 +1307,6 @@ tests/unit/test_speed_ledger_fields.py::test_concurrent_window_writers_leave_a_p
 tests/unit/test_memory_cli_golden.py::test_memory_cli_matches_the_golden
 # AssertionError: asked
 tests/unit/test_init_writes_records.py::test_the_guided_record_reports_a_server_ready_for_the_first_start
-# AssertionError: asked: bash_exec: cp * *  (shell-unfamiliar — shell command not seen in th
-tests/unit/test_config_file_deny.py::test_into_the_folder_and_home_shapes_are_refused_in_every_mode[cp-into-a-projects-folder-guarded]
-# AssertionError: asked: bash_exec: rm *  (shell-unfamiliar — shell command not seen in this
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-rm-guarded]
-# AssertionError: asked: bash_exec: sed -i s/a/b/ *  (shell-unfamiliar — shell command not s
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-sed-in-place-guarded]
-# AssertionError: asked: bash_exec: tee *  (shell-unfamiliar — shell command not seen in thi
-tests/unit/test_config_file_deny.py::test_the_four_files_are_refused_in_every_mode_and_nobody_is_asked[shell-tee-guarded]
 # AssertionError: assert ' Restored /x/primary.gguf.' in 'Launch of flash-next failed: could
 tests/unit/test_repl_swap_wrapper.py::test_a_failed_launch_restores_the_incumbent_and_the_planted_secrets_never_reach_the_channel
 # AssertionError: assert '' == 'A profile fo...ser-profile\n'
@@ -1597,8 +1545,6 @@ tests/unit/test_model_ops_effort.py::test_a_link_planted_at_the_audit_log_is_ref
 tests/unit/test_autosense_fit.py::test_a_model_path_is_expanded
 # AssertionError: assert None == Marker(record='flash-next', binary='/opt/llama/llama-server
 tests/unit/test_unit_target.py::test_marker_round_trip
-# AssertionError: assert None is not None
-tests/unit/agent/test_gate.py::test_reject_always_refuses_every_key_the_call_asked_about
 # AssertionError: assert ServerRecovery(base_url='htt*', config_dir=None, relaunch=None, run
 tests/unit/test_model_swap_back.py::test_after_swapping_back_by_name_the_relaunch_is_the_record_again
 # AssertionError: assert SetupResult(c...r_ready=False) == SetupResult(c...er_ready=True)
@@ -1738,8 +1684,6 @@ tests/unit/test_autoresearch_cli_golden.py::test_root_help_rows
 tests/unit/test_autoresearch_cli_golden.py::test_autoresearch_cli_matches_the_golden[run_help]
 # AssertionError: autoresearch surface 'sentinel_help' drifted
 tests/unit/test_autoresearch_cli_golden.py::test_autoresearch_cli_matches_the_golden[sentinel_help]
-# AssertionError: bash_exec
-tests/unit/test_config_file_deny.py::test_a_config_file_kept_elsewhere_through_a_symlink_is_still_refused
 # AssertionError: cd * && rm *
 tests/unit/agent/test_auto_mode.py::test_a_glob_that_could_match_a_protected_entry_in_a_config_folder_asks[cd {c} && rm *]
 # AssertionError: cd * && rm project_rec*
@@ -1764,8 +1708,6 @@ tests/unit/test_autoresearch_plugin.py::test_mounted_help_equals_the_golden
 tests/unit/test_askrate.py::test_the_replay_honours_the_mode_and_names_the_blacklist_entry
 # AssertionError: re-pinning is the owner's deliberate act:
 tests/unit/test_setup_skill_locked.py::test_each_file_matches_its_pinned_hash
-# AssertionError: the allowed path must actually execute
-tests/unit/test_ingest_via_exec_gate.py::test_dispatch_carve_out_reaches_real_execution
 # AssertionError: the first system prompt drifted from the golden
 tests/integration/test_memory_compat_baseline_e2e.py::test_first_system_prompt_with_memory_on_matches_the_golden
 # AssertionError: the fixture path is too short to test wrapping at all
