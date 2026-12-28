@@ -1380,31 +1380,56 @@ def live_embedder():
 
 
 # -----------------------------------------------------------------------------
-# Tests that fail on this system today: tests/known_failures/<sys.platform>.txt, one node id a line.
-# A line that names a whole file is one that cannot be imported here. Linux has no list.
+# Tests that fail on this system today: tests/known_failures/<sys.platform>.txt, whose header has the rules.
+# Linux has no list.
 # -----------------------------------------------------------------------------
 
-_LISTED = Path(__file__).parent / "known_failures" / f"{sys.platform}.txt"
-KNOWN_FAILURES = frozenset(
-    line for line in (_LISTED.read_text(encoding="utf-8").splitlines() if _LISTED.exists() else ())
-    if line and not line.startswith("#"))
+_LIST = f"tests/known_failures/{sys.platform}.txt"
+_LISTED = Path(__file__).parent.parent / _LIST
+KNOWN_FAILURES = {  # each line: its line number
+    line: n for n, line in enumerate(_LISTED.read_text(encoding="utf-8").splitlines() if _LISTED.exists() else (), 1)
+    if line and not line.startswith("#")}
+_SEEN = {"files": 0, "tests": 0}
 
 
-def pytest_ignore_collect(collection_path, config):
-    """A listed file is not collected; `test_known_failures` checks that it still cannot be imported."""
-    return True if os.path.relpath(collection_path, config.rootpath).replace(os.sep, "/") in KNOWN_FAILURES else None
+def _repo_path(path, config) -> str:
+    """`path` as a list spells it: relative to the repository, with forward slashes."""
+    return Path(os.path.relpath(path, config.rootpath)).as_posix()
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_make_collect_report(collector):
-    """The same for a file named on the command line, which `pytest_ignore_collect` is never asked about."""
-    if isinstance(collector, pytest.Module) and os.path.relpath(collector.path, collector.config.rootpath).replace(os.sep, "/") in KNOWN_FAILURES:
+    """A listed file is not imported, whether found in a folder or named on the command line.
+    `test_known_failures` checks that it still cannot be."""
+    if isinstance(collector, pytest.Module) and _repo_path(collector.path, collector.config) in KNOWN_FAILURES:
         from _pytest.reports import CollectReport
+        _SEEN["files"] += 1
         return CollectReport(collector.nodeid, "passed", None, [])
 
 
-def pytest_collection_modifyitems(items):
-    """A listed test has to fail (a line without [params] names every parameter of it). One that passes fails the run until its line is deleted, so a list only shrinks."""
+@pytest.hookimpl(tryfirst=True)  # before -k, -m and --deselect drop any
+def pytest_collection_modifyitems(config, items):
+    """A listed test has to fail: one that passes fails the run until its line is deleted, so a list only shrinks.
+    A line that names no test of a file collected in full fails the run as well."""
+    found = set()
     for item in items:
-        if item.nodeid in KNOWN_FAILURES or item.nodeid.partition("[")[0] in KNOWN_FAILURES:
-            item.add_marker(pytest.mark.xfail(reason="listed in tests/known_failures", strict=True))
+        line = item.nodeid if item.nodeid in KNOWN_FAILURES else item.nodeid.partition("[")[0]
+        if line in KNOWN_FAILURES:
+            found.add(line)
+            _SEEN["tests"] += 1
+            split = "" if line == item.nodeid else (
+                " That line names every parametrization: if only some pass, replace it with the ids of those that still fail.")
+            item.add_marker(pytest.mark.xfail(strict=True, reason=(
+                f"listed in {_LIST} line {KNOWN_FAILURES[line]}; if it passes on {sys.platform} now, delete that line.{split}")))
+    picked = {_repo_path(Path(config.invocation_params.dir, arg.partition("::")[0]), config) for arg in config.args if "::" in arg}
+    whole = {item.nodeid.partition("::")[0] for item in items} - picked
+    stale = [f"{_LIST} line {n}: {line} is not a test of {line.partition('::')[0]}: delete that line, or correct it"
+             for line, n in KNOWN_FAILURES.items() if line not in found and line.partition("::")[0] in whole]
+    if stale:
+        raise pytest.UsageError(*stale)
+
+
+def pytest_terminal_summary(terminalreporter):
+    if KNOWN_FAILURES:
+        terminalreporter.write_line(
+            f"{_LIST}: {_SEEN['files']} listed files not imported, {_SEEN['tests']} listed tests expected to fail")

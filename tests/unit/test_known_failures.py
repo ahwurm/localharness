@@ -1,7 +1,8 @@
 """tests/known_failures lists what fails on Windows and macOS today, and may only shrink.
 
-A listed test that passes fails the run by itself (tests/conftest.py). These hold the rest: a listed file
-still cannot be imported, and no line names a file that is gone.
+A listed test that passes, or a line that names no test of its file, fails the run by itself (tests/conftest.py).
+These hold the rest: a listed file still cannot be imported, and no line of either list names a file that is gone,
+which every system checks, as macOS does not run on a pull request.
 """
 from __future__ import annotations
 
