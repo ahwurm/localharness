@@ -11,6 +11,7 @@ from typing import Iterable, Optional
 
 from localharness.agent.gate_types import TOOL_SCRIPT_UNCONFIRMED
 from localharness.config.paths import WORKSPACE_DIR_NAME
+from localharness.tools.builtin.paths import resolve_user_path
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +30,10 @@ def downloads_dir(boundary: Path) -> Path:
 
 
 def under_downloads(path: str | Path, sub: tuple[str, ...] = ()) -> bool:
-    """Does `path`, symlinks resolved, sit in a downloads folder, or in its `sub` folder?"""
+    """Does `path`, symlinks resolved, sit in a downloads folder, or in its `sub` folder? A path the model typed
+    is read as the file tools read it (:func:`~localharness.tools.builtin.paths.resolve_user_path`)."""
     try:
-        parts = Path(path).expanduser().resolve().parts
+        parts = resolve_user_path(str(path)).parts
     except (OSError, ValueError, RuntimeError):
         parts = Path(path).parts
     want = (*DOWNLOADS, *sub)

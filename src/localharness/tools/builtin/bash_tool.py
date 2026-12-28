@@ -11,7 +11,7 @@ from typing import Any
 
 from localharness.core.run_folder import command_env
 from localharness.core.which import which_outside_cwd
-from localharness.tools.builtin.paths import resolve_user_path
+from localharness.tools.builtin.paths import git_bash_path, resolve_user_path
 
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
@@ -331,7 +331,7 @@ class BashExecTool(Tool):
         # "." — anchors at the workspace root, so the resting behavior is "your cwd IS the
         # workspace", not "your default call errors". Escapes after resolve() ("../x") are still
         # denied below. Unconfined (None): ambient-CWD resolution, unchanged.
-        if self.workspace_root is not None and not Path(working_dir).is_absolute():
+        if self.workspace_root is not None and not Path(git_bash_path(working_dir)).is_absolute():
             cwd = (Path(self.workspace_root).expanduser().resolve() / working_dir).resolve()
         else:
             cwd = resolve_user_path(working_dir)
