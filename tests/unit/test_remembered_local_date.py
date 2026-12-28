@@ -12,6 +12,8 @@ AT = "2026-10-17T03:00:00+00:00"
 
 @pytest.fixture
 def zone(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset exists only on POSIX")
     def set_zone(name: str) -> None:
         monkeypatch.setenv("TZ", name)
         time.tzset()

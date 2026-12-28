@@ -49,3 +49,4 @@ own, take the `fake_home` fixture (`home = fake_home()`, or `fake_home(some_path
 2. Make the change with a test; keep `uv run pytest` green.
 3. Open a PR using the template. Disclose AI assistance; paste real test output.
 4. A maintainer reviews. CI runs the full suite on every push and pull request.
+5. `tests/known_failures/` lists what fails on Windows and macOS today. Anyone may delete a line whose test now passes; nobody adds lines. The lists exist only to be emptied, and the list files and the hook are removed when they are.

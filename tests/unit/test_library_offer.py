@@ -188,7 +188,7 @@ def test_a_cpu_only_linux_box_is_offered_no_row_and_told_why(box, monkeypatch, c
 
 def test_darwin_arm64_with_llama_server_is_offered_the_mini_row_and_no_install_line(box, monkeypatch, capsys):
     box.at(platform="darwin", machine="arm64", smi=None, llama=True, rows=(box.row, DGX_SPARK, MAC_MINI))
-    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
+    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000, raising=False)
     script = scripted(monkeypatch, "not-now")
 
     library.offer(box.cfg, person=True)
@@ -406,7 +406,7 @@ def test_a_file_larger_than_the_row_says_more_than_the_expected_size_and_a_short
 def test_a_vllm_row_without_a_runtime_carries_the_install_in_its_description_and_fetches_nothing_itself(box, monkeypatch):
     vrow = replace(DGX_SPARK, key="vllm-bin", launch="binary", docker_image=None, pip_package="vllm-metal")
     box.at(smi="100000, 131072\n", rows=(vrow,))
-    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
+    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000, raising=False)
     monkeypatch.setattr(library, "REF_ARCHS", (box.row, vrow))
     script = scripted(monkeypatch, "rows", vrow.key, "download")
 
@@ -430,7 +430,7 @@ def test_the_docker_row_carries_the_image_pull(box, monkeypatch):
 def test_a_chosen_vllm_row_installs_and_fetches_through_the_reduced_guided_setup(box, monkeypatch):
     vrow = replace(DGX_SPARK, key="vllm-bin", launch="binary", docker_image=None, pip_package="vllm-metal")
     box.at(smi="100000, 131072\n", rows=(box.row, vrow))
-    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000)
+    monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 4_000_000, raising=False)
     installed: list[str] = []
     fetched: list[str] = []
     monkeypatch.setattr(managed_server, "find_vllm", lambda _d: None)

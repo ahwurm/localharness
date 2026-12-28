@@ -10,7 +10,7 @@ from localharness.agent.gate_types import Decision, GateSettings, Grant, ToolMet
 from localharness.agent.shell_classify import copy_operands, moved_into, removal_operands
 from localharness.agent.verdict import SCRATCH_OPTIONS_LEGEND, GateContext, evaluate
 from localharness.config.grants import GrantStore
-from localharness.core.run_folder import begin, end
+from localharness.core.run_folder import begin, end, native
 
 SETTINGS = GateSettings()
 WRITE = ToolMeta(destructive=True, group="fs.write")
@@ -60,6 +60,8 @@ class World:
 
 
 def _world(tmp_path, monkeypatch, placement, private=False):
+    if not native():
+        pytest.skip("the run folder is made through descriptors and flock, which this system lacks, so its scratch is the temp folder")
     home = (tmp_path / "home").resolve()
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))

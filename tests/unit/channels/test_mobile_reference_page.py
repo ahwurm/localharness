@@ -295,7 +295,7 @@ def _drive(page: str, script: str, tmp_path) -> list[dict]:
     # constant, so a version bump moves every driven Hello with it (no literal to forget).
     shim = f"const PROTOCOL_VERSION = {PROTOCOL_VERSION};\n" + DOM_SHIM
     path.write_text(shim + body + script, encoding="utf-8")
-    result = subprocess.run(["node", str(path)], capture_output=True, text=True)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True, encoding="utf-8")
     assert result.returncode == 0, f"the page threw:\n{result.stderr}"
     return json.loads(result.stdout)
 

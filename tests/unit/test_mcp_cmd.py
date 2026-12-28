@@ -785,7 +785,7 @@ async def test_list_counts_a_withheld_mcp_json(tmp_path):
     assert "⚠" not in ch.all_text()
 
 
-@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)])
+@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)], ids=["lone-surrogate", "deep-nesting", "not-an-object", "5-mib-of-spaces"])
 async def test_list_names_a_project_mcp_json_it_cannot_read_and_still_lists(tmp_path, text):
     ws = tmp_path / WORKSPACE_DIR_NAME
     write_agent(ws, "orchestrator", [])

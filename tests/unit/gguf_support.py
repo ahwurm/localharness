@@ -132,6 +132,28 @@ def _recorded_kv(kv: list) -> dict[str, object]:
     return {key: Raw(type_id, _packed(type_id, value)) for key, type_id, value in kv}
 
 
+def _may_have_holes(f) -> None:
+    """Windows writes real zeros into a gap unless the file is marked sparse; elsewhere a gap is a hole already."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+
+        ioctl = ctypes.windll.kernel32.DeviceIoControl
+        ioctl(ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x900C4, None, 0, None, 0, ctypes.byref(ctypes.c_ulong()), None)
+
+
+# The fakes are up to 39.8 GB; on windows-latest without this a 21.9 GB one took 79-94 s and seven files hit the 120 s timeout (run 52295821943).
+def grow(path: Path, size: int) -> None:
+    """Extend a file to `size` with a hole. Windows' own truncate fills it with zeros, so there the last byte is written instead."""
+    if os.name == "nt" and size > path.stat().st_size:
+        with open(path, "r+b") as f:
+            _may_have_holes(f)
+            f.seek(size - 1)
+            f.write(b"\0")
+    else:
+        os.truncate(path, size)
+
+
 def write_recorded(directory: Path, fixture: dict) -> list[Path]:
     """Each recorded shard as a sparse file: recorded KV, hole-payload padding KVs up to the data start, infos."""
     paths = []
@@ -143,17 +165,18 @@ def write_recorded(directory: Path, fixture: dict) -> list[Path]:
         sizes = [body // chunks + (i < body % chunks) for i in range(chunks)] if chunks else []
         path = directory / shard["file"]
         with open(path, "wb") as f:
+            _may_have_holes(f)
             f.write(_header(kv, n_tensors=len(shard["tensors"]), n_kv=len(kv) + len(sizes)))
             for i, n in enumerate(sizes):
                 f.write(_string(f"tests.pad.{i:02d}") + struct.pack("<I", 8) + struct.pack("<Q", n))
                 f.seek(n, os.SEEK_CUR)
             f.write(infos)
-        os.truncate(path, shard["file_bytes"])
+        grow(path, shard["file_bytes"])
         paths.append(path)
     return paths
 
 
 def write_sparse(path: Path, size: int) -> Path:
     path.write_bytes(b"")
-    os.truncate(path, size)
+    grow(path, size)
     return path

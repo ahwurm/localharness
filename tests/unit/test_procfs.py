@@ -476,7 +476,7 @@ def test_the_unit_is_the_last_component_under_the_user_manager(fake_proc):
     "llm.scope",
     "llm",
     ".service",
-])
+], ids=["escape", "semicolon", "256-bytes", "scope", "no-suffix", "suffix-only"])
 def test_a_hostile_or_foreign_unit_name_is_none(fake_proc, name):
     assert unit_of(fake_proc, under_user(name)) is None
 

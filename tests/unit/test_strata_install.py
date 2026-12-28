@@ -317,7 +317,7 @@ def test_a_path_other_accounts_can_write_comes_with_the_command_that_closes_it(t
 
 def test_a_path_with_an_acl_entry_comes_with_the_command_that_removes_the_acl(tmp_path, monkeypatch):
     engine, shard1, _ = _setup(tmp_path)
-    monkeypatch.setattr(os, "listxattr", lambda path, follow_symlinks=True: ["system.posix_acl_access"] if str(path).endswith("/serve") else [])
+    monkeypatch.setattr(os, "listxattr", lambda path, follow_symlinks=True: ["system.posix_acl_access"] if str(path).endswith("/serve") else [], raising=False)
     assert strata_problems((engine,), {_real(shard1)}) == [
         f"{engine}/serve can be written by other accounts — run: setfacl -b {engine}/serve"]
 

@@ -23,6 +23,6 @@ jobs:
             (add // []) as $f
             | if ($f | length) != $n then "Could not list all \($n) changed files; split the pull request.\n" | halt_error(1) else . end
             | [$f[] | .filename, (.previous_filename // empty)]
-            | map(select(test("^(skills/|\\.github/|docs/reference-architectures/|docs/runtimes/|readme[^/]*$|claude\\.md$|agents\\.md$|pyproject\\.toml$|tests/unit/test_setup_skill_locked\\.py$)"; "i")))
+            | map(select(test("^(skills/|\\.github/|docs/reference-architectures/|docs/runtimes/|readme[^/]*$|claude\\.md$|agents\\.md$|pyproject\\.toml$|(.*/)?conftest\\.py$|tests/unit/test_known_failures\\.py$|tests/unit/test_setup_skill_locked\\.py$)"; "i")))
             | unique
             | if length > 0 then "Locked paths changed: \(join(", ")). Only the owner changes these paths; please open an issue instead.\n" | halt_error(1) else empty end'

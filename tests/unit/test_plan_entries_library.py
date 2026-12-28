@@ -15,7 +15,7 @@ from localharness.config.models import ManagedServerConfig
 from localharness.provider import lifecycle, model_library, server, speed_stats, tuning
 from localharness.provider.autosense import FreeMemory
 from tests.unit.test_library_vllm_peers import cache_repo
-from tests.unit.gguf_support import write_gguf
+from tests.unit.gguf_support import grow, write_gguf
 from tests.unit.test_plan_entries import FLOOR, LLM_SERVICE, entries_of, flash, harness_of
 from tests.unit.test_serve_cmd import PRIMARY, PRIMARY_URL, llama_peer, serve_world
 from tests.unit.test_tuning_derive import FLASH_NEXT
@@ -36,7 +36,7 @@ def snapshot(tmp_path, repo_id, fixture, sizes=NVFP4_BYTES, **kw):
     for i, size in enumerate(sizes):
         shard = directory / ("model.safetensors" if i == 0 else f"model-{i}.safetensors")
         shard.touch()
-        os.truncate(shard, size)
+        grow(shard, size)
     return repo
 
 

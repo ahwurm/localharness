@@ -297,7 +297,7 @@ async def test_close_does_not_wait_for_a_handler_still_dialling(monkeypatch):
     writer.close()
 
 
-@pytest.mark.parametrize("answer", [b"", b"x" * 100_000])
+@pytest.mark.parametrize("answer", [b"", b"x" * 100_000], ids=["empty", "100-kb"])
 async def test_an_upstream_that_ends_or_overruns_the_handshake_is_closed(monkeypatch, answer):
     reader = asyncio.StreamReader(limit=1000)
     reader.feed_data(answer)

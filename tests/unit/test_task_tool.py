@@ -94,7 +94,8 @@ async def test_task_tool_open_writes_the_project_spine_with_its_gitignore_tells_
     assert [c.name for c in script.calls] == ["big-picture"] and flow.spine.n == 1
 
 
-@pytest.mark.parametrize("doc", ["# Orders export", "depends_on: Step 1\n## Step 1: export", "x", "a" * 4000, "é" * 2000])
+@pytest.mark.parametrize("doc", ["# Orders export", "depends_on: Step 1\n## Step 1: export", "x", "a" * 4000, "é" * 2000],
+                         ids=["a-heading", "depends-on", "one-letter", "4000-ascii", "2000-accented"])
 async def test_task_tool_no_doc_under_the_cap_is_refused_for_its_shape(tmp_path, doc):
     flow = make_flow(tmp_path)[0]
     assert (await run(flow, "open", doc)).startswith("t1 opened · ")

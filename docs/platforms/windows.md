@@ -69,7 +69,9 @@ These are not translated, so the gate may judge a different file from the one Gi
 
 ## What to test in an update
 
-CI runs the test suite on Ubuntu only, so nothing runs on Windows before a release. Check everything here by hand, and
+CI runs the test suite on Windows, on Python 3.14, for every change.
+[`tests/known_failures/win32.txt`](../../tests/known_failures/win32.txt) is the inventory of what failed when testing on Windows
+began on 28 December 2026 (87 files that cannot be imported, 1,806 tests), not a place for new failures. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
 | Do this | It should | This broke before |

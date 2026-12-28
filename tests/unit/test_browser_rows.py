@@ -249,7 +249,8 @@ def test_a_window_is_whole_items_from_the_first_that_ends_after_its_start():
 
 def test_the_items_of_the_longest_page_are_found_in_seconds():
     rows = ("a\nb",) * ROWS_MAX
-    for text, most in (("\n".join("x" * 39 for _ in range(100_000)), 5), (f"short\n{'z' * 4_000_000}\nshort", 1)):
+    # the first took 0.9-3.0 s on x86 Windows and Linux runners and 4.0-7.2 s on arm64 macOS and Linux: see BUGS.md
+    for text, most in (("\n".join("x" * 39 for _ in range(100_000)), 15), (f"short\n{'z' * 4_000_000}\nshort", 1)):
         began = time.monotonic()
         items(text, rows, len(text))
         assert time.monotonic() - began < most

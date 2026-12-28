@@ -482,7 +482,7 @@ async def test_an_mcp_json_alone_with_nobody_to_ask_is_named_and_starts_nothing(
     assert err.count(NOT_STARTING) == 1 and ".mcp.json" in err and project.entry() == {}
 
 
-@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)])
+@pytest.mark.parametrize("text", ['{"a":{"command":"x","env":{"K":"\\ud800"}}}', "[" * 100000, '"x"', " " * (5 * 1024 * 1024)], ids=["lone-surrogate", "deep-nesting", "not-an-object", "5-mib-of-spaces"])
 async def test_a_hostile_mcp_json_is_named_once_and_start_goes_on(project, capsys, text):
     (project.cwd / ".mcp.json").write_text(text, encoding="utf-8")
     project.tty(True)
