@@ -905,17 +905,7 @@ tests/unit/test_secret_fields.py::test_init_writes_the_keys_as_typed
 tests/unit/test_session_resume.py::test_the_file_is_owner_only_and_written_whole
 tests/unit/test_task_flow_filer.py::test_a_sessions_folder_is_made_when_missing
 # AssertionError: the sittings dialed {('*.0.0.1', *), ('*.0.0.1', *), ('*.0.0.1', *), ('*.0
-tests/integration/test_setup_in_session_e2e.py::test_a_failed_check_never_blocks_the_restart
 tests/integration/test_setup_in_session_e2e.py::test_a_secret_typed_in_the_step_never_reaches_a_session_file
-tests/integration/test_setup_in_session_e2e.py::test_a_stopped_step_still_resumes_the_conversation
-tests/integration/test_setup_in_session_e2e.py::test_an_already_configured_plugin_is_switched_on_without_a_question
-tests/integration/test_setup_in_session_e2e.py::test_an_error_in_the_step_still_resumes_the_conversation
-tests/integration/test_setup_in_session_e2e.py::test_autoresearch_with_no_proposer_is_on_but_not_set_up_yet
-tests/integration/test_setup_in_session_e2e.py::test_enabling_a_plugin_in_a_session_keeps_the_conversation_and_offers_its_tool
-tests/integration/test_setup_in_session_e2e.py::test_mode_read_only_survives_the_restart
-tests/integration/test_setup_in_session_e2e.py::test_typed_ahead_lines_are_played_after_the_restart
-tests/integration/test_setup_in_session_e2e.py::test_web_left_unset_is_on_but_not_set_up_yet
-tests/integration/test_setup_in_session_e2e.py::test_what_is_left_in_a_reference_cycle_is_collected_between_the_loops
 # ValueError: not enough values to unpack (expected 1, got 0)
 tests/unit/test_bus.py::test_a_refused_log_is_reported_once_and_later_events_say_nothing
 tests/unit/test_launch_paths_repl.py::test_a_file_keyed_cold_peer_launches_keyed_and_rebinds_with_the_files_key
@@ -928,7 +918,6 @@ tests/unit/test_launch_paths_start.py::test_a_valid_key_file_keys_the_launch_and
 tests/unit/test_library_vllm_peers.py::test_a_cached_checkpoint_with_vllm_on_path_is_listed_with_its_binary_and_set_up_on_enter
 tests/unit/test_library_vllm_peers.py::test_a_gguf_serves_first_and_a_checkpoint_after_it_is_a_peer
 tests/unit/test_schedule_keeper.py::test_a_record_file_of_the_earlier_release_reads_and_a_lone_record_writes_the_same_bytes
-# failed on teardown with "AssertionError: the session dialed {('*.0.0.1', 9), ('*.0.0.1', *
 # prompt_toolkit.output.win32.NoConsoleScreenBufferError: Found xterm-*color, while expectin
 tests/unit/test_repl_exit_finalize.py::test_begin_stop_is_per_instance
 tests/unit/test_terminal_input_box.py::test_the_box_app_runs_with_handle_sigint_false
@@ -1285,12 +1274,6 @@ tests/unit/test_subagent_state_dir.py::test_absolute_kill_file_passes_through_un
 # AssertionError: control: bare git did not run the filter
 tests/unit/test_git_read_filters.py::test_stat_and_one_revision_diffs_are_narrowed_too
 tests/unit/test_git_read_filters.py::test_worktree_diff_is_narrowed_and_the_filter_never_runs
-# AssertionError: the session dialed {('*.0.0.1', *), ('*.0.0.1', 9)}, not only htt*
-tests/integration/test_image_plugin_e2e.py::test_enabled_but_unconfigured_warns_and_registers_nothing
-tests/integration/test_image_plugin_e2e.py::test_image_on_end_to_end
-# AssertionError: the session dialed {('*.0.0.1', 9), ('*.0.0.1', *)}, not only htt*
-tests/integration/test_image_plugin_e2e.py::test_image_is_off_by_default
-tests/integration/test_plugin_fixture_registers_everything_e2e.py::test_fixture_registers_everything
 # AssertionError: unattended mode: shell-destructive allowed without asking
 tests/unit/test_gate_sign_in_folder.py::test_a_glob_or_a_variable_is_refused_when_it_could_reach_the_folder_even_where_the_mode_allows_the_ask[rm -rf {g}/br*-True]
 tests/unit/test_gate_sign_in_folder.py::test_a_target_is_read_through_the_home_forms_dot_dot_and_braces_and_a_leading_variable_is_the_stated_residual[rm -rf ${{HOME}}/.localharness/br*-True]
@@ -1568,7 +1551,6 @@ tests/unit/test_repl_creation_flow.py::test_a_bound_creation_saves_to_the_projec
 tests/unit/test_git_read_exec.py::test_output_exactly_at_the_byte_cap_gets_no_marker
 # AssertionError: assert (True is True and False is True)
 tests/unit/test_git_read_exec.py::test_a_first_line_past_the_stream_limit_is_never_no_output
-# AssertionError: assert (WindowsPath('*') is not None) is False
 # AssertionError: assert (['task t1 · * delete it yourself. Anything you hand the person goe
 tests/unit/test_bench_runner.py::test_task_open_and_check_passes_when_the_model_writes_runs_and_checks_and_its_requests_carry_the_note
 # AssertionError: assert (['this schedu...autostart on'] == []
@@ -1788,10 +1770,6 @@ tests/unit/test_ingest_via_exec_gate.py::test_dispatch_carve_out_reaches_real_ex
 tests/integration/test_memory_compat_baseline_e2e.py::test_first_system_prompt_with_memory_on_matches_the_golden
 # AssertionError: the fixture path is too short to test wrapping at all
 tests/unit/test_config_show.py::test_a_deep_path_is_not_folded_across_two_lines
-# AssertionError: the session dialed [('*.0.0.1', *), ('*.0.0.1', 9), ('*.0.0.1', 9)], not o
-tests/integration/test_plugin_line_list_slot_route_e2e.py::test_the_line_the_one_list_the_empty_slot_the_route
-# AssertionError: the sittings dialed {('*.0.0.1', 9), ('*.0.0.1', *)}
-tests/integration/test_setup_in_session_e2e.py::test_an_already_running_plugin_does_not_restart
 # AssertionError: the store must be closed during the failing shutdown (#43 finally coverage
 tests/unit/test_start_cmd.py::test_hard_fail_in_resource_window_process_exits_not_hangs
 # AssertionError: the subprocess never started
