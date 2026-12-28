@@ -10,6 +10,7 @@ import errno
 import ipaddress
 import logging
 import socket
+import sys
 import pytest
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1361,3 +1362,26 @@ def live_embedder():
                     "Hugging Face cache; the suite fakes HOME, so point HF_HOME at your real cache, or run "
                     f"`hf download {DEFAULT_EMBEDDING_MODEL}`")
     return engine, folder
+
+
+# -----------------------------------------------------------------------------
+# Tests that fail on this system today: tests/known_failures/<sys.platform>.txt, one node id a line.
+# A line that names a whole file is one that cannot be imported here. Linux has no list.
+# -----------------------------------------------------------------------------
+
+_LISTED = Path(__file__).parent / "known_failures" / f"{sys.platform}.txt"
+KNOWN_FAILURES = frozenset(
+    line for line in (_LISTED.read_text(encoding="utf-8").splitlines() if _LISTED.exists() else ())
+    if line and not line.startswith("#"))
+
+
+def pytest_ignore_collect(collection_path, config):
+    """A listed file is not collected; `test_known_failures` checks that it still cannot be imported."""
+    return True if os.path.relpath(collection_path, config.rootpath).replace(os.sep, "/") in KNOWN_FAILURES else None
+
+
+def pytest_collection_modifyitems(items):
+    """A listed test has to fail. One that passes fails the run until its line is deleted, so a list only shrinks."""
+    for item in items:
+        if item.nodeid in KNOWN_FAILURES:
+            item.add_marker(pytest.mark.xfail(reason="listed in tests/known_failures", strict=True))

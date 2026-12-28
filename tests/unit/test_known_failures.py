@@ -1,0 +1,28 @@
+"""tests/known_failures lists what fails on Windows and macOS today, and may only shrink.
+
+A listed test that passes fails the run by itself (tests/conftest.py). These hold the rest: a listed file
+still cannot be imported, and no line names a file that is gone.
+"""
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import KNOWN_FAILURES
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("path", sorted(line for line in KNOWN_FAILURES if "::" not in line))
+def test_a_listed_file_still_cannot_be_imported(path):
+    with pytest.raises((ImportError, AttributeError, OSError)):
+        importlib.import_module(path.removesuffix(".py").replace("/", "."))
+
+
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_every_listed_test_is_in_a_file_that_exists(system):
+    lines = (ROOT / "tests" / "known_failures" / f"{system}.txt").read_text(encoding="utf-8").splitlines()
+    named = {line.partition("::")[0] for line in lines if line and not line.startswith("#")}
+    assert sorted(path for path in named if not (ROOT / path).is_file()) == []

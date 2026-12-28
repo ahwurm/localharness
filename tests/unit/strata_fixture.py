@@ -81,7 +81,7 @@ def group_is_private(monkeypatch, members: tuple[str, ...] = ()) -> None:
     me = os.geteuid()
     monkeypatch.setattr(grp, "getgrgid", lambda gid: SimpleNamespace(gr_mem=["me", *members]))
     monkeypatch.setattr(pwd, "getpwall", lambda: [SimpleNamespace(pw_name="me", pw_uid=me, pw_gid=os.getegid())])
-    monkeypatch.setattr(os, "listxattr", lambda path, follow_symlinks=True: [])
+    monkeypatch.setattr(os, "listxattr", lambda path, follow_symlinks=True: [], raising=False)
 
 
 def group_is_shared(monkeypatch) -> None:

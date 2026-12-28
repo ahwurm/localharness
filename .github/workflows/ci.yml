@@ -46,3 +46,31 @@ jobs:
           mkdir -p "$LOCALHARNESS_DIR"
           "$RUNNER_TEMP/fresh/bin/localharness" plugins enable example
           "$RUNNER_TEMP/fresh/bin/localharness" example
+
+  windows-and-macos:
+    # Users run the same wheel there, and Linux alone let every command break on Windows (#182).
+    # tests/known_failures lists what fails there today; anything else that fails is a new bug.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        shard: [0, 1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      UV_PYTHON: "3.14"  # the macOS runner's own is 3.15, and some locked packages have no build for that yet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync dependencies
+        run: uv sync --extra dev --extra dispatch --extra mobile
+      - name: Install the wheel as a user does, and start it
+        shell: bash
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv tool install "$(ls "$RUNNER_TEMP"/dist/*.whl)"
+          "$(uv tool dir --bin)/localharness" --version
+          "$(uv tool dir --bin)/localharness" validate examples/agents/hn-monitor.yaml
+      - name: Run a quarter of the test files
+        shell: bash
+        run: uv run pytest -q --basetemp="$RUNNER_TEMP/t" $(git ls-files 'tests/**/test_*.py' | awk 'NR % 4 == ${{ matrix.shard }}')
