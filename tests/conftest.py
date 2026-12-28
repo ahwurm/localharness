@@ -285,7 +285,21 @@ def _no_real_sockets(request, monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    if sys.platform == "win32":
+        monkeypatch.setattr(socket, "socketpair", _socketpair_that_dials_nothing)
     yield
+
+
+def _socketpair_that_dials_nothing(family=socket.AF_INET, type=socket.SOCK_STREAM, proto=0):
+    """Windows has no socketpair, so Python's own connects over loopback, and every asyncio loop makes one:
+    a test that records what the session dials would see that. This one connects past the patched connect."""
+    with socket.socket(family, type, proto) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        client = socket.socket(family, type, proto)
+        _REAL_CONNECT(client, listener.getsockname())
+        server, _ = listener.accept()
+    return server, client
 
 
 @pytest.fixture(autouse=True)
