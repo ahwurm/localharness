@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import itertools
 import json
 import os
 import re
@@ -265,6 +266,21 @@ class _SecurityHeaders(BaseHTTPMiddleware):
         return response
 
 
+LOG_BLOCK_LINES = 512
+"""How many log lines one worker hop reads: a long session log never sits in memory whole, and the
+event loop is never held for more than one block."""
+
+
+def _open_log(path: Path) -> Any:
+    """A session log opened to be split on "\\n" alone, as the whole-file read used to."""
+    return open(path, encoding="utf-8", errors="replace", newline="\n")
+
+
+def _is_seq(seq: Any) -> bool:
+    """A log line's `seq` when it is a real sequence number; a damaged line's string or bool is not."""
+    return isinstance(seq, int) and not isinstance(seq, bool)
+
+
 def _json(payload: Any, status: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status)
 
@@ -378,9 +394,14 @@ class MobileServer:
         return value.strip() if scheme.lower() == "bearer" and value.strip() else None
 
     async def _body(self, request: Request, max_bytes: int = MAX_BODY_BYTES) -> dict:
-        raw = await request.body()
-        if len(raw) > max_bytes:
-            raise ValueError("body too large")
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("body too large")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         if not raw:
             return {}
         parsed = json.loads(raw)
@@ -518,6 +539,8 @@ class MobileServer:
         cursor = self._cursor(request)
         await self._maybe_prewarm(request.query_params.get("private") == "1")
         client = self.channel.attach_client()
+        if client is None:
+            return _json({"error": "too many connected clients"}, status=503)
         return StreamingResponse(
             self._sse(client, cursor),
             media_type="text/event-stream",
@@ -569,7 +592,7 @@ class MobileServer:
         served_upto: Optional[int] = None
         try:
             sid = self.channel.session_id
-            before_hello = self._log_max_seq(sid) if cursor is not None and sid else None
+            before_hello = await asyncio.to_thread(self._log_max_seq, sid) if cursor is not None and sid else None
             hello = await self.channel.hello(client, cursor)
             if self.replay is not None:
                 hello = hello.model_copy(update={"synthetic": True})
@@ -590,7 +613,8 @@ class MobileServer:
                 # events all safely on disk (2026-09-15, live: from_seq=0 three times, every
                 # one false).
                 gap = self.channel.gap_against_log(
-                    self.channel.session_id, self._log_max_seq(self.channel.session_id)
+                    self.channel.session_id,
+                    await asyncio.to_thread(self._log_max_seq, self.channel.session_id),
                 )
                 if gap is not None:
                     log.error("mobile_replay_gap", from_seq=gap.from_seq, to_seq=gap.to_seq)
@@ -643,20 +667,31 @@ class MobileServer:
         path = self._session_log(session_id)
         if path is None or not path.exists():
             return
-        for raw in path.read_text(encoding="utf-8", errors="replace").split("\n"):
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a torn line is skipped, exactly as bus.replay() does
-            if not isinstance(data, dict):
-                continue
-            seq = data.get("seq")
-            if seq is None or seq < from_seq:
-                continue
-            yield data.get("event_type") or "Event", seq, line
+        try:
+            fh = await asyncio.to_thread(_open_log, path)
+        except OSError:
+            return
+        try:
+            while True:
+                block = await asyncio.to_thread(lambda: list(itertools.islice(fh, LOG_BLOCK_LINES)))
+                if not block:
+                    break
+                for raw in block:
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue  # a torn line is skipped, exactly as bus.replay() does
+                    if not isinstance(data, dict):
+                        continue
+                    seq = data.get("seq")
+                    if not _is_seq(seq) or seq < from_seq:
+                        continue
+                    yield data.get("event_type") or "Event", seq, line
+        finally:
+            fh.close()
 
     def _session_log(self, session_id: str, *, private: bool = True) -> Optional[Path]:
         if self.replay is not None:
@@ -678,19 +713,24 @@ class MobileServer:
         if path is None or not path.exists():
             return None
         best: Optional[int] = None
-        for raw in path.read_text(encoding="utf-8", errors="replace").split("\n"):
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(data, dict):
-                continue
-            seq = data.get("seq")
-            if isinstance(seq, int) and (best is None or seq > best):
-                best = seq
+        try:
+            fh = _open_log(path)
+        except OSError:
+            return None
+        with fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                seq = data.get("seq")
+                if _is_seq(seq) and (best is None or seq > best):
+                    best = seq
         return best
 
     async def _maybe_prewarm(self, private: bool = False) -> None:
@@ -1164,8 +1204,10 @@ class MobileServer:
             trash = path.parent.parent / TRASH_DIRNAME
             trash.mkdir(parents=True, exist_ok=True)
             target = trash / path.name
-            if target.exists():  # the same id deleted twice (restored between): keep both
-                target = trash / f"{path.stem}-{int(time.time())}{path.suffix}"
+            stamp, n = int(time.time()), 0
+            while target.exists():  # the same id deleted twice (restored between): keep every one
+                target = trash / f"{path.stem}-{stamp}{f'-{n}' if n else ''}{path.suffix}"
+                n += 1
             path.rename(target)
 
         try:
