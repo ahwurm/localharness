@@ -74,11 +74,6 @@ CI runs the test suite on Windows, on Python 3.14, for every change.
 began on 28 December 2026 (87 files that cannot be imported, 1,806 tests), not a place for new failures. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
-Some listed tests are tests of protections. A security triage of the list at 1,461 lines found 538 of them. 289 fail
-because the test assumes Linux, and 216 because the feature is Linux-only by design and fails closed on Windows. 25 fail
-because the protection is weaker on Windows today, which is being worked on, and 1 is not settled. The other 7 now pass
-and are off the list. The rest of the list has not been looked at for this.
-
 | Do this | It should | This broke before |
 |---|---|---|
 | Install the new build and run `localharness --version` | Print the version, with no traceback | 0.38.0 to 0.41.0 (#182) |
