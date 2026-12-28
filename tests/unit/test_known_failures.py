@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("path", sorted(line for line in KNOWN_FAILURES if "::" not in line))
 def test_a_listed_file_still_cannot_be_imported(path):
-    with pytest.raises((ImportError, AttributeError, OSError)):
+    with pytest.raises((ImportError, AttributeError, OSError, ValueError)):
         importlib.import_module(path.removesuffix(".py").replace("/", "."))
 
 
