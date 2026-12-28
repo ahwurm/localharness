@@ -1,0 +1,54 @@
+# LocalHarness on Windows
+
+LocalHarness is developed mainly on Linux. On Windows you can chat, run tasks and use a model server that you start
+yourself. For anything this page lists as missing, use WSL and follow the [Linux guide](linux.md).
+
+## Install
+
+1. Install [uv](https://docs.astral.sh/uv/) and [Git for Windows](https://git-scm.com/downloads/win). The agent runs
+   its commands in Git's bash.
+2. Run `uv tool install localharness`. uv fetches a Python that fits if you have none.
+3. Start a model server, such as Ollama, LM Studio or llama.cpp.
+4. Run `localharness start`.
+
+If something looks wrong, `localharness doctor` checks each part and says what to do.
+
+## What is different on Windows
+
+| Part | On Windows |
+|---|---|
+| Shell | The agent uses Git's bash. The harness looks at `LOCALHARNESS_BASH`, then `PATH`, then Git's usual folders, and skips WSL's own `bash.exe`. |
+| Model servers | The harness uses one that you started. It cannot install, start or stop one. |
+| Private sessions | Refused with `private sessions need POSIX file locks; use WSL on Windows.` |
+| Autostart | Not available, because it needs systemd. |
+| Browser plugin | Linux and macOS only. |
+| GPU | Read through `nvidia-smi`. AMD cards are not detected. |
+| Config and key files | As private as your user folder. On Linux and macOS the harness also makes them readable by you alone. |
+| `cruncher_exec` (off by default) | Has a time limit but no memory limit. |
+| `/tmp` | In the file tools, this means the Windows temp folder. |
+| New line in the prompt | Type `\` and then Enter. [Shift+Enter](../terminal-keys.md) is not covered in a native Windows console. |
+| `localharness update` | Finishes in the background, because Windows cannot replace a running program. |
+
+## What to test in an update
+
+CI runs the test suite on Ubuntu only, so nothing runs on Windows before a release. Check everything here by hand, and
+especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
+
+| Do this | It should | This broke before |
+|---|---|---|
+| Install the new build and run `localharness --version` | Print the version, with no traceback | 0.38.0 to 0.41.0 (#182) |
+| Run `localharness start` in a new empty folder, say hello, then `/exit` | Answer, then return to the prompt | 0.27.0 to 0.27.2 |
+| Run `localharness run "create hello.txt containing hi"`, then `echo $LASTEXITCODE` | Create the file and print `0` | Before 0.35.0 |
+| Press Ctrl-C while it answers, and again while it runs `sleep 60` | Stop and take your next message, with no `sleep.exe` or `bash.exe` left in Task Manager | Before 0.13.1 |
+| Exit, then look in Task Manager | Leave no `python.exe` of the session behind | 0.41.0 and earlier (#183) |
+| Ask it to run `mkdir -p a/b && ls` | List `a`. PowerShell has no Unix tools on its path, so this shows that the harness found Git's | Before 0.13.1 |
+| Ask it to change one word in a file with Windows line endings, then run `git diff` | Show one changed line | Task notes, before 0.27.3 |
+| Run `localharness doctor` in `cmd.exe` | Print its report without a `UnicodeEncodeError` | Before 0.9.8 |
+| Run `localharness update` from the previous release, wait a minute, then `localharness --version` | Print the new version | Before 0.13.1 |
+
+The Ctrl-C check matters most: no automated test presses it in a real Windows console.
+
+## Reporting a problem
+
+Please [open an issue](https://github.com/ahwurm/localharness/issues/new/choose) when something works on Linux and not
+on Windows. Include your Windows version, the terminal you used and the output of `localharness doctor`.
