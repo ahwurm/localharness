@@ -46,6 +46,8 @@ from localharness.agent.gate_types import (
     review_wait_s,
     SIGN_IN_FOLDER_REASON,
     MODE_STRICTNESS,
+    PENDING_FULL_REASON,
+    PENDING_MAX,
     PENDING_OBSERVATION,
     PENDING_REPEAT_OBSERVATION,
     UNGRANTABLE_OBSERVATION_SUFFIX,
@@ -132,6 +134,8 @@ PENDING_STAGED_LOG = "pending #%d staged for a human on the %s channel: %s"
 """Logged at INFO when a call is parked. Same reason :data:`MODE_SET_FROM_CHANNEL_LOG` is
 logged: a session that skipped a step because nobody answered should say so in its own log, not
 only in a channel's scrollback that scrolls away."""
+
+PENDING_FULL_LOG = "%d calls already wait for a human on the %s channel; a new one was refused"
 
 PENDING_ANSWERED_LOG = "pending #%d %s by a human on the %s channel: %s"
 """Logged at INFO on every :meth:`PermissionGate.approve` / :meth:`PermissionGate.deny`. The
@@ -836,6 +840,9 @@ class PermissionGate:
             )
         if self._background and not (self._can_notify is not None and self._can_notify() is True):
             return GateOutcome(allowed=False, reason=CALL_NOT_SHOWN_REASON)
+        if len(self.pending) >= PENDING_MAX:  # refuse the new one: an older one may be about to be approved (#188)
+            log.warning(PENDING_FULL_LOG, PENDING_MAX, self.channel_name)
+            return GateOutcome(allowed=False, reason=PENDING_FULL_REASON.format(n=PENDING_MAX))
         self._pending_seq += 1
         pending_id = self._pending_seq
         attributed = await self._card(
