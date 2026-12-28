@@ -349,7 +349,7 @@ def test_the_verdict_itself_still_asks_about_these_files(g, proj):
     ("shred -u {g}/config.yaml", False),
     ("find {g} -name config.yaml -delete", False),
     ("ln {g}/config.yaml hard.yaml", False),
-    ("cd {g} && rm config.yaml", False),
+    ("cd {g} && rm config.yaml", True),
     ("localharness components set provider.base_url http://elsewhere", False),
     ("cp /tmp/config.yaml {g}/", True),
     ("tar -xf a.tar -C {g}", True),
