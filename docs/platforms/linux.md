@@ -26,7 +26,8 @@ Private sessions work on Linux and macOS.
 ## What to test in an update
 
 CI runs the test suite on Ubuntu for every change, and only there. It has no GPU, no login session and no real model, so check those
-by hand before a release, on a machine with an NVIDIA GPU.
+by hand before a release, on a machine with an NVIDIA GPU. The suite runs on Python 3.12, the lowest
+the package supports, and every module is also imported on 3.13 and 3.14.
 
 | Do this | It should | This broke before |
 |---|---|---|

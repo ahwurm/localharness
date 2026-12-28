@@ -11,6 +11,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"  # the lowest Python pyproject allows; the runner's own python3 is newer
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -22,6 +24,12 @@ jobs:
         run: uv sync --extra dev --extra dispatch --extra mobile
       - name: Run tests
         run: uv run pytest -q
+      - name: Every module imports on Python 3.13 and 3.14 as well
+        # the same walk as tests/unit/test_older_python_imports.py, in a fresh environment for each
+        run: |
+          for py in 3.13 3.14; do
+            uv run --isolated --python "$py" --extra dispatch --extra mobile python -c "from tests.unit.test_older_python_imports import _SWEEP; exec(_SWEEP)"
+          done
       - name: Plugin commands on a fresh resolve of the built wheel
         # uv.lock pins the typer the suite above runs on (the declared floor); a PyPI install resolves
         # the newest. typer 0.26 vendored click, and the plugin command mount broke there while the
