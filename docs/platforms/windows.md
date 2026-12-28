@@ -28,6 +28,11 @@ If something looks wrong, `localharness doctor` checks each part and says what t
 | `/tmp` | In the file tools, this means the Windows temp folder. |
 | New line in the prompt | Type `\` and then Enter. [Shift+Enter](../terminal-keys.md) is not covered in a native Windows console. |
 | `localharness update` | Finishes in the background, because Windows cannot replace a running program. |
+| Saving pages and downloads | Not available. `web_fetch` with `save_to`, and saving a download, save nothing and say `the downloads folder cannot be written safely`. |
+| Oversized MCP results | Not saved to a file. Nothing is saved. |
+| Importing a running model server during `init` | Linux only, because it reads `/proc`. On Windows it finds nothing, so nothing is imported. |
+| `serve` | Its unit body is Linux only. |
+| Project records | Concurrent harness processes can lose an update. Unlike the four rows above, this does not refuse. |
 
 ## What to test in an update
 
