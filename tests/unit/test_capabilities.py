@@ -59,11 +59,10 @@ async def _production_registry() -> ToolRegistry:
 
 
 async def _builtin_registry() -> ToolRegistry:
-    """Every builtin registered: the production set plus the three the start/subagent paths build
-    directly (python_exec, cruncher_exec, agent) — so every builtin NAME resolves to its schema."""
+    """Every builtin registered: the production set plus the two the start/subagent paths build
+    directly (cruncher_exec, agent) — so every builtin NAME resolves to its schema."""
     from localharness.tools.builtin.agent_tool import AgentTool
     from localharness.tools.builtin.cruncher_exec import CruncherExecTool
-    from localharness.tools.builtin.python_tool import PythonExecTool
 
     async def _runner(*_a, **_k):  # pragma: no cover - never invoked
         return ""
@@ -74,7 +73,7 @@ async def _builtin_registry() -> ToolRegistry:
 
     reg = await _production_registry()
     skill = SkillTool(SkillSet((), (), ()), ContentStore(), lambda: 50_000)
-    for tool in (PythonExecTool(), CruncherExecTool(seed={}), AgentTool(agent_runner=_runner), skill):
+    for tool in (CruncherExecTool(seed={}), AgentTool(agent_runner=_runner), skill):
         await reg.register(tool, scope="global")
     return reg
 
@@ -99,7 +98,7 @@ async def schemas() -> dict[str, ToolSchema]:
     [
         ("web_fetch", "bash_exec"),
         ("web_search", "write"),
-        ("web_page_query", "python_exec"),
+        ("web_page_query", "bash_exec"),
         ("mcp:fetch", "bash_exec"),        # MCP ingestion (declared in wrapper code) + host-dangerous
         ("plugin_search", "write"),        # a plugin that declares ingest + host-dangerous
         ("bare",),                         # undeclared: ingest AND host-dangerous — co-resides with itself

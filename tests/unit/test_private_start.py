@@ -156,13 +156,6 @@ async def test_the_bash_tool_gives_its_child_the_private_marker(private_run):
     assert "marker=private" in out.output
 
 
-async def test_python_exec_sets_private_while_the_code_runs(private_run, monkeypatch):
-    from localharness.tools.builtin.python_tool import PythonExecTool
-    monkeypatch.delenv("LOCALHARNESS_COMMIT", raising=False)
-    out = await PythonExecTool().run(code="import os; print(os.environ['LOCALHARNESS_COMMIT'])")
-    assert out.output.strip() == "private"
-
-
 async def test_a_private_session_installs_no_hook_and_asks_no_consent(private_run, tmp_path, monkeypatch):
     from localharness.cli import coauthor as cli_coauthor
     from localharness.config import coauthor

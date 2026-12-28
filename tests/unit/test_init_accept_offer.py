@@ -18,7 +18,6 @@ from localharness.config.models import ManagedServerConfig
 from localharness.provider import model_library
 from localharness.provider import server as managed_server
 from localharness.provider.refarch import DGX_SPARK, RTX_4060
-from localharness.tools.builtin.python_tool import _agent_command_marker
 from tests.unit.test_init_discovery_records import _model
 from tests.unit.test_init_plan import (  # noqa: F401  (fixtures)
     ANSWERING,
@@ -88,12 +87,6 @@ def test_the_marker_makes_the_flag_count_as_not_given(hub, monkeypatch) -> None:
     assert result.exit_code == 1 and "No local LLM detected" in result.stdout
     assert hub.calls == [] and not (hub.cfg / "config.yaml").exists() and _recorded(hub.cfg) is None
     assert consent_given(True) is False
-
-
-def test_the_python_tools_process_fetches_nothing(hub) -> None:
-    with _agent_command_marker():
-        result = hub.run()
-    assert result.exit_code == 1 and hub.calls == [] and _recorded(hub.cfg) is None
 
 
 def test_the_first_record_covers_every_kind_over_only_what_was_written(hub, monkeypatch) -> None:

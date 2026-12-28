@@ -1505,10 +1505,11 @@ async def flag_loop(bus, *extra):
 
     real = await _builtin_registry()
     registry = ToolRegistry()
-    for name in ("read", "memory_search", "python_exec", "bash_exec", "web_fetch"):
+    for name in ("read", "memory_search", "bash_exec", "web_fetch"):
         await registry.register(Stub(real.schema_of(name)), scope="global")
     task = ToolSchema(name="task", description="d", parameters={}, ingest="none", host="safe", gate_family="allow")
-    for tool in (Stub(task), *extra):
+    code = ToolSchema(name="python_exec", description="d", parameters={}, ingest="none", host="dangerous", gate_family="code")  # a plugin's
+    for tool in (Stub(task), Stub(code), *extra):
         await registry.register(tool, scope="global")
     return loop_of(Llm(["x"]), bus, registry=registry, evidence=None, fetched=False,
                    tools={"inherit": ["global"]})

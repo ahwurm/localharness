@@ -161,8 +161,8 @@ over an already-fetched page held in this process) name no host, so a per-host a
 to them."""
 
 CODE_EXEC_TOOLS: frozenset[str] = frozenset({"python_exec", "cruncher_exec"})
-"""PRD §3.1 ``code-exec`` class; the two builtin interpreters
-(``tools/builtin/python_tool.py:31``, ``cruncher_exec.py:115``). Grant key = the tool name."""
+"""PRD §3.1 ``code-exec`` class: ``cruncher_exec``, and the name a plugin's interpreter is likeliest to take.
+Grant key = the tool name."""
 
 DELEGATE_TOOLS: frozenset[str] = frozenset({"agent"})
 """PRD §3.1 ``delegate`` class (``tools/builtin/agent_tool.py:36``). A subagent's own calls pass
@@ -1774,9 +1774,9 @@ def _evaluate_named(
     once per workspace and then remembered, instead of running unasked.
 
     Read-only mode is handled up front in :func:`evaluate`, not here. The severity gate covers
-    ``python_exec`` only: ``cruncher_exec`` has no ``open`` or import and refuses untrusted bodies.
+    every code tool but ``cruncher_exec``, which refuses untrusted bodies and is off by default.
     """
-    if klass == "code-exec" and tool_name != "python_exec":
+    if tool_name == "cruncher_exec":
         ctx = replace(ctx, tainted_by=None)
     key = (content_key(json.dumps(params, sort_keys=True, default=str))
            if klass == "code-exec" and ctx.tainted_by else tool_name)
