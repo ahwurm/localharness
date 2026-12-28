@@ -44,6 +44,7 @@ def isolate_discord_env(monkeypatch, tmp_path: Path) -> Path:
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # where Windows looks first
     for name in DISCORD_ENV:
         monkeypatch.delenv(name, raising=False)
     assert Path.home().resolve().is_relative_to(tmp_path.resolve()), Path.home()

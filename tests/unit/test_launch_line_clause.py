@@ -82,6 +82,8 @@ def test_a_boot_retry_that_halved_no_window_says_so():
 
 @pytest.fixture(autouse=True)
 def _utc(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset exists only on POSIX")
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
     yield

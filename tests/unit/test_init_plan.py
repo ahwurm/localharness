@@ -95,7 +95,7 @@ def lab(tmp_path, monkeypatch, fake_home):
         monkeypatch.setattr(autosense, "_read_meminfo",
                             lambda: {"MemTotal": int(machine.ram[0]), "MemAvailable": int(machine.ram[1])})
         monkeypatch.setattr(os.sys, "platform", machine.platform)
-        monkeypatch.setattr(os, "sysconf", lambda name: int(machine.ram[0]) // 4096 if name == "SC_PHYS_PAGES" else 4096)
+        monkeypatch.setattr(os, "sysconf", lambda name: int(machine.ram[0]) // 4096 if name == "SC_PHYS_PAGES" else 4096, raising=False)
         monkeypatch.setattr(library.platform, "machine", lambda: machine.arch)
         monkeypatch.setattr(library, "REF_ARCHS", machine.rows)
         monkeypatch.setattr(library, "which_outside_cwd", lambda n: "/opt/llama-server" if machine.llama else None)

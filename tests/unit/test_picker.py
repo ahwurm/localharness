@@ -183,6 +183,13 @@ from localharness.core.bus import EventBus  # noqa: E402
 def _channel() -> TerminalChannel:
     from rich.console import Console
 
+    from prompt_toolkit.output.defaults import create_output
+    try:
+        create_output()
+    except Exception as e:
+        if type(e).__name__ != "NoConsoleScreenBufferError":
+            raise
+        pytest.skip("prompt_toolkit needs a Windows console, which the runner does not have")
     ch = TerminalChannel(EventBus(), {})
     ch._console = Console(
         file=StringIO(), force_terminal=True, width=120, theme=TERMINAL_THEME, highlight=False
