@@ -108,6 +108,10 @@ keepalive must be comfortably under the tightest of those. Half of 30 is the mar
 holds if a proxy is stricter than documented.
 """
 
+MAX_CLIENTS = 32
+"""Streams attached at once. Each holds a queue of up to CLIENT_QUEUE_MAX_FRAMES frames, so the
+count bounds the memory a token holder can pin; past it a new stream is refused, never an old one."""
+
 CLIENT_QUEUE_MAX_FRAMES = 2048
 """How far behind one client may fall before its buffer is dropped instead of grown.
 
@@ -593,8 +597,10 @@ class MobileChannel(ChannelAdapter):
 
     # ---------------------------------------------------------------- fan-out
 
-    def attach_client(self) -> _Client:
-        """Register a new SSE consumer and return its handle."""
+    def attach_client(self) -> Optional[_Client]:
+        """Register a new SSE consumer and return its handle, or None at MAX_CLIENTS (none is evicted)."""
+        if len(self._clients) >= MAX_CLIENTS:
+            return None
         client = _Client(secrets.token_hex(8))
         self._clients[client.id] = client
         return client

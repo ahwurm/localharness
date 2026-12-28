@@ -1540,3 +1540,75 @@ async def test_a_memory_forget_failure_is_a_json_500(tmp_path):
                                    runtime={"memory_slot": _fake_slot(get=get, forget=forget)})
     got = await client.post("/api/memory/forget", json={"name": "a"}, headers=JSON)
     assert got.status_code == 500 and got.json()["error"].startswith("memory forget failed")
+
+
+# ---------------------------------------------------------------- limits
+
+async def test_a_body_past_the_cap_is_refused_before_it_is_read_to_the_end(tmp_path):
+    _, _, server, _ = await _stack(tmp_path)
+    pulled: list[int] = []
+
+    class _Request:
+        async def stream(self):
+            for n in range(100):
+                pulled.append(n)
+                yield b"x" * 1024
+
+    with pytest.raises(ValueError, match="body too large"):
+        await server._body(_Request(), max_bytes=2048)
+    assert len(pulled) == 3
+
+
+async def test_a_logged_line_whose_seq_is_not_a_number_is_skipped(tmp_path):
+    bus, _, server, client = await _stack(tmp_path)
+    first = await bus.publish(UserMessage(agent_id="a", session_id="s1", content="hi", channel="mobile"))
+    with (tmp_path / "sessions" / "s1.jsonl").open("a", encoding="utf-8") as log:
+        log.write('{"seq": "9", "event_type": "X"}\n{"seq": true, "event_type": "X"}\n')
+
+    got = await client.get("/api/sessions/s1/events?from=0", headers=BEARER)
+
+    assert [json.loads(row)["seq"] for row in got.text.split("\n")] == [first.seq]
+    assert server._log_max_seq("s1") == first.seq
+
+
+async def test_a_log_longer_than_one_block_is_served_whole_and_in_order(tmp_path, monkeypatch):
+    from localharness.channels.mobile import server as server_mod
+
+    monkeypatch.setattr(server_mod, "LOG_BLOCK_LINES", 2)
+    bus, _, _, client = await _stack(tmp_path)
+    seqs = [(await bus.publish(UserMessage(agent_id="a", session_id="s1", content=str(n),
+                                           channel="mobile"))).seq for n in range(5)]
+
+    got = await client.get("/api/sessions/s1/events?from=0", headers=BEARER)
+
+    assert [json.loads(row)["seq"] for row in got.text.split("\n")] == seqs
+
+
+async def test_the_stream_past_the_client_cap_answers_503_and_registers_nothing(tmp_path):
+    from localharness.channels.mobile.channel import MAX_CLIENTS
+
+    _, channel, _, client = await _stack(tmp_path)
+    held = [channel.attach_client() for _ in range(MAX_CLIENTS)]
+    assert all(h is not None for h in held)
+
+    got = await client.get("/api/stream", headers=BEARER)
+
+    assert got.status_code == 503 and "error" in got.json()
+    assert channel.client_count == MAX_CLIENTS
+    assert channel.attach_client() is None
+
+
+async def test_deleting_two_chats_with_one_id_inside_one_second_keeps_all_three_logs(tmp_path, monkeypatch):
+    from localharness.channels.mobile import server as server_mod
+
+    monkeypatch.setattr(server_mod.time, "time", lambda: 1_700_000_000.0)
+    bus, _, _, client = await _stack(tmp_path)
+    await bus.publish(UserMessage(agent_id="a", session_id="s1", content="live", channel="mobile"))
+    old = tmp_path / "sessions" / "s0.jsonl"
+    for n in range(3):
+        old.write_text(json.dumps({"seq": n, "event_type": "UserMessage", "content": f"chat {n}"}) + "\n",
+                       encoding="utf-8")
+        assert (await client.post("/api/sessions/s0/delete", json={}, headers=JSON)).status_code == 200
+
+    kept = sorted(p.read_text() for p in (tmp_path / "sessions-trash").glob("s0*.jsonl"))
+    assert [json.loads(row)["content"] for row in kept] == ["chat 0", "chat 1", "chat 2"]
