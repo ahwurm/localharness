@@ -31,10 +31,12 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlencode, urlparse
 
+import httpx
 import structlog
 
 from localharness.channels.base import finding_item
 from localharness.channels.mobile import auth
+from localharness.tools.builtin import netguard
 
 log = structlog.get_logger(__name__)
 
@@ -506,11 +508,15 @@ class PushSender:
             log.warning("mobile_push_encode_failed", endpoint=endpoint[:60], exc_info=True)
             return False
         try:
-            if client is not None:
-                response = await client.post(endpoint, content=body, headers=headers)
-            else:
-                async with self.session() as own:
-                    response = await own.post(endpoint, content=body, headers=headers)
+            hop = await netguard.check(endpoint, allow_private=False)
+        except netguard.NotPublic as exc:
+            log.warning("mobile_push_endpoint_refused", endpoint=endpoint[:60], reason=str(exc))
+            return False  # the address is not the push service's; the row is pruned, not retried
+        except netguard.Refused as exc:
+            log.info("mobile_push_send_failed", endpoint=endpoint[:60], reason=str(exc))
+            return None  # no DNS answer says nothing about the phone
+        try:
+            response = await self._post(hop, body, headers, client)
         except Exception:  # noqa: BLE001 — no network is not evidence the phone is gone
             log.info("mobile_push_send_failed", endpoint=endpoint[:60], exc_info=True)
             return None
@@ -521,6 +527,31 @@ class PushSender:
             return None
         return True
 
+    async def _post(self, hop: Any, body: bytes, headers: dict[str, str], client: Any) -> Any:
+        """POST to a checked hop, as web_fetch does: each checked address in resolver order with the
+        Host header and TLS server name of the endpoint, moving on only when the connection never
+        opened. Behind an environment proxy the original URL goes once, through that proxy."""
+        if hop.proxy:
+            attempts = [(hop.url, headers, {})]
+        else:
+            attempts = [(pinned, {**headers, "Host": hop.host_header}, {"sni_hostname": hop.sni})
+                        for pinned in hop.pinned]
+        last: Optional[Exception] = None
+        for target, sent, extensions in attempts:
+            try:
+                if hop.proxy and self._transport is None:
+                    async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(proxy=hop.proxy),
+                                                 timeout=PUSH_TIMEOUT_S) as own:
+                        return await own.post(target, content=body, headers=sent)
+                if client is not None:
+                    return await client.post(target, content=body, headers=sent, extensions=extensions)
+                async with self.session() as own:
+                    return await own.post(target, content=body, headers=sent, extensions=extensions)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last = exc
+        assert last is not None  # netguard.check never returns an empty `pinned`
+        raise last
+
     def session(self) -> Any:
         """One client for one fan-out.
 
@@ -529,9 +560,9 @@ class PushSender:
         it to the fan-out amortizes the handshake across every enrolled device while keeping the
         close unconditional.
         """
-        import httpx
-
-        return httpx.AsyncClient(transport=self._transport, timeout=PUSH_TIMEOUT_S)
+        # An explicit transport, so httpx never applies the environment's proxies to a pinned address.
+        return httpx.AsyncClient(transport=self._transport or httpx.AsyncHTTPTransport(),
+                                 timeout=PUSH_TIMEOUT_S)
 
     def _encrypt(self, subscription: dict, payload: bytes) -> bytes:
         """RFC 8291 aes128gcm. A FRESH ephemeral key per message, which the standard requires and
