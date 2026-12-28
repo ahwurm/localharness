@@ -13,6 +13,7 @@ import base64
 import contextlib
 import json
 import signal
+import socket
 from types import SimpleNamespace
 
 import httpx
@@ -22,10 +23,30 @@ from localharness.channels.mobile import auth, push
 from localharness.channels.mobile.channel import MobileChannel
 from localharness.channels.mobile.server import MobileServer
 from localharness.core.bus import EventBus
+from localharness.tools.builtin import netguard
 
 TOKEN = "test-token-not-a-real-one"
 JSON = {"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"}
 BEARER = {"Authorization": f"Bearer {TOKEN}"}
+
+
+PUSH_ADDRESS = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def _dns(monkeypatch):
+    """No name here is looked up for real: push.example is a public address, the rest are not."""
+    table = {"push.example": [PUSH_ADDRESS], "internal.example": ["10.0.0.5"]}
+
+    async def _resolve(host: str, port: int) -> list[str]:
+        if host not in table:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return list(table[host])
+
+    monkeypatch.setattr(netguard, "_resolve", _resolve)
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
 
 
 def _subscription(endpoint: str = "https://push.example/aaa") -> dict:
@@ -284,7 +305,8 @@ async def test_the_sender_encrypts_to_the_subscription_and_signs_with_vapid(tmp_
 
     assert len(seen) == 1
     sent = seen[0]
-    assert str(sent.url) == sub["endpoint"]
+    assert str(sent.url) == f"https://{PUSH_ADDRESS}/aaa"
+    assert sent.headers["host"] == "push.example"
     assert sent.headers["content-encoding"] == "aes128gcm"
     assert sent.headers["authorization"].startswith("vapid t=")
     assert f"k={keys.application_server_key}" in sent.headers["authorization"]
@@ -766,3 +788,58 @@ def test_a_private_chat_unread_reply_pushes_its_title_but_not_the_finding():
     out = p.turn_finished("s1", clients_attached=0, now=1000.0, summary="the reply", verdict="blocked",
                           finding="[BLOCKER] secret plan", ending="unread", private=True)
     assert (out.title, out.body) == ("reply ready (unproven, not re-read)", push.PRIVATE_PUSH_BODY)
+
+
+# ---------------------------------------------------------------- where a push may be sent
+
+@pytest.mark.parametrize("endpoint", [
+    "https://127.0.0.1/x", "https://localhost/x", "https://[::1]/x", "https://10.0.0.5/x",
+    "https://internal.example/x",
+])
+async def test_an_endpoint_that_is_not_a_public_address_is_refused_when_subscribed(tmp_path, endpoint):
+    _, _, _, client = await _stack(tmp_path)
+
+    got = await client.post("/api/push/subscribe", json=_subscription(endpoint), headers=JSON)
+
+    assert got.status_code == 400 and got.json()["error"] == "this push address was not accepted"
+    assert push.SubscriptionStore(tmp_path).all() == []
+
+
+async def test_a_public_endpoint_is_subscribed(tmp_path):
+    _, _, _, client = await _stack(tmp_path)
+
+    got = await client.post("/api/push/subscribe", json=_subscription(), headers=JSON)
+
+    assert got.status_code == 200
+
+
+@pytest.mark.parametrize("endpoint", ["https://127.0.0.1/x", "https://10.0.0.5/x", "https://internal.example/x"])
+async def test_an_endpoint_that_is_not_a_public_address_is_never_posted_to_and_is_pruned(tmp_path, endpoint):
+    seen: list[httpx.Request] = []
+    sender = push.PushSender(push.load_or_create_vapid(tmp_path),
+                             transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(201)))
+    message = push.Push(title="x", body="y", tag="t", badge=1, data={}, alert=True)
+
+    assert await sender.send(_subscription(endpoint), message) is False
+    assert seen == []
+
+
+async def test_a_name_that_does_not_resolve_keeps_the_subscription(tmp_path):
+    sender = push.PushSender(push.load_or_create_vapid(tmp_path),
+                             transport=httpx.MockTransport(lambda r: httpx.Response(201)))
+    message = push.Push(title="x", body="y", tag="t", badge=1, data={}, alert=True)
+
+    assert await sender.send(_subscription("https://gone.example/x"), message) is None
+
+
+async def test_a_shared_client_reaches_the_pinned_address_with_the_endpoints_host(tmp_path):
+    seen: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(201))
+    sender = push.PushSender(push.load_or_create_vapid(tmp_path), transport=transport)
+    message = push.Push(title="x", body="y", tag="t", badge=1, data={}, alert=True)
+
+    async with sender.session() as shared:
+        assert await sender.send(_subscription(), message, client=shared) is True
+
+    assert seen[0].url.host == PUSH_ADDRESS and seen[0].headers["host"] == "push.example"
+    assert seen[0].extensions["sni_hostname"] == "push.example"

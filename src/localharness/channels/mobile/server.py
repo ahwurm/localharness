@@ -49,6 +49,7 @@ from localharness.config import session_presence
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
 from localharness.core.events import ARTIFACT_ID_RE, ARTIFACT_MIMES
 from localharness.core.private_files import open_regular
+from localharness.tools.builtin import netguard
 
 from . import auth, push
 from .channel import MobileChannel
@@ -72,6 +73,9 @@ SIMPLE_CONTENT_TYPES: frozenset[str] = frozenset({
 """The three content types a cross-origin `<form>` or a `text/plain` `fetch` can send with NO
 preflight. Refused outright on every POST — for a verb that can approve a permission or set
 `unattended` mode, leaning on the cookie's `SameSite` alone is not the right posture."""
+
+PUSH_REFUSED = "this push address was not accepted"
+"""What a phone is told when its endpoint is refused; the reason, which names an address, goes to the log."""
 
 UI_INDEX = "index.html"
 
@@ -1567,6 +1571,11 @@ class MobileServer:
         subscription = push.valid_subscription(body)
         if subscription is None:
             return _json({"error": push.SUBSCRIPTION_ERROR}, status=400)
+        try:
+            await netguard.check(subscription["endpoint"], allow_private=False)
+        except netguard.Refused as exc:
+            log.info("mobile_push_subscribe_refused", reason=str(exc))
+            return _json({"error": PUSH_REFUSED}, status=400)
         store = push.SubscriptionStore(self.config_dir)
         devices = await asyncio.to_thread(_store_add, store, subscription)
         return _json({"status": "subscribed", "devices": devices})
