@@ -4,6 +4,25 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [0.41.3] — 2026-12-28
+
+Two fixes for Windows, where the permission gate and the file tools now read a path the way Git's bash and Windows open it, and one for macOS, where a stop that lands while the server process is in an exec is no longer refused.
+
+### Fixed
+- **On Windows the permission gate reads Git Bash paths as the folders they name** — it read `/c/Users/…` as `C:\c\Users\…`, a folder that does not exist, so a rule written for the real folder did not match a command that named it the Git Bash way. On Windows the permission gate now reads `/c/…` and `/proc/cygdrive/c/…` as drive C, `/tmp` as the temp folder, and a shell command's `~` as Git Bash's home (`$HOME` too, in the config-file rule). The file tools read the same spellings. Other Git Bash folders are not translated; see docs/platforms/windows.md (#209).
+- **On Windows a stream name or a device path no longer reaches a file the gate judged under another name** — on Windows the file tools refuse a path with a stream name (`config.yaml::$DATA`) or a device path (`\\?\C:\…`, `//?/C:/…`), the permission gate refuses a write or an edit to one in every mode, a shell command's word that names a path through a device prefix is asked about, in auto too, and a folder a shell command changes into through one is read as the plain folder; see docs/platforms/windows.md (#211).
+- **A stop or `/model` switch on a Mac that lands while the server process is in an exec is no longer refused** — on a Mac a process younger than about a second whose command line cannot be read yet, because it is in the middle of an exec, is read again instead of being refused as not a harness launch. A command line that never comes back, or a changed start time or user, is still a refusal. A refusal with no process record now shows its reason in place of `(?)`, on Linux too (#212).
+
+### Known limitations
+- **Other Git Bash folders are not translated:** `/etc`, `/usr`, `/home`, `/cygdrive/…` and `/mnt/…` are read as folders at the root of the current drive, not as the folders Git's bash means.
+- **A command that sets `HOME` itself is not followed;** the gate reads `~` and `$HOME` from the harness's own environment.
+- **Other programs, such as PowerShell, cmd or an interpreter, can still write through a stream name or a device path;** they run code, and the gate does not read what code does.
+- **Administrative shares such as `//localhost/c$/…`, also when written as `//?/UNC/localhost/c$/…`, are not read as the drive they name.**
+- **Five more Windows limitations are now documented** in docs/platforms/windows.md: saving pages and downloads, oversized MCP results, importing a running model server during `init`, the `serve` unit body, and concurrent updates to the project records (#210).
+- **The Windows fixes were tested on GitHub's Windows runners and by a replay script on one Windows 11 machine,** not in a real Windows console session with a real model.
+- **The Mac stop fix was measured on GitHub's macOS runner with Homebrew's Python,** not with a python.org build, a real model server or a real Mac.
+- **The known limitations of 0.41.2 stand.**
+
 ## [0.41.2] — 2026-12-28
 
 One fix, for macOS.
