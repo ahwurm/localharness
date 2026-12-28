@@ -26,7 +26,7 @@ build for 3.15 yet. Use `uv sync --extra dev --python 3.14`.
 
 ## What to test in an update
 
-CI runs the test suite on Ubuntu only, so nothing runs on a Mac before a release. Check everything here by hand.
+CI runs the test suite on macOS for every change, with the failures listed in `tests/known_failures/darwin.txt` as the only ones allowed. It has no real model or login session, so check those by hand.
 
 | Do this | It should |
 |---|---|

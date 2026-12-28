@@ -69,7 +69,7 @@ These are not translated, so the gate may judge a different file from the one Gi
 
 ## What to test in an update
 
-CI runs the test suite on Ubuntu only, so nothing runs on Windows before a release. Check everything here by hand, and
+CI runs the test suite on Windows for every change, with the failures listed in `tests/known_failures/win32.txt` as the only ones allowed, which may only shrink. Check by hand what a runner lacks, and
 especially a real console, a real model and a real upgrade. Use PowerShell, not Git Bash, on a machine with a model server running.
 
 | Do this | It should | This broke before |

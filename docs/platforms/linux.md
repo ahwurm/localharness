@@ -25,8 +25,8 @@ Private sessions work on Linux and macOS.
 
 ## What to test in an update
 
-CI runs the test suite on Ubuntu for every change, and only there. It has no GPU, no login session and no real model, so check those
-by hand before a release, on a machine with an NVIDIA GPU. The suite runs on Python 3.12, the lowest
+CI runs the test suite on Ubuntu, Windows and macOS for every change. It has no GPU, no login session and no real model, so check those
+by hand before a release, on a machine with an NVIDIA GPU. On Ubuntu the suite runs on Python 3.12, the lowest
 the package supports, and every module is also imported on 3.13 and 3.14.
 
 | Do this | It should | This broke before |
@@ -43,4 +43,4 @@ the package supports, and every module is also imported on 3.13 and 3.14.
 
 **Before you call a change done, think of the other two systems.** Most Windows bugs so far were written on Linux and
 passed every test there. The usual causes are an import such as `pwd` or `fcntl` at the top of a file, signals, file
-locks, a path or a line ending, and stopping a child process. CI runs on Ubuntu only, so test the other two by hand.
+locks, a path or a line ending, and stopping a child process. CI runs on all three, but only on a runner without a real console, model or login, so test the other two by hand too.
