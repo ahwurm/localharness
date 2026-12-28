@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import pwd
 from pathlib import Path
 from typing import NoReturn, Optional
 
@@ -94,6 +93,10 @@ def _autostart(mode: str, config_dir: Optional[str], *, with_other_arguments: bo
 
 def _own_account_only(cfg_path: Path) -> None:
     """Under `--yes`, the home, config and unit folders must be the account's own, not ones a caller's `HOME` or `XDG_CONFIG_HOME` redirects."""
+    try:
+        import pwd  # function-local (D-71): the module imports where pwd is absent
+    except ImportError:
+        _refuse_autostart(autostart.NO_MANAGER_LINE)
     try:
         home = pwd.getpwuid(os.getuid()).pw_dir
     except KeyError:
