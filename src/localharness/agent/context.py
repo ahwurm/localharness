@@ -522,8 +522,7 @@ def _tool_call_ids_named(messages: list[Message], names: frozenset[str]) -> set[
 
 
 def _out_of_view_note(stubbed: dict[str, str | None], messages: list[Message], max_context_tokens: int) -> str:
-    """One tail line naming every entry of the index that `messages` no longer show, oldest first, the
-    oldest dropped past the window-derived cap. Empty when all are in view."""
+    """One tail line naming the index entries `messages` no longer show, oldest first; empty when all are in view."""
     from localharness.core.artifacts import is_picture_entry
 
     shown_calls = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}

@@ -314,10 +314,7 @@ class Observation(BaseEvent):
     error: Optional[str] = None
     staged: bool = False  # the refusal parked the call for a human
     exit_code: Optional[int] = None
-    # v4 (channels/mobile/protocol.py): the first file this call stored, from core's own record of the
-    # call; nothing a tool puts in its result can name one. The page builds
-    # /api/artifacts/<plugin>/<id> from it and never from output text. Additive/default-None: every replayed JSONL line stays valid; an older
-    # line carrying the unreleased v2 image field loads (unknown keys are ignored) and shows no picture.
+    # Set only from core's record of the call: nothing a tool puts in its result can name a file.
     artifact: Optional[ArtifactRef] = None
     delegation_artifacts: tuple[ArtifactRef, ...] = ()
     # How a delegated child's run ended: the runtime's status, never its text, and only for the core delegate tool.

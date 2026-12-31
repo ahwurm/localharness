@@ -194,8 +194,7 @@ def core_roots(state_dir: Path) -> dict[str, Path]:
 
 @dataclass
 class CallRecord:
-    """One tool call: the producer its stores must carry, each (tag, absolute path) it stored, whether its
-    words are untrusted, and what the calls inside it stored, with no path from an untrusted one."""
+    """What one tool call stored, by absolute path, and what the calls inside it did, with no path from an untrusted one."""
 
     producer: str = CORE_PRODUCER
     made: list[tuple[ArtifactRef, Path]] = field(default_factory=list)
@@ -209,8 +208,7 @@ _open_call: ContextVar[CallRecord | None] = ContextVar("open_call", default=None
 
 @contextmanager
 def recording(record: CallRecord) -> Iterator[None]:
-    """Open `record` for the block and hand what it holds up to the one around it, however the block ends.
-    `asyncio.to_thread` carries the open record; `run_in_executor` and a bare thread do not."""
+    """Open `record` for the block; `asyncio.to_thread` carries it, `run_in_executor` and a bare thread do not."""
     outer = _open_call.get()
     token = _open_call.set(record)
     try:
