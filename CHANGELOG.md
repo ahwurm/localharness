@@ -18,6 +18,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A plugin named `core` is refused** — that is the harness's own name on what it stores, so no plugin's files can pass as the harness's; rename the plugin.
 - **A picture or file a tool made is one short stub in the conversation** — the harness writes it from what was stored: the id, type, size, digest, time and path, and for a text file its line count and its first and last words, then the tool's own words as one line of at most 240 characters. For plugin authors: store the file with `write_artifact` during the call; an `artifact` in a result's metadata is no longer read.
 - **The agent is still told about an evicted result or a made picture after a compaction** — the `[out of view: ...]` line at the end of a request used to list only the evicted results whose stub was still in the conversation. It now lists every result evicted since the session started or was cleared, and each picture or file a tool made once its result has left the window, with its path.
+- **An agent is told which pictures and files its helper made** — also when the helper was stopped, or was a helper of a helper: each one's id, type and size, and its path unless the tool that stored it brings in outside content.
 
 ## [0.42.0] — 2027-01-01
 

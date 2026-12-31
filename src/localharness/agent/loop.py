@@ -55,7 +55,7 @@ from localharness.agent.context import (
 from localharness.plugins.api import CORE_PRODUCER, ContextBudget
 from localharness.tools.base import ToolResult
 from localharness.tools.builtin.agent_tool import FOREGROUND, resolved
-from localharness.tools.capabilities import CoResidenceError, fetches
+from localharness.tools.capabilities import CoResidenceError, fetches, ingests_untrusted
 from localharness.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
@@ -1916,14 +1916,18 @@ class AgentLoop:
         return entry, [head, *stub_tail(path, text, "the whole file" if shown else None, self._mask() or str),
                        *filter(None, [look_closer(held)])]
 
+    def _list_stub(self, entry: str, call_id: str | None) -> None:
+        if (store := getattr(self._ctx, "_content_store", None)) is not None:
+            store.stubbed[entry] = call_id
+
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
-        from localharness.core.artifacts import recording
+        from localharness.core.artifacts import recording, stub_head
 
-        with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's, so no plugin's file is accepted
+        with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's and untrusted
             lookup = getattr(self._tools, "lookup_tool", None)
             schema = lookup(tool_call.name, self._config.name, self._config.division or "", self._config.tools).info()
-            record.producer = schema.source_plugin or CORE_PRODUCER
+            record.producer, record.untrusted = schema.source_plugin or CORE_PRODUCER, ingests_untrusted(schema)
         if schema_of := getattr(self._tools, "schema_of", None):  # test fakes may lack it
             self.fetched |= fetches(schema_of(tool_call.name), tool_call.arguments)
         token = DISPATCHING.set(session.agent_id)
@@ -1942,6 +1946,8 @@ class AgentLoop:
             raise
         finally:
             DISPATCHING.reset(token)
+            for ref, path in record.handed_up:
+                self._list_stub(stub_head(ref, path)[1], None)
         if getattr(tool_call, "foreground", False) and result.success:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
@@ -1953,8 +1959,7 @@ class AgentLoop:
                 if len(note) > Caps.FINDING:
                     note = note[:Caps.FINDING - 1] + "…"
                 result = result.model_copy(update={"output": "\n".join([*lines, *filter(None, [note])])})
-                if (store := getattr(self._ctx, "_content_store", None)) is not None:
-                    store.stubbed[entry] = tool_call.id
+                self._list_stub(entry, tool_call.id)
             except Exception as exc:  # noqa: BLE001 — the tool's own words stand
                 log.warning("no stub for artifact %s: %s", record.made[0][0].id, exc)
         return result
@@ -3200,6 +3205,7 @@ class AgentLoop:
                     original_length=original_length if result_truncated else len(result_content),
                     error=result_content if is_error else None,
                     artifact=record.made[0][0] if record.made and not is_error else None,
+                    delegation_artifacts=tuple(ref for ref, _ in record.handed_up),
                     delegation_status=delegation_status,
                 ))
 
