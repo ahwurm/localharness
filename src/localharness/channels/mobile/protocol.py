@@ -55,7 +55,7 @@ v12: TaskComplete gained blockers and notes; additive, older pages ignore them.
 v13: TaskComplete gained scratch_files and kept; Hello gained private, asleep_session_id and kept; BringUpStage gained private; LineDropped is a new frame; additive, older pages ignore them.
 v14: TurnFailed.reason gained server_unavailable (a turn the model server's absence ended; such a turn said llm_error before), and TurnStarted gained disposable; the page reads TurnFailed.reason.
 v15: SignInRead is a new event (one read through a browser sign-in); the page does not render it.
-v16: ArtifactRef gained size and digest, its kind may be file and its mime is any type core knows, and Observation gained delegation_artifacts; the fields are there for the page to read (it does not yet).
+v16: ArtifactRef gained size and digest, its kind may be file and its mime is any type core knows, and Observation gained delegation_artifacts; the fields are there for the page to read.
 
 One recorded exception to "a moved schema bumps the version": additive OPTIONAL fields on an
 existing event that the page does not read re-record the snapshot without a bump (the page renders

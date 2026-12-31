@@ -889,20 +889,7 @@ function renderObservation(d, child) {
   // element when it IS the breakout (a burst's per-call item) or an orphan.
   const home = target._det || target;
   home.appendChild(el("pre", null, out));
-  // The ONE deliberate, narrow exception to Rule 3. Appended to the ROW, not the breakout: the
-  // picture IS the result, and a details fold hid it on the phone (owner report 2026-09-28).
-  // A picture only from the typed artifact field (v4), shape-checked again here against mirrors of
-  // core's PLUGIN_NAME_RE and ARTIFACT_ID_RE — never by reading paths out of output text.
-  if (d.artifact && typeof d.artifact === "object"
-      && /^[a-z][a-z0-9_-]{0,63}$/.test(d.artifact.plugin)
-      && /^art-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(d.artifact.id)
-      && typeof d.artifact.mime === "string" && d.artifact.mime.startsWith("image/")) {
-    const img = el("img", "genimg");
-    img.src = "/api/artifacts/" + d.artifact.plugin + "/" + d.artifact.id;
-    img.alt = "generated image " + d.artifact.id;
-    img.loading = "lazy";
-    target.appendChild(img);
-  }
+  drawArtifacts(d, target);
   if (d.truncated) home.appendChild(el("div", "meta",
     "truncated from " + (d.original_length ?? "?") + " chars — the full body is not on the bus at all"));
   home.appendChild(copyButton(() => out, "copy output"));
@@ -921,6 +908,39 @@ function renderObservation(d, child) {
     burstHead(b);
   }
   S.calls.delete(d.tool_call_id);
+}
+
+// An <img> that fails gives no cause, so the sentence names none.
+function sayIfUnloaded(img, id) {
+  img.onerror = () => {
+    const said = el("div", "meta", `artifact ${id} could not be delivered: it did not load`);
+    said.dataset.art = id;
+    img.replaceWith(said);
+  };
+}
+
+// The ONE deliberate, narrow exception to Rule 3. Appended to the ROW, not the breakout: the
+// picture IS the result, and a details fold hid it on the phone (owner report 2026-09-28).
+// A picture only from the typed artifact fields, shape-checked again here against mirrors of core's
+// PLUGIN_NAME_RE and ARTIFACT_ID_RE (a replayed log line is validated nowhere else) — never by
+// reading paths out of output text.
+function drawArtifacts(d, row) {
+  const view = $("hist").contains(row) ? $("hist") : log;
+  for (const a of [d.artifact, ...(d.delegation_artifacts || [])]) {
+    if (a && typeof a === "object"
+        && /^[a-z][a-z0-9_-]{0,63}$/.test(a.plugin)
+        && /^art-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(a.id)
+        && typeof a.mime === "string" && a.mime.startsWith("image/")
+        && !view.querySelector(`[data-art="${a.id}"]`)) {
+      const img = el("img", "genimg");
+      img.dataset.art = a.id;
+      img.src = artUrl(a) + (a.digest ? "?digest=" + encodeURIComponent(a.digest) : "");
+      img.alt = "generated image " + a.id;
+      img.loading = "lazy";
+      sayIfUnloaded(img, a.id);
+      row.appendChild(img);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- provisional state (rule 2)
@@ -1560,6 +1580,13 @@ function renderSpine(lines, container) {
       continue;
     }
     if (d.parent_id) continue;               // a subagent's traffic collapses to nothing here
+    if (d.event_type === "Observation" && (d.artifact || (d.delegation_artifacts || []).length)) {
+      const row = container.appendChild(el("div", "row tool"));
+      drawArtifacts(d, row);
+      if (!row.children.length) row.remove();
+      else if (container === log) { S.lastRow = row; $("greet").hidden = true; }
+      continue;
+    }
     let r = null;
     if (d.event_type === "UserMessage") {
       r = el("div", "row user");
@@ -1761,7 +1788,7 @@ const loadPage = async (older, gen) => {
   for (const it of d.items || []) {
     const img = el("img");
     img.loading = "lazy"; img.alt = ""; img.src = artUrl(it); img.onclick = () => openViewer(it);
-    img.onerror = () => img.replaceWith(el("div", "meta", `artifact ${it.id} could not be delivered: it did not load`));
+    sayIfUnloaded(img, it.id);
     $("picgrid").appendChild(img); P.items.push(it); P.before = it.id;
   }
   $("picmore").hidden = !d.truncated;

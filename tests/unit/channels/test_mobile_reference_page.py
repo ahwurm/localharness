@@ -13,6 +13,7 @@ adding a frame and forgetting the page. Rendering fidelity is the owner's half.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
@@ -22,6 +23,8 @@ import pytest
 
 from localharness.channels.mobile.protocol import FRAME_TYPES, PROTOCOL_VERSION
 from localharness.channels.mobile.server import MANIFEST, PACKAGED_UI_DIR
+from localharness.core.bus import EventBus
+from localharness.core.events import ArtifactRef, Observation, TaskComplete, UserMessage
 
 PAGE = PACKAGED_UI_DIR / "index.html"
 
@@ -241,6 +244,15 @@ const mk = (tag) => ({
     this.parent = null;
   },
   classList: { add() {}, remove() {}, contains: () => false },
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); },
+  querySelector(sel) {   // the page looks up a drawn artifact by `data-art`, and nothing else
+    const id = /^\\[data-art="(.*)"\\]$/.exec(sel)[1];
+    for (const c of this.children) {
+      const hit = c.dataset.art === id ? c : c.querySelector(sel);
+      if (hit) return hit;
+    }
+    return null;
+  },
   close() { this.open = false; }, showModal() { this.open = true; }, focus() {},
 });
 const byId = new Map();
@@ -493,6 +505,122 @@ def test_the_page_mirrors_the_core_artifact_regexes(page):
     assert "/^" + PLUGIN_NAME_RE.pattern + "$/" in page
 
 
+# --- v16: the digest on the address, one drawing per tag, a failure said, and replay ----------
+
+ART = GOOD_ARTIFACT["id"]
+URL = "/api/artifacts/image/" + ART
+UNLOADED = f"artifact {ART} could not be delivered: it did not load"
+HELPERS = {**GOOD_ARTIFACT, "id": "art-20260930-120001-abcdef", "digest": "b" * 64}
+ROOTS = {**GOOD_ARTIFACT, "digest": "a" * 64}
+NODE = pytest.mark.skipif(shutil.which("node") is None, reason="no JS engine on this box")
+
+# Every picture and failure sentence in one view, in order, and the view's top rows.
+SHOWN = """
+const shown = (id) => {
+  const found = [];
+  const walk = (n) => {
+    if (n.dataset.art) found.push(n.tagName === "img" ? n.src : n.textContent);
+    n.children.forEach(walk);
+  };
+  walk($(id));
+  return found;
+};
+const rowsOf = (id) => $(id).children.map((r) => r.className);
+"""
+
+
+def _result(seq: int, **fields) -> str:
+    obs = {"seq": seq, "tool_call_id": f"c{seq}", "tool_name": "generate_image", "output": "made",
+           **fields}
+    return f"onEvent(\"Observation\", {json.dumps(obs)});"
+
+
+@NODE
+@pytest.mark.parametrize("digest, query", [("a" * 64, "?digest=" + "a" * 64),
+                                           ("ab&c=d", "?digest=ab%26c%3Dd"), (None, "")],
+                         ids=["digest", "encoded", "none"])
+def test_a_pictures_address_carries_the_tags_digest(page, tmp_path, digest, query):
+    assert _observe(page, tmp_path, artifact={**GOOD_ARTIFACT, "digest": digest}) == [
+        {"cls": "genimg", "src": URL + query, "loading": "lazy"}]
+
+
+@NODE
+def test_a_chat_picture_that_does_not_load_says_so_and_is_not_tried_again(page, tmp_path):
+    got = _drive(page, HELLO + _result(2, artifact=ROOTS) + SHOWN + """
+const find = (n) => n.className === "genimg" ? n : n.children.map(find).find(Boolean);
+find(log).onerror();
+const after = shown("log");
+""" + _result(3, artifact=ROOTS) + """
+console.log(JSON.stringify({after, later: shown("log")}));
+""", tmp_path)
+    assert got == {"after": [UNLOADED], "later": [UNLOADED]}
+
+
+@NODE
+def test_a_helpers_picture_is_drawn_once_live(page, tmp_path):
+    """The helper's own result draws it; the delegation result carries the same tag."""
+    handed = _result(3, tool_name="agent", delegation_artifacts=[HELPERS])
+    both = _drive(page, HELLO + _result(2, artifact=HELPERS, parent_id="child-1") + handed
+                  + SHOWN + 'console.log(JSON.stringify(shown("log")));', tmp_path)
+    alone = _drive(page, HELLO + handed + SHOWN + 'console.log(JSON.stringify(shown("log")));', tmp_path)
+    src = f"/api/artifacts/image/{HELPERS['id']}?digest={'b' * 64}"
+    assert both == alone == [src]
+
+
+def _session_log(tmp_path, *events) -> list[str]:
+    """The session file `/api/sessions/{id}/events` serves, written by the real bus."""
+    async def write() -> None:
+        bus = EventBus(persist_path=tmp_path / "events.jsonl")
+        for event in events:
+            await bus.publish(event)
+
+    asyncio.run(write())
+    return (tmp_path / "sessions" / "s.jsonl").read_text(encoding="utf-8").splitlines()
+
+
+def _logged(call: str, tool: str = "generate_image", **fields) -> Observation:
+    return Observation(agent_id="orchestrator", session_id="s", observation_type="tool_result",
+                       tool_call_id=call, tool_name=tool, output="made", **fields)
+
+
+@NODE
+def test_a_reloaded_finished_turn_draws_each_picture_once_in_the_log_and_in_history(page, tmp_path):
+    mine, helpers = ArtifactRef(**ROOTS), ArtifactRef(**HELPERS)
+    text = ArtifactRef(plugin="core", kind="file", id="art-20260930-120002-abcdef", mime="text/csv",
+                       digest="c" * 64)
+    lines = _session_log(
+        tmp_path,
+        UserMessage(agent_id="orchestrator", session_id="s", content="draw", channel="mobile"),
+        _logged("c1", artifact=mine),
+        _logged("c2", artifact=helpers, parent_id="child-1"),
+        _logged("c3", "agent", delegation_artifacts=(helpers, mine)),
+        _logged("c4", "read"),                        # no tag: delegation_artifacts is []
+        _logged("c5", "export", artifact=text),       # a text kind draws nothing
+        TaskComplete(agent_id="orchestrator", session_id="s", success=True, summary="done",
+                     duration_seconds=1.0, iterations=1),
+    )
+    assert any('"delegation_artifacts":[]' in line for line in lines), lines
+    got = _drive(page, SHOWN + f"""
+const lines = {json.dumps(lines)};
+renderSpine(lines, log);
+renderSpine(lines, $("hist"));
+console.log(JSON.stringify({{live: shown("log"), liveRows: rowsOf("log"),
+                            hist: shown("hist"), histRows: rowsOf("hist")}}));
+""", tmp_path)
+    pictures = [f"{URL}?digest={'a' * 64}", f"/api/artifacts/image/{HELPERS['id']}?digest={'b' * 64}"]
+    # the root's result draws its own, and the delegation result only what is not drawn yet
+    rows = ["row user", "row tool", "row tool", "row answer"]
+    assert got == {"live": pictures, "liveRows": rows, "hist": pictures, "histRows": rows}
+
+
+@NODE
+def test_a_text_kind_draws_nothing_live(page, tmp_path):
+    text = {"plugin": "core", "kind": "file", "id": ART, "mime": "text/csv", "digest": "c" * 64}
+    got = _drive(page, HELLO + _result(2, artifact=text) + SHOWN
+                 + 'console.log(JSON.stringify(shown("log")));', tmp_path)
+    assert got == []
+
+
 # --- v5: screens gate the drawer buttons; the Pictures gallery (46-07) -------------------------
 # Every phone claim here is node-harness proof only: candidate, unverified on device.
 
@@ -657,7 +785,7 @@ console.log(JSON.stringify({src: $("picfull").src, caption: $("pictime").textCon
 
 def test_inline_pictures_still_have_no_tap_action(page):
     """45's privacy ruling: the inline chat picture opens nothing (only gallery tiles do)."""
-    inline = page.split('const img = el("img", "genimg");')[1].split("target.appendChild(img);")[0]
+    inline = page.split('const img = el("img", "genimg");')[1].split("row.appendChild(img);")[0]
     assert "onclick" not in inline and "addEventListener" not in inline
 
 
