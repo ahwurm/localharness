@@ -264,7 +264,7 @@ the chat (any answer in a private chat, and a scratch answer in `guarded`) reads
 
 **A paired phone can do what you can do at the terminal** — including switching the session to
 `unattended`, answering "always" and launching a model. To keep those three to the terminal and
-Zed, set `channels.remote_unattended: false` in your machine config: the phone then gets one line
+ACP clients, set `channels.remote_unattended: false` in your machine config: the phone then gets one line
 naming the setting for `unattended` and for a launch, its questions offer no "always", and the list
 marks each launch row `launch from the terminal`. A switch to a model already served still takes
 one tap. The default, `true`, locks none of the three, and `localharness doctor` shows a row while
@@ -315,7 +315,7 @@ describe it, both generated from the code so they cannot drift:
   a transcript is correct.
 - `GET /api/schema` — JSON Schema for every event and frame.
 
-The `Observation` of a call that stored a file carries a tag (`artifact`, and `delegation_artifacts` for what a helper made): `plugin`, `kind`, `id`, `mime`, `size`, and `digest`. `GET /api/artifacts/{plugin}/{id}` serves that copy after checking it, and `?digest=` names the copy you mean: a text kind is refused without it, and any kind is refused when it does not match. A picture comes under its own type. A text, CSV, or Markdown file comes as `Content-Type: application/octet-stream` with `Content-Disposition: attachment; filename="<id><suffix>"`, so the browser saves it and never renders it. A refusal is one sentence in `text/plain`. `GET /api/artifacts` lists the pictures only, newest first, 60 at a time, with `?before=<id>` for older ones, and answers 404 in a private or incognito chat. A tag you read back from a session log is text to check: nothing validates a replayed line, so hold `plugin` and `id` to their shapes (the page's `drawArtifacts` shows both) before either goes into an address. For a bridge or a front end of your own, see [Bridges and front ends](bridges.md).
+The `Observation` of a call that stored a file carries a tag (`artifact`, and `delegation_artifacts` for what a helper made): `plugin`, `kind`, `id`, `mime`, `size`, and `digest`. `GET /api/artifacts/{plugin}/{id}` serves that copy after checking it, and `?digest=` names the copy you mean: a text kind is refused without it, and any kind is refused when it does not match. A picture comes under its own type. A text, CSV, or Markdown file comes as `Content-Type: application/octet-stream` with `Content-Disposition: attachment; filename="<id><suffix>"`, so the browser saves it and never renders it. A refusal is one sentence in `text/plain`. `GET /api/artifacts` lists the pictures only, newest first, 60 at a time, with `?before=<id>` for older ones, and answers 404 in a private or incognito chat. A tag you read back from a session log is text to check: nothing validates a replayed line, so hold `plugin` and `id` to their shapes (the page's `drawArtifacts` shows both) before either goes into an address. See [Exported files](artifacts.md). For a bridge or a front end of your own, see [Bridges and front ends](bridges.md).
 
 **Build it with the box asleep.** A recorded session replays as if it were live:
 

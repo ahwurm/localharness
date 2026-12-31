@@ -9,6 +9,7 @@ A report the agent wrote is a path on the machine it runs on. On a phone or in a
 | Terminal | one line, `artifact: <path of the stored copy>` |
 | Phone ([the mobile channel](mobile.md)) | a download link for a text, CSV, or Markdown file; a picture shows in the chat |
 | Discord ([the dispatch plugin](plugins/dispatch.md)) | the file, uploaded to the conversation that asked, else to you |
+| An editor or bridge on ACP ([bridges](bridges.md)) | a resource link to the stored copy, on the call's result |
 
 ## What it takes
 
