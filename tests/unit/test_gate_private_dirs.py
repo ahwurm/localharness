@@ -220,11 +220,11 @@ ALL_MODES = (*MODES, "read-only")
 STORED = "art-20261231-120000-1a2b3c.png"
 
 
-@pytest.fixture(params=("global", "project", "state"))
+@pytest.fixture(params=("global", "project", "state", "agents"))
 def held(request, ws, tmp_path):
     """The folder that holds `artifacts/`, and a context of any mode that knows it."""
     folder = {"global": ws.parent / ".localharness", "project": ws / ".localharness",
-              "state": tmp_path.resolve() / "state"}[request.param]
+              "state": tmp_path.resolve() / "state", "agents": ws / ".agents"}[request.param]
     dirs = (folder,) if request.param == "state" else ()
     return folder, lambda mode="guarded", **kw: make_ctx(ws, mode=mode, state_dirs=dirs, **kw)
 
