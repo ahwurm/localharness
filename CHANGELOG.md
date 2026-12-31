@@ -20,6 +20,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **The agent is still told about an evicted result or a made picture after a compaction** — the `[out of view: ...]` line at the end of a request used to list only the evicted results whose stub was still in the conversation. It now lists every result evicted since the session started or was cleared, and each picture or file a tool made once its result has left the window, with its path.
 - **An agent is told which pictures and files its helper made** — also when the helper was stopped, or was a helper of a helper: each one's id, type and size, and its path unless the tool that stored it brings in outside content.
 - **A reloaded chat on the phone shows its pictures again** — a finished turn's pictures are drawn after a reload and in an ended chat, a helper's too, and a picture that does not load says so in one sentence.
+- **The terminal prints where a picture or file a tool made is stored** — one line with the whole path under the result, once the stored copy was checked; a copy that was replaced or removed is said instead.
 
 ## [0.42.0] — 2027-01-01
 
