@@ -4,7 +4,9 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.41.4] — 2026-12-31
+
+Two fixes for a local model server that is still loading a model: a token count now waits for it where it ended the turn, and the context budget is no longer fitted to a model that is still warming up.
 
 ### Fixed
 - **A short model load no longer ends a turn** — a token count waited 10 seconds for `/tokenize`, and at the terminal the turn ended after two tries with "it may have been stopped; restart it" while the server was up. On a local endpoint a count now waits 30 seconds a try and 90 in all. If no answer comes and someone is at the terminal, the turn ends and says the server accepted the request and did not answer, and is probably still loading. With nobody there the turn keeps asking, as before. A start that meets the same silence says so and exits, where a server of an unknown type used to start on approximate counting; a `/model` says so and keeps counting with the previous model. A remote endpoint is as before (#214, reported by @carlos1112-afk).
@@ -17,6 +19,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A model server at a LAN address keeps the 10 seconds** and still says it may have been stopped.
 - **After a `/model` whose token count got no answer, `/model` on the same model does not try again:** switch to another model and back, or restart.
 - **The window fix is unproven on the reporter's server.**
+- **The known limitations of 0.41.3 stand.**
 
 ## [0.41.3] — 2026-12-28
 
