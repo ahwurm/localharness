@@ -920,25 +920,35 @@ function sayIfUnloaded(img, id) {
 }
 
 // The ONE deliberate, narrow exception to Rule 3. Appended to the ROW, not the breakout: the
-// picture IS the result, and a details fold would hide it.
-// A picture only from the typed artifact fields, shape-checked again here against mirrors of core's
-// PLUGIN_NAME_RE and ARTIFACT_ID_RE (a replayed log line is validated nowhere else) — never by
-// reading paths out of output text.
+// artifact IS the result, and a details fold would hide it.
+// A picture or a link only from the typed artifact fields, shape-checked again here against mirrors
+// of core's PLUGIN_NAME_RE and ARTIFACT_ID_RE (a replayed log line is validated nowhere else) —
+// never by reading paths out of output text.
 function drawArtifacts(d, row) {
   const view = $("hist").contains(row) ? $("hist") : log;
   for (const a of [d.artifact, ...(d.delegation_artifacts || [])]) {
     if (a && typeof a === "object"
         && /^[a-z][a-z0-9_-]{0,63}$/.test(a.plugin)
         && /^art-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(a.id)
-        && typeof a.mime === "string" && a.mime.startsWith("image/")
+        && typeof a.mime === "string"
         && !view.querySelector(`[data-art="${a.id}"]`)) {
-      const img = el("img", "genimg");
-      img.dataset.art = a.id;
-      img.src = artUrl(a) + (a.digest ? "?digest=" + encodeURIComponent(a.digest) : "");
-      img.alt = "generated image " + a.id;
-      img.loading = "lazy";
-      sayIfUnloaded(img, a.id);
-      row.appendChild(img);
+      const url = artUrl(a) + (a.digest ? "?digest=" + encodeURIComponent(a.digest) : "");
+      if (a.mime.startsWith("image/")) {
+        const img = el("img", "genimg");
+        img.dataset.art = a.id;
+        img.src = url;
+        img.alt = "generated image " + a.id;
+        img.loading = "lazy";
+        sayIfUnloaded(img, a.id);
+        row.appendChild(img);
+      } else if (a.kind === "file" && a.digest) {   // the route refuses a text kind with no digest
+        const link = el("a", null, `download ${a.id} (${a.mime})`);
+        link.dataset.art = a.id;
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        row.appendChild(link);
+      }
     }
   }
 }

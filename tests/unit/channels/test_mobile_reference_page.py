@@ -584,7 +584,7 @@ def _logged(call: str, tool: str = "generate_image", **fields) -> Observation:
 
 
 @NODE
-def test_a_reloaded_finished_turn_draws_each_picture_once_in_the_log_and_in_history(page, tmp_path):
+def test_a_reloaded_finished_turn_draws_each_artifact_once_in_the_log_and_in_history(page, tmp_path):
     mine, helpers = ArtifactRef(**ROOTS), ArtifactRef(**HELPERS)
     text = ArtifactRef(plugin="core", kind="file", id="art-20260930-120002-abcdef", mime="text/csv",
                        digest="c" * 64)
@@ -595,7 +595,7 @@ def test_a_reloaded_finished_turn_draws_each_picture_once_in_the_log_and_in_hist
         _logged("c2", artifact=helpers, parent_id="child-1"),
         _logged("c3", "agent", delegation_artifacts=(helpers, mine)),
         _logged("c4", "read"),                        # no tag: delegation_artifacts is []
-        _logged("c5", "export", artifact=text),       # a text kind draws nothing
+        _logged("c5", "export", artifact=text),
         TaskComplete(agent_id="orchestrator", session_id="s", success=True, summary="done",
                      duration_seconds=1.0, iterations=1),
     )
@@ -609,16 +609,56 @@ console.log(JSON.stringify({{live: shown("log"), liveRows: rowsOf("log"),
 """, tmp_path)
     pictures = [f"{URL}?digest={'a' * 64}", f"/api/artifacts/image/{HELPERS['id']}?digest={'b' * 64}"]
     # the root's result draws its own, and the delegation result only what is not drawn yet
-    rows = ["row user", "row tool", "row tool", "row answer"]
-    assert got == {"live": pictures, "liveRows": rows, "hist": pictures, "histRows": rows}
+    drawn = pictures + [f"download {text.id} (text/csv)"]
+    rows = ["row user", "row tool", "row tool", "row tool", "row answer"]
+    assert got == {"live": drawn, "liveRows": rows, "hist": drawn, "histRows": rows}
+
+
+TEXT = {"plugin": "core", "kind": "file", "id": ART, "mime": "text/csv", "digest": "c" * 64}
+
+# Every link and picture in the log, and what the page asked the server for while drawing them.
+SPY = """
+globalThis.asked = [];
+globalThis.fetch = (path) => { globalThis.asked.push(path); return new Promise(() => {}); };
+"""
+DRAWN = """
+const found = [];
+const walk = (n) => {
+  if (n.tagName === "a" || n.tagName === "img") {
+    found.push([n.tagName, n.textContent, n.href || n.src, n.target, n.rel, "download" in n]);
+  }
+  n.children.forEach(walk);
+};
+walk($("log"));
+console.log(JSON.stringify({found, asked: globalThis.asked || []}));
+"""
 
 
 @NODE
-def test_a_text_kind_draws_nothing_live(page, tmp_path):
-    text = {"plugin": "core", "kind": "file", "id": ART, "mime": "text/csv", "digest": "c" * 64}
-    got = _drive(page, HELLO + _result(2, artifact=text) + SHOWN
-                 + 'console.log(JSON.stringify(shown("log")));', tmp_path)
-    assert got == []
+@pytest.mark.parametrize("digest, query", [("c" * 64, "c" * 64), ("ab&c=d", "ab%26c%3Dd")],
+                         ids=["digest", "encoded"])
+def test_a_text_kind_is_one_download_link_and_nothing_is_asked_for(page, tmp_path, digest, query):
+    got = _drive(page, HELLO + SPY + _result(2, artifact={**TEXT, "digest": digest}) + DRAWN, tmp_path)
+    assert got == {"found": [["a", f"download {ART} (text/csv)",
+                              f"/api/artifacts/core/{ART}?digest={query}", "_blank", "noopener", False]],
+                   "asked": []}
+
+
+@NODE
+@pytest.mark.parametrize("change", [
+    {"digest": None}, {"digest": ""}, {"plugin": "../x"}, {"plugin": "Core"}, {"id": "art-2026-bad"},
+    {"mime": None},
+], ids=["no-digest", "empty-digest", "traversal-plugin", "uppercase-plugin", "bad-id", "no-mime"])
+def test_no_link_to_what_the_route_would_refuse_or_a_tag_of_the_wrong_shape(page, tmp_path, change):
+    got = _drive(page, HELLO + _result(2, artifact={**TEXT, **change}) + DRAWN, tmp_path)
+    assert got["found"] == []
+
+
+@NODE
+def test_a_helpers_text_file_is_linked_once_live(page, tmp_path):
+    got = _drive(page, HELLO + _result(2, artifact=TEXT, parent_id="child-1")
+                 + _result(3, tool_name="agent", delegation_artifacts=[TEXT]) + DRAWN, tmp_path)
+    assert [f[1] for f in got["found"]] == [f"download {ART} (text/csv)"]
 
 
 # --- v5: screens gate the drawer buttons; the Pictures gallery (46-07) -------------------------
