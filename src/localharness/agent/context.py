@@ -760,7 +760,7 @@ def _evict_large_tool_results(
         if only_stubbed and (repeat or not tail):
             continue
         origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
-        saved = name == "read" and under_downloads(path)
+        saved = name in ("read", "load_document") and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
         words = (name, visible_text(hint) if tail else hint, part)
         line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in words if s),
