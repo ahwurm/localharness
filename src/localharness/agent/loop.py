@@ -1908,7 +1908,7 @@ class AgentLoop:
     def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
               held: Collection[str]) -> tuple[str, list[str]]:
         """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
-        from localharness.core.artifacts import look_closer, part_shown, read_bounded, stub_head, stub_tail, with_handle
+        from localharness.core.artifacts import WHOLE_FILE, look_closer, part_shown, read_bounded, stub_head, stub_tail, with_handle
         from localharness.tools.builtin.paths import read_user_file, user_path
         from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
         from localharness.tools.secret_files import is_secret
@@ -1926,13 +1926,13 @@ class AgentLoop:
             if ref.kind == "image":
                 return entry, [head, *stub_tail(path, None, None, mask)]
             text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
-            cover = cover_of(path, "the whole file") if "read" in held else None
+            cover = cover_of(path, WHOLE_FILE) if "read" in held else None
             return entry, [head, *stub_tail(path, text, cover, mask), *filter(None, [look_closer(held)])]
         hooked = getattr(tool, "file_read_hook", None) is not None
         if body := written_body(tool_call.name, tool_call.arguments):
             path = Path(result.metadata["path"])
             cover = ("the new text only" if tool_call.name == "edit" else
-                     "the appended text only" if tool_call.arguments.get("mode") == "append" else "the whole file")
+                     "the appended text only" if tool_call.arguments.get("mode") == "append" else WHOLE_FILE)
             lines = None if hooked else len(read_user_file(path, MAX_READ_BYTES).decode("utf-8", "replace").splitlines())
             return "", ["", *stub_tail(path, body, cover_of(path, cover), mask, of="body written", lines=lines, hooked=hooked)]
         path = Path(result.metadata["paths"][0])
@@ -1945,7 +1945,7 @@ class AgentLoop:
         if (body := self._ctx._content_store.get(handle)) is None:
             raise LookupError(f"the store holds no {handle}")
         _, entry = stub_head(what=f"load_document {mask(visible_text(path))}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
-        tail = stub_tail(path, body, cover_of(path, "the whole file"), mask, of="text loaded", lines=result.metadata["lines"])
+        tail = stub_tail(path, body, cover_of(path, WHOLE_FILE), mask, of="text loaded", lines=result.metadata["lines"])
         return entry, with_handle(tail, handle, {*held} - {"agent"})  # the receipt names the cruncher
 
     def _list_stub(self, entry: str, call_id: str | None) -> None:
