@@ -666,7 +666,7 @@ def test_skills_doc_bites():
                                    ("the bundled set is not protected", r"the\s+bundled\s+set\s+is\s+not\s+protected", "x"),
                                    ("`bash_exec`", r"`bash_exec`", "x")):
         assert check_skills_doc(re.sub(pattern, instead, text)) == [f"the Skills section does not say {gone}"]
-    inside = text.replace("`server-floor.json` (the window", "`.agents/skills/`, `server-floor.json` (the window", 1)
+    inside = text.replace("`server-floor.json`", "`.agents/skills/`, `server-floor.json`", 1)
     assert check_protected_entries_doc(inside) == ["not a protected entry: .agents/skills/"]
     assert check_protected_entries_doc(text) == []
     assert skills_dirs() == [

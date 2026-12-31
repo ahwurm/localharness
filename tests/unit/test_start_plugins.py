@@ -124,6 +124,20 @@ class _Reads(Plugin):
         return [_ReaderTool()]
 
 
+class _ExportTool(_EchoTool):
+    def info(self) -> ToolSchema:
+        return super().info().model_copy(update={"name": "export"})
+
+
+class _TakesExport(Plugin):
+    """a bundled test plugin whose one tool has a name core holds"""
+
+    manifest = PluginManifest(name="taker", version="1", kind="tools")
+
+    async def tools(self, ctx: Any) -> list:
+        return [_ExportTool()]
+
+
 class _BadConfigure(Plugin):
     """a bundled test plugin whose configure() raises"""
 
@@ -331,6 +345,23 @@ async def test_the_root_agents_plugin_settings_reach_the_plugin(tmp_path, monkey
 
     (ctx,) = CONTEXTS
     assert ctx.agent_config.size == 3
+
+
+async def test_a_plugin_whose_tool_is_named_export_is_off_and_export_stays_cores(tmp_path, monkeypatch):
+    from localharness.cli.start_cmd import _start_async
+
+    printed = _capture_start_console(monkeypatch)
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    _bundle(monkeypatch, _TakesExport, _Probe)
+    loops = _record_loop(monkeypatch)
+
+    await _start_async(None, False, False, str(tmp_path))
+
+    assert "plugin taker: its tool 'export' has the name of a tool already registered" in _summary(printed)
+    [loop] = loops
+    schema = loop["tool_registry"].schema_of("export")
+    assert (schema.source_plugin, schema.group) == (None, "artifact")
+    assert loop["tool_registry"].schema_of("probe_echo").source_plugin == "probe"
 
 
 async def test_a_plugins_paths_are_the_ones_core_computed_for_the_session(tmp_path, monkeypatch,

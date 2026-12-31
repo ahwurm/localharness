@@ -43,7 +43,7 @@ A model reply may carry tool calls in a native field or as tags, may be cut off,
 ## What a user sees
 
 - [Bus events](event-bus.md): `TurnStarted`, `Heartbeat`, `Action`, `Observation`, `ParseFailed`, `StuckRecovered`, `Escalation`, `ProviderLost`, `TaskComplete`, `TurnCompleted`, `TurnFailed`.
-- Built-in tools: `read`, `write`, `edit`, `glob`, `grep`, `bash_exec`, `web_search`, `web_fetch`, `web_page_query`, `chunk`, `load_document`. `tool_result_get` and `git_read` register only when their store or repository exists.
+- Built-in tools: `read`, `write`, `edit`, `glob`, `grep`, `bash_exec`, `web_search`, `web_fetch`, `web_page_query`, `chunk`, `load_document`, `export`. `tool_result_get` and `git_read` register only when their store or repository exists.
 
 ## Settings
 

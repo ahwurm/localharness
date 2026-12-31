@@ -2,6 +2,7 @@ agent
 bash_exec
 chunk
 edit
+export
 glob
 grep
 load_document

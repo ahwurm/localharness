@@ -2959,6 +2959,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
         except Exception as exc:
             warnings.append(f"queryable-handle tools: {exc}")
 
+        from localharness.tools.builtin.export_tool import ExportTool
+        await tool_registry.register(ExportTool(masker, state_dir, lambda: gate), scope="global")
+
         # Bind the root agent's store-backed verb tools (web_fetch / web_page_query / tool_result_get)
         # to the root ContentStore, so the root has ONE per-agent store (web pages + evicted bodies) and
         # children — which rebind to their OWN store in dispatch — are isolated from it.
