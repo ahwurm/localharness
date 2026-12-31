@@ -520,7 +520,7 @@ def _tool_call_ids_named(messages: list[Message], names: frozenset[str]) -> set[
 def _out_of_view_note(stubbed: dict[str, str | None], messages: list[Message], max_context_tokens: int) -> str:
     """One tail line naming every entry of the index that `messages` no longer show, oldest first, the
     oldest dropped past the window-derived cap. Empty when all are in view."""
-    from localharness.core.events import ARTIFACT_ID_RE
+    from localharness.core.artifacts import is_picture_entry
 
     shown_calls = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
     entries = [entry for entry, call in stubbed.items() if call is None or call not in shown_calls]
@@ -530,9 +530,8 @@ def _out_of_view_note(stubbed: dict[str, str | None], messages: list[Message], m
     older = max(0, len(entries) - cap)
     listed = entries[older:]
     shown = "; ".join(listed) + (f"; +{older} older" if older else "")
-    pictures = all(re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) for entry in listed)
     return (f"{_OUT_OF_VIEW_PREFIX} {len(entries)} stubbed earlier in this session — {shown}."
-            f"{'' if pictures else ' Restore or read a text one before relying on it.'}]")
+            f"{'' if all(map(is_picture_entry, listed)) else ' Restore or read a text one before relying on it.'}]")
 
 
 def _tool_outcome(message: Message) -> dict[str, Any] | None:

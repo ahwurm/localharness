@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import secrets
 import stat
 from collections.abc import Callable, Collection, Iterator, Mapping
@@ -264,6 +265,11 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
     facts = f"{ref.mime} · {ref.size} bytes"
     where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{visible_text(path)}"
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
+
+
+def is_picture_entry(entry: str) -> bool:
+    """Whether an index entry `stub_head` made names a stored picture."""
+    return re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) is not None
 
 
 def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str]) -> list[str]:

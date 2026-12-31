@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import localharness.core.artifacts as artifacts
 from localharness.agent.gate_types import GateOutcome, GateSettings
-from localharness.core.artifacts import look_closer, peek, stub_tail
+from localharness.core.artifacts import is_picture_entry, look_closer, peek, stub_head, stub_tail
+from localharness.core.events import TYPES, ArtifactRef
 from localharness.core.masking import Masker
 from tests.unit.artifact_support import PNG, WHEN, ActTool, loop_of, observe, observed, registry_of, store
 
@@ -221,6 +223,16 @@ async def test_a_text_file_swapped_for_a_link_is_not_read_through_it(bus, tmp_pa
         return "Saved."
 
     assert (await observe(bus, act, held=TOOLS)).output == "Saved."
+
+
+@pytest.mark.parametrize("path", [None, Path("/state/artifacts/image/x")])
+@pytest.mark.parametrize("mime", TYPES)
+def test_an_entry_is_a_pictures_when_what_it_names_is_a_picture(mime, path):
+    ref = ArtifactRef(plugin="image", kind=TYPES[mime][0], id=ID, mime=mime, size=4, digest="0" * 64)
+    entry = stub_head(ref, path)[1]
+    assert is_picture_entry(entry) == (ref.kind == "image")
+    # an evicted result that quotes the entry is text
+    assert not is_picture_entry(stub_head(prefix="[tool result evicted", what=f"bash_exec echo {entry}", handle="9f2c")[1])
 
 
 def test_peek_is_two_clean_lines():
