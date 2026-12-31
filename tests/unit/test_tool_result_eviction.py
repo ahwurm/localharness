@@ -589,6 +589,14 @@ async def test_an_artifact_the_emergency_floor_drops_is_in_the_note_of_the_reque
     assert sum(_OUT_OF_VIEW_PREFIX in (m.get("content") or "") for m in built) == 1
 
 
+def test_an_entry_listed_again_keeps_its_place_and_takes_the_new_call():
+    store = ContentStore()
+    store.list_stub(REPORT, "c0")
+    store.list_stub(PICTURE, "c1")
+    store.list_stub(REPORT)
+    assert list(store.stubbed.items()) == [(REPORT, None), (PICTURE, "c1")]
+
+
 def test_an_evicted_artifact_stub_is_listed_by_its_id_and_path():
     store = ContentStore()
     store.stubbed[REPORT] = "c0"

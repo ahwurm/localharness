@@ -1918,7 +1918,7 @@ class AgentLoop:
 
     def _list_stub(self, entry: str, call_id: str | None) -> None:
         if (store := getattr(self._ctx, "_content_store", None)) is not None:
-            store.stubbed[entry] = call_id
+            store.list_stub(entry, call_id)
 
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
