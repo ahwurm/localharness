@@ -689,6 +689,18 @@ def _point_repeats(
     return out
 
 
+def _past_newest(items: list, keep_last: int) -> list:
+    return items[:max(0, len(items) - keep_last)]
+
+
+def _stub_text(line: str, tail: list[str], handle: str, tools: Collection[str], body: str, note: str = "") -> str | None:
+    """`line` with the stamp's `tail` under it, or None when that is no shorter than `body`."""
+    from localharness.core.artifacts import with_handle
+
+    text = "\n".join([line, *with_handle(tail, handle, tools, note)])
+    return text if len(text) < len(body) else None
+
+
 def _evict_large_tool_results(
     messages: list[Message],
     store: "ContentStore",
@@ -721,7 +733,7 @@ def _evict_large_tool_results(
     `result_origin` (SAFE-03): memory recall (#140) declares untrusted — restorable and
     verb-readable, never exec-bindable. A body no tool vouches for (no lookup wired, or its
     assistant call compacted away) is untrusted."""
-    from localharness.core.artifacts import stub_head, with_handle
+    from localharness.core.artifacts import stub_head
 
     # tool_call_ids that resolve to web tools — those go through the web path, skip here.
     meta = _call_meta(messages)
@@ -733,7 +745,7 @@ def _evict_large_tool_results(
         and len(m.get("content") or "") > threshold_chars
         and not (m.get("content") or "").startswith(_TOOL_STUB_PREFIX)
     ]
-    stale = evictable[:-keep_last] if keep_last > 0 else evictable
+    stale = _past_newest(evictable, keep_last)
     if keep_last > 0 and protect_budget_chars is not None:
         tail = evictable[-keep_last:]
         used, kept = 0, 0
@@ -766,7 +778,7 @@ def _evict_large_tool_results(
         words = (name, mask(visible_text(path))[:_STUB_HINT_CHARS] if tail else hint, part)
         line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in words if s),
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
-        if tail and len(line := "\n".join([line, *with_handle(tail, rid, tools)])) >= len(body):
+        if tail and (line := _stub_text(line, tail, rid, tools, body)) is None:
             continue
         out[i], count = {**m, "content": line}, count + 1
         gone = [known for known, call in store.stubbed.items() if call is not None and call == m.get("tool_call_id")]
@@ -792,7 +804,7 @@ def _evict_written_bodies(
     tools: Collection[str] = (),
 ) -> list[Message]:
     """Request view only: a big body in the arguments of a `write` or `edit` that succeeded becomes its stub past the newest `keep_last`."""
-    from localharness.core.artifacts import WRITTEN_NOTE, WRITTEN_STUB_PREFIX, stub_head, with_handle
+    from localharness.core.artifacts import WRITTEN_NOTE, WRITTEN_STUB_PREFIX, stub_head
 
     written: list[tuple[int, int, str, dict, list[str]]] = []
     for i, m in enumerate(messages):
@@ -809,13 +821,12 @@ def _evict_written_bodies(
             if len(answers) == 1 and answers[0].get("ok") is True and answers[0].get("stub"):
                 written.append((i, j, name, args, answers[0]["stub"]))
     out, mask = list(messages), store._mask or str
-    for i, j, name, args, (_, *tail) in written[:max(0, len(written) - keep_last)]:
+    for i, j, name, args, (_, *tail) in _past_newest(written, keep_last):
         body = written_body(name, args)
         rid = store.put(body, origin="untrusted")
         line, entry = stub_head(prefix=WRITTEN_STUB_PREFIX, what=f"{name} {mask(visible_text(args.get('path')))[:_STUB_HINT_CHARS]}",
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
-        stub = "\n".join([line, *with_handle(tail, rid, tools, WRITTEN_NOTE)])
-        if len(stub) >= len(body):
+        if (stub := _stub_text(line, tail, rid, tools, body, WRITTEN_NOTE)) is None:
             continue
         # half a surrogate pair cannot be sent as UTF-8; its backslash form is its JSON escape
         arguments = json.dumps({**args, _WRITTEN_ARGUMENT[name]: stub}, ensure_ascii=False).encode(errors="backslashreplace").decode()
