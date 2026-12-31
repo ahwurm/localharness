@@ -377,6 +377,19 @@ async def test_a_secret_document_has_facts_and_no_words(bus, tmp_path, folder, s
     assert _facts_only(output) and f"\nat {path}\n" in output
 
 
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a privilege on Windows")
+@pytest.mark.parametrize("name,more", [("load_document", {}), ("read", {}), ("write", {"content": REPORT})])
+async def test_a_secret_name_that_is_a_link_to_a_plain_one_has_facts_and_no_words(bus, tmp_path, monkeypatch, name, more):
+    path = _file(tmp_path / "notes.md", REPORT)
+    (tmp_path / ".env").symlink_to(path)
+    monkeypatch.chdir(tmp_path)
+    gate = _gate(settings=GateSettings(secret_paths_workspace=(".env",)))
+    for typed in (".env", str(tmp_path / ".env")):
+        loop, _ = await _run(bus, (name, {"path": typed, **more}), gate=gate)
+        stub = _stamp(loop)["stub"] if name != "load_document" else _results(loop.resume_state()[0])[0].split("\n")[1:]
+        assert f"at {path}" in stub and "66 lines" in stub[1] and "Quarterly" not in "".join(stub)
+
+
 async def test_a_document_loaded_through_a_gate_with_no_settings_has_no_words(bus, tmp_path):
     output, _ = await _loaded(bus, _file(tmp_path / "report.md", REPORT), gate=_gate())
     assert _facts_only(output)
