@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -83,6 +84,17 @@ def type_for(suffix: str) -> tuple[str, str, str] | None:
     """The row `suffix` names, as (mime, kind, suffix): any letter case, and `.jpeg` for `.jpg`."""
     wanted = _ALIASES.get(suffix.lower(), suffix.lower())
     return next(((mime, kind, own) for mime, (kind, own) in TYPES.items() if own == wanted), None)
+
+
+_TEXT_TYPE_RE = re.compile(r"text/(?!vnd\.).+|application/(x-)?(json|yaml|toml|sql)")
+
+
+def stated_type(path: Path) -> str:
+    """The type a stub gives the file at `path`, by its suffix alone: `file` for one that is neither stored nor text."""
+    if (row := type_for(path.suffix)) is not None:
+        return row[0]
+    guessed = mimetypes.guess_type(f"a{path.suffix}")[0] or ""
+    return guessed if _TEXT_TYPE_RE.fullmatch(guessed) else "file"
 
 
 def sniff_mime(data: bytes) -> str | None:
@@ -261,9 +273,12 @@ def peek(text: str) -> tuple[str, str]:
 
 def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefix: str = "", what: str = "",
               tokens: int = 0, handle: str = "") -> tuple[str, str]:
-    """A stub's first line and its entry in the index: a stored artifact's, or an evicted body's under `prefix`."""
+    """A stub's first line and its entry in the index: a stored artifact's, an evicted body's under `prefix`, or with neither a loaded document's, which has no such line."""
     if ref is None:
-        entry = f"{what and what + ' — '}~{tokens} tokens — call tool_result_get('{handle}')"
+        entry = f"{what and what + ' — '}~{tokens} tokens — "
+        if not prefix:
+            return "", f"{entry}chunk or cruncher on '{handle}'"
+        entry += f"call tool_result_get('{handle}')"
         return f"{prefix} — {entry} to restore the full body]", entry
     facts = f"{ref.mime} · {ref.size} bytes"
     where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{visible_text(path)}"
@@ -275,22 +290,43 @@ def is_picture_entry(entry: str) -> bool:
     return re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) is not None
 
 
-def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str]) -> list[str]:
-    """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`."""
-    lines = "" if text is None else f"{len(text.splitlines())} lines · "
-    tail = [f"{lines}modified {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC",
-            f"at {visible_text(path)}"]
+_HANDLE_SLOT = "{handle}"
+
+
+def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str], *, of: str = "") -> list[str]:
+    """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`.
+
+    With `of`, what a body with a handle is, the facts also give the type, the size and the handle's place."""
+    info, kind = path.stat(), stated_type(path)
+    if kind.startswith("image/"):
+        text = None
+    facts = [f"modified {datetime.fromtimestamp(info.st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC"]
+    if text is not None:
+        facts.insert(0, f"{len(text.splitlines())} lines")
+    if of:
+        facts = [kind, f"{info.st_size} bytes", *facts, f"sha1 {_HANDLE_SLOT} of the {of}"]
+    tail = [" · ".join(facts), f"at {visible_text(path)}"]
     if text is not None and cover is not None:
         first, last = peek(clean_then_mask(text, mask))
         tail += [f"summary (of {cover}):", f"first: {first}", f"last: {last}"]
     return tail
 
 
-def look_closer(tools: Collection[str]) -> str:
-    """How to see more of a stored text file with the tools the agent holds; empty with none."""
+def with_handle(tail: list[str], handle: str, tools: Collection[str]) -> list[str]:
+    """`stub_tail`'s lines with `handle` put in the facts line, the one that holds no word of the file, and `look_closer` unless they are a picture's."""
+    facts, *rest = tail
+    closer = "" if facts.startswith("image/") else look_closer(tools, handle)
+    return [facts.replace(_HANDLE_SLOT, handle), *rest, *filter(None, [closer])]
+
+
+def look_closer(tools: Collection[str], handle: str = "") -> str:
+    """How to see more of a text with the tools the agent holds, by its `handle` if it has one; empty with none."""
     readers = "/".join(name for name in ("read", "grep") if name in tools)
-    parts = " and ".join(use for name, use in (
-        ("chunk", "chunk"), ("agent", "agent('cruncher', task='<question>', grant_handles=['<handle>'])")) if name in tools)
-    load = "load_document(path)" + (f", then {parts}" if parts else "") if "load_document" in tools else ""
-    ways = "; ".join(filter(None, (readers and f"{readers} that path", load)))
+    crunch = f"agent('cruncher', task='<question>', grant_handles=['{handle or '<handle>'}'])" if "agent" in tools else ""
+    if handle:
+        parts = [f"chunk('{handle}')" if "chunk" in tools else "", crunch]
+    else:
+        then = " and ".join(filter(None, ("chunk" if "chunk" in tools else "", crunch)))
+        parts = ["load_document(path)" + (f", then {then}" if then else "")] if "load_document" in tools else []
+    ways = "; ".join(filter(None, (readers and f"{readers} that path", *parts)))
     return ways and f"Look closer: {ways}."

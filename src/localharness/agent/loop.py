@@ -46,7 +46,7 @@ from localharness.core.content import redact_images, text_of, text_part
 from localharness.core.fence import fence_project_text
 from localharness.core.private_files import open_regular
 from localharness.core.run_folder import SCRATCH_SENTENCE, end_kept_turn, kept_line, kept_names, note_written, told
-from localharness.core.sanitize import one_line
+from localharness.core.sanitize import one_line, visible_text
 from localharness.agent.context import (
     APPROX_CHARS_PER_TOKEN, fixed_tokens, floor_schemas, harness_floor, response_reserve)
 from localharness.agent.context import (
@@ -1901,27 +1901,37 @@ class AgentLoop:
 
         return walk(node)
 
-    def _stub(self, record: CallRecord, held: Collection[str]) -> tuple[str, list[str]]:
-        """The index entry and the lines of what the call stored; `held` is what the agent was offered."""
-        from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail
+    def _stub(self, record: CallRecord, tool_call: Any, result: ToolResult, held: Collection[str]) -> tuple[str, list[str]]:
+        """The index entry and the lines of what the call stored or loaded; `held` is what the agent was offered."""
+        from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail, with_handle
         from localharness.tools.secret_files import is_secret
 
-        ref, path = record.made[0]
-        head, entry = stub_head(ref, path)
-        if ref.kind == "image":
-            return entry, [head, *stub_tail(path, None, None, str)]
-        text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
-        settings = getattr(self._gate, "settings", None)
-        shown = "read" in held and settings is not None and not is_secret(path, settings, path.anchor)
-        return entry, [head, *stub_tail(path, text, "the whole file" if shown else None, self._mask() or str),
-                       *filter(None, [look_closer(held)])]
+        mask, settings = self._mask() or str, getattr(self._gate, "settings", None)
+
+        def cover_of(path: Path, cover: str) -> str | None:
+            return None if settings is None or is_secret(path, settings, path.anchor) else cover
+
+        if record.made:
+            ref, path = record.made[0]
+            head, entry = stub_head(ref, path)
+            if ref.kind == "image":
+                return entry, [head, *stub_tail(path, None, None, mask)]
+            text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
+            cover = cover_of(path, "the whole file") if "read" in held else None
+            return entry, [head, *stub_tail(path, text, cover, mask), *filter(None, [look_closer(held)])]
+        path, handle = Path(result.metadata["paths"][0]), result.metadata["doc_handle"]
+        if (body := self._ctx._content_store.get(handle)) is None:
+            raise LookupError(f"the store holds no {handle}")
+        _, entry = stub_head(what=f"load_document {visible_text(path)}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
+        tail = stub_tail(path, body, cover_of(path, "the whole file"), mask, of="text loaded")
+        return entry, with_handle(tail, handle, {*held} - {"agent"})  # the receipt names the cruncher
 
     def _list_stub(self, entry: str, call_id: str | None) -> None:
         if (store := getattr(self._ctx, "_content_store", None)) is not None:
             store.list_stub(entry, call_id)
 
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
-        """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
+        """Dispatch one allowed call, record the saved pages it read and the files it wrote, and add the stub of what it stored or loaded."""
         from localharness.core.artifacts import clean_then_mask, recording, stub_head
 
         with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's and untrusted
@@ -1952,16 +1962,23 @@ class AgentLoop:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
         self._note_paths(session, tool_call, result.metadata)
-        if record.made and result.success:
+        if (record.made or tool_call.name == "load_document") and result.success:
             try:
-                entry, lines = await asyncio.to_thread(self._stub, record, session.resolved_tool_names or ())
-                note = one_line(clean_then_mask(result.output, self._mask() or str))
-                if len(note) > Caps.FINDING:
-                    note = note[:Caps.FINDING - 1] + "…"
-                result = result.model_copy(update={"output": "\n".join([*lines, *filter(None, [note])])})
+                entry, lines = await asyncio.to_thread(self._stub, record, tool_call, result, session.resolved_tool_names or ())
+                if record.made:
+                    note = one_line(clean_then_mask(result.output, self._mask() or str))
+                    if len(note) > Caps.FINDING:
+                        note = note[:Caps.FINDING - 1] + "…"
+                    lines += filter(None, [note])
+                else:
+                    lines.insert(0, result.output)
+                result = result.model_copy(update={"output": "\n".join(lines)})
                 self._list_stub(entry, tool_call.id)
             except Exception as exc:  # noqa: BLE001 — the tool's own words stand
-                log.warning("no stub for artifact %s: %s", record.made[0][0].id, exc)
+                if record.made:
+                    log.warning("no stub for artifact %s: %s", record.made[0][0].id, exc)
+                else:
+                    log.debug("no stub for %s: %s", tool_call.name, exc)
         return result
 
     def _note_paths(self, session: Session, tool_call: Any, metadata: dict) -> None:

@@ -9,11 +9,16 @@ from types import SimpleNamespace
 import pytest
 
 import localharness.core.artifacts as artifacts
+from localharness.agent.context import APPROX_CHARS_PER_TOKEN, ContentStore, ContextManager, _content_handle
 from localharness.agent.gate_types import GateOutcome, GateSettings
-from localharness.core.artifacts import is_picture_entry, look_closer, peek, stub_head, stub_tail
+from localharness.agent.loop import Session
+from localharness.core.artifacts import (
+    CallRecord, is_picture_entry, look_closer, peek, stated_type, stub_head, stub_tail)
 from localharness.core.events import TYPES, ArtifactRef
 from localharness.core.masking import Masker
-from tests.unit.artifact_support import PNG, WHEN, ActTool, loop_of, observe, observed, registry_of, store
+from tests.conftest import FakeToolCall
+from tests.unit.artifact_support import (
+    PNG, WHEN, ActTool, file_tools, loop_of, observe, observed, registry_of, store)
 
 ID = "art-20261231-141500-a1b2c3"
 REPORT = "# Quarterly report\n\n## Summary\nSales rose in three of four regions.\n" + "A line of the body.\n" * 60 + (
@@ -253,3 +258,182 @@ def test_a_path_is_shown_with_its_control_characters_escaped(tmp_path):
         pytest.skip("this filesystem takes no such name")
     os.utime(odd, (WHEN, WHEN))
     assert stub_tail(odd, None, None, str) == ["modified 2026-12-31 14:15 UTC", f"at {tmp_path / 'a'}\\x0ab"]
+
+
+RID = "9f2c41d07ab3"
+CRUNCH = f"agent('cruncher', task='<question>', grant_handles=['{RID}'])"
+
+
+@pytest.mark.parametrize("missing,line", [
+    ((), f"Look closer: read/grep that path; chunk('{RID}'); {CRUNCH}."),
+    (("read",), f"Look closer: grep that path; chunk('{RID}'); {CRUNCH}."),
+    (("grep",), f"Look closer: read that path; chunk('{RID}'); {CRUNCH}."),
+    (("chunk",), f"Look closer: read/grep that path; {CRUNCH}."),
+    (("agent",), f"Look closer: read/grep that path; chunk('{RID}')."),
+    (("read", "grep", "chunk"), f"Look closer: {CRUNCH}."),
+    (("read", "grep", "chunk", "agent"), ""),
+])
+def test_look_closer_with_a_handle_offers_what_the_agent_holds(missing, line):
+    assert look_closer({*TOOLS} - {*missing}, RID) == line
+
+
+@pytest.mark.parametrize("name,said", [
+    ("a.md", "text/markdown"), ("a.CSV", "text/csv"), ("a.jpeg", "image/jpeg"), ("a.json", "application/json"),
+    ("a.rs", "file"), ("a.nosuchsuffix", "file"), ("Makefile", "file"), ("a.json.gz", "file")])
+def test_the_type_a_stub_states(name, said):
+    assert stated_type(Path(name)) == said
+
+
+@pytest.mark.parametrize("guessed,said", [
+    ("text/vnd.graphviz", "file"), ("text/x-python", "text/x-python"), ("application/x-yaml", "application/x-yaml"),
+    ("application/yaml", "application/yaml"), ("application/toml", "application/toml"), ("application/sql", "application/sql"),
+    ("application/vnd.api+json", "file"), ("application/pdf", "file"), ("image/gif", "file"), (None, "file")])
+def test_a_type_core_does_not_store_is_stated_only_when_it_is_text(monkeypatch, guessed, said):
+    monkeypatch.setattr(artifacts.mimetypes, "guess_type", lambda name: (guessed, None))
+    assert stated_type(Path("a.other")) == said
+
+
+def _file(path: Path, data: str | bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
+    os.utime(path, (WHEN, WHEN))
+    return path.resolve()
+
+
+async def _run(bus, *calls, gate=None, masker=None, held=("agent", "grep"), wire=lambda registry: None, **context):
+    """The loop after those calls of the real file tools, and its content store."""
+    content = ContentStore()
+    registry = await file_tools(content, held)
+    if masker is not None:
+        registry.set_masker(masker)
+        content.adopt_mask(registry.mask)
+    wire(registry)
+    loop = loop_of(bus, registry, calls, gate=gate, ctx=ContextManager(
+        eviction_store=content, result_origin=registry.result_origin, **context))
+    await loop.run_turn("go")
+    return loop, content
+
+
+async def _loaded(bus, path: Path, **kw) -> tuple[str, ContentStore]:
+    _, content = await _run(bus, ("load_document", {"path": str(path)}), **kw)
+    return observed(bus).output, content
+
+
+def _receipt(body: str) -> list[str]:
+    rid = _content_handle(body)
+    return [f"[document loaded — {len(body)} chars retained as handle '{rid}' (not shown inline; too large for the window)]",
+            "To analyze it, delegate to the cruncher: agent('cruncher', task='<your question about the document>', "
+            f"grant_handles=['{rid}'])."]
+
+
+async def test_a_loaded_documents_whole_result(bus, tmp_path):
+    path = _file(tmp_path / "report.md", REPORT)
+    output, content = await _loaded(bus, path)
+    rid = _content_handle(REPORT)
+    assert output.split("\n") == [
+        *_receipt(REPORT),
+        f"text/markdown · {len(REPORT)} bytes · 66 lines · modified 2026-12-31 14:15 UTC · sha1 {rid} of the text loaded",
+        f"at {path}",
+        "summary (of the whole file):",
+        f"first: {' '.join(REPORT.split())[:200]}",
+        f"last: {' '.join(REPORT.split())[-200:]}",
+        f"Look closer: read/grep that path; chunk('{rid}')."]
+    assert output.count("cruncher'") == 1
+    assert content.stubbed == {
+        f"load_document {path} — ~{len(REPORT) // APPROX_CHARS_PER_TOKEN} tokens — chunk or cruncher on '{rid}'": "root-0"}
+
+
+async def test_the_next_request_carries_what_the_event_of_a_load_does(bus, tmp_path):
+    loop, _ = await _run(bus, ("load_document", {"path": str(_file(tmp_path / "report.md", REPORT))}))
+    assert [m["content"] for m in loop._llm.sent[-1] if m["role"] == "tool"] == [observed(bus).output]
+
+
+def _facts_only(output: str) -> bool:
+    return _without_a_summary(output) and "66 lines · modified" in output and "Look closer: " in output
+
+
+SECRET = pytest.mark.parametrize("folder,settings", [
+    (".env.d", lambda path: GateSettings(secret_paths_workspace=(".env.*",))),
+    ("keys", lambda path: GateSettings(secret_paths_home=(str(path.parent),))),
+], ids=["a-secret-name-outside-the-project", "a-secret-folder"])
+
+
+@SECRET
+async def test_a_secret_document_has_facts_and_no_words(bus, tmp_path, folder, settings):
+    path = _file(tmp_path / folder / "report.md", REPORT)
+    output, _ = await _loaded(bus, path, gate=_gate(settings=settings(path)))
+    assert _facts_only(output) and f"\nat {path}\n" in output
+
+
+async def test_a_document_loaded_through_a_gate_with_no_settings_has_no_words(bus, tmp_path):
+    output, _ = await _loaded(bus, _file(tmp_path / "report.md", REPORT), gate=_gate())
+    assert _facts_only(output)
+
+
+async def _dispatched(bus, name: str, path: Path, **kw):
+    """What one dispatch gives a loop that has no gate at all: (result, record, store)."""
+    loop, content = await _run(bus, **kw)
+    loop._gate = None
+    record = CallRecord()
+    result = await loop._dispatch_tool(
+        Session(agent_id="root", session_id="s", messages=[], resolved_tool_names=list(TOOLS)),
+        FakeToolCall(id="c", name=name, arguments={"path": str(path)}), record)
+    return result, record, content
+
+
+async def test_a_document_loaded_with_no_gate_has_no_words(bus, tmp_path):
+    result, _, _ = await _dispatched(bus, "load_document", _file(tmp_path / "report.md", REPORT))
+    assert _facts_only(result.output)
+
+
+VALUE = "swordfish-parade-1937"
+
+
+def _masker(tmp_path: Path) -> Masker:
+    masker = Masker()
+    masker.add_file(str(tmp_path / ".env"), f"API_KEY={VALUE}\n")
+    return masker
+
+
+@pytest.mark.parametrize("value", [VALUE, "sword\u200bfish-parade-1937"], ids=["plain", "zero-width"])
+async def test_a_known_value_across_the_cut_of_a_loaded_document_stays_masked(bus, tmp_path, value):
+    path = _file(tmp_path / "a.md", "x" * 188 + f" API_KEY={value}\n" + "a line\n" * 60)
+    output, _ = await _loaded(bus, path, masker=_masker(tmp_path))
+    [first] = [line for line in output.split("\n") if line.startswith("first: ")]
+    assert "fish" not in output and "parade" not in output and first.endswith("API_KEY=[ma")
+
+
+async def test_a_crlf_document_counts_the_files_bytes_and_the_texts_lines(bus, tmp_path):
+    output, _ = await _loaded(bus, _file(tmp_path / "a.csv", "region,total\r\nnorth,1\r\nsouth,2\r\n"))
+    assert "\ntext/csv · 32 bytes · 3 lines · modified" in output
+    assert f"sha1 {_content_handle('region,total' + chr(10) + 'north,1' + chr(10) + 'south,2' + chr(10))} of" in output
+
+
+async def test_a_loaded_picture_has_only_its_facts_and_its_path(bus, tmp_path):
+    path = _file(tmp_path / "a.png", PNG)
+    output, content = await _loaded(bus, path)
+    body = PNG.decode("utf-8", "replace").replace("\r\n", "\n")
+    assert output.split("\n") == [
+        *_receipt(body),
+        f"image/png · {len(PNG)} bytes · modified 2026-12-31 14:15 UTC · sha1 {_content_handle(body)} of the text loaded",
+        f"at {path}"]
+    assert [*content.stubbed.values()] == ["root-0"]
+
+
+async def test_a_loaded_documents_path_is_shown_with_its_control_characters_escaped(bus, tmp_path):
+    try:
+        path = _file(tmp_path / "a\x1b[2Jb\u200bc" / "r.md", REPORT)
+    except OSError:
+        pytest.skip("this filesystem takes no such name")
+    output, content = await _loaded(bus, path)
+    shown = f"{tmp_path.resolve()}{os.sep}a\\x1b[2Jb\\u200bc{os.sep}r.md"
+    assert f"\nat {shown}\n" in output and [e.split(" — ")[0] for e in content.stubbed] == [f"load_document {shown}"]
+    assert "\x1b" not in output and "\u200b" not in output
+
+
+async def test_a_document_gone_before_the_stub_leaves_the_receipt_and_lists_nothing(bus, tmp_path, monkeypatch):
+    path = _file(tmp_path / "report.md", REPORT)
+    put = ContentStore.put
+    monkeypatch.setattr(ContentStore, "put", lambda self, body, **kw: (path.unlink(), put(self, body, **kw))[1])
+    output, content = await _loaded(bus, path)
+    assert output == "\n".join(_receipt(REPORT)) and content.stubbed == {}
