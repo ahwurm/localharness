@@ -1894,7 +1894,7 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
     from localharness.plugins.slot import MemorySlot
     from localharness.plugins.resolve import resolve
     from localharness.provider import speed_stats as _speed_stats
-    from localharness.provider.client import LLMClient, LLMConfig
+    from localharness.provider.client import LLMClient, LLMConfig, ProviderUnansweredError
     from localharness.tools.hooks import HookSystem
     from localharness.tools.registry import ToolRegistry
     from localharness.tools.builtin import register_builtin_tools
@@ -3148,6 +3148,9 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 provider_type=provider.provider_type,
                 api_key=provider.api_key,
             )
+        except ProviderUnansweredError as exc:
+            err_console.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(1)
         except RuntimeError as exc:
             # #44 defense-in-depth: the probe above already hard-fails an unreachable/unserved model,
             # so reaching here means the model IS served but its /tokenize is unavailable — the

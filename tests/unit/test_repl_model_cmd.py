@@ -650,6 +650,29 @@ async def test_model_hotswap_rebind_failure_discloses_and_stays_usable(tmp_path,
 
 
 @pytest.mark.asyncio
+async def test_model_hotswap_on_a_server_that_does_not_answer_says_so(tmp_path, monkeypatch):
+    from localharness.agent.context import TokenCounter
+
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
+    tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
+    repl, channel, _agent, _ctx = _repl_with_ctx(tmp_path, tc)
+    monkeypatch.setattr("localharness.agent.context.probe_served_window", lambda *a, **k: None)
+
+    def silent(self, text, until):
+        self._last_post_exc = TimeoutError("timed out")
+
+    monkeypatch.setattr(TokenCounter, "_remote_count", silent)
+
+    await repl._handle_slash("/model model-b")
+
+    joined = "\n".join(channel.messages)
+    assert ("token counting still uses the previous model (the server has not answered, probably "
+            "still loading): switch to another model and back, or restart localharness") in joined
+    assert "re-run /model" not in joined
+    assert tc._model == "model-a"
+
+
+@pytest.mark.asyncio
 async def test_model_hotswap_refits_context_window_budget(tmp_path, monkeypatch):
     """#31: a hot-swap must refit ctx.max_context_tokens to the new served window and disclose
     the refit, so a 128K->32K swap can't leave a stale budget that 400s mid-session.
