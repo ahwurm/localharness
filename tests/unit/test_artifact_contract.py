@@ -1,26 +1,31 @@
-"""The artifact contract's core half (PAPI-10, decision 13): "plugins choose whether they have
-artifacts, never where they live".
+"""The artifact contract's core half: plugins choose whether they have artifacts, never where they live.
 
-Core computes the root (`<state dir>/artifacts/<plugin>/`), mints every id in one shape, and allows
-three image mimes. ArtifactRef is a typed reference, NOT an event: the web protocol snapshot must not
-move (tests/unit/channels/test_mobile_protocol.py runs in the same verify command).
+Core computes the root (`<state dir>/artifacts/<plugin>/`), mints every id in one shape, and holds every
+tag to a row of one table. ArtifactRef is a typed reference, NOT an event.
 """
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
 import localharness.core.artifacts as artifacts
 from localharness.channels.mobile.protocol import event_schemas
-from localharness.core.artifacts import ARTIFACTS_DIR_NAME, artifact_root, mint_artifact_id, write_artifact
-from localharness.core.events import ARTIFACT_ID_RE, ARTIFACT_MIMES, EVENT_TYPE_MAP, ArtifactRef, BaseEvent
+from localharness.core.artifacts import (
+    ARTIFACTS_DIR_NAME, artifact_root, bytes_match, mint_artifact_id, type_for, write_artifact)
+from localharness.core.events import (
+    ARTIFACT_ID_RE, EVENT_TYPE_MAP, TYPES, ArtifactRef, BaseEvent, deserialize_event)
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
+JPEG = b"\xff\xd8\xff" + bytes(16)
+WEBP = b"RIFF" + bytes(4) + b"WEBP" + bytes(16)
+ROWS = {
+    "image/png": ("image", ".png"), "image/jpeg": ("image", ".jpg"), "image/webp": ("image", ".webp"),
+    "text/plain": ("file", ".txt"), "text/csv": ("file", ".csv"), "text/markdown": ("file", ".md"),
+}
 
 
 def _ref(**overrides) -> ArtifactRef:
@@ -55,11 +60,61 @@ def test_ref_refuses_off_contract_fields(field, value):
         _ref(**{field: value})
 
 
-def test_the_allowlist_is_one_set():
-    """The model's mime Literal and the table core writes suffixes from (and the route's 415 reads)
-    are the same set."""
-    literal = set(get_args(ArtifactRef.model_fields["mime"].annotation))
-    assert literal == set(ARTIFACT_MIMES) == {"image/png", "image/jpeg", "image/webp"}
+def test_the_table_of_kinds_is_these_rows_and_no_other():
+    assert TYPES == ROWS
+
+
+@pytest.mark.parametrize("mime", ROWS)
+def test_a_tag_of_each_row_validates(mime):
+    ref = _ref(mime=mime, kind=ROWS[mime][0])
+    assert (ref.size, ref.digest) == (None, None)
+
+
+@pytest.mark.parametrize("mime,kind", [
+    ("image/png", "file"), ("text/csv", "image"), ("image/gif", "image"), ("text/html", "file"),
+])
+def test_a_tag_is_held_to_its_row(mime, kind):
+    with pytest.raises(ValidationError):
+        _ref(mime=mime, kind=kind)
+
+
+@pytest.mark.parametrize("given,row", [
+    *((suffix, (mime, kind, suffix)) for mime, (kind, suffix) in ROWS.items()),
+    (".CSV", ("text/csv", "file", ".csv")), (".Png", ("image/png", "image", ".png")),
+    (".jpeg", ("image/jpeg", "image", ".jpg")), (".JPEG", ("image/jpeg", "image", ".jpg")),
+    (".gif", None), (".docx", None), (".json", None), ("", None),
+])
+def test_a_suffix_maps_to_its_row_or_to_nothing(given, row):
+    assert type_for(given) == row
+
+
+@pytest.mark.parametrize("mime,data", [("image/png", PNG), ("image/jpeg", JPEG), ("image/webp", WEBP)])
+def test_a_pictures_bytes_must_be_its_type(mime, data):
+    assert bytes_match(mime, data)
+    for wrong in (b"", b"GIF89a", b"text", *(d for d in (PNG, JPEG, WEBP) if d != data)):
+        assert not bytes_match(mime, wrong)
+
+
+@pytest.mark.parametrize("mime", ["text/plain", "text/csv", "text/markdown"])
+def test_a_text_kinds_bytes_are_whatever_the_file_holds(mime):
+    assert all(bytes_match(mime, data) for data in (b"", b"a,b\n", PNG, bytes(8)))
+
+
+def test_a_logged_line_with_neither_size_nor_digest_loads():
+    line = json.dumps({
+        "event_type": "Observation", "agent_id": "a", "session_id": "s", "observation_type": "tool_result",
+        "output": "saved", "action_id": "c1",
+        "artifact": {"plugin": "example", "kind": "image", "id": mint_artifact_id(), "mime": "image/png"},
+    })
+    event = deserialize_event(line)
+    assert (event.artifact.size, event.artifact.digest) == (None, None)
+    assert event.delegation_artifacts == ()
+
+
+def test_write_artifact_takes_a_text_kind_from_its_row(tmp_path):
+    ref = write_artifact(tmp_path, "example", b"a,b\n", "text/csv")
+    assert (ref.kind, ref.mime) == ("file", "text/csv")
+    assert (tmp_path / f"{ref.id}.csv").read_bytes() == b"a,b\n"
 
 
 def test_minted_ids_fit_the_one_shape():
@@ -111,7 +166,8 @@ def test_write_artifact_never_overwrites(tmp_path, monkeypatch):
 def test_artifact_ref_is_not_an_event():
     assert "ArtifactRef" not in EVENT_TYPE_MAP
     assert not issubclass(ArtifactRef, BaseEvent)
-    # Since protocol v4 exactly one event carries it: Observation.artifact (45-02). No other embeds it.
+    # One event carries it, on two fields.
     schemas = event_schemas()
     assert [name for name, schema in schemas.items() if "ArtifactRef" in json.dumps(schema)] == ["Observation"]
     assert "ArtifactRef" in json.dumps(schemas["Observation"]["properties"]["artifact"])
+    assert "ArtifactRef" in json.dumps(schemas["Observation"]["properties"]["delegation_artifacts"])

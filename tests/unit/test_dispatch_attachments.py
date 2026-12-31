@@ -91,10 +91,9 @@ def _symlink(sd):
     return real
 
 
-def _off_allowlist(sd):
-    ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
-    (artifact_root(sd, "image") / f"{ref.id}.gif").write_bytes(PNG)
-    return ArtifactRef.model_construct(plugin="image", kind="image", id=ref.id, mime="image/gif")
+def _text_kind(sd):
+    """A tag core accepts and Discord does not post: only the picture rows go out."""
+    return write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
 
 
 def _wrong_suffix_dir(sd):
@@ -104,7 +103,7 @@ def _wrong_suffix_dir(sd):
     return ref
 
 
-@pytest.mark.parametrize("make", [_missing, _symlink, _off_allowlist, _wrong_suffix_dir])
+@pytest.mark.parametrize("make", [_missing, _symlink, _text_kind, _wrong_suffix_dir])
 async def test_anything_but_one_regular_allowlisted_file_sends_nothing(fake, tmp_path, make):
     ch, sd = await _answering(fake, tmp_path)
     ref = make(sd)

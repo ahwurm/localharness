@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Changed
+- **For plugin authors, the list of artifact types is now `TYPES`** — `ARTIFACT_MIMES`, the three picture types a plugin could import from `localharness.core.events`, is replaced by `TYPES`, which also lists the plain text, CSV and Markdown types and gives each type its kind and suffix.
+
 ## [0.42.0] — 2027-01-01
 
 A second search route: with the browser plugin on, the researcher and the verifier can also search Bing through the headless browser, so search does not rest on one route. `web_search` is unchanged.

@@ -41,7 +41,7 @@ from localharness.core.artifacts import artifact_root
 from localharness.core.bus import EventBus
 from localharness.core.content import image_label
 from localharness.core.events import (
-    ARTIFACT_MIMES,
+    TYPES,
     Action,
     Escalation,
     Heartbeat,
@@ -1104,7 +1104,7 @@ class DispatchChannel(ChannelAdapter):
         ref = event.artifact
         if ref is None:
             return
-        suffix = ARTIFACT_MIMES.get(ref.mime)
+        suffix = TYPES[ref.mime][1] if ref.kind == "image" else None
         path = (artifact_root(self._state_dir, ref.plugin) / f"{ref.id}{suffix}"
                 if self._state_dir is not None and suffix else None)
         try:

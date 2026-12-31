@@ -122,8 +122,8 @@ An artifact is a file a plugin makes for you, like the swatch image.
 - Save with `write_artifact(root, "<name>", data, mime)` from `localharness.core.artifacts`. Core
   gives the file an id of its own making (`art-YYYYMMDD-HHMMSS-xxxxxx`), writes exactly one new
   file, never overwrites one, and returns an `ArtifactRef`.
-- Only three types are allowed: `image/png`, `image/jpeg` and `image/webp`. Anything else is refused
-  before a byte is written.
+- Only the types in `TYPES` (`localharness.core.events`) are allowed. Anything else is refused before a
+  byte is written.
 - The terminal does not display artifacts. The phone app (`localharness mobile`) shows an image
   artifact inline, and the Discord bot posts it as a file. So the
   swatch tool's result also names the file it wrote, `<state dir>/artifacts/example/<id>.png`, and
