@@ -1,10 +1,9 @@
 """ToolRegistry: scope resolution, Pydantic dispatch, and hook integration."""
 import difflib
 import functools
-import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ValidationError, create_model
@@ -41,12 +40,23 @@ _WRITTEN_STUB_REFUSAL = (
 _MASK_UNCHECKED = "This result could not be checked for secrets, so it is withheld."
 
 
+def _strings(node: Any) -> Iterator[str]:
+    """Every string in a tool call's arguments, whatever holds it."""
+    if isinstance(node, dict):
+        node = [*node, *node.values()]
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _strings(item)
+    else:
+        yield str(node)
+
+
 def _refuse_a_written_mask(masker: "Masker") -> Callable:
     """Refuse a masked value written back, and in any tool's argument the stub of a body already written."""
-    from localharness.core.artifacts import WRITTEN_STUB_PREFIX  # at module level this is a cycle
+    from localharness.core.artifacts import WRITTEN_STUB_RE  # at module level this is a cycle
 
     def hook(*, name: str, arguments: dict[str, Any], **_: Any) -> None:
-        if f"{WRITTEN_STUB_PREFIX} — " in json.dumps(arguments, ensure_ascii=False, default=str):
+        if any(map(WRITTEN_STUB_RE.search, _strings(arguments))):
             raise ToolVetoed(_WRITTEN_STUB_REFUSAL)
         if name not in ("edit", "write", "bash_exec", "python_exec"):
             return

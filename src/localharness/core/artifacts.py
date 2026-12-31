@@ -292,6 +292,8 @@ def is_picture_entry(entry: str) -> bool:
 
 
 WRITTEN_STUB_PREFIX = "[written body evicted"
+WRITTEN_STUB_RE = re.compile(re.escape(stub_head(prefix=WRITTEN_STUB_PREFIX, what="WHAT", tokens=0, handle="HANDLE")[0])
+                             .replace("WHAT", ".*?").replace("0", r"\d+").replace("HANDLE", "[0-9a-f]{12}"))
 _HANDLE_SLOT = "{handle}"
 
 

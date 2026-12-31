@@ -868,6 +868,15 @@ async def test_a_big_body_past_the_newest_three_is_its_stub_in_the_request_and_w
     assert actions == [BIG] * 4
 
 
+@pytest.mark.parametrize("name", ["a.md", "it's [a] \"b\".md", "a\nb.md", "b — ~5 tokens — c.md", "n" * 200, "[masked API_KEY, 21 chars]"])
+async def test_the_first_line_of_every_written_stub_is_what_is_refused(bus, name):
+    call = {"id": "c", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": name, "content": BIG})}}
+    history = [{"role": "assistant", "content": "", "tool_calls": [call]},
+               {"role": "tool", "tool_call_id": "c", "content": "ok", "_lh": {"outcome": {"ok": True, "stub": ["", "file · 1 bytes"]}}}]
+    head = _arguments(context._evict_written_bodies(history, ContentStore(), keep_last=0))[0]["content"].split("\n")[0]
+    assert artifacts.WRITTEN_STUB_RE.fullmatch(head)
+
+
 async def test_a_written_body_comes_back_by_its_handle_and_is_never_trusted(bus, tmp_path):
     _, content = await _run(bus, *_writes(tmp_path), max_context_tokens=1_000_000)
     rid = _content_handle(BIG)

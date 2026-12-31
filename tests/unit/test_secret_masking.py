@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from localharness.core.artifacts import WRITTEN_STUB_PREFIX, stub_head
 from localharness.core.masking import Masker, exempt, parse
 from localharness.tools.base import ToolResult
 
@@ -269,8 +270,8 @@ def test_a_text_the_masker_cannot_check_is_withheld_not_passed_through(monkeypat
     assert masker.text("A_KEY=supersecretvalue") == masking.UNCHECKED
 
 
-COPIED = ("[written body evicted — write /tmp/report.md — ~6000 tokens — call tool_result_get('4c1d77ab02e9') to restore the full body]\n"
-          "text/markdown · 24166 bytes")
+COPIED_LINE = stub_head(prefix=WRITTEN_STUB_PREFIX, what="write /tmp/report.md", tokens=6000, handle="4c1d77ab02e9")[0]
+COPIED = f"{COPIED_LINE}\ntext/markdown · 24166 bytes"
 
 
 async def _asked(tool: str, arguments: dict, plugin: str | None = None):
@@ -301,8 +302,10 @@ async def _asked(tool: str, arguments: dict, plugin: str | None = None):
     ("write", {"path": "/tmp/report.md", "content": COPIED}, None),
     ("bash_exec", {"command": f"cat > /tmp/report.md <<'E'\n{COPIED}\nE"}, None),
     ("many_edits", {"edits": [{"new": "a"}, {"new": COPIED}]}, None),
-    ("post_note", {"text": COPIED.split("\n")[0]}, "notes"),
-], ids=["write", "shell", "nested", "a-plugins-tool"])
+    ("many_edits", {"edits": [{"at": {"lines": [f"  > {COPIED_LINE} <"]}}]}, None),
+    ("edit", {"path": "/tmp/notes.md", "old_string": COPIED_LINE, "new_string": "gone"}, None),
+    ("post_note", {"text": COPIED_LINE}, "notes"),
+], ids=["write", "shell", "nested", "nested-deeper-inside-a-line", "text-to-replace", "a-plugins-tool"])
 async def test_a_written_stub_copied_into_any_tools_argument_is_refused(tool, arguments, plugin):
     result, ran = await _asked(tool, arguments, plugin)
     assert not result.success and not ran and result.error == (
@@ -314,4 +317,18 @@ async def test_a_written_stub_copied_into_any_tools_argument_is_refused(tool, ar
     "written body evicted", "The prefix is `[written body evicted`.", "[tool result evicted — read a.md — ~10 tokens]"])
 async def test_text_that_only_names_a_written_stub_passes(text):
     result, ran = await _asked("write", {"path": "/tmp/notes.md", "content": text})
+    assert result.success and ran
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("grep", {"pattern": f"{WRITTEN_STUB_PREFIX} — ", "path": "/tmp"}),
+    ("write", {"path": "/tmp/notes.md", "content": f"A stub starts with `{WRITTEN_STUB_PREFIX} — `."}),
+    ("edit", {"path": "/tmp/notes.md", "old_string": COPIED_LINE[:-1], "new_string": COPIED_LINE[1:]}),
+    ("write", {"path": "/tmp/notes.md", "content": COPIED_LINE.replace(" — ~", "\n — ~")}),
+    ("many_edits", {"edits": [{"new": COPIED_LINE[:60]}, {"new": COPIED_LINE[60:]}]}),
+    ("write", {"path": "/tmp/notes.md", "content": COPIED_LINE.replace("4c1d77ab02e9", "<handle>")}),
+], ids=["a-search-for-the-prefix", "a-sentence-that-quotes-it", "part-of-the-line", "over-two-lines", "over-two-arguments",
+        "no-handle"])
+async def test_a_part_of_a_written_stubs_first_line_passes(tool, arguments):
+    result, ran = await _asked(tool, arguments)
     assert result.success and ran
