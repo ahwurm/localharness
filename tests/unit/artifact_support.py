@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
 from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall, Function
 
 from localharness.agent.context import ContentStore, ContextManager
@@ -27,6 +28,7 @@ from tests.conftest import FakeLLMResponse, MockLLMClient
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
 WHEN = datetime(2026, 12, 31, 14, 15, tzinfo=timezone.utc).timestamp()
+links = pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege Windows withholds")
 
 
 def store(state: Path, plugin: str = "image", data: bytes = PNG, mime: str = "image/png"):

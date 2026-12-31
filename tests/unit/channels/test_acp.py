@@ -57,7 +57,7 @@ from localharness.tools import Tool, ToolRegistry, ToolResult, ToolSchema
 from localharness.tools.builtin.export_tool import ExportTool
 from localharness.tools.builtin.write_tool import WriteTool
 from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
-from tests.unit.artifact_support import ActTool, loop_of, registry_of, store
+from tests.unit.artifact_support import ActTool, links, loop_of, registry_of, store
 from tests.unit.task_support import opened
 
 pytestmark = pytest.mark.asyncio
@@ -1655,8 +1655,6 @@ async def test_reply_line_is_silent_for_a_child_an_empty_finding_and_a_reply_no_
 
 
 # ------------------------------------------------------------------ a stored file
-
-links = pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege Windows withholds")
 
 ROWS = b"id,total\n1,2\n"
 FAILED = "artifact {id} could not be delivered: {why}"
