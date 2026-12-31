@@ -286,7 +286,8 @@ def test_image_on_end_to_end(tmp_path, monkeypatch, fake_home):
         pytest.skip("no JS engine on this box: the page half of this test cannot run")
     drawn = _drive(PAGE.read_text(encoding="utf-8"),
                    HELLO + f"onEvent(\"Observation\", {json.dumps(obs)});" + FIND_IMAGES, tmp_path)
-    assert [(d["cls"], d["src"]) for d in drawn] == [("genimg", f"/api/artifacts/image/{art['id']}")], drawn
+    assert [(d["cls"], d["src"]) for d in drawn] == [
+        ("genimg", f"/api/artifacts/image/{art['id']}?digest={hashlib.sha256(PNG).hexdigest()}")], drawn
     # e. offline: _session asserted every dial went to the discard port; ComfyUI was MockTransport
 
 
