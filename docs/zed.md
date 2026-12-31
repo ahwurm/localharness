@@ -3,7 +3,8 @@
 Zed talks to outside agents through one mechanism: the [Agent Client
 Protocol](https://agentclientprotocol.com) (ACP), JSON-RPC over stdin and stdout. LocalHarness
 ships that as a subcommand — `localharness acp` — so it appears in Zed's agent panel next to any
-other agent, running entirely on your own model server.
+other agent, running entirely on your own model server. For a client or a bridge of your own, see
+[Bridges and front ends](bridges.md).
 
 ## Install
 

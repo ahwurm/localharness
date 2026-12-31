@@ -3061,3 +3061,24 @@ def test_the_export_page_names_the_kinds_the_cap_the_place_and_the_hand_deletion
     place = artifact_root(_REPO, CORE_PRODUCER).relative_to(_REPO).as_posix()
     for needle in (EXPORTABLE, format_size(MAX_ARTIFACT_BYTES), f"`{place}/`", "you delete them by hand"):
         assert needle in page, needle
+
+
+BRIDGE_POINTS = (
+    'A bridge drives `localharness acp`: `initialize`, `session/new`, `session/prompt`, and the reply arrives as `agent_message_chunk` updates.',
+    'Questions arrive as `session/request_permission`.',
+    "An exported artifact arrives as a resource link on the call's `tool_call_update`; a bridge uploads the bytes it hashed against `_meta` `localharness.digest`, under the link's name, and never posts the URI or a result's text, which hold your home path. When core refuses, the text item `artifact {id} could not be delivered: {why}` stands in place of the link; it holds no path, so a bridge posts it.",
+    "An ACP client is counted as the person at the machine unless the harness's own agent launched it.",
+    'Not yet: `session/load` is not offered (resume is separate work), one process serves one folder and one conversation, and only images you send in are read.',
+    'A fork that adds a chat app implements `ChatAdapter`, `send_file` included; a channel of its own reads `artifact_roots`, calls `locate` and `read`, and says `ARTIFACT_FAILED_LINE` with `ArtifactRefused.why`. Today a second chat platform shares the `dispatch.discord.*` settings.',
+)
+
+
+def test_the_bridge_page_says_what_core_sends():
+    from localharness.channels.base import ARTIFACT_FAILED_LINE
+    from localharness.dispatch.channel import ChatAdapter
+
+    items = re.findall(r"^\d\. (.+(?:\n {3}.+)*)", _read("docs/bridges.md"), re.M)
+    assert [" ".join(item.split()) for item in items] == list(BRIDGE_POINTS)
+    assert f"`{ARTIFACT_FAILED_LINE}`" in BRIDGE_POINTS[2] and callable(ChatAdapter.send_file)
+    for text in (_read("docs/zed.md").split("\n## ")[0], section(_read("docs/mobile.md"), "## Building your own UI")):
+        assert "](bridges.md)" in text
