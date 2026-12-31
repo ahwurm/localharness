@@ -465,6 +465,10 @@ class ContentStore:
         """The saved page a handle or alias holds, if it holds one."""
         return self._sources.get(self._aliases.get(ref, ref))
 
+    def list_stub(self, entry: str, call_id: str | None = None) -> None:
+        """Index a stub's `entry` under the call that shows it, None once out of the window; a listed entry keeps its place."""
+        self.stubbed[entry] = call_id
+
     def stub_meta(self, ref: str) -> tuple[int, Origin] | None:
         """(byte size, origin) for a handle/alias — used to size the inline stub for the trigger."""
         h = self._aliases.get(ref, ref)
@@ -747,7 +751,8 @@ def _evict_large_tool_results(
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
         out[i] = {**m, "content": line}
         gone = [known for known, call in store.stubbed.items() if call is not None and call == m.get("tool_call_id")]
-        store.stubbed.update(dict.fromkeys([*gone, entry]))
+        for known in [*gone, entry]:
+            store.list_stub(known)
     return out, len(stale)
 
 
