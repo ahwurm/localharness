@@ -1973,11 +1973,12 @@ def _is_safe_cut_after(messages: list[Message], idx: int) -> bool:
 
 def _hard_truncate_to_budget(
     messages: list[Message], max_msg_tokens: int, token_counter: TokenCounter,
+    as_sent: Callable[[list[Message]], list[Message]] = lambda messages: messages,
 ) -> tuple[list[Message], int]:
     """MOVE 0c emergency floor (coordinator ruling: overflow must be IMPOSSIBLE). Drop the OLDEST
     user-turn EXCHANGES — a user message through everything before the NEXT user message — until
-    the message tokens fit `max_msg_tokens`. FIX 1 (root cause B): the deletion unit is a WHOLE
-    exchange, never a lone user message. Dropping just the oldest user would leave
+    the message tokens, counted on `as_sent` of what is left, fit `max_msg_tokens`.
+    FIX 1 (root cause B): the deletion unit is a WHOLE exchange, never a lone user message. Dropping just the oldest user would leave
     [system, assistant, tool, ...] with no leading user turn, which the OpenAI-compatible server
     rejects with HTTP 400 (discarding the whole turn). A user message and its response only ever
     drop together, so the survivor always begins with a user turn. The leading system message is
@@ -1987,7 +1988,7 @@ def _hard_truncate_to_budget(
     working = list(messages)
     start = 1 if working and working[0].get("role") == "system" else 0
     dropped = 0
-    while token_counter.estimate_messages(working) > max_msg_tokens and len(working) - start > 1:
+    while token_counter.estimate_messages(as_sent(working)) > max_msg_tokens and len(working) - start > 1:
         first_user = next(
             (i for i in range(start, len(working)) if working[i].get("role") == "user"), None
         )
@@ -2553,13 +2554,15 @@ class ContextManager:
         # The out-of-view note rides on the LAST message — the one spot that changes every turn
         # anyway, so the prefix cache is untouched — never on an assistant message (it would
         # read as the model's own words) and never into session history: this is the request
-        # list, the session keeps the full bodies. Appended BEFORE the emergency floor so the
-        # floor's arithmetic counts it.
-        note = _out_of_view_note(self._content_store.stubbed, repaired, self.max_context_tokens)
-        if note and repaired and repaired[-1].get("role") in ("user", "tool"):
-            last = repaired[-1]
-            repaired = [*repaired[:-1],
-                        {**last, "content": with_text(last.get("content") or "", note)}]
+        # list, the session keeps the full bodies. The emergency floor counts it, and what the
+        # floor drops is in it.
+        def noted(msgs: list[Message]) -> list[Message]:
+            note = _out_of_view_note(self._content_store.stubbed, msgs, self.max_context_tokens)
+            if not (note and msgs and msgs[-1].get("role") in ("user", "tool")):
+                return msgs
+            return [*msgs[:-1], {**msgs[-1], "content": with_text(msgs[-1].get("content") or "", note)}]
+
+        bare, repaired = repaired, noted(repaired)
         floor_usage = self._token_counter.estimate_messages(repaired)
         # emergency_modified/emergency_pre_frac: a single oversized message (e.g. one huge first
         # user turn, no history) gives SummaryCompactionStage no safe "middle" to summarize — the
@@ -2578,8 +2581,9 @@ class ContextManager:
             emergency_pre_frac = over_frac
             self._emergency_fires += 1
             repaired, n_dropped = _hard_truncate_to_budget(
-                repaired, effective_limit - tool_tokens, self._token_counter,
+                bare, effective_limit - tool_tokens, self._token_counter, noted,
             )
+            repaired = noted(repaired)
             log.error(
                 "EMERGENCY context floor: utilization %.1f%% exceeded budget (incl. %d-token reply "
                 "reserve) after compaction — dropped %d oldest exchange message(s) to fit "

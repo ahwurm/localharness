@@ -565,6 +565,24 @@ async def test_a_compaction_that_takes_the_message_leaves_the_entry_in_the_note(
     assert _entry(0) in after[-1]["content"] and PICTURE in after[-1]["content"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("window", [6_000, 12_000, 24_000])
+async def test_an_artifact_the_emergency_floor_drops_is_in_the_note_of_the_request_that_is_sent(window):
+    store, tc = ContentStore(), TokenCounter()
+    msgs = [{"role": "system", "content": "sys"}]
+    for i in range(12):
+        store.stubbed[PICTURE.replace("a1b2c3", f"{i:06x}")] = f"c{i}"
+        msgs += [{"role": "user", "content": f"draw {i} " + _PROSE * (window // 200)}, *_exchange(f"c{i}", f"[artifact {i}]")]
+    cm = ContextManager(max_context_tokens=window, eviction_store=store, content_store=store, token_counter=tc)
+    built, budget = await cm.build_messages(msgs)
+    sent = {m["tool_call_id"] for m in built if m["role"] == "tool"}
+    assert 0 < len(sent) < 12 and budget.usage_fraction <= 1.0
+    body, _, note = built[-1]["content"].rpartition("\n\n")
+    assert body == "[artifact 11]" and note == _out_of_view_note(store.stubbed, built, window)
+    assert note.startswith(f"{_OUT_OF_VIEW_PREFIX} {12 - len(sent)} stubbed earlier")
+    assert sum(_OUT_OF_VIEW_PREFIX in (m.get("content") or "") for m in built) == 1
+
+
 def test_an_evicted_artifact_stub_is_listed_by_its_id_and_path():
     store = ContentStore()
     store.stubbed[REPORT] = "c0"
