@@ -20,7 +20,7 @@ from localharness.agent.gate_types import GateOutcome, GateSettings
 from localharness.agent.loop import Session
 from localharness.config.models import AgentConfig
 from localharness.core.artifacts import (
-    CallRecord, is_picture_entry, look_closer, peek, stated_type, stub_head, stub_tail)
+    CallRecord, is_picture_entry, look_closer, part_shown, peek, stated_type, stub_head, stub_tail)
 from localharness.core.events import TYPES, Action, ArtifactRef
 from localharness.core.masking import Masker
 from localharness.core.types import result_digest
@@ -611,6 +611,12 @@ def test_one_line_left_by_a_cut_is_whole_only_when_the_next_row_had_begun(cut, c
     result = ToolResult(output=f"[limit moved from 9 to 5, its limit]\n1\tabc\n{cut}\n... [output cut: 99 chars total — head kept] ...",
                         truncated=True, metadata={"total_lines": 3, "lines_returned": 1})
     assert unnumbered(result) == ("abc\n", cover)
+
+
+@pytest.mark.parametrize("cover,part", [
+    ("the whole file", ""), ("lines 1-1203 only", "lines 1-1203"), ("the start of line 7 only", "the start of line 7")])
+def test_the_first_line_names_the_part_the_summary_covers(cover, part):
+    assert part_shown(cover) == part
 
 
 async def test_a_read_of_500_characters_has_no_stub_and_a_longer_one_changes_only_the_stamp(bus, tmp_path):

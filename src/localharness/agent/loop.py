@@ -1908,7 +1908,7 @@ class AgentLoop:
     def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
               held: Collection[str]) -> tuple[str, list[str]]:
         """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
-        from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail, with_handle
+        from localharness.core.artifacts import look_closer, part_shown, read_bounded, stub_head, stub_tail, with_handle
         from localharness.tools.builtin.paths import read_user_file, user_path
         from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
         from localharness.tools.secret_files import is_secret
@@ -1938,7 +1938,7 @@ class AgentLoop:
         path = Path(result.metadata["paths"][0])
         if tool_call.name == "read":
             text, cover = unnumbered(result)
-            return "", ["" if cover == "the whole file" else cover.removesuffix(" only"), *stub_tail(
+            return "", [part_shown(cover), *stub_tail(
                 path, text, cover_of(path, cover), mask, of="text read",
                 lines=None if hooked else result.metadata["total_lines"], hooked=hooked)]
         handle = result.metadata["doc_handle"]
