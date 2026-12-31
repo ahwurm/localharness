@@ -21,11 +21,11 @@ localharness checks the file the path leads to, writes nothing when a check fail
 - **Not a regular file inside the project:** a missing file, a folder, a file outside the project folder, or one under the session's temporary folder (`$TMPDIR`). A session started in your home folder, or above it, has no project folder and can export nothing: start localharness inside a project folder.
 - **Not a listed kind:** any other suffix, or a picture whose bytes are not the type its name says.
 - **Larger than 64.0 MB.**
-- **A secret, or one of the harness's own files:** a file on the secret-path list, as written or as resolved; anything in a `.git`, `.localharness`, `.agents`, or config folder, though the `.localharness/` that holds this session's scratch does not count; and a file whose text holds a value localharness masks as secret, or that it could not check.
+- **A secret, or one of the harness's own files:** a file on the secret-path list, as written or as resolved; anything in a `.git`, `.localharness`, `.agents`, or config folder (for a file in this session's scratch folder, only the folders inside the scratch count); and a file whose text holds a value localharness masks as secret, or that it could not check.
 
 ## What the checks do not catch
 
-localharness checks a picture's first bytes and takes a text, CSV, or Markdown file by its suffix, so a binary or packed file renamed to `.txt` passes. The masker is accident prevention, not a boundary: a short, encoded, or split value, a secret in a file it never read, UTF-16 text with no byte-order mark, and whatever a picture or a packed file holds all pass ([what the masker reads](../SECURITY.md#what-ends-up-in-logs)).
+localharness checks a picture's first bytes and takes a text, CSV, or Markdown file by its suffix, so a binary or packed file renamed to `.txt` passes. A copy or hard link of a secret file under another name passes the secret-path check, which leaves the masker as the one check on its text. The masker is accident prevention, not a boundary: a short, encoded, or split value, a value on a line without the name the secret file gives it, a secret in a file it never read (such as one git tracks unchanged), UTF-16 text with no byte-order mark, and whatever a picture or a packed file holds all pass ([what the masker reads](../SECURITY.md#what-ends-up-in-logs)).
 
 ## Who decides
 
