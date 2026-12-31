@@ -25,7 +25,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from localharness.plugins.api import (
-    PLUGIN_NAME_RE, MemorySlotPlugin, Plugin, PluginManifest, plugin_summary,
+    CORE_PRODUCER, PLUGIN_NAME_RE, MemorySlotPlugin, Plugin, PluginManifest, plugin_summary,
 )
 from localharness.plugins.discovery import DiscoveredPlugin
 
@@ -129,6 +129,8 @@ def name_refusals(candidates: Sequence[tuple[str, str]], core_keys: frozenset[st
         if not PLUGIN_NAME_RE.fullmatch(name):
             out.append(f"'{name}' is not a valid plugin name (a lower-case letter, then up to 63 "
                        "lower-case letters, digits, '_' or '-')")
+        elif name == CORE_PRODUCER:
+            out.append(f"'{name}' is the harness's own name; rename the plugin")
         elif name in core_keys:
             out.append(f"its name collides with the core settings key '{name}'")
         elif name in taken:
@@ -147,7 +149,7 @@ def build_load_plan(*, bundled: Sequence[type[Plugin]], discovered: Sequence[Dis
     """Decide every plugin's state, and the start order of the ones that are on.
 
     Each candidate — bundled (tuple order), then discovered — meets these checks in order, the first
-    that fails deciding its state: its name (valid, not a core key, not taken) → enabled (else off
+    that fails deciding its state: its name (valid, not `core`, not a core key, not taken) → enabled (else off
     or available) → for an installed plugin, its import (the class in `imported`, or the exception
     importing it raised) and its manifest naming it → kind "memory" is a MemorySlotPlugin → the
     version → the install extra → `invalid` settings. Then, over the plugins still on: two or more

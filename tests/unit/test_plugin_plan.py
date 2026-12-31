@@ -182,6 +182,21 @@ def test_a_name_check_refuses_even_a_plugin_that_is_not_enabled() -> None:
         False, "refused", "the name 'alpha' is already taken (built in)")
 
 
+@pytest.mark.parametrize("source", ["entry_point", "folder", "external"])
+def test_a_plugin_named_core_is_refused_unread_and_its_neighbours_load(source) -> None:
+    core = DiscoveredPlugin("core", source, "/g/plugins/core")
+    names = ("alpha", "core-tools", "score")
+    plan = build(discovered=(found("alpha"), core, found("core-tools"), found("score")),
+                 enabled=dict.fromkeys((*names, "core"), True),
+                 imported={"core": make("core"), **{name: make(name) for name in names}})
+
+    refused = plan.entry("core")
+    assert (refused.state, refused.reason) == (
+        "refused", "'core' is the harness's own name; rename the plugin")
+    assert refused.manifest is None and "does core things" not in refused.summary
+    assert plan.order == names
+
+
 def test_a_class_whose_manifest_names_another_plugin_is_refused() -> None:
     nameless = type("Nameless", (Plugin,), {"__doc__": "has no manifest"})
     plan = build(discovered=(found("exa"), found("anon")), enabled={"exa": True, "anon": True},
