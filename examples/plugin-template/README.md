@@ -129,7 +129,7 @@ An artifact is a file a plugin makes for you, like the swatch image.
   plugin's is not shown.
 - Only the types in `TYPES` (`localharness.core.events`) are allowed. Anything else is refused before a
   byte is written.
-- The terminal does not display artifacts. The phone app (`localharness mobile`) shows an image
+- The terminal does not draw an artifact; it prints where the file is. The phone app (`localharness mobile`) shows an image
   artifact inline, and the Discord bot posts it as a file. The path core puts in the result,
   `<state dir>/artifacts/example/<id>.png`, is how the agent can tell you where the
   swatch is. The state dir is the `.localharness/` folder of the project you started in, if it has

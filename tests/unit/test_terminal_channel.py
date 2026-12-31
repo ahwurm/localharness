@@ -1559,3 +1559,69 @@ class TestAgentColours:
             await ch.send_tool_result("read", "x", is_error=False, agent_id=agent)
         await ch.send_tool_call("bash_exec", {"command": "ls"}, agent_id="orchestrator")
         assert out.getvalue().splitlines()[:2] == ["  ◆ read · 2/2", "  ◆ read · 1/1"]
+
+
+class TestArtifactLine:
+    """After a result with a tag the terminal says where the file is, once it was checked."""
+
+    @staticmethod
+    def _stored(state, data: bytes = b"a,b\n1,2\n"):
+        from localharness.core.artifacts import core_roots, write_artifact
+
+        out = StringIO()
+        ch = make_terminal_channel(out=out, force_terminal=False)
+        ch.artifact_roots = core_roots(state)
+        ref = write_artifact(ch.artifact_roots["core"], "core", data, "text/csv")
+        path = ch.artifact_roots["core"] / f"{ref.id}.csv"
+        return ch, out, ref, path.absolute()
+
+    @pytest.mark.asyncio
+    async def test_the_line_holds_the_whole_path_however_narrow_the_console(self, tmp_path):
+        ch, out, ref, path = self._stored(tmp_path / ("long-folder-name-" * 8))
+        assert len(str(path)) > ch._console.width
+        await ch.on_observation(_burst_result("export", output="made").model_copy(update={"artifact": ref}))
+        lines = out.getvalue().splitlines()
+        assert lines[-1] == f"  artifact: {path}", lines
+        assert any("export" in line for line in lines[:-1]), lines  # after the result's own line
+
+    @pytest.mark.asyncio
+    async def test_a_call_folded_into_a_burst_closes_it_and_still_says_where(self, tmp_path):
+        ch, out, ref, path = self._stored(tmp_path)
+        await ch.on_action(_burst_call("read"))
+        await ch.on_observation(_burst_result("read").model_copy(update={"artifact": ref}))
+        assert [line for line in out.getvalue().splitlines() if line] == ["  ◆ read · 1/1", f"  artifact: {path}"]
+
+    @pytest.mark.asyncio
+    async def test_an_agent_result_with_a_tag_says_where_and_its_helpers_tags_are_not_read(self, tmp_path):
+        ch, out, ref, path = self._stored(tmp_path)
+        await ch.on_action(_agent_action("gsd-planner"))
+        await ch.on_observation(_agent_observation("done", None, delegation_artifacts=(ref,)))
+        assert "artifact" not in out.getvalue()
+        await ch.on_action(_agent_action("gsd-planner", tc="tc2"))
+        await ch.on_observation(_agent_observation("done", None, tc="tc2", artifact=ref))
+        assert out.getvalue().count(f"  artifact: {path}\n") == 1
+
+    @pytest.mark.parametrize("spoil, why", [
+        (lambda path: path.write_bytes(b"other\n"), "it does not match the exported copy"),
+        (lambda path: path.unlink(), "it is not there"),
+    ], ids=["replaced", "gone"])
+    @pytest.mark.asyncio
+    async def test_a_copy_that_cannot_be_used_is_said_without_a_path(self, tmp_path, spoil, why):
+        ch, out, ref, path = self._stored(tmp_path)
+        spoil(path)
+        await ch.on_observation(_burst_result("export").model_copy(update={"artifact": ref}))
+        printed = out.getvalue()
+        assert printed.splitlines()[-1] == f"  artifact {ref.id} could not be delivered: {why}", printed
+        assert str(tmp_path) not in printed
+
+    @pytest.mark.asyncio
+    async def test_a_bracket_in_the_path_is_printed_as_it_is(self, tmp_path):
+        ch, out, ref, path = self._stored(tmp_path / "[red]drafts[0]")
+        await ch.on_observation(_burst_result("export").model_copy(update={"artifact": ref}))
+        assert out.getvalue().splitlines()[-1] == f"  artifact: {path}"
+
+    @pytest.mark.asyncio
+    async def test_a_result_with_no_tag_prints_no_line(self, tmp_path):
+        ch, out, _, _ = self._stored(tmp_path)
+        await ch.on_observation(_burst_result("export"))
+        assert "artifact" not in out.getvalue()

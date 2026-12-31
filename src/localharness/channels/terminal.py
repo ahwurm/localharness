@@ -40,6 +40,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from localharness.channels.base import (
+    ARTIFACT_FAILED_LINE,
     PERMISSION_DENIED_LINE,
     ChannelAdapter,
     _call_receipt,
@@ -58,7 +59,9 @@ from localharness.core.private_files import link_refusal, touch_private
 from localharness.core.caps import Caps, capped
 from localharness.core.run_folder import goes, is_private, kept_names
 from localharness.channels.input_router import FORCE_PREFIX
+from localharness.core.artifacts import ArtifactRefused, locate, read
 from localharness.core.events import (
+    ArtifactRef,
     DELEGATION_WORDS,
     Action,
     CompactionTriggered,
@@ -1630,13 +1633,14 @@ class TerminalChannel(ChannelAdapter):
                 f"  [tool.error]{PERMISSION_DENIED_LINE.format(tool_name=escape(tool_name), reason=escape(reason))}[/tool.error]"
             )
 
-    async def _print_notice_line(self, text: str) -> None:
+    async def _print_notice_line(self, text: str, *, soft_wrap: bool = False) -> None:
         """One indented, muted line in the transcript — `send_permission_denied`'s shape, without
         its error color. Shared by the parked-call notice and the away-return line."""
         async with self._output_lock:
             self._stop_thinking()
             self._close_burst()
-            self._console.print(f"  [system.info]{escape(text).replace(chr(10), chr(10) + '  ')}[/system.info]")
+            self._console.print(f"  [system.info]{escape(text).replace(chr(10), chr(10) + '  ')}[/system.info]",
+                                soft_wrap=soft_wrap)
 
     async def send_pending_notice(self, pending: Any, total: int) -> None:
         """One inline line saying a call was parked for the human (:data:`PENDING_NOTICE_LINE`).
@@ -2512,10 +2516,24 @@ class TerminalChannel(ChannelAdapter):
         await super().on_action(event)
 
     async def on_observation(self, event: Observation) -> None:
-        """An `agent` result prints its own call's receipt first; then the base handler runs."""
+        """An `agent` result prints its own call's receipt first, then the base handler runs, then a stored file is named."""
         if event.tool_name == "agent":
             await self._agent_receipt(self._delegates.pop(event.tool_call_id or "", None), event)
         await super().on_observation(event)
+        if event.artifact is not None:   # a helper's own result already named its files
+            await self._say_where(event.artifact)
+
+    async def _say_where(self, ref: ArtifactRef) -> None:
+        def checked() -> Path:
+            found = locate(self.artifact_roots, ref.plugin, ref.id)
+            read(found, ref.digest)
+            return found.path
+
+        try:
+            line = f"artifact: {await asyncio.to_thread(checked)}"
+        except ArtifactRefused as exc:
+            line = ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why)
+        await self._print_notice_line(line, soft_wrap=True)
 
     async def _agent_receipt(self, delegate: str | None, event: Observation) -> None:
         """The status comes from the result and the runtime, never the model's narration of it."""
