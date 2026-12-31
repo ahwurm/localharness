@@ -57,8 +57,8 @@ def test_without_tiktoken_a_count_is_a_labelled_byte_estimate(monkeypatch, caplo
 
 def test_a_vllm_counter_builds_no_vocabulary_at_start(monkeypatch):
     asked = _fake_tiktoken(monkeypatch, lambda name: pytest.fail("built a vocabulary"))
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
-    monkeypatch.setattr(TokenCounter, "_remote_count_messages", lambda self, messages, tools: 9)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count_messages", lambda self, messages, tools, until: 9)
 
     counter = TokenCounter(base_url="http://127.0.0.1:9/v1", model="m", provider_type="vllm")
 
@@ -140,7 +140,7 @@ def test_an_ollama_counter_with_no_gguf_and_no_tiktoken_still_counts(monkeypatch
 
 def test_an_unknown_runtime_with_no_tokenize_and_no_tiktoken_still_counts(monkeypatch):
     monkeypatch.setitem(sys.modules, "tiktoken", None)
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: None)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: None)
 
     counter = TokenCounter(base_url="http://127.0.0.1:9/v1", model="m", provider_type="openai")
 
@@ -149,7 +149,7 @@ def test_an_unknown_runtime_with_no_tokenize_and_no_tiktoken_still_counts(monkey
 
 
 def test_a_known_exact_runtime_still_refuses_an_approximate_fallback(monkeypatch):
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: None)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: None)
     with pytest.raises(RuntimeError, match="Refusing an approximate fallback"):
         TokenCounter(base_url="http://127.0.0.1:9/v1", model="m", provider_type="vllm")
 
