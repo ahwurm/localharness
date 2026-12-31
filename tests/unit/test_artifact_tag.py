@@ -10,17 +10,11 @@ import pytest
 
 import localharness.core.artifacts as artifacts
 from localharness.agent.loop import BudgetTracker, Session
-from localharness.core.artifacts import CORE_PRODUCER, CallRecord, artifact_root, recording, write_artifact
+from localharness.core.artifacts import CallRecord, artifact_root, recording, write_artifact
 from localharness.core.types import human_message
 from localharness.tools.base import Tool
-from tests.unit import artifact_support
-from tests.unit.artifact_support import PNG, ActTool, loop_of, observe, observed, registry_of
+from tests.unit.artifact_support import PNG, ActTool, loop_of, observe, observed, registry_of, store
 from tests.unit.llm_support import capture
-
-
-def _store(state: Path, plugin: str = CORE_PRODUCER):
-    ref = write_artifact(artifact_root(state, plugin), plugin, PNG, "image/png")
-    return ref, artifact_root(state, plugin) / f"{ref.id}.png"
 
 
 def _warnings(caplog) -> list[str]:
@@ -35,7 +29,7 @@ def test_a_record_is_cores_and_empty_until_something_is_stored():
 def test_two_stores_are_listed_in_their_order(tmp_path, caplog):
     record = CallRecord("image")
     with recording(record):
-        made = [_store(tmp_path, "image"), _store(tmp_path, "image")]
+        made = [store(tmp_path, "image"), store(tmp_path, "image")]
     assert record.made == made
     assert _warnings(caplog) == []
 
@@ -44,22 +38,22 @@ def test_a_relative_root_is_listed_by_its_absolute_path(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     record = CallRecord()
     with recording(record):
-        ref, path = _store(Path("state"))
-    assert record.made == [(ref, Path.cwd() / path)]
+        ref, path = store(Path("state"), "core")
+    assert record.made == [(ref, path)] and path.is_relative_to(Path.cwd())
     assert record.made[0][1].read_bytes() == PNG
 
 
 async def test_a_store_in_a_thread_that_keeps_the_context_is_listed(tmp_path):
     record = CallRecord()
     with recording(record):
-        made = await asyncio.to_thread(_store, tmp_path)
+        made = await asyncio.to_thread(store, tmp_path, "core")
     assert record.made == [made]
 
 
 async def test_a_store_in_a_bare_executor_is_stored_and_not_listed(tmp_path, caplog):
     record = CallRecord()
     with recording(record):
-        ref, path = await asyncio.get_running_loop().run_in_executor(None, _store, tmp_path)
+        ref, path = await asyncio.get_running_loop().run_in_executor(None, store, tmp_path, "core")
     assert record.made == [] and path.read_bytes() == PNG
     assert _warnings(caplog) == [f"artifact {ref.id} is on no call's list: no tool call is open"]
 
@@ -70,7 +64,7 @@ async def test_a_store_after_its_call_has_ended_is_stored_logged_and_not_listed(
 
     async def late():
         await ended.wait()
-        return await asyncio.to_thread(_store, tmp_path) if threaded else _store(tmp_path)
+        return await asyncio.to_thread(store, tmp_path, "core") if threaded else store(tmp_path, "core")
 
     outer, record = CallRecord(), CallRecord()
     with recording(outer):
@@ -86,7 +80,7 @@ async def test_calls_at_the_same_time_keep_their_own_lists(tmp_path):
     async def call(record):
         with recording(record):
             await asyncio.sleep(0)
-            return await asyncio.to_thread(_store, tmp_path)
+            return await asyncio.to_thread(store, tmp_path, "core")
 
     one, two = CallRecord(), CallRecord()
     first, second = await asyncio.gather(call(one), call(two))
@@ -94,7 +88,7 @@ async def test_calls_at_the_same_time_keep_their_own_lists(tmp_path):
 
 
 def test_a_store_outside_a_call_is_stored_and_logged(tmp_path, caplog):
-    ref, path = _store(tmp_path)
+    ref, path = store(tmp_path, "core")
     assert path.read_bytes() == PNG
     assert _warnings(caplog) == [f"artifact {ref.id} is on no call's list: no tool call is open"]
 
@@ -103,7 +97,7 @@ def test_a_store_outside_a_call_is_stored_and_logged(tmp_path, caplog):
 def test_a_store_under_another_producers_name_is_stored_and_not_listed(tmp_path, caplog, runs, stores):
     record = CallRecord(runs)
     with recording(record):
-        ref, path = _store(tmp_path, stores)
+        ref, path = store(tmp_path, stores)
     assert record.made == [] and path.read_bytes() == PNG
     assert _warnings(caplog) == [
         f"artifact {ref.id} is on no call's list: it was stored as '{stores}' in a call of '{runs}'"]
@@ -113,9 +107,9 @@ def test_a_refused_or_failed_store_is_not_listed(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(artifacts, "mint_artifact_id", lambda now=None: "art-20260929-120000-abcdef")
     record = CallRecord()
     with recording(record):
-        made = _store(tmp_path)
+        made = store(tmp_path, "core")
         with pytest.raises(FileExistsError):
-            _store(tmp_path)
+            store(tmp_path, "core")
         with pytest.raises(ValueError):
             write_artifact(artifact_root(tmp_path, "core"), "core", b"GIF89a", "image/gif")
     assert record.made == [made]
@@ -126,10 +120,10 @@ def test_no_call_is_open_after_the_block_not_even_after_an_exception(tmp_path, c
     record = CallRecord()
     with recording(record):
         pass
-    _store(tmp_path)
+    store(tmp_path, "core")
     with pytest.raises(RuntimeError), recording(record):
         raise RuntimeError
-    _store(tmp_path)
+    store(tmp_path, "core")
     assert record.made == []
     assert len(_warnings(caplog)) == 2
 
@@ -138,8 +132,8 @@ def test_a_call_inside_a_call_gives_the_outer_one_back(tmp_path):
     outer, inner = CallRecord(), CallRecord()
     with recording(outer):
         with recording(inner):
-            first = _store(tmp_path)
-        second = _store(tmp_path)
+            first = store(tmp_path, "core")
+        second = store(tmp_path, "core")
     assert (inner.made, outer.made) == ([first], [second])
 
 
@@ -153,13 +147,13 @@ def _then(answer, *stores):
 
 
 def _saver(state: Path, into: list, plugin: str = "image"):
-    return lambda: into.append(artifact_support.store(state, plugin))
+    return lambda: into.append(store(state, plugin))
 
 
 async def test_the_events_tag_is_the_stored_files_and_not_what_the_metadata_names(bus, tmp_path):
     made = []
     with recording(CallRecord("image")):
-        other, _ = _store(tmp_path, "image")
+        other, _ = store(tmp_path, "image")
     event = await observe(bus, _then(Tool.ok(None, "Saved.", artifact=other.model_dump()), _saver(tmp_path, made)))
     assert event.artifact == made[0][0] != other
     assert event.output.startswith(f"[artifact {made[0][0].id} — ") and other.id not in event.output
@@ -167,7 +161,7 @@ async def test_the_events_tag_is_the_stored_files_and_not_what_the_metadata_name
 
 async def test_metadata_alone_gives_no_tag(bus, tmp_path):
     with recording(CallRecord("image")):
-        ref, _ = _store(tmp_path, "image")
+        ref, _ = store(tmp_path, "image")
     event = await observe(bus, _then(Tool.ok(None, "Saved.\nTwice.", artifact=ref.model_dump())))
     assert event.artifact is None and event.output == "Saved.\nTwice."
 
@@ -265,7 +259,7 @@ async def test_the_tools_own_words_are_one_short_line(bus, tmp_path, said, note)
 
 async def test_a_step_gives_the_same_stub(bus, tmp_path):
     made = []
-    act = lambda: made.append(artifact_support.store(tmp_path, data=b"a,b\n1,2\n", mime="text/csv")) or "Saved."  # noqa: E731
+    act = lambda: made.append(store(tmp_path, data=b"a,b\n1,2\n", mime="text/csv")) or "Saved."  # noqa: E731
     registry = await registry_of(ActTool("draw", act), held=("read",))
     session = Session(agent_id="root", session_id="s", messages=[human_message("go", "request", turn=1)])
     result = await loop_of(bus, registry, ("draw",)).step(session)
@@ -280,7 +274,7 @@ async def test_a_step_gives_the_same_stub(bus, tmp_path):
 
 async def test_the_index_maps_a_stored_file_to_its_call_until_clear(bus, tmp_path):
     made = []
-    text = lambda: made.append(artifact_support.store(tmp_path, data=b"a,b\n", mime="text/csv")) or "Saved."  # noqa: E731
+    text = lambda: made.append(store(tmp_path, data=b"a,b\n", mime="text/csv")) or "Saved."  # noqa: E731
     registry = await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made))), ActTool("list", text))
     loop = loop_of(bus, registry, ("draw", "list"))
     await loop.run_turn("go")
@@ -295,7 +289,7 @@ async def test_the_index_maps_a_stored_file_to_its_call_until_clear(bus, tmp_pat
 
 async def test_a_call_that_gets_no_stub_is_not_in_the_index(bus, tmp_path):
     def gone():
-        artifact_support.store(tmp_path)[1].unlink()
+        store(tmp_path)[1].unlink()
         return "Saved."
 
     registry = await registry_of(ActTool("draw", gone), ActTool("fail", _then(Tool.err(None, "no"), _saver(tmp_path, []))))
@@ -435,9 +429,9 @@ def test_a_call_hands_up_its_own_files_then_what_was_handed_to_it(tmp_path):
     outer, middle, inner = CallRecord(), CallRecord(untrusted=False), CallRecord()
     with recording(outer):
         with pytest.raises(RuntimeError), recording(middle):
-            own = _store(tmp_path)
+            own = store(tmp_path, "core")
             with recording(inner):
-                below = _store(tmp_path)
+                below = store(tmp_path, "core")
             raise RuntimeError
     assert (middle.made, middle.handed_up) == ([own], [(below[0], None)])
     assert outer.handed_up == [own, (below[0], None)] and outer.made == []
