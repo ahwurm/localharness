@@ -1,6 +1,7 @@
 """A real loop and registry whose tools store real artifacts."""
 from __future__ import annotations
 
+import copy
 import inspect
 import os
 from datetime import datetime, timezone
@@ -13,6 +14,11 @@ from localharness.config.models import AgentConfig, PermissionConfig
 from localharness.core.artifacts import artifact_root, write_artifact
 from localharness.core.events import TYPES, Observation
 from localharness.tools.base import Tool, ToolSchema
+from localharness.tools.builtin.chunk_tool import ChunkTool
+from localharness.tools.builtin.edit_tool import EditTool
+from localharness.tools.builtin.load_document_tool import LoadDocumentTool
+from localharness.tools.builtin.read_tool import ReadTool
+from localharness.tools.builtin.write_tool import WriteTool
 from localharness.tools.registry import ToolRegistry
 from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
 
@@ -54,13 +60,34 @@ async def registry_of(*tools: Tool, held: tuple[str, ...] = (), plugin: str | No
     return registry
 
 
-def loop_of(bus, registry, calls: tuple[str, ...], *, name: str = "root", gate=None, ctx=None) -> AgentLoop:
-    """A loop whose model makes one call a step, then answers."""
-    responses = [FakeLLMResponse(tool_calls=[FakeToolCall(id=f"{name}-{i}", name=call, arguments={})])
-                 for i, call in enumerate(calls)]
+async def file_tools(content: ContentStore, held: tuple[str, ...] = ("agent", "grep")) -> ToolRegistry:
+    """The real file tools over `content`, beside tools that only have the names in `held`."""
+    registry = ToolRegistry()
+    for tool in (ReadTool(lambda: registry.result_size_cap_chars), WriteTool(), EditTool(), LoadDocumentTool(content),
+                 ChunkTool(content), *map(ActTool, held)):
+        await registry.register(tool, scope="global")
+    return registry
+
+
+class RecordingLLM(MockLLMClient):
+    """Keeps the messages of every request in `sent`."""
+
+    def __init__(self, responses: list[FakeLLMResponse]) -> None:
+        super().__init__(responses)
+        self.sent: list[list[dict]] = []
+
+    async def stream_complete(self, messages=None, **kwargs):
+        self.sent.append(copy.deepcopy(messages))
+        return await super().stream_complete(messages=messages, **kwargs)
+
+
+def loop_of(bus, registry, calls: tuple[str | tuple[str, dict], ...], *, name: str = "root", gate=None, ctx=None) -> AgentLoop:
+    """A loop whose model makes one call a step, a tool's name or (name, arguments), then answers."""
+    responses = [FakeLLMResponse(tool_calls=[FakeToolCall(id=f"{name}-{i}", name=tool, arguments=arguments)])
+                 for i, (tool, arguments) in enumerate((c, {}) if isinstance(c, str) else c for c in calls)]
     return AgentLoop(
         config=AgentConfig(name=name, role="Test agent.", permissions=PermissionConfig(mode="unattended")),
-        llm=MockLLMClient([*responses, FakeLLMResponse(content="Done.")]), bus=bus,
+        llm=RecordingLLM([*responses, FakeLLMResponse(content="Done.")]), bus=bus,
         context_manager=ctx or ContextManager(eviction_store=ContentStore()), tool_registry=registry,
         permission_evaluator=PermissionEvaluator(), gate=gate)
 

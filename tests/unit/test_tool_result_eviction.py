@@ -20,7 +20,9 @@ from localharness.agent.context import (
     _evict_large_tool_results,
     _out_of_view_note,
 )
+from localharness.core.artifacts import is_picture_entry
 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
+from tests.unit.artifact_support import file_tools, loop_of
 
 
 def _msgs(big_body: str, n_results: int = 4):
@@ -827,3 +829,42 @@ async def test_trusted_agent_call_still_evicts_as_trusted():
     assert reg.result_origin("agent", {"agent_id": "explore"}) == "trusted"
     assert reg.result_origin("agent", {"agent_id": "mcp-ctx"}) == "untrusted"
     assert reg.result_origin("agent") == "trusted"
+
+
+# ---- what the file tools leave in the index ----
+
+
+async def _session(bus, *calls):
+    """(the history, the store, the context) after a session that made those calls of the real file tools."""
+    store = ContentStore()
+    registry = await file_tools(store)
+    ctx = ContextManager(eviction_store=store, result_origin=registry.result_origin)
+    loop = loop_of(bus, registry, calls, ctx=ctx)
+    await loop.run_turn("go")
+    return loop.resume_state()[0], store, ctx
+
+
+async def test_a_loaded_document_is_listed_only_once_its_receipt_has_left_the_request(bus, tmp_path):
+    path = (tmp_path / "notes.md").resolve()
+    path.write_text("a line of notes\n" * 900)
+    history, store, ctx = await _session(bus, ("load_document", {"path": str(path)}))
+    [(entry, call)] = store.stubbed.items()
+    assert call == "root-0" and not is_picture_entry(entry) and "tool_result_get" not in entry
+    assert entry == (f"load_document {path} — ~{len(path.read_text()) // 4} tokens — "
+                     f"chunk or cruncher on '{_content_handle(path.read_text())}'")
+    ask = {"role": "user", "content": "and now?"}
+    seen, _ = await ctx.build_messages([*history, ask])
+    assert not any(_OUT_OF_VIEW_PREFIX in (m.get("content") or "") for m in seen)
+    after, _ = await ctx.build_messages([ask])
+    assert after[-1]["content"] == f"and now?\n\n[out of view: 1 stubbed earlier in this session — {entry}.{LAST}"
+
+
+async def test_a_loaded_document_the_emergency_floor_drops_is_in_the_note_of_that_request(bus, tmp_path):
+    path = (tmp_path / "notes.md").resolve()
+    path.write_text("a line of notes\n" * 900)
+    history, store, _ = await _session(bus, ("load_document", {"path": str(path)}))
+    [entry] = store.stubbed
+    small = ContextManager(max_context_tokens=4_500, eviction_store=store)
+    built, budget = await small.build_messages([*history, {"role": "user", "content": _PROSE * 260}])
+    assert not any(m["role"] == "tool" for m in built) and budget.usage_fraction <= 1.0
+    assert entry in built[-1]["content"].rpartition("\n\n")[2]
