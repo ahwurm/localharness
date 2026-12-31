@@ -240,8 +240,12 @@ def peek(text: str) -> tuple[str, str]:
     return one_line(text[:1000])[:200], one_line(text[-1000:])[-200:]
 
 
-def stub_head(ref: ArtifactRef, path: Path | None) -> tuple[str, str]:
-    """A stub's first line and its entry in the index."""
+def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefix: str = "", what: str = "",
+              tokens: int = 0, handle: str = "") -> tuple[str, str]:
+    """A stub's first line and its entry in the index: a stored artifact's, or an evicted body's under `prefix`."""
+    if ref is None:
+        entry = f"{what and what + ' — '}~{tokens} tokens — call tool_result_get('{handle}')"
+        return f"{prefix} — {entry} to restore the full body]", entry
     facts = f"{ref.mime} · {ref.size} bytes"
     where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{visible_text(path)}"
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"

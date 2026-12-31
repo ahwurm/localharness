@@ -17,6 +17,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A stored picture or file is readable by your account only** — it is written with owner-only access, in folders that are owner-only too. A plugin's artifact that is over 64 MB, of a type the harness does not know, or bound for an artifact folder that is a link is refused before anything is written.
 - **A plugin named `core` is refused** — that is the harness's own name on what it stores, so no plugin's files can pass as the harness's; rename the plugin.
 - **A picture or file a tool made is one short stub in the conversation** — the harness writes it from what was stored: the id, type, size, digest, time and path, and for a text file its line count and its first and last words, then the tool's own words as one line of at most 240 characters. For plugin authors: store the file with `write_artifact` during the call; an `artifact` in a result's metadata is no longer read.
+- **The agent is still told about an evicted result or a made picture after a compaction** — the `[out of view: ...]` line at the end of a request used to list only the evicted results whose stub was still in the conversation. It now lists every result evicted since the session started or was cleared, and each picture or file a tool made once its result has left the window, with its path.
 
 ## [0.42.0] — 2027-01-01
 
