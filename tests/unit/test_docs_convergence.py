@@ -3051,3 +3051,13 @@ def test_the_docs_say_where_a_made_picture_is_named():
                    "localharness keeps each entry after a compaction removes its stub"):
         assert needle in page, needle
     assert "- The terminal does not display pictures; it prints where each one is stored." in _read("docs/plugins/image.md")
+
+
+def test_the_export_page_names_the_kinds_the_cap_the_place_and_the_hand_deletion():
+    from localharness.core.artifacts import EXPORTABLE, MAX_ARTIFACT_BYTES, artifact_root, format_size
+    from localharness.plugins.api import CORE_PRODUCER
+
+    page = " ".join(_read("docs/artifacts.md").split())
+    place = artifact_root(_REPO, CORE_PRODUCER).relative_to(_REPO).as_posix()
+    for needle in (EXPORTABLE, format_size(MAX_ARTIFACT_BYTES), f"`{place}/`", "you delete them by hand"):
+        assert needle in page, needle

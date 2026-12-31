@@ -278,14 +278,16 @@ taps). There is no promote button. The Pictures button shows in every chat that 
 incognito: a grid of every picture kept in this folder, newest first, 60 at a time, and a
 full-screen viewer that shows only the picture's time (UTC). `localharness mobile --incognito` (or
 the drawer's Incognito switch) hides Pictures and stops the phone keeping any picture; it does not make the machine
-forget anything — memory, sessions and files on the box still persist.
+forget anything — memory, sessions and files on the box still persist. A file you download stays on the phone after the chat ends.
+
+A picture shows in the chat. A text, CSV, or Markdown artifact is a download link. A picture that could not be loaded is said in one sentence.
 
 **Stop has an undo window.** Cancel sits next to the composer where a distracted thumb lands, and
 the GPU is the scarce resource here.
 
 ## Private chats
 
-A private chat keeps nothing of itself on this machine once it ends: no conversation, memory, logs, pictures or saved pages. Files you have the agent write into your project stay. [Private sessions](private-sessions.md) lists what a private session does not hide.
+A private chat keeps nothing of itself on this machine once it ends: no conversation, memory, logs, pictures or saved pages. Files you have the agent write into your project stay. A file you download stays on the phone after the chat ends. [Private sessions](private-sessions.md) lists what a private session does not hide.
 
 - **Start one** with `Private chat` on the empty greeting or at the top of the drawer. The greeting then says `Private: no saved memory; nothing is kept when you end it; files written into your project stay.` The header shows a `Private · End` marker, and `stays: <names>` lists files the last answer made that stay, such as ones a shell command wrote into your project or anything outside it. A normal chat with turns goes to history when you tap it; an empty one is replaced.
 - **End one** with `End private chat` in the drawer (it replaces the Private chat button while one is open) or the `Private · End` marker. The tap starts a 3 second undo in the header, the same shape as Stop's; tap `undo` and nothing ends. Mid-turn it stops the turn first and reads `stopping, then ending this private chat in 3s…`, and one undo cancels both. `+` and `New normal chat` on a private chat with turns take the same undo, and an empty private chat ends at once. If the removal does not finish, one line names what is left and that the next start removes it.
@@ -312,6 +314,8 @@ describe it, both generated from the code so they cannot drift:
   live-only, the slash commands, the permission modes, and the rendering rules that decide whether
   a transcript is correct.
 - `GET /api/schema` — JSON Schema for every event and frame.
+
+The `Observation` of a call that stored a file carries a tag (`artifact`, and `delegation_artifacts` for what a helper made): `plugin`, `kind`, `id`, `mime`, `size`, and `digest`. `GET /api/artifacts/{plugin}/{id}` serves that copy after checking it, and `?digest=` names the copy you mean: a text kind is refused without it, and any kind is refused when it does not match. A picture comes under its own type. A text, CSV, or Markdown file comes as `Content-Type: application/octet-stream` with `Content-Disposition: attachment; filename="<id><suffix>"`, so the browser saves it and never renders it. A refusal is one sentence in `text/plain`. `GET /api/artifacts` lists the pictures only, newest first, 60 at a time, with `?before=<id>` for older ones, and answers 404 in a private or incognito chat. A tag you read back from a session log is text to check: nothing validates a replayed line, so hold `plugin` and `id` to their shapes (the page's `drawArtifacts` shows both) before either goes into an address.
 
 **Build it with the box asleep.** A recorded session replays as if it were live:
 
