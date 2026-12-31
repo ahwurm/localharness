@@ -57,7 +57,6 @@ from localharness.core.events import (
     TurnFailed,
 )
 from localharness.core.filelock import LockHeld, try_lock
-from localharness.core.private_files import atomic_write_text
 from localharness.core.sanitize import quiet_form
 
 log = structlog.get_logger(__name__)
@@ -66,8 +65,6 @@ OWNER_MESSAGES = 4
 """Messages one turn may send the owner with no message to answer, a file counting as one."""
 SIGN_IN_LAPSED_LINE = ("Your {sign_in} sign-in has lapsed, so {agent} could not read {host}. "
                        "Sign in again on the machine: localharness browser login {sign_in}")
-CARD_ARTIFACT_FOLDER = "approval-card"
-"""The folder under core's artifact root where a full card too long for one message waits while it is sent."""
 OWNER_CUT_LINE = "cut at {n} characters; ask for the rest."
 OWNER_UNREACHABLE_LINE = ("{channel_id}: cannot message the owner. Share a server with the bot and "
                           "allow direct messages from its members.")
@@ -134,7 +131,7 @@ class ChatAdapter(Protocol):
     async def react(self, message: Any, emoji: str) -> None: ...
     async def edit(self, handle: Any, text: str) -> None: ...
     async def reply(self, handle: Any, text: str) -> Any: ...
-    async def send_file(self, conversation: Any, path: Any, mime: str) -> Any: ...
+    async def send_file(self, conversation: Any, data: bytes, name: str, mime: str) -> Any: ...
 
 
 async def _hold_typing(typing: Callable[[Any], Any], conversation: Any) -> None:
@@ -706,16 +703,8 @@ class DispatchChannel(ChannelAdapter):
         try:
             if "```" not in text and len(fenced) <= self._adapter.message_limit:
                 await self._adapter.send(conversation, fenced)
-            elif self._state_dir is None:
-                for chunk in _chunk(text, self._adapter.message_limit):
-                    await self._adapter.send(conversation, chunk)
             else:
-                path = artifact_root(self._state_dir, CARD_ARTIFACT_FOLDER) / f"{name}.txt"
-                await asyncio.to_thread(atomic_write_text, path, text)
-                try:
-                    await self._adapter.send_file(conversation, path, "text/plain")
-                finally:
-                    path.unlink(missing_ok=True)
+                await self._adapter.send_file(conversation, text.encode(), f"{name}.txt", "text/plain")
         except Exception as e:  # noqa: BLE001 — a failed expand must never end the turn or the wait
             log.warning(f"{self.channel_id}_full_card_failed", error=repr(e))
 
@@ -1119,7 +1108,8 @@ class DispatchChannel(ChannelAdapter):
         if conversation is None:
             return
         try:
+            data = await asyncio.to_thread(path.read_bytes)
             await self._deliver(self._counted(target), conversation,
-                                lambda: self._adapter.send_file(conversation, path, ref.mime), 0)
+                                lambda: self._adapter.send_file(conversation, data, path.name, ref.mime), 0)
         except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
             log.error(f"{self.channel_id}_send_file_failed", error=str(e))

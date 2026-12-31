@@ -584,7 +584,7 @@ class FakeChatAdapter:
     async def reply(self, handle, text: str) -> Any:
         pass
 
-    async def send_file(self, conversation, path, mime: str) -> Any:
+    async def send_file(self, conversation, data: bytes, name: str, mime: str) -> Any:
         pass
 
 

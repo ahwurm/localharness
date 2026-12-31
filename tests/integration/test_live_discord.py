@@ -82,12 +82,10 @@ async def test_owner_send_is_cut_at_2000_characters(monkeypatch, tmp_path):
 async def test_bot_uploads_a_file_to_the_owner(monkeypatch, tmp_path):
     isolate_discord_env(monkeypatch, tmp_path)
     token, owner = _target()
-    picture = tmp_path / "check.png"
-    picture.write_bytes(png_bytes(8, 8))
     adapter = DiscordAdapter(token)
     await adapter.connect(_ignore, _ignore)
     try:
-        sent = await adapter.send_file(await adapter.owner_conversation(owner), picture, "image/png")
+        sent = await adapter.send_file(await adapter.owner_conversation(owner), png_bytes(8, 8), "check.png", "image/png")
         assert len(sent.attachments) == 1
     finally:
         await adapter.close()
@@ -126,12 +124,10 @@ async def test_bot_reacts_to_its_own_message(monkeypatch, tmp_path):
 async def test_bot_downloads_the_image_it_sent(monkeypatch, tmp_path):
     isolate_discord_env(monkeypatch, tmp_path)
     token, owner = _target()
-    picture = tmp_path / "check.png"
-    picture.write_bytes(png_bytes(8, 8))
     adapter = DiscordAdapter(token)
     await adapter.connect(_ignore, _ignore)
     try:
-        sent = await adapter.send_file(await adapter.owner_conversation(owner), picture, "image/png")
+        sent = await adapter.send_file(await adapter.owner_conversation(owner), png_bytes(8, 8), "check.png", "image/png")
         parts, notes = await _read_images(sent)
         assert len(parts) == 1 and notes == []
     finally:

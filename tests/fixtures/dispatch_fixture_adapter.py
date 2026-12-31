@@ -64,5 +64,5 @@ class FixtureChatAdapter:
         self.log.append(("reply", handle.id, text))
         return self._handle(handle.conversation, text)
 
-    async def send_file(self, conversation: Any, path: Any, mime: str) -> Any:
-        self.log.append(("file", conversation, str(path), mime))
+    async def send_file(self, conversation: Any, data: bytes, name: str, mime: str) -> Any:
+        self.log.append(("file", conversation, data, name, mime))

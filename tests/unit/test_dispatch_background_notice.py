@@ -320,7 +320,15 @@ async def test_a_call_no_notice_can_reach_the_owner_about_is_refused_and_the_own
 
 @pytest.mark.parametrize("command", ["rm -rf ~/" + "a" * 2500, "rm -rf ~/x && echo ```y```"], ids=["long", "fence"])
 async def test_a_long_call_or_one_with_a_code_fence_is_parked_and_sent_as_a_file(fake, tmp_path, command):
-    ch, gate = await _held(fake, tmp_path, state_dir=tmp_path / "state")
+    state = tmp_path / "state"
+    ch, gate = await _held(fake, tmp_path, state_dir=state)
+    send_file, on_disk = ch._adapter.send_file, []
+
+    async def sending(*args):
+        on_disk.extend(state.rglob("*"))
+        return await send_file(*args)
+
+    ch._adapter.send_file = sending
     try:
         await _scheduled(fake, ch)
         out = await _call(gate, {"command": command})
@@ -333,42 +341,8 @@ async def test_a_long_call_or_one_with_a_code_fence_is_parked_and_sent_as_a_file
         files = [r for r in fake.log[before:] if r[0] == "file"]
         assert files == [("file", "c10042", "call-1.txt")]
         assert command in fake.files[-1].text and fake.files[-1].text.startswith("All of #1\n")
-        assert not any((tmp_path / "state").rglob("*.txt")), "the file is removed once sent"
+        assert on_disk == [] and not state.exists(), "the card was written to disk"
         assert gate.pending == {1: out.pending}
-    finally:
-        await ch.stop()
-
-
-async def test_the_card_file_is_not_written_through_a_link_planted_at_its_name(fake, tmp_path):
-    victim = tmp_path / "victim"
-    victim.write_text("keep\n")
-    planted = tmp_path / "state" / "artifacts" / "approval-card" / "call-1.txt"
-    planted.parent.mkdir(parents=True)
-    planted.symlink_to(victim)
-    ch, gate = await _held(fake, tmp_path, state_dir=tmp_path / "state")
-    try:
-        await _scheduled(fake, ch)
-        out = await _call(gate, {"command": "rm -rf ~/" + "a" * 2500})
-        assert out.pending is not None
-        before = len(fake.log)
-        await fake.react(fake.last_sent.id, 42, "🔎")
-        await _settle()
-        assert [r for r in fake.log[before:] if r[0] == "file"] == [("file", "c10042", "call-1.txt")]
-        assert fake.files[-1].text.startswith("All of #1\n")
-        assert victim.read_text() == "keep\n"
-    finally:
-        await ch.stop()
-
-
-async def test_the_whole_card_goes_out_as_plain_messages_when_there_is_no_state_dir(fake, tmp_path):
-    ch, gate = await _held(fake, tmp_path)
-    try:
-        await _scheduled(fake, ch)
-        out = await _call(gate, {"command": "rm -rf ~/" + "a" * 2500})
-        before = len(fake.log)
-        await fake.react(fake.last_sent.id, 42, "🔎")
-        await _settle()
-        assert len([r for r in fake.log[before:] if r[0] == "send"]) >= 2 and out.pending is not None
     finally:
         await ch.stop()
 
