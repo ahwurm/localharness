@@ -8,12 +8,12 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Changed
 - **For plugin authors, the list of artifact types is now `TYPES`** — `ARTIFACT_MIMES`, the three picture types a plugin could import from `localharness.core.events`, is replaced by `TYPES`, which also lists the plain text, CSV and Markdown types and gives each type its kind and suffix.
-- **On the phone, the Pictures button and a finished chat's pictures no longer wait for a session to start** — the folder's kept pictures can be seen before the first message and after a chat ends, and the button shows in every chat that is not private or incognito.
-- **The phone is sent only files that were checked, and says why when one cannot be** — a stored picture or text file is read once, held to its type, the 64 MB cap and its digest, and those bytes are what the phone gets; a refusal is one sentence that names the artifact and never a path on your machine.
+- **On the phone, the Pictures button no longer waits for a session** — it shows in every chat that is not private or incognito; image-plugin pictures appear once a session with the plugin has started.
+- **The phone is sent only files that were checked** — a stored picture or text file is read once, held to its type, the 64 MB cap and its digest, and those bytes are what the phone gets; a file that fails a check is not sent, and the gallery says in its place that it did not load.
 - **A picture that does not load in the phone's gallery says so** — one sentence with the artifact's id takes the place of the broken image, and an empty gallery reads "no pictures to show".
 - **A long approval card on Discord is no longer written to disk first** — it is sent as a text file straight from memory, so no copy waits under `artifacts/`.
 - **When a file cannot be delivered on Discord, one line says so and why** — it names the artifact and the reason, or the size of an upload that failed, and never a path on your machine; the copy stays there, under `artifacts/`. What is uploaded is the bytes that were checked.
-- **The agent's own write tools can no longer change or delete a stored picture or file** — `write`, `edit` and a shell command that writes, deletes, moves or links something under `artifacts/` are refused in every mode, so a stored file stays as it was stored. You can still delete files there by hand; a script the agent runs is not stopped.
+- **The agent's own write tools can no longer change or delete a stored picture or file** — `write`, `edit` and a shell write, delete, move or link the gate reads under `.localharness/artifacts/` in a project, or under `~/.localharness/artifacts/`, are refused in every mode. You can still delete files there by hand; a script, an interpreter and a path the gate cannot resolve (a wildcard) are not covered.
 
 ## [0.42.0] — 2027-01-01
 
