@@ -500,24 +500,111 @@ def test_stub_without_call_meta_still_restorable():
     assert store.get(_stub_handle(out)) == "z" * 20_000
 
 
+PICTURE = "art-20261231-141500-a1b2c3 — image/png · 1258412 bytes — picture at /state/artifacts/image/art-20261231-141500-a1b2c3.png"
+REPORT = "art-20261231-142210-d4e5f6 — text/markdown · 24166 bytes — /state/artifacts/core/art-20261231-142210-d4e5f6.md"
+LAST = " Restore or read a text one before relying on it.]"
+
+
+def _entry(i: int) -> str:
+    body = _big_body(i)
+    return f"read_file /f/c{i} — ~{len(body) // 4} tokens — call tool_result_get('{_content_handle(body)}')"
+
+
 def test_out_of_view_note_lists_every_stub_and_caps_by_window():
     store = ContentStore()
     msgs = _base_convo()  # five bulky results
     out, n = _evict_large_tool_results(msgs, store, keep_last=1)
     assert n == 4
     # A 100k window affords 1 % / 40 tokens = 25 entries: all four listed, none dropped.
-    note = _out_of_view_note(out, 100_000)
-    assert note.startswith(f"{_OUT_OF_VIEW_PREFIX} 4 evicted tool result(s)")
-    for i in range(4):
-        assert f"read_file /f/c{i} — ~" in note
-    assert "older" not in note and note.endswith("Restore one before relying on it.]")
+    note = _out_of_view_note(store.stubbed, out, 100_000)
+    assert note == f"[out of view: 4 stubbed earlier in this session — {'; '.join(map(_entry, range(4)))}.{LAST}"
     # A 4k window affords exactly one entry: the NEWEST is kept, the rest are counted.
-    small = _out_of_view_note(out, 4_000)
-    assert "read_file /f/c3 — ~" in small and "read_file /f/c0" not in small
-    assert small.count("tool_result_get(") == 1 and "+3 older" in small
-    # Nothing evicted -> nothing said, and the entries are the stub bodies minus the frame.
-    assert _out_of_view_note(msgs, 100_000) == ""
-    assert "to restore the full body" not in note
+    assert _out_of_view_note(store.stubbed, out, 4_000) == (
+        f"[out of view: 4 stubbed earlier in this session — {_entry(3)}; +3 older.{LAST}")
+    # Nothing evicted -> nothing said.
+    assert _out_of_view_note({}, msgs, 100_000) == ""
+
+
+def test_the_note_in_full_for_two_evicted_results_and_for_one_of_each_kind():
+    store = ContentStore()
+    out, _ = _evict_large_tool_results(_exchange("c0", _big_body(0)) + _exchange("c1", _big_body(1)), store, keep_last=0)
+    assert _out_of_view_note(store.stubbed, out, 100_000) == (
+        f"[out of view: 2 stubbed earlier in this session — {_entry(0)}; {_entry(1)}.{LAST}")
+    assert _out_of_view_note({_entry(0): None, REPORT: None, PICTURE: None}, out, 100_000) == (
+        f"[out of view: 3 stubbed earlier in this session — {_entry(0)}; {REPORT}; {PICTURE}.{LAST}")
+
+
+def test_evicting_the_same_results_again_lists_each_once():
+    store = ContentStore()
+    msgs = _exchange("c0", _big_body(0)) + _exchange("c1", _big_body(1))
+    for _ in range(3):
+        _evict_large_tool_results(msgs, store, keep_last=0)
+    assert store.stubbed == {_entry(0): None, _entry(1): None}
+
+
+def test_an_artifact_is_listed_only_once_its_result_has_left_the_request():
+    msgs = _exchange("c0", "short") + _exchange("c1", "short too")
+    index = {PICTURE: "c0", REPORT: "c1"}
+    assert _out_of_view_note(index, msgs, 100_000) == ""
+    assert _out_of_view_note(index, msgs[2:], 100_000) == f"[out of view: 1 stubbed earlier in this session — {PICTURE}.]"
+    # the call alone, without its result, does not show the stub
+    assert PICTURE in _out_of_view_note(index, [msgs[0], *msgs[2:]], 100_000)
+
+
+@pytest.mark.asyncio
+async def test_a_compaction_that_takes_the_message_leaves_the_entry_in_the_note():
+    store = ContentStore()
+    msgs = _base_convo()
+    store.stubbed[PICTURE] = "gone"  # the call whose exchange a compaction summarized
+    cm = _evicting_cm(store, msgs)
+    before, _ = await cm.build_messages(msgs)
+    assert _entry(0) in before[-1]["content"] and PICTURE in before[-1]["content"]
+    # c0's exchange is summarized too: no message holds its stub any more
+    after, _ = await _evicting_cm(store, msgs, frac=0.30).build_messages([*msgs[:2], *msgs[4:]])
+    assert _n_stubs(after) == 0
+    assert _entry(0) in after[-1]["content"] and PICTURE in after[-1]["content"]
+
+
+def test_an_evicted_artifact_stub_is_listed_by_its_id_and_path():
+    store = ContentStore()
+    store.stubbed[REPORT] = "c0"
+    store.stubbed[PICTURE] = "c1"
+    msgs = _exchange("c0", "[artifact " + "x" * 9_000) + _exchange("c1", "short")
+    out, n = _evict_large_tool_results(msgs, store, keep_last=0)
+    assert n == 1 and (store.stubbed[REPORT], store.stubbed[PICTURE]) == (None, "c1")
+    note = _out_of_view_note(store.stubbed, out, 100_000)
+    assert REPORT in note and "tool_result_get('" in note and PICTURE not in note
+
+
+@pytest.mark.parametrize("listed,ends", [
+    ([PICTURE], ".png.]"),
+    ([PICTURE, PICTURE.replace("a1b2c3", "ffffff")], ".png.]"),
+    ([PICTURE.partition(" — picture")[0]], " bytes.]"),
+    ([REPORT], f".md.{LAST}"),
+    ([PICTURE, REPORT], f".md.{LAST}"),
+    # a command that quotes a picture's entry is still a text result
+    ([f"bash_exec echo {PICTURE[:60]} — ~5000 tokens — call tool_result_get('9f2c41d07ab3')"], f"').{LAST}"),
+])
+def test_the_last_sentence_is_for_a_text_one(listed, ends):
+    assert _out_of_view_note(dict.fromkeys(listed), [], 100_000).endswith(ends)
+
+
+def test_a_picture_only_window_with_an_older_text_entry_has_no_last_sentence():
+    assert _out_of_view_note({_entry(0): None, PICTURE: None}, [], 4_000) == (
+        f"[out of view: 2 stubbed earlier in this session — {PICTURE}; +1 older.]")
+
+
+@pytest.mark.asyncio
+async def test_reset_empties_the_index_and_the_next_request_has_no_note():
+    store = ContentStore()
+    msgs = _base_convo()
+    await _evicting_cm(store, msgs).build_messages(msgs)
+    assert store.stubbed
+    store.reset()
+    assert store.stubbed == {}
+    fresh = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hello"}]
+    built, _ = await _evicting_cm(store, fresh, frac=0.01).build_messages(fresh)
+    assert _OUT_OF_VIEW_PREFIX not in built[-1]["content"]
 
 
 @pytest.mark.asyncio

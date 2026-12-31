@@ -184,7 +184,6 @@ TOOL_OUTPUT_RATIO_DEFAULT: float = 1 / 16
 EVICT_RATIO_DEFAULT: float = 1 / 64
 RESULT_CAP_RATIO_DEFAULT: float = 3 / 32
 _TOOL_STUB_PREFIX = "[tool result evicted"
-_TOOL_STUB_SUFFIX = " to restore the full body]"
 # A stub names the call it replaced — tool + first string argument (a path, a url, a query, a
 # command) — so a model re-reading its history can tell WHICH result is gone without pairing
 # the stub back to the assistant turn that made the call. Measured live (2026-09-14): a model
@@ -192,7 +191,7 @@ _TOOL_STUB_SUFFIX = " to restore the full body]"
 # it nothing to recognize. The hint cap keeps a stub near 40 tokens (one path or command line
 # fits; a page of shell output does not), which is also the ledger's per-entry budget below.
 _STUB_HINT_CHARS: int = 80
-# The out-of-view note: every stub still in the prompt, listed ONCE at the tail — where the
+# The out-of-view note: every stubbed body the prompt does not hold, listed ONCE at the tail — where the
 # model's attention is (the Manus recitation rule: re-append the state you need attended,
 # don't leave it buried mid-history). It answers the question the model must ask before a
 # load-bearing step — "is my grounding actually in front of me?" — without a history scan.
@@ -346,6 +345,8 @@ class ContentStore:
         self._granted = frozenset(granted or ())
         self.active_step: str | None = None
         self._active_references: dict[str, ActiveReference] = {}
+        # The index: a stub's entry -> the call whose result still shows it, or None when the body has left the window.
+        self.stubbed: dict[str, str | None] = {}
 
     def adopt_mask(self, mask: "Callable[[str], str] | None") -> None:
         self._mask = self._mask or mask
@@ -473,7 +474,8 @@ class ContentStore:
         return (len(v[0]), v[1]) if v else None
 
     def reset(self) -> None:
-        """Clear all bodies, the web LRU and the pg-N alias sequence."""
+        """Clear all bodies, the index, the web LRU and the pg-N alias sequence."""
+        self.stubbed.clear()
         self._bodies.clear()
         self._web.clear()
         self._aliases.clear()
@@ -515,26 +517,22 @@ def _tool_call_ids_named(messages: list[Message], names: frozenset[str]) -> set[
     return {i for i, (n, *_) in _call_meta(messages).items() if n in names}
 
 
-def _out_of_view_note(messages: list[Message], max_context_tokens: int) -> str:
-    """One tail line naming every evicted tool result still stubbed in `messages` — tool, first
-    argument, size, restore handle — oldest first, the oldest dropped past the window-derived
-    cap. Empty when nothing is evicted, so a session under the eviction gate pays nothing."""
-    entries = [
-        (m.get("content") or "")[len(_TOOL_STUB_PREFIX) + 3 : -len(_TOOL_STUB_SUFFIX)]
-        for m in messages
-        if m.get("role") == "tool"
-        and (m.get("content") or "").startswith(_TOOL_STUB_PREFIX)
-        and (m.get("content") or "").endswith(_TOOL_STUB_SUFFIX)
-    ]
+def _out_of_view_note(stubbed: dict[str, str | None], messages: list[Message], max_context_tokens: int) -> str:
+    """One tail line naming every entry of the index that `messages` no longer show, oldest first, the
+    oldest dropped past the window-derived cap. Empty when all are in view."""
+    from localharness.core.events import ARTIFACT_ID_RE
+
+    shown_calls = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+    entries = [entry for entry, call in stubbed.items() if call is None or call not in shown_calls]
     if not entries:
         return ""
     cap = max(1, int(max_context_tokens * _LEDGER_WINDOW_FRACTION) // _LEDGER_TOKENS_PER_ENTRY)
     older = max(0, len(entries) - cap)
-    shown = "; ".join(entries[older:]) + (f"; +{older} older" if older else "")
-    return (
-        f"{_OUT_OF_VIEW_PREFIX} {len(entries)} evicted tool result(s) are not in this prompt — "
-        f"{shown}. Restore one before relying on it.]"
-    )
+    listed = entries[older:]
+    shown = "; ".join(listed) + (f"; +{older} older" if older else "")
+    pictures = all(re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) for entry in listed)
+    return (f"{_OUT_OF_VIEW_PREFIX} {len(entries)} stubbed earlier in this session — {shown}."
+            f"{'' if pictures else ' Restore or read a text one before relying on it.'}]")
 
 
 def _tool_outcome(message: Message) -> dict[str, Any] | None:
@@ -706,10 +704,13 @@ def _evict_large_tool_results(
     eviction and never pushes another body into protection (non-pinned bodies evict first).
     Returns (new list, evicted count); input messages are never mutated. Deterministic:
     same input -> same stubs (same id), so the prompt stays prefix-cache stable.
+    Each stub's entry goes into the store's index as out of view, and so does an artifact whose own stub is evicted.
     Each body enters the store with the origin its producing tool DECLARES, read through
     `result_origin` (SAFE-03): memory recall (#140) declares untrusted — restorable and
     verb-readable, never exec-bindable. A body no tool vouches for (no lookup wired, or its
     assistant call compacted away) is untrusted."""
+    from localharness.core.artifacts import stub_head
+
     # tool_call_ids that resolve to web tools — those go through the web path, skip here.
     meta = _call_meta(messages)
     web_ids = {i for i, (n, *_) in meta.items() if n in _WEB_TOOLS}
@@ -743,12 +744,11 @@ def _evict_large_tool_results(
         origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
         saved = name == "read" and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
-        approx_tokens = len(body) // APPROX_CHARS_PER_TOKEN
-        what = " ".join(s for s in (name, hint) if s)
-        out[i] = {**m, "content": (
-            f"{_TOOL_STUB_PREFIX} — {what + ' — ' if what else ''}~{approx_tokens} tokens — "
-            f"call tool_result_get('{rid}'){_TOOL_STUB_SUFFIX}"
-        )}
+        line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in (name, hint) if s),
+                                tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
+        out[i] = {**m, "content": line}
+        gone = [known for known, call in store.stubbed.items() if call is not None and call == m.get("tool_call_id")]
+        store.stubbed.update(dict.fromkeys([*gone, entry]))
     return out, len(stale)
 
 
@@ -2555,7 +2555,7 @@ class ContextManager:
         # read as the model's own words) and never into session history: this is the request
         # list, the session keeps the full bodies. Appended BEFORE the emergency floor so the
         # floor's arithmetic counts it.
-        note = _out_of_view_note(repaired, self.max_context_tokens)
+        note = _out_of_view_note(self._content_store.stubbed, repaired, self.max_context_tokens)
         if note and repaired and repaired[-1].get("role") in ("user", "tool"):
             last = repaired[-1]
             repaired = [*repaired[:-1],

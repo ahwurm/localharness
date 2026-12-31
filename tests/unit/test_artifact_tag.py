@@ -256,3 +256,29 @@ async def test_a_step_gives_the_same_stub(bus, tmp_path):
         f"at {path}\n"
         "summary (of the whole file):\nfirst: a,b 1,2\nlast: a,b 1,2\n"
         "Look closer: read that path.\nSaved.")
+
+
+async def test_the_index_maps_a_stored_file_to_its_call_until_clear(bus, tmp_path):
+    made = []
+    text = lambda: made.append(artifact_support.store(tmp_path, data=b"a,b\n", mime="text/csv")) or "Saved."  # noqa: E731
+    registry = await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made))), ActTool("list", text))
+    loop = loop_of(bus, registry, ("draw", "list"))
+    await loop.run_turn("go")
+    (picture, shown), (table, listed) = made
+    index = loop._ctx._content_store.stubbed
+    assert index == {
+        f"{picture.id} — image/png · {len(PNG)} bytes — picture at {shown}": "root-0",
+        f"{table.id} — text/csv · 4 bytes — {listed}": "root-1"}
+    loop.clear()
+    assert index == {} and loop._ctx._content_store.stubbed == {}
+
+
+async def test_a_call_that_gets_no_stub_is_not_in_the_index(bus, tmp_path):
+    def gone():
+        artifact_support.store(tmp_path)[1].unlink()
+        return "Saved."
+
+    registry = await registry_of(ActTool("draw", gone), ActTool("fail", _then(Tool.err(None, "no"), _saver(tmp_path, []))))
+    loop = loop_of(bus, registry, ("draw", "fail"))
+    await loop.run_turn("go")
+    assert loop._ctx._content_store.stubbed == {}

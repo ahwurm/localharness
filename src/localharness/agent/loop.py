@@ -1901,20 +1901,20 @@ class AgentLoop:
 
         return walk(node)
 
-    def _stub(self, record: CallRecord, held: Collection[str]) -> list[str]:
-        """The lines that stand for what the call stored; `held` is what the agent was offered."""
+    def _stub(self, record: CallRecord, held: Collection[str]) -> tuple[str, list[str]]:
+        """The index entry and the lines of what the call stored; `held` is what the agent was offered."""
         from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail
         from localharness.tools.secret_files import is_secret
 
         ref, path = record.made[0]
-        head, _ = stub_head(ref, path)
+        head, entry = stub_head(ref, path)
         if ref.kind == "image":
-            return [head, *stub_tail(path, None, None)]
+            return entry, [head, *stub_tail(path, None, None)]
         text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
         settings = getattr(self._gate, "settings", None)
         shown = "read" in held and settings is not None and not is_secret(path, settings, path.anchor)
-        return [head, *stub_tail(path, text, "the whole file" if shown else None, self._mask() or str),
-                *filter(None, [look_closer(held)])]
+        return entry, [head, *stub_tail(path, text, "the whole file" if shown else None, self._mask() or str),
+                       *filter(None, [look_closer(held)])]
 
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
@@ -1948,11 +1948,13 @@ class AgentLoop:
         self._note_paths(session, tool_call, result.metadata)
         if record.made and result.success:
             try:
-                lines = await asyncio.to_thread(self._stub, record, session.resolved_tool_names or ())
+                entry, lines = await asyncio.to_thread(self._stub, record, session.resolved_tool_names or ())
                 note = one_line(result.output)
                 if len(note) > Caps.FINDING:
                     note = note[:Caps.FINDING - 1] + "…"
                 result = result.model_copy(update={"output": "\n".join([*lines, *filter(None, [note])])})
+                if (store := getattr(self._ctx, "_content_store", None)) is not None:
+                    store.stubbed[entry] = tool_call.id
             except Exception as exc:  # noqa: BLE001 — the tool's own words stand
                 log.warning("no stub for artifact %s: %s", record.made[0][0].id, exc)
         return result
