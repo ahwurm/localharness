@@ -210,7 +210,7 @@ async def test_dispatch_start_refusal_texts(fake, monkeypatch):
 
     def build(token="sekrit-token", allow=("42",)):
         return DispatchChannel(EventBus(), {"adapter": DiscordAdapter(token=token), "allow": set(allow),
-                                            "channels": set(), "ack": "✅", "state_dir": None})
+                                            "channels": set(), "ack": "✅"})
 
     ch = build()
     assert ch.channel_id == "discord"

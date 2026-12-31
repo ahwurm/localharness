@@ -12,6 +12,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **The phone is sent only files that were checked, and says why when one cannot be** — a stored picture or text file is read once, held to its type, the 64 MB cap and its digest, and those bytes are what the phone gets; a refusal is one sentence that names the artifact and never a path on your machine.
 - **A picture that does not load in the phone's gallery says so** — one sentence with the artifact's id takes the place of the broken image, and an empty gallery reads "no pictures to show".
 - **A long approval card on Discord is no longer written to disk first** — it is sent as a text file straight from memory, so no copy waits under `artifacts/`.
+- **When a file cannot be delivered on Discord, one line says so and why** — it names the artifact and the reason, or the size of an upload that failed, and never a path on your machine; the copy stays there, under `artifacts/`. What is uploaded is the bytes that were checked.
 
 ## [0.42.0] — 2027-01-01
 

@@ -255,20 +255,21 @@ async def test_scheduled_turn_sends_to_owner(fake):
 
 async def test_artifact_after_turn_goes_to_owner(fake, tmp_path):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-    state = tmp_path / "state"
-    ref = write_artifact(artifact_root(state, "image"), "image", png, "image/png")
+    roots = {"image": artifact_root(tmp_path / "state", "image")}
+    ref = write_artifact(roots["image"], "image", png, "image/png")
     event = Observation(agent_id="a", session_id="s", observation_type="tool_result",
                         tool_name="generate_image", output="ok", artifact=ref)
-    ch = await _channel(fake, state_dir=state)
+    ch = await _channel(fake, artifact_roots=roots)
     try:
         await _answered_turn(fake, ch)
         ch.turn_ended()
         await ch.on_observation(event)
         assert [r for r in fake.log if r[0] == "file"] == [("file", "c10042", f"{ref.id}.png")]
+        assert ch._owner_sent == 1
     finally:
         await ch.stop()
     fake.log.clear()
-    ch = await _channel(fake, owner="", state_dir=state)
+    ch = await _channel(fake, owner="", artifact_roots=roots)
     try:
         await _answered_turn(fake, ch)
         ch.turn_ended()
@@ -645,16 +646,17 @@ def _cut(n):
 
 
 def _artifact_event(tmp_path):
-    ref = write_artifact(artifact_root(tmp_path / "state", "image"), "image",
+    roots = {"image": artifact_root(tmp_path / "state", "image")}
+    ref = write_artifact(roots["image"], "image",
                          b"\x89PNG\r\n\x1a\n" + b"\x00" * 32, "image/png")
     return Observation(agent_id="a", session_id="s", observation_type="tool_result",
-                       tool_name="generate_image", output="ok", artifact=ref), tmp_path / "state"
+                       tool_name="generate_image", output="ok", artifact=ref), roots
 
 
 async def test_unprompted_output_is_capped(fake, tmp_path):
-    event, state = _artifact_event(tmp_path)
+    event, roots = _artifact_event(tmp_path)
     notice = types.SimpleNamespace(id=1, rendering="bash_exec: rm x", request=types.SimpleNamespace(card=None, tool_name="bash_exec"))
-    ch = await _channel(fake, state_dir=state)
+    ch = await _channel(fake, artifact_roots=roots)
     try:
         await _answered_turn(fake, ch)
         ch.turn_ended()
@@ -678,7 +680,7 @@ async def test_unprompted_output_is_capped(fake, tmp_path):
         await ch.stop()
 
     fake.log.clear()
-    ch = await _channel(fake, state_dir=state)
+    ch = await _channel(fake, artifact_roots=roots)
     try:
         await _answered_turn(fake, ch)
         ch.turn_ended()
@@ -700,6 +702,71 @@ async def test_unprompted_output_is_capped(fake, tmp_path):
         for _ in range(5):
             await ch.send_message("x")
         assert _unprompted(fake) == [("send", "c10042", "x")] * 4 + [_cut(4)]
+    finally:
+        await ch.stop()
+
+
+async def _never_ends(*_):
+    await asyncio.sleep(60)
+
+
+async def _refused(*_):
+    raise RuntimeError("413 payload too large")
+
+
+@pytest.mark.parametrize("send_file, why", [
+    (None, "it is not there"), (_refused, "the upload of 40 B failed"), (_never_ends, "the upload of 40 B failed")])
+async def test_an_undelivered_artifact_is_one_counted_line_to_the_owner(fake, tmp_path, monkeypatch, send_file, why):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 1.0)
+    event, roots = _artifact_event(tmp_path)
+    ch = await _channel(fake, artifact_roots=roots if send_file else {})
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        if send_file:
+            ch._adapter.send_file = send_file
+        await asyncio.wait_for(ch.on_observation(event), 5)
+        line = f"artifact {event.artifact.id} could not be delivered: {why}"
+        assert _unprompted(fake) == [("send", "c10042", line)]
+        assert (ch._owner_sent, ch._owner_chars) == (1, len(line))
+    finally:
+        await ch.stop()
+
+
+async def test_a_slow_owner_lookup_and_a_slow_upload_share_one_deadline(fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 1.2)
+    event, roots = _artifact_event(tmp_path)
+    ch = await _channel(fake, artifact_roots=roots)
+    lookup = ch._adapter.owner_conversation
+
+    async def slow_lookup(owner):
+        await asyncio.sleep(0.6)
+        return await lookup(owner)
+
+    ch._adapter.owner_conversation, ch._adapter.send_file = slow_lookup, _never_ends
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        await asyncio.wait_for(ch.on_observation(event), 1.7)
+        assert [r[2] for r in _unprompted(fake)] == [
+            f"artifact {event.artifact.id} could not be delivered: the upload of 40 B failed"]
+    finally:
+        await ch.stop()
+
+
+async def test_an_artifact_over_the_cap_is_the_cut_line_and_then_nothing(fake, tmp_path):
+    event, roots = _artifact_event(tmp_path)
+    ch = await _channel(fake, artifact_roots=roots)
+    ch.background = True
+    try:
+        for _ in range(4):
+            await ch.send_message("x")
+        with capture_logs() as logs:
+            await ch.on_observation(event)
+            assert _unprompted(fake) == [("send", "c10042", "x")] * 4 + [_cut(4)]
+            await ch.on_observation(event)
+        assert len(_unprompted(fake)) == 5 and fake.files == []
+        assert [e["event"] for e in logs] == ["discord_owner_cap_dropped"] * 2
     finally:
         await ch.stop()
 

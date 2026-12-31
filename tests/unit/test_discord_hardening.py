@@ -369,7 +369,7 @@ async def test_no_token_refuses_in_one_line_naming_the_setup_command(fake):
     from localharness.dispatch.channel import DispatchChannel
 
     channel = DispatchChannel(EventBus(), {"adapter": DiscordAdapter(token=""), "allow": {"42"},
-                                           "channels": set(), "ack": "✅", "state_dir": None})
+                                           "channels": set(), "ack": "✅"})
     with pytest.raises(ChannelStartError) as e:
         await channel.start()
     assert str(e.value) == TOKEN_MISSING and "\n" not in str(e.value)
