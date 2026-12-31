@@ -25,7 +25,7 @@ from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES
 from localharness.tools.builtin.export_tool import ExportTool
 from localharness.tools.registry import ToolRegistry
 from localharness.tools.secret_files import read_secret
-from tests.unit.artifact_support import loop_of, observed, registry_of
+from tests.unit.artifact_support import PNG, links, loop_of, observed, registry_of
 from tests.unit.test_narrowed_root_tool_list import _call, _lookup, _root, _shown
 from tests.unit.test_project_agent_held_to_machine import _theirs, _yours
 from tests.unit.test_start_root_agent_fail_closed import ROOT, session_home
@@ -60,13 +60,11 @@ FAILED = "Not exported: {full} could not be read or written ({error}); tell the 
 NOTE = "Exported {full}. To change it, edit that file and export again."
 
 KEY = "sk-live-abcdef123456"
-PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
 ZIP = b"PK\x03\x04" + bytes(26)
 ROWS = [("a.png", PNG), ("a.jpg", b"\xff\xd8\xff" + bytes(16)), ("a.jpeg", b"\xff\xd8\xff" + bytes(16)),
         ("a.webp", b"RIFF" + bytes(4) + b"WEBP"), ("a.txt", b"notes"), ("a.csv", b"id,total\n1,2\n"), ("a.CSV", b"id\n"),
         ("a.md", b"# Parser report\n")]
 
-links = pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege Windows withholds")
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits; Windows access control is an ACL")
 
 
