@@ -83,7 +83,7 @@ REPLAY_PROVENANCE = "replay"
 the durable store (`config/grants.py`) — the replay is read-only by construction — but `Grant`
 requires provenance (PRD §3.3), so it gets provenance that says what it is."""
 
-BUILTIN_TOOL_FAMILIES: Mapping[str, GateFamily] = {
+BUILTIN_TOOL_FAMILIES: Mapping[str, GateFamily | None] = {
     "read": "allow", "glob": "allow", "grep": "allow", "load_document": "allow",
     "chunk": "allow", "tool_result_get": "allow",
     "write": "write", "edit": "write",
@@ -93,6 +93,7 @@ BUILTIN_TOOL_FAMILIES: Mapping[str, GateFamily] = {
     "web_search": "network", "web_fetch": "network", "web_page_query": "network",
     "memory_search": "allow", "memory_get": "allow", "remember": "allow",
     "git_read": "allow",
+    "export": None,
 }
 """Each builtin schema's declared `gate_family` (SAFE-01), pinned equal to the live declarations
 by tests/unit/test_tool_declarations.py.
