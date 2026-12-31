@@ -182,6 +182,11 @@ def read(found: Found, digest: str | None = None) -> bytes:
     return data
 
 
+def locate_and_read(roots: Mapping[str, Path], plugin: str, artifact_id: str, digest: str | None) -> tuple[Found, bytes]:
+    found = locate(roots, plugin, artifact_id)
+    return found, read(found, digest)
+
+
 def core_roots(state_dir: Path) -> dict[str, Path]:
     """The accepted roots every session has, before the plugins' own."""
     return {CORE_PRODUCER: artifact_root(state_dir, CORE_PRODUCER)}
