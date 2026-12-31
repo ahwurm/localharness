@@ -250,8 +250,13 @@ def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactR
     for folder in (root.parent, root):
         ensure_private_dir(folder)
     path = (root / f"{ref.id}{suffix}").absolute()
-    with open(path, "xb", opener=private_opener) as fh:
-        fh.write(data)
+    fh = open(path, "xb", opener=private_opener)
+    try:
+        with fh:
+            fh.write(data)
+    except OSError:
+        path.unlink(missing_ok=True)  # after the close: Windows removes no open file
+        raise
     if (call := _open_call.get()) is not None and call.closed:
         call = None
     if call is not None and call.producer == plugin:
