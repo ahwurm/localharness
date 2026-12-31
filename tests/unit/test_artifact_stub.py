@@ -9,13 +9,19 @@ from types import SimpleNamespace
 import pytest
 
 import localharness.core.artifacts as artifacts
-from localharness.agent.context import APPROX_CHARS_PER_TOKEN, ContentStore, ContextManager, _content_handle
+from localharness.agent.context import (
+    _STUB_HINT_CHARS, _TOOL_STUB_PREFIX, APPROX_CHARS_PER_TOKEN, ContentStore, ContextManager, TokenCounter, _content_handle,
+    _evict_large_tool_results)
 from localharness.agent.gate_types import GateOutcome, GateSettings
 from localharness.agent.loop import Session
+from localharness.config.models import AgentConfig
 from localharness.core.artifacts import (
     CallRecord, is_picture_entry, look_closer, peek, stated_type, stub_head, stub_tail)
 from localharness.core.events import TYPES, ArtifactRef
 from localharness.core.masking import Masker
+from localharness.core.types import result_digest
+from localharness.tools.base import ToolResult
+from localharness.tools.builtin.read_tool import ReadTool, unnumbered
 from tests.conftest import FakeToolCall
 from tests.unit.artifact_support import (
     PNG, WHEN, ActTool, file_tools, loop_of, observe, observed, registry_of, store)
@@ -437,3 +443,308 @@ async def test_a_document_gone_before_the_stub_leaves_the_receipt_and_lists_noth
     monkeypatch.setattr(ContentStore, "put", lambda self, body, **kw: (path.unlink(), put(self, body, **kw))[1])
     output, content = await _loaded(bus, path)
     assert output == "\n".join(_receipt(REPORT)) and content.stubbed == {}
+
+
+ROWS = [f"north,2026-01,{i:05d}" for i in range(4213)]
+SALES = "region,month,total\n" + "\n".join(ROWS[1:]) + "\n"
+CLOSER_OF = "Look closer: read/grep that path; chunk('{0}'); agent('cruncher', task='<question>', grant_handles=['{0}'])."
+
+
+def _reads(folder: Path, n: int = 4, text: str = SALES, **arguments) -> list[tuple[str, dict]]:
+    return [("read", {"path": str(_file(folder / f"sales{i}.csv", text)), **arguments}) for i in range(n)]
+
+
+async def _packed(loop, *, held=None, full: float = 0.1) -> list[dict]:
+    """The request the loop's context builds from its history when `full` of the window is used."""
+    history = loop.resume_state()[0]
+    schemas = [s for s in loop._tools.get_tools_for_agent("root", "", loop._config.tools).values()
+               if held is None or s.name in held]
+    loop._ctx.max_context_tokens = int(TokenCounter().estimate_messages(history) / full)
+    return (await loop._ctx.build_messages(history, schemas))[0]
+
+
+def _results(messages: list[dict]) -> list[str]:
+    return [m["content"].partition("\n\n[out of view:")[0] for m in messages if m["role"] == "tool"]
+
+
+def _stamp(loop, i: int = 0) -> dict:
+    return [m for m in loop.resume_state()[0] if m["role"] == "tool"][i]["_lh"]["outcome"]
+
+
+def _stubbed(content: str) -> bool:
+    return content.startswith(_TOOL_STUB_PREFIX)
+
+
+def _shown(path: Path) -> str:
+    return str(path)[:_STUB_HINT_CHARS]
+
+
+async def test_a_big_read_past_the_newest_three_is_its_stub_in_the_request_and_whole_in_history(bus, tmp_path):
+    loop, content = await _run(bus, *_reads(tmp_path, limit=1203), max_context_tokens=1_000_000)
+    path, held = (tmp_path / "sales0.csv").resolve(), _results(loop.resume_state()[0])
+    body = "\n".join(f"{i}\t{line}" for i, line in enumerate(SALES.split("\n")[:1203], 1))
+    assert held == [body] * 4
+    first, *rest = _results(loop._llm.sent[-1])
+    rid, shown = _content_handle(body), " ".join(SALES.split("\n")[:1203])
+    entry = f"read {_shown(path)} lines 1-1203 — ~{len(body) // 4} tokens — call tool_result_get('{rid}')"
+    assert first.split("\n") == [
+        f"[tool result evicted — {entry} to restore the full body]",
+        f"text/csv · {len(SALES)} bytes · 4213 lines · modified 2026-12-31 14:15 UTC · sha1 {rid} of the text read",
+        f"at {path}",
+        "summary (of lines 1-1203 only):",
+        f"first: {shown[:200]}",
+        f"last: {shown[-200:]}",
+        CLOSER_OF.format(rid)]
+    assert rest == [body] * 3 and content.get(rid) == body and content.stubbed == {entry: None}
+    assert not any(map(_stubbed, _results(loop._llm.sent[-2])))
+
+
+LONG = "x" * 9_000
+FOLDED = "a line\n" * 100 + "-----BEGIN X KEY-----\n" + "abcdefghijkl\n" * 5 + "-----END X KEY-----\n"
+
+
+@pytest.mark.parametrize("text,arguments,cap,part,first,last", [
+    (SALES[:9_000], {}, 50_000, "", "region,month,total north", None),
+    (SALES, {"limit": 500}, 50_000, "lines 1-500", "region,month,total north", ROWS[499]),
+    (SALES, {"offset": 4000}, 50_000, "lines 4000-4213", ROWS[3999], ROWS[4212]),
+    (SALES, {}, 9_000, "lines 1-", "region,month,total north", None),
+    (f"a\n{LONG}\nb\n", {"offset": 2}, 5_000, "the start of line 2", "x" * 200, "x" * 200),
+    (SALES[:9_000], {"limit": 99_999}, 50_000, "", "region,month,total north", None),
+    (SALES, {"limit": 99_999}, 9_000, "lines 1-", "region,month,total north", None),
+    (f"{LONG}\nb\n", {"limit": 99_999}, 5_000, "the start of line 1", "x" * 200, "x" * 200),
+    (FOLDED, {}, 50_000, "", "a line a line", "-----BEGIN X KEY----- [masked, 6 lines] -----END X KEY-----"),
+], ids=["whole", "limit", "offset", "page", "long-line", "moved-whole", "moved-page", "moved-long-line", "folded-key"])
+async def test_what_a_reads_stub_says_it_covers(bus, tmp_path, text, arguments, cap, part, first, last):
+    loop, _ = await _run(bus, *_reads(tmp_path, 1, text, **arguments), masker=Masker(),
+                         wire=lambda registry: registry.set_result_size_cap(cap))
+    got, facts, _, cover, *words = _stamp(loop)["stub"]
+    assert f" · {len(text.splitlines())} lines · " in facts
+    assert got.startswith(part) and bool(got) == bool(part)
+    assert cover == f"summary (of {got + ' only' if got else 'the whole file'}):"
+    if part == "lines 1-":
+        shown = int(got.removeprefix(part))
+        assert 100 < shown < 4213 and words[1].endswith(text.split("\n")[shown - 1])
+    assert words[0].startswith(f"first: {first}") and (last is None or words[1].endswith(last))
+    assert "moved from" not in "".join(words) and "\t" not in "".join(words) and "[line" not in "".join(words)
+
+
+@pytest.mark.parametrize("lines", [["x" * 3_000, "b", "c"], ["y" * 800, "z" * 3_000, "c"], ["y" * 800, "2" * 150, "c"]],
+                         ids=["a-long-first-line", "a-long-second-line", "a-short-second-line"])
+async def test_a_line_shown_in_part_is_never_called_whole_wherever_the_registry_cuts(tmp_path, lines):
+    registry = await file_tools(ContentStore())
+    await registry.register(ReadTool(lambda: 1_000), scope="agent", agent_id="root")
+    path, covers = _file(tmp_path / "a.txt", "\n".join(lines) + "\n"), set()
+    tools = AgentConfig(name="root", role="r").tools
+    for cap in range(700, 1_300):
+        registry.set_result_size_cap(cap)
+        text, cover = unnumbered(await registry.dispatch("read", {"path": str(path), "limit": 99_999}, "root", "", tools))
+        shown = text.splitlines()
+        if cover.startswith("the start of line 1"):
+            assert lines[0].startswith(shown[0]) and len(shown) == 1
+        elif cover == "the whole file":
+            assert shown == lines
+        else:
+            assert cover == f"lines 1-{len(shown)} only" and shown == lines[:len(shown)]
+        covers.add(cover)
+    assert "the start of line 1 only" in covers and (len(lines[0]) == 3_000 or "lines 1-1 only" in covers)
+
+
+@pytest.mark.parametrize("cut,cover", [
+    ("", "the start of line 1 only"), ("[lin", "the start of line 1 only"), ("[line 1 of", "the start of line 1 only"),
+    ("[lines 1", "lines 1-1 only"), ("2", "lines 1-1 only")])
+def test_one_line_left_by_a_cut_is_whole_only_when_the_next_row_had_begun(cut, cover):
+    result = ToolResult(output=f"[limit moved from 9 to 5, its limit]\n1\tabc\n{cut}\n... [output cut: 99 chars total — head kept] ...",
+                        truncated=True, metadata={"total_lines": 3, "lines_returned": 1})
+    assert unnumbered(result) == ("abc\n", cover)
+
+
+async def test_a_read_of_500_characters_has_no_stub_and_a_longer_one_changes_only_the_stamp(bus, tmp_path):
+    loop, _ = await _run(bus, *_reads(tmp_path, 1, "x" * 498), *_reads(tmp_path / "b", 1, "x" * 499))
+    assert "stub" not in _stamp(loop) and _stamp(loop, 1)["stub"]
+    for i, text in enumerate(["1\t" + "x" * 498, "1\t" + "x" * 499]):
+        assert _results(loop.resume_state()[0])[i] == text and _stamp(loop, i)["result"] == result_digest(text)
+
+
+@SECRET
+async def test_a_secret_file_that_was_read_has_facts_and_no_words(bus, tmp_path, folder, settings):
+    path = _file(tmp_path / folder / "report.md", REPORT)
+    loop, _ = await _run(bus, ("read", {"path": str(path)}), gate=_gate(settings=settings(path)))
+    assert len(_stamp(loop)["stub"]) == 3 and _stamp(loop)["stub"][2] == f"at {path}"
+
+
+async def test_a_file_read_with_no_gate_settings_has_no_words(bus, tmp_path):
+    path = _file(tmp_path / "report.md", REPORT)
+    loop, _ = await _run(bus, ("read", {"path": str(path)}), gate=_gate())
+    _, record, _ = await _dispatched(bus, "read", path)
+    assert _stamp(loop)["stub"] == record.stub and len(record.stub) == 3
+
+
+@pytest.mark.parametrize("value", [VALUE, "sword\u200bfish-parade-1937"], ids=["plain", "zero-width"])
+async def test_a_known_value_across_the_cut_of_a_read_stays_masked(bus, tmp_path, value):
+    path = _file(tmp_path / "a.md", "x" * 188 + f" API_KEY={value}\n" + "a line\n" * 100)
+    loop, _ = await _run(bus, ("read", {"path": str(path)}), masker=_masker(tmp_path))
+    assert _stamp(loop)["stub"][4].endswith("API_KEY=[ma") and "parade" not in str(_stamp(loop)["stub"])
+
+
+async def test_a_read_through_an_editor_states_what_the_editor_gave(bus, tmp_path):
+    path, buffer = _file(tmp_path / "sales.csv", "stale\n" * 9), "région,total\n" + "north,1\n" * 200
+
+    async def hook(target):
+        path.unlink()  # a `stat` after this would fail
+        return buffer
+
+    def wire(registry):
+        next(t for t in registry.global_tools() if t.info().name == "read").file_read_hook = hook
+
+    loop, _ = await _run(bus, ("read", {"path": str(path)}), wire=wire)
+    part, facts, *_ = _stamp(loop)["stub"]
+    assert part == "" and facts == f"text/csv · {len(buffer.encode())} bytes · 201 lines · sha1 {{handle}}, of the text read"
+    history = loop.resume_state()[0]
+    out, n = _evict_large_tool_results(history, loop._ctx._content_store, threshold_chars=600, keep_last=0)
+    [stub] = _results(out)
+    rid = _content_handle(_results(history)[0])
+    assert n == 1 and stub.split("\n")[1] == f"text/csv · {len(buffer.encode())} bytes · 201 lines · sha1 {rid}, of the text read"
+
+
+async def test_a_file_gone_before_the_stub_is_made_leaves_the_rest_of_the_stamp(bus, tmp_path, monkeypatch):
+    path = _file(tmp_path / "a.csv", SALES[:9_000])
+    run = ReadTool._execute
+
+    async def then_gone(self, **kw):
+        result = await run(self, **kw)
+        path.unlink()
+        return result
+
+    monkeypatch.setattr(ReadTool, "_execute", then_gone)
+    loop, _ = await _run(bus, ("read", {"path": str(path)}))
+    assert _stamp(loop)["ok"] is True and {*_stamp(loop)} == {"call", "ok", "denied", "staged", "result"}
+
+
+async def test_another_servers_tool_named_read_gets_no_stub(bus):
+    registry = await registry_of(ActTool("read", lambda: "1\t" + "x" * 9_000), plugin=None)
+    loop = loop_of(bus, registry, ("read",))
+    await loop.run_turn("go")
+    assert _stamp(loop)["ok"] is True and "stub" not in _stamp(loop)
+
+
+async def test_look_closer_names_only_the_tools_of_that_request(bus, tmp_path):
+    loop, _ = await _run(bus, *_reads(tmp_path))
+    rid = _content_handle(_results(loop.resume_state()[0])[0])
+    for held, said in [(None, CLOSER_OF.format(rid)), (("read", "chunk"), f"Look closer: read that path; chunk('{rid}').")]:
+        assert _results(await _packed(loop, held=held))[0].split("\n")[-1] == said
+    assert "Look closer" not in _results(await _packed(loop, held=("write",)))[0]
+
+
+async def test_a_single_step_stamps_a_read_as_a_turn_does(bus, tmp_path):
+    call = _reads(tmp_path, 1)[0]
+    loop, _ = await _run(bus, call)
+    registry = await file_tools(ContentStore())
+    session = Session(agent_id="root", session_id="s", messages=[{"role": "user", "content": "go"}])
+    await loop_of(bus, registry, (call,)).step(session)
+    assert session.messages[-1]["_lh"]["outcome"] == _stamp(loop)
+
+
+# ---- when a read gives way ----
+
+
+def _shells(n: int) -> list[tuple[str, dict]]:
+    return [("bash_exec", {})] * n
+
+
+async def _with_shell(bus, *calls, **kw):
+    outputs = iter(range(100))
+    content = ContentStore()
+    registry = await file_tools(content)
+    await registry.register(ActTool("bash_exec", lambda: f"run {next(outputs)}\n" + "s" * 9_000), scope="global")
+    loop = loop_of(bus, registry, calls, ctx=ContextManager(
+        max_context_tokens=1_000_000, eviction_store=content, result_origin=registry.result_origin, **kw))
+    await loop.run_turn("go")
+    return loop, content
+
+
+async def test_under_half_full_a_read_gives_way_and_a_shell_output_does_not(bus, tmp_path):
+    loop, content = await _with_shell(bus, *_shells(1), *_reads(tmp_path, 1), *_shells(3))
+    assert [*map(_stubbed, _results(await _packed(loop)))] == [False, True, False, False, False]
+    assert len(content.stubbed) == 1
+    assert _results(await _packed(loop, full=0.55))[0].count("\n") == 0  # today's one line
+
+
+async def test_under_half_full_the_newest_three_stay_whole_however_much_of_the_window_they_take(bus, tmp_path):
+    loop, _ = await _run(bus, *_reads(tmp_path, text=("x" * 200 + "\n") * 240))
+    assert [*map(_stubbed, _results(await _packed(loop, full=0.4)))] == [True, False, False, False]
+    assert [*map(_stubbed, _results(await _packed(loop, full=0.55)))] == [True, True, True, False]
+
+
+async def test_the_same_read_again_stays_whole_under_half_full_and_the_next_page_does_not(bus, tmp_path):
+    [(_, again)] = _reads(tmp_path, 1)
+    calls = [("read", {**again, "limit": 900}), ("read", {**again, "limit": 900}),
+             ("read", {**again, "offset": 901, "limit": 900})]
+    loop, _ = await _with_shell(bus, *calls, *_shells(3))
+    history = _results(loop.resume_state()[0])
+    under = _results(await _packed(loop))
+    assert [*map(_stubbed, under[:3])] == [True, False, True] and under[1] == history[1]
+    assert all(map(_stubbed, _results(await _packed(loop, full=0.55))[:3]))
+
+
+@pytest.mark.parametrize("only_stubbed", [True, False])
+async def test_a_stub_no_shorter_than_the_text_replaces_nothing(bus, tmp_path, only_stubbed):
+    loop, content = await _run(bus, *_reads(tmp_path, 1, "x" * 600))
+    history = loop.resume_state()[0]
+    assert _evict_large_tool_results(history, content, threshold_chars=500, keep_last=0, only_stubbed=only_stubbed) == (history, 0)
+    assert _stamp(loop)["stub"] and content.stubbed == {}
+
+
+async def test_the_pass_reads_no_disk(bus, tmp_path):
+    loop, _ = await _run(bus, *_reads(tmp_path))
+    before = await _packed(loop)
+    for path in tmp_path.glob("*.csv"):
+        path.unlink()
+    assert await _packed(loop) == before and _stubbed(_results(before)[0])
+
+
+async def test_a_stubbed_read_keeps_its_stamp_and_its_origin(bus, tmp_path):
+    loop, content = await _run(bus, *_reads(tmp_path))
+    loop._conversation = [{**m, "_lh": {"outcome": {**m["_lh"]["outcome"], "outside": m["tool_call_id"] == "root-0"}}}
+                          if m["role"] == "tool" else m for m in loop._conversation]
+    stamps = [m["_lh"] for m in loop.resume_state()[0] if m["role"] == "tool"]
+    rid = _content_handle(_results(loop.resume_state()[0])[0])
+    packed = await _packed(loop)
+    assert [m["_lh"] for m in packed if m["role"] == "tool"] == stamps and content.origin(rid) == "untrusted"
+
+
+async def test_a_read_enters_the_store_as_its_tool_declares(bus, tmp_path):
+    _, content = await _run(bus, *_reads(tmp_path), max_context_tokens=1_000_000)
+    [entry] = content.stubbed
+    assert content.origin(entry.split("('")[1].split("')")[0]) == "trusted"
+
+
+async def test_with_eviction_off_every_read_stays_whole(bus, tmp_path):
+    loop, content = await _run(bus, *_reads(tmp_path), tool_evict_enabled=False)
+    for full in (0.1, 0.55):
+        assert not any(map(_stubbed, _results(await _packed(loop, full=full)))) and content.stubbed == {}
+
+
+async def test_a_big_edit_result_keeps_the_one_line_it_has_today(bus, tmp_path):
+    path = _file(tmp_path / "a.txt", SALES)
+    old, new = SALES[:9_000], SALES[:9_000].replace("north", "south")
+    loop, _ = await _with_shell(bus, ("read", {"path": str(path)}),
+                                ("edit", {"path": str(path), "old_string": old, "new_string": new}), *_shells(3),
+                                tool_evict_threshold_chars=600)
+    size = len(_results(loop.resume_state()[0])[1])
+    assert size > 600, "premise: the diff is big"
+    assert _results(await _packed(loop))[1] == _results(loop.resume_state()[0])[1]
+    assert _results(await _packed(loop, full=0.55))[1].startswith(f"{_TOOL_STUB_PREFIX} — edit {_shown(path)} — ~{size // 4} tokens")
+    assert "\n" not in _results(await _packed(loop, full=0.55))[1]
+
+
+async def test_a_reads_path_is_shown_with_its_control_characters_escaped(bus, tmp_path, monkeypatch):
+    try:
+        path = _file(tmp_path / "a\x1b[2Jb\u200bc.csv", SALES)
+    except OSError:
+        pytest.skip("this filesystem takes no such name")
+    monkeypatch.chdir(tmp_path)
+    loop, content = await _run(bus, ("read", {"path": path.name}), *_reads(tmp_path / "b", 3), max_context_tokens=1_000_000)
+    stub = _results(loop._llm.sent[-1])[0]
+    [entry] = content.stubbed
+    assert stub.startswith(f"{_TOOL_STUB_PREFIX} — read a\\x1b[2Jb\\u200bc.csv") and entry.startswith("read a\\x1b[2Jb\\u200bc.csv")
+    assert not {"\x1b", "\u200b"} & {*stub, *entry}

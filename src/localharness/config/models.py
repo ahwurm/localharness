@@ -848,9 +848,10 @@ class ContextConfig(BaseModel):
     tool_result_eviction: bool = Field(
         default=True,
         description=(
-            "If True (default), once context usage passes 50% any bulky tool result "
-            "(over `tool_result_evict_threshold_chars`, beyond the most recent few) has its "
-            "body replaced with a restorable stub keyed by a deterministic content hash; the "
+            "If True (default), a bulky tool result (over `tool_result_evict_threshold_chars`, "
+            "beyond the most recent few) has its body replaced with a restorable stub keyed by a "
+            "deterministic content hash: a file the model read at any context usage, unless the "
+            "same call was made again, and every other result once usage passes 50%. The "
             "model re-pulls the full body on demand with tool_result_get('<id>'). This frees "
             "the largest, fastest-growing context consumer long before LLM summary-compaction "
             "(0.80) would otherwise fire. Deterministic ids keep the vLLM prefix cache stable."

@@ -11,7 +11,7 @@ import time
 import urllib.request
 import warnings
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -21,6 +21,7 @@ from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS
 from localharness.core.types import Message, is_harness_message, is_outside_reply, provider_messages, result_digest
 from localharness.core.content import MAX_REFERENCE_BYTES, content_image_tokens, drop_images, text_of, with_text
 from localharness.core.private_files import atomic_write_text, read_capped_text
+from localharness.core.sanitize import visible_text
 
 
 def _text_only(messages: list[Message]) -> list[Message]:
@@ -692,6 +693,8 @@ def _evict_large_tool_results(
     protect_budget_chars: int | None = None,
     pinned_call_ids: frozenset[str] = frozenset(),
     result_origin: Callable[[str, dict], Origin] = _fail_closed_origin,
+    tools: Collection[str] = (),
+    only_stubbed: bool = False,
 ) -> tuple[list[Message], int]:
     """Replace the bodies of bulky NON-web tool results with a restorable stub keyed by a
     deterministic content hash; the full body is stashed in `store` for tool_result_get.
@@ -704,6 +707,9 @@ def _evict_large_tool_results(
     `pinned_call_ids` (#134) are results the model restored THIS turn: they are SKIPPED, never
     evicted — but they still count toward the keep-last window, so a pin costs exactly its own
     eviction and never pushes another body into protection (non-pinned bodies evict first).
+    A `read` whose stamp carries a `stub` gets those lines under its first line, and what `tools`, the
+    ones offered in this request, can do with it; it stays whole when that is no shorter. With
+    `only_stubbed` no other result is touched, and a call that repeats an earlier stale one stays whole.
     Returns (new list, evicted count); input messages are never mutated. Deterministic:
     same input -> same stubs (same id), so the prompt stays prefix-cache stable.
     Each stub's entry goes into the store's index as out of view, and so does an artifact whose own stub is evicted.
@@ -711,7 +717,7 @@ def _evict_large_tool_results(
     `result_origin` (SAFE-03): memory recall (#140) declares untrusted — restorable and
     verb-readable, never exec-bindable. A body no tool vouches for (no lookup wired, or its
     assistant call compacted away) is untrusted."""
-    from localharness.core.artifacts import stub_head
+    from localharness.core.artifacts import stub_head, with_handle
 
     # tool_call_ids that resolve to web tools — those go through the web path, skip here.
     meta = _call_meta(messages)
@@ -738,21 +744,30 @@ def _evict_large_tool_results(
         stale = [i for i in stale if messages[i].get("tool_call_id") not in pinned_call_ids]
     if not stale:
         return messages, 0
-    out = list(messages)
+    out, count, calls = list(messages), 0, set()
     for i in stale:
         m = out[i]
         body = m.get("content") or ""
         name, hint, path, arguments = meta.get(m.get("tool_call_id") or "", ("", "", "", {}))
+        outcome = _tool_outcome(m) or {}
+        part, *tail = (outcome.get("stub") if name == "read" else None) or [""]
+        repeat = (call := outcome.get("call")) in calls
+        calls.add(call)
+        if only_stubbed and (repeat or not tail):
+            continue
         origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
         saved = name == "read" and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
-        line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in (name, hint) if s),
+        words = (name, visible_text(hint) if tail else hint, part)
+        line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in words if s),
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
-        out[i] = {**m, "content": line}
+        if tail and len(line := "\n".join([line, *with_handle(tail, rid, tools)])) >= len(body):
+            continue
+        out[i], count = {**m, "content": line}, count + 1
         gone = [known for known, call in store.stubbed.items() if call is not None and call == m.get("tool_call_id")]
         for known in [*gone, entry]:
             store.list_stub(known)
-    return out, len(stale)
+    return out, count
 
 
 def _evict_stale_web_results(
@@ -2448,21 +2463,20 @@ class ContextManager:
 
         # Generalized large-tool-result eviction: any bulky non-web result body is moved to
         # the ContentStore (deterministic content-hash id) and replaced with a restorable
-        # stub the model can re-pull via tool_result_get. Same threshold gate keeps the KV
-        # cache stable. Skipped if no store wired or the toggle is off.
-        if (
-            self._tool_evict_enabled
-            and self._eviction_store is not None
-            and evict_check.usage_fraction >= TOOL_EVICT_USAGE_FRACTION
-        ):
+        # stub the model can re-pull via tool_result_get. Under the threshold only a file's
+        # own stub is used. Skipped if no store wired or the toggle is off.
+        if self._tool_evict_enabled and self._eviction_store is not None:
+            half_full = evict_check.usage_fraction >= TOOL_EVICT_USAGE_FRACTION
             repaired, t_evicted = _evict_large_tool_results(
                 repaired, self._eviction_store,
                 threshold_chars=self.evict_threshold_chars(),
                 protect_budget_chars=int(
                     self.max_context_tokens * TOOL_EVICT_PROTECT_BUDGET_FRACTION
-                ) * APPROX_CHARS_PER_TOKEN,
+                ) * APPROX_CHARS_PER_TOKEN if half_full else None,
                 pinned_call_ids=restore_pins,
                 result_origin=self._result_origin,
+                tools={t.name for t in tool_schemas or ()},
+                only_stubbed=not half_full,
             )
             if t_evicted:
                 log.info(

@@ -206,13 +206,14 @@ def core_roots(state_dir: Path) -> dict[str, Path]:
 
 @dataclass
 class CallRecord:
-    """What one tool call stored, by absolute path, and what the calls inside it did, with no path from an untrusted one."""
+    """What one tool call stored, by absolute path, and what the calls inside it did, with no path from an untrusted one; `stub` is its stamp's."""
 
     producer: str = CORE_PRODUCER
     made: list[tuple[ArtifactRef, Path]] = field(default_factory=list)
     untrusted: bool = True
     handed_up: list[tuple[ArtifactRef, Path | None]] = field(default_factory=list)
     closed: bool = False
+    stub: list[str] = field(default_factory=list)
 
 
 _open_call: ContextVar[CallRecord | None] = ContextVar("open_call", default=None)
@@ -293,18 +294,21 @@ def is_picture_entry(entry: str) -> bool:
 _HANDLE_SLOT = "{handle}"
 
 
-def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str], *, of: str = "") -> list[str]:
+def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str], *, of: str = "",
+              lines: int | None = None, hooked: bool = False) -> list[str]:
     """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`.
 
-    With `of`, what a body with a handle is, the facts also give the type, the size and the handle's place."""
-    info, kind = path.stat(), stated_type(path)
+    With `of`, what a body with a handle is, the facts also give the type, the size and the handle's place. `lines` is the
+    file's count when `text` is a part of it. `hooked` counts `text` alone: an editor's buffer may be ahead of the disk."""
+    info, kind = None if hooked else path.stat(), stated_type(path)
+    size = len(text.encode()) if info is None else info.st_size
     if kind.startswith("image/"):
         text = None
-    facts = [f"modified {datetime.fromtimestamp(info.st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC"]
+    facts = [] if info is None else [f"modified {datetime.fromtimestamp(info.st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC"]
     if text is not None:
-        facts.insert(0, f"{len(text.splitlines())} lines")
+        facts.insert(0, f"{len(text.splitlines()) if lines is None else lines} lines")
     if of:
-        facts = [kind, f"{info.st_size} bytes", *facts, f"sha1 {_HANDLE_SLOT} of the {of}"]
+        facts = [kind, f"{size} bytes", *facts, f"sha1 {_HANDLE_SLOT}{',' if hooked else ''} of the {of}"]
     tail = [" · ".join(facts), f"at {visible_text(path)}"]
     if text is not None and cover is not None:
         first, last = peek(clean_then_mask(text, mask))

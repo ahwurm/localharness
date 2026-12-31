@@ -22,6 +22,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A reloaded chat on the phone shows its pictures again** — a finished turn's pictures are drawn after a reload and in an ended chat, a helper's too, and a picture that does not load says so in one sentence.
 - **The terminal prints where a picture or file a tool made is stored** — one line with the whole path under the result, once the stored copy was checked; a copy that was replaced or removed is said instead.
 - **A loaded document's result says what the document is** — `load_document` also gives its type, size, line count, time and path, and its first and last words, unless the file is on the secret list. Once that result has left the window, the document is listed with the other things out of view.
+- **A big file the agent read earlier no longer fills the context** — past the newest three big results it is a short stub, also while the window is under half full: the lines that were read, the file's type, size, line count, time and path, and the first and last words. The whole text comes back with one call, and a file that is read again the same way stays whole.
 
 ## [0.42.0] — 2027-01-01
 
