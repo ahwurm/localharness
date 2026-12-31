@@ -274,10 +274,10 @@ the setting, since it cannot put the launch question. See [SECURITY.md](../SECUR
 
 **Memory and Pictures appear only when the session has them.** The drawer's Memory button shows
 when memory is on: list and search facts, open one with its history, edit it, forget it (two
-taps). There is no promote button. The Pictures button shows when a plugin that saves pictures is
-on: a grid of this session's pictures, newest first, 60 at a time, and a full-screen viewer that
-shows only the picture's time (UTC). `localharness mobile --incognito` (or the drawer's Incognito
-switch) hides Pictures and stops the phone keeping any picture; it does not make the machine
+taps). There is no promote button. The Pictures button shows in every chat that is not private or
+incognito: a grid of every picture kept in this folder, newest first, 60 at a time, and a
+full-screen viewer that shows only the picture's time (UTC). `localharness mobile --incognito` (or
+the drawer's Incognito switch) hides Pictures and stops the phone keeping any picture; it does not make the machine
 forget anything — memory, sessions and files on the box still persist.
 
 **Stop has an undo window.** Cancel sits next to the composer where a distracted thumb lands, and

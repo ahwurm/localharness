@@ -276,18 +276,18 @@ def test_the_page_shows_the_buttons_the_real_protocol_answer_names(tmp_path, mon
 
         bodies[memory_on] = _web_session(monkeypatch, work)["protocol"]
     got = bodies[True]["screens"]
-    assert got == {"memory": True, "pictures": False, "incognito": False}, got
+    assert got == {"memory": True, "pictures": True, "incognito": False}, got
     got = bodies[False]["screens"]
-    assert got == {"memory": False, "pictures": False, "incognito": False}, got
+    assert got == {"memory": False, "pictures": True, "incognito": False}, got
     for memory_on, body in bodies.items():
         got = _page(_serve({"/api/protocol": body}) + f"""
 const out = [];
 applyScreens({json.dumps(body)}.screens); out.push(btns());
-applyScreens({{memory: !{json.dumps(memory_on)}, pictures: true}});   // flip, then re-read
+applyScreens({{memory: !{json.dumps(memory_on)}, pictures: false}});   // flip, then re-read
 await refreshScreens(); out.push(btns());
 console.log(JSON.stringify(out));
 """, tmp_path)
-        want = {"mem": not memory_on, "pic": True}
+        want = {"mem": not memory_on, "pic": False}  # hidden flags
         assert got == [want, want], (memory_on, got)
 
 
@@ -315,7 +315,7 @@ def _image_on(tmp_path, monkeypatch, fake_home):
 async def _write(ch, count: int) -> list[str]:
     from localharness.core.artifacts import write_artifact
 
-    root = ch.artifact_roots()["image"]
+    root = ch.artifact_roots["image"]
     return [write_artifact(root, "image", PNG, "image/png").id for _ in range(count)]
 
 
@@ -324,14 +324,14 @@ def test_the_gallery_lists_the_sessions_pictures_and_incognito_turns_it_off(
     global_dir = _image_on(tmp_path, monkeypatch, fake_home)
 
     async def work(ch, c, out):
-        out["roots"] = ch.artifact_roots()
+        out["roots"] = ch.artifact_roots
         out["ids"] = ids = await _write(ch, 2)
         out["protocol"] = (await c.get("/api/protocol", headers=BEARER)).json()
         out["list"] = await c.get("/api/artifacts", headers=BEARER)
         out["items"] = [await c.get(f"/api/artifacts/image/{i}", headers=BEARER) for i in ids]
 
     s = _web_session(monkeypatch, work)
-    assert s["roots"] == {"image": global_dir / "artifacts" / "image"}, s["roots"]
+    assert s["roots"] == {n: global_dir / "artifacts" / n for n in ("core", "image")}, s["roots"]
     old, new = s["ids"]
     assert s["protocol"]["screens"]["pictures"] is True, s["protocol"]["screens"]
     assert s["list"].status_code == 200

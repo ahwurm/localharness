@@ -3623,6 +3623,8 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 bus=bus, config={}, history_file=str(resolve_runtime_path(".repl_history", state_dir)),
                 no_input=no_input, keys=harness.terminal.keys, cannot_ask_notice=once is None,
             )
+        from localharness.core.artifacts import core_roots
+        channel.artifact_roots = core_roots(state_dir) | (plugin_result.artifact_roots if plugin_result else {})
         # PRD §3.5: the channel decides how an ASK is rendered and whether it can be rendered at
         # all. A channel that cannot ask leaves the gate with no asker, which is the fail-closed
         # path — every ASK denies with a reason the model can re-plan against, and the gate logs
@@ -3866,9 +3868,6 @@ async def _start_async(agent_name: str | None, verbose: bool, debug: bool, confi
                 # The memory page reaches memory only through the slot's browse API (WEBP-03) —
                 # the SESSION's store behind it, never a second connection.
                 memory_slot=memory_slot,
-                # PAPI-10: the only roots /api/artifacts/{plugin}/{id} serves — the ones core
-                # computed for this session's running plugins and accepted back from them.
-                artifact_roots=plugin_result.artifact_roots if plugin_result is not None else {},
             )
             bound = True  # from here a thread taken off disk has become this session
 

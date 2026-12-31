@@ -24,7 +24,13 @@ from localharness.plugins.discovery import DiscoveredPlugin
 from localharness.plugins.slot import MemorySlot
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.hooks import HARNESS_HOOKIMPL, HookSystem
-from tests.unit.test_start_cmd import _capture_start_console, _read_sessions, _stub_start_boundaries
+from tests.unit.test_acp_channel_gate import _StubAcpChannel
+from tests.unit.test_start_cmd import (
+    _capture_start_console,
+    _read_sessions,
+    _stub_start_boundaries,
+    _write_agent,
+)
 
 EVENTS: list[str] = []
 CONTEXTS: list[Any] = []
@@ -241,32 +247,36 @@ async def test_start_runs_a_bundled_plugin_through_the_lifecycle(tmp_path, monke
     assert len(rows) == 1 and rows[0][3] == "complete"
 
 
-async def test_the_web_channel_gets_the_artifact_roots_core_accepted(tmp_path, monkeypatch):
-    """PAPI-10: the root core computed for a plugin that wants artifacts, `<state dir>/artifacts/
-    <name>`, is handed to the mobile channel, which then serves from it and nowhere else."""
+@pytest.mark.parametrize("mode", ["terminal", "mobile", "acp"])
+@pytest.mark.parametrize("wants", [True, False])
+async def test_every_channel_holds_the_sessions_artifact_roots(tmp_path, monkeypatch, mode, wants):
+    """`core`'s folder and each accepted plugin's, on the channel the session runs on, built there
+    or handed in."""
     from localharness.channels.mobile.channel import MobileChannel
+    from localharness.cli.mobile_plugin import MobilePlugin
     from localharness.cli.start_cmd import _start_async
     from localharness.core.bus import EventBus
 
-    from localharness.cli.mobile_plugin import MobilePlugin
+    ran_on: list[Any] = []
 
-    _stub_start_boundaries(tmp_path, monkeypatch)
-    _bundle(monkeypatch, _Probe, MobilePlugin)  # `mobile` is a --channel name only while bundled (46-04)
-    channel = MobileChannel(bus=EventBus(), config={})
-    bound: list[dict] = []
-    real_bind = channel.bind_runtime
+    async def _repl(self):
+        ran_on.append(self._channel)
 
-    def _rec_bind(**kwargs):
-        bound.append(kwargs)
-        return real_bind(**kwargs)
+    _stub_start_boundaries(tmp_path, monkeypatch, repl_run=_repl)
+    # `mobile` is a --channel name only while bundled (46-04)
+    _bundle(monkeypatch, MobilePlugin, *([_Probe] if wants else []))
+    handed: dict[str, Any] = {}
+    if mode == "mobile":
+        handed = {"channel_mode": "mobile", "mobile_channel": MobileChannel(bus=EventBus(), config={})}
+    elif mode == "acp":
+        _write_agent(tmp_path / "agents", "solo")
+        handed = {"channel_mode": "acp", "no_input": True, "acp_channel": _StubAcpChannel()}
 
-    channel.bind_runtime = _rec_bind  # type: ignore[method-assign]
+    await _start_async(None, False, False, str(tmp_path), **handed)
 
-    await _start_async(None, False, False, str(tmp_path), channel_mode="mobile", mobile_channel=channel)
-
-    root = tmp_path / "artifacts" / "probe"
-    assert [b["artifact_roots"] for b in bound] == [{"probe": root}]
-    assert channel.artifact_roots() == {"probe": root}
+    channel = handed["acp_channel"] if mode == "acp" else ran_on[0]
+    plugins = {"probe": tmp_path / "artifacts" / "probe"} if wants else {}
+    assert channel.artifact_roots == {"core": tmp_path / "artifacts" / "core", **plugins}
 
 
 async def test_a_plugin_whose_start_raises_is_named_and_the_session_goes_on(tmp_path, monkeypatch):

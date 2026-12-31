@@ -18,7 +18,7 @@ Without the extra, `localharness plugins list` shows it as `off — turn on: loc
 
 - `localharness mobile`, run from the project folder you want the session in. On a terminal it draws a pairing QR code so you never type the app token; when its output goes to a pipe or a log, it prints one line instead. Options include `--port` (default 8765), `--show-token` (print the token and the QR on a terminal and exit, to pair a phone with a server that is already running), `--incognito`, `--rotate-token` (every device pairs again and turns notifications on again; a running server keeps the old token until it restarts), `--allow-unsafe-bind` (it binds to loopback only without it), `--sleep-after` (minutes of nothing before the live session sleeps to disk; default 30, `0` never), and `--replay` / `--fixtures` to build a UI with the model server down.
 - A `Private chat` button for a chat that keeps nothing of itself on the machine once it ends, asleep until you end it or `localharness mobile` stops; see [the phone page](../mobile.md#private-chats).
-- On the phone: streaming answers, live tool calls, the permission gate and the pending queue, a memory screen (when memory is on), a picture gallery (when a plugin makes pictures), home-screen install and a notification when a long turn finishes or the gate needs you.
+- On the phone: streaming answers, live tool calls, the permission gate and the pending queue, a memory screen (when memory is on), a picture gallery (in every chat that is not private or incognito), home-screen install and a notification when a long turn finishes or the gate needs you.
 - A `doctor` check: whether the phone is paired, the address the server binds, and that the token file is mode 600.
 
 ## Settings

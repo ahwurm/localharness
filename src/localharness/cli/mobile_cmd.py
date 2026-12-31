@@ -35,7 +35,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from localharness.cli.mobile_plugin import MOBILE_DEFAULT_PORT as DEFAULT_PORT  # the one literal lives there
-from localharness.cli.workspace import run_home
+from localharness.cli.workspace import resolve_workspace_layer, run_home
 from localharness.core import run_folder
 
 log = logging.getLogger(__name__)
@@ -497,8 +497,11 @@ async def _serve(
         )), soft_wrap=True)
     else:
         from localharness.config.paths import resolve_config_dir
+        from localharness.core.artifacts import core_roots
 
         channel = MobileChannel(bus=EventBus(), config={})
+        folder = await asyncio.to_thread(resolve_workspace_layer, config_dir, interactive=False)
+        channel.artifact_roots = channel.first_roots = core_roots(folder or resolve_config_dir(config_dir))
         ending: list[asyncio.Future] = []
         for place in (await asyncio.to_thread(run_home, config_dir), resolve_config_dir(config_dir).resolve()):
             if place is not None:

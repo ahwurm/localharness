@@ -5,7 +5,8 @@ import logging
 import math
 import re
 from abc import ABC, abstractmethod
-from typing import Any, AsyncIterator, Callable, Sequence
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable, Mapping, Sequence
 
 from localharness.core.bus import EventBus
 from localharness.core.caps import Caps, capped
@@ -242,6 +243,8 @@ class ChannelAdapter(ABC):
     channel_id: str  # must be set as class attribute in subclasses
 
     shows_working = True
+
+    artifact_roots: Mapping[str, Path] = {}
 
     stop_word = ""
     """What the person says to stop a turn here; a reply panel's status text ends `<word> delivers it unchecked`."""
