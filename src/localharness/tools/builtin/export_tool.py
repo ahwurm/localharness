@@ -20,6 +20,7 @@ from localharness.tools.builtin.paths import resolve_user_path, user_path
 from localharness.tools.secret_files import is_secret
 
 _TELL = "tell the person, and do not copy, rename, or pack it to export it."
+_MISSING = "there is no file at {}."
 # UTF-32's little-endian mark starts with UTF-16's
 _MARKS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
           (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
@@ -32,7 +33,7 @@ class _NotExported(Exception):
 def _place(path: str, full: Path, ctx: GateContext) -> Path:
     """The project folder `full` is a regular file of."""
     if not full.exists():
-        raise _NotExported(f"there is no file at {full}.")
+        raise _NotExported(_MISSING.format(full))
     if ctx.boundary is None:
         raise _NotExported(f"this session has no project folder; tell the person the path is {full} and that exporting "
                            "needs localharness started inside a project folder.")
@@ -103,7 +104,7 @@ class ExportTool(Tool):
         except UnsupportedPath:
             raise
         except (OSError, RuntimeError, ValueError):
-            return self.err(f"Not exported: there is no file at {path}.")
+            return self.err(f"Not exported: {_MISSING.format(path)}")
         written = Path(os.path.abspath(Path(user_path(path)).expanduser()))
         gate = self._gate()
         ctx = gate.context()
