@@ -286,6 +286,11 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
 
 
+def part_shown(cover: str) -> str:
+    """The part of a file the first line names, from what the summary says it covers; empty for the whole file."""
+    return "" if cover == "the whole file" else cover.removesuffix(" only")
+
+
 def is_picture_entry(entry: str) -> bool:
     """Whether an index entry `stub_head` made names a stored picture."""
     return re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) is not None
@@ -294,6 +299,7 @@ def is_picture_entry(entry: str) -> bool:
 WRITTEN_STUB_PREFIX = "[written body evicted"
 WRITTEN_STUB_RE = re.compile(re.escape(stub_head(prefix=WRITTEN_STUB_PREFIX, what="WHAT", tokens=0, handle="HANDLE")[0])
                              .replace("WHAT", ".*?").replace("0", r"\d+").replace("HANDLE", "[0-9a-f]{12}"))
+WRITTEN_NOTE = "This text was written to the file; do not write it again."
 _HANDLE_SLOT = "{handle}"
 
 

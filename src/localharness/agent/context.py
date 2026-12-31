@@ -776,7 +776,6 @@ def _evict_large_tool_results(
 
 
 _WRITTEN_ARGUMENT = {"write": "content", "edit": "new_string"}
-_WRITTEN_NOTE = "This text was written to the file; do not write it again."
 
 
 def written_body(name: str, arguments: dict) -> str:
@@ -793,7 +792,7 @@ def _evict_written_bodies(
     tools: Collection[str] = (),
 ) -> list[Message]:
     """Request view only: a big body in the arguments of a `write` or `edit` that succeeded becomes its stub past the newest `keep_last`."""
-    from localharness.core.artifacts import WRITTEN_STUB_PREFIX, stub_head, with_handle
+    from localharness.core.artifacts import WRITTEN_NOTE, WRITTEN_STUB_PREFIX, stub_head, with_handle
 
     written: list[tuple[int, int, str, dict, list[str]]] = []
     for i, m in enumerate(messages):
@@ -815,7 +814,7 @@ def _evict_written_bodies(
         rid = store.put(body, origin="untrusted")
         line, entry = stub_head(prefix=WRITTEN_STUB_PREFIX, what=f"{name} {mask(visible_text(args.get('path')))[:_STUB_HINT_CHARS]}",
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
-        stub = "\n".join([line, *with_handle(tail, rid, tools, _WRITTEN_NOTE)])
+        stub = "\n".join([line, *with_handle(tail, rid, tools, WRITTEN_NOTE)])
         if len(stub) >= len(body):
             continue
         # half a surrogate pair cannot be sent as UTF-8; its backslash form is its JSON escape
