@@ -20,8 +20,9 @@ The permission gate is on by default. A request that reaches outside the project
 
 LocalHarness has zero telemetry: no analytics, no account and no automatic update check (`localharness update`
 contacts PyPI when you run it). With a model served on your own machine, no hosted API is involved. The
-exception is the built-in web search, which uses DuckDuckGo and may be replaced by self-hosted browser emulation
-in a later release.
+exception is web search: `web_search` sends your query to search sites the `ddgs` library picks, such as Google,
+Yahoo, or Brave (or only to your SearXNG instance, if set), and with the browser plugin on and no SearXNG instance,
+`browser_search` sends it to Bing.
 
 Downloads are the other contact. A model you agree to fetch and memory's small embedding model come from
 Hugging Face, and the tokenizer's vocabulary comes once from its own host. A llama.cpp build you ask for, with `localharness runtime install llamacpp` or by saying yes to the offer at a terminal, comes from github.com/ggml-org/llama.cpp. Plugins you turn on, such as phone

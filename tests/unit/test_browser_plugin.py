@@ -1172,7 +1172,7 @@ def test_the_manifest_is_every_field_of_the_declaration_and_frozen():
         cli=m.cli, setup_action="Download Playwright's headless Chromium now? About 100 MB from Playwright's CDN; "
                      "it runs as a program on this machine (sandboxed by default).",
         setup_help=m.setup_help, agent_prompt=BROWSER_AGENT_PROMPT,
-        next_steps="browser_fetch reads pages that need JavaScript, and browser_open, click, type and scroll "
+        next_steps="browser_fetch reads pages that need JavaScript, browser_search searches Bing, and browser_open, click, type and scroll "
                    "let the web researcher click through them anonymously, once Chromium is downloaded and "
                    "`localharness doctor` shows every browser row passing; `localharness plugins enable "
                    "browser` does the download.")
@@ -1180,7 +1180,7 @@ def test_the_manifest_is_every_field_of_the_declaration_and_frozen():
     assert BrowserPlugin.ConfigModel is BrowserConfig and m.setup == ()
     assert [(c.name, c.target) for c in m.cli] == [("browser", "localharness.cli.browser_cmd:app")]
     assert plugin_summary(BrowserPlugin) == (
-        "reads JavaScript-rendered pages through a sandboxed headless Chromium, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make")
+        "reads JavaScript-rendered pages through a sandboxed headless Chromium, searches Bing with it, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make")
     with pytest.raises(ValidationError):
         m.name = "other"
 
@@ -1320,7 +1320,7 @@ def test_linux_reads_xdg_cache_home_and_a_zero_path_means_the_package_folder(mon
 # --- with the binary: one tool over one runtime, the launch and sandbox rows, the download, stop() ----------------
 
 
-async def test_tools_returns_fetch_and_the_four_session_tools_over_the_one_runtime_the_plugin_keeps(cache, world, tmp_path):
+async def test_tools_returns_fetch_search_and_the_four_session_tools_over_the_one_runtime_the_plugin_keeps(cache, world, tmp_path):
     install_shell(cache)
     plugin = BrowserPlugin()
     tools = await plugin.tools(plugin_ctx(tmp_path, idle_close_s=7))
@@ -1623,7 +1623,7 @@ def test_doctor_with_the_plugin_on_and_no_chromium_says_why_in_four_rows(home, c
 # --- which agents hold it ----------------------------------------------------------------------------------
 
 THREE = ["web_search", "web_fetch", "web_page_query"]
-BROWSER = ["browser_fetch", "browser_open", "browser_click", "browser_type", "browser_scroll"]
+BROWSER = ["browser_fetch", "browser_search", "browser_open", "browser_click", "browser_type", "browser_scroll"]
 WEB_ROLES = ("web-researcher", "search-verifier")
 
 

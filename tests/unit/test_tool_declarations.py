@@ -208,6 +208,19 @@ async def test_browser_fetch_declares_like_web_fetch_and_stays_out_of_the_displa
     assert WEB_INGEST_TOOLS == {"web_search", "web_fetch", "web_page_query"}
 
 
+async def test_browser_search_declares_like_browser_fetch_and_stays_out_of_the_display_set():
+    from localharness.tools.builtin.browser_search import BrowserSearchTool
+    from localharness.tools.builtin.browser_tool import BrowserFetchTool
+    from localharness.tools.builtin.web_tool import WEB_INGEST_TOOLS
+
+    search, fetch = BrowserSearchTool(object()), BrowserFetchTool(object())
+    for field in (*DECLARATION, "group", "destructive"):
+        assert getattr(search.info(), field) == getattr(fetch.info(), field)
+    assert set(DECLARATION) <= search.info().model_fields_set
+    assert search.timeout_s == fetch.timeout_s
+    assert "browser_search" not in WEB_INGEST_TOOLS
+
+
 # ------------------------------------------- the gate reads the declaration (reader one of three)
 
 @pytest.mark.parametrize("family", sorted(GATE_FAMILIES))

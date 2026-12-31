@@ -140,7 +140,7 @@ def render_error(api, e: Exception, proxy: Proxy, refusals: int, navigating: boo
         return RenderError("timeout")
     if "Download is starting" in str(e):
         return RenderError("file")
-    log.info("browser_fetch render failed: %s", _first_line(e)[:200])
+    log.info("browser render failed: %s", _first_line(e)[:200])
     return RenderError("redirected" if navigating and proxy.refusals > refusals else "failed")
 
 
@@ -367,13 +367,13 @@ class BrowserRuntime:
             await context.close()
         self._ua = f"{ua} LocalHarness/{__version__} (+https://localharness.dev)"
 
-    async def render(self, url: str, deadline: float = float("inf")) -> Rendered:
+    async def render(self, url: str, deadline: float = float("inf"), *, read=read_page, wait_until: str = "load") -> Any:
         self._cancel_idle()
         self._in_flight += 1
         try:
             browser, proxy = await self.ensure(), self._proxy
             async with self._slots:
-                return await self._render(browser, proxy, url, deadline)
+                return await self._render(browser, proxy, url, deadline, read, wait_until)
         finally:
             self._in_flight -= 1
             self._arm_idle()
@@ -418,17 +418,17 @@ class BrowserRuntime:
             raise
         return context, flags
 
-    async def _render(self, browser, proxy: Proxy, url: str, deadline: float = float("inf")) -> Rendered:
+    async def _render(self, browser, proxy: Proxy, url: str, deadline: float, read, wait_until: str) -> Any:
         api, context, navigating, refusals = self._api, None, False, 0
         try:
             context, _ = await self._new_context(browser)
             page = await context.new_page()
             refusals, navigating = proxy.refusals, True
-            response = await page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_S * 1000)
+            response = await page.goto(url, wait_until=wait_until, timeout=NAV_TIMEOUT_S * 1000)
             navigating = False
             if response and "application/pdf" in response.headers.get("content-type", ""):
                 raise RenderError("file")
-            return await read_page(api, page, response.status if response else 200, deadline)
+            return await read(api, page, response.status if response else 200, deadline)
         except (api.TimeoutError, api.Error) as e:
             raise render_error(api, e, proxy, refusals, navigating) from None
         finally:
