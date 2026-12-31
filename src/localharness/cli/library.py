@@ -40,6 +40,7 @@ from localharness.config.models import AutosenseConfig, EndpointRef, ManagedServ
 from localharness.config.overlay import load_overlay
 from localharness.config.paths import global_config_dir
 from localharness.config.redact import reveal
+from localharness.core.artifacts import format_size
 from localharness.core.private_files import NotRegularFile, open_regular
 from localharness.core.which import which_outside_cwd
 from localharness.provider import autosense, llamacpp_pin, llamacpp_runtime, model_library, speed_stats
@@ -511,15 +512,6 @@ def counts(config_path: Path) -> Counts:
     lives = [p.get("lifecycle") for p in peers if isinstance(p, dict)]
     set_up = sum(isinstance(r, dict) and bool(r.get("model")) for r in (server, *lives))
     return Counts(set_up, sum(not e.declined for e in here), sum(e.declined for e in here))
-
-
-def format_size(n: int) -> str:
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024:
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} TB"
 
 
 def no_binary_line(models: Sequence[DiscoveredModel], roots: Sequence[str]) -> str:

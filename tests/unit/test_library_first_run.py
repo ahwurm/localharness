@@ -17,6 +17,7 @@ from localharness.cli.app import app
 from localharness.cli.interview import Answer
 from localharness.cli.workspace import shown_path
 from localharness.config import trust
+from localharness.core.artifacts import format_size
 from localharness.provider import model_library
 from tests.unit.interview_support import CANCEL, UNREACHED, scripted
 from tests.unit.test_init_core_setup import _exited, _flat, _hermetic, _init  # noqa: F401  (autouse fixture)
@@ -354,7 +355,7 @@ def test_recorded_paths_are_the_models_and_projectors_both_files_name(tmp_path):
 @pytest.mark.parametrize("size, text", [(180, "180 B"), (1536, "1.5 KB"), (5 << 20, "5.0 MB"),
                                         (17 << 30, "17.0 GB"), (3 << 40, "3.0 TB")])
 def test_a_size_reads_in_the_largest_unit_it_fills(size, text):
-    assert library.format_size(size) == text
+    assert format_size(size) == text
 
 
 # ------------------------------------------------------------------ who counts as a person
