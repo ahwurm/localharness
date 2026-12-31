@@ -8,6 +8,7 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Added
 - **Ask for a file or a report, and the agent exports it** — one call, `export`, stores a copy of the file's own bytes and gets it to you: the terminal prints where the copy is, the phone shows a download link (a picture shows in the chat), and Discord gets the file. It takes .png, .jpg, .jpeg, .webp, .txt, .csv, and .md files of up to 64 MB inside the project folder, and refuses a secret file, text that holds a value the harness masks, and the harness's own files. `auto` runs it unasked, `guarded` asks, and `read-only` refuses it; `tools.deny: [export]` in an agent's file takes it away. See [Exported files](docs/artifacts.md) (discussion #162).
+- **An editor or a bridge on ACP gets a link to a file the agent exports** — the call's result carries a resource link with the file's name, type, size, and sha256, or one sentence that says why the file could not be delivered; a picture a tool makes comes the same way. [Bridges and front ends](docs/bridges.md) is the page for a bridge or a front end of your own.
 - **For plugin authors, the name `export` is taken and an artifact's `kind` may be `file`** — a plugin with a tool named `export` is off, with a line saying why, until the tool is renamed, and the session starts; the tag of a stored text, CSV, or Markdown file has the kind `file`, where `image` was the only kind.
 
 ### Changed
