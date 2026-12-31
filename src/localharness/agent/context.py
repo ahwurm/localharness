@@ -1,6 +1,7 @@
 """ContextManager: build_messages with repair_tool_pairing boundary guard."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -1444,16 +1445,31 @@ def _probe_lmstudio(root: str, model: str, hk: dict[str, Any]) -> WindowProbe:
     return WindowProbe(served, _gguf_trained(model, "lmstudio"))
 
 
+WINDOW_TRY_SECONDS = 30.0
+WINDOW_WAIT_SECONDS = 15.0
+
+
 def _probe_openai(root: str, model: str, hk: dict[str, Any]) -> WindowProbe:
     import httpx
 
-    try:
-        data = httpx.get(f"{root}/models", timeout=3.0, **hk).json()
+    def entry(timeout: float) -> dict[str, Any] | None:
+        data = httpx.get(f"{root}/models", timeout=timeout, **hk).json()
         items = [e for e in (data.get("data") or []) if isinstance(e, dict)]
         # The id-matched entry, else the only one: a single-model server (vLLM, a llama-server behind
         # the wrong provider_type) whose id is an alias or a path still reports its window, as the
         # llama.cpp probe does.
-        m = next((e for e in items if e.get("id") == model), items[0] if len(items) == 1 else None)
+        return next((e for e in items if e.get("id") == model), items[0] if len(items) == 1 else None)
+
+    try:
+        from localharness.provider.detector import is_local_endpoint
+
+        local = is_local_endpoint(root)
+        m = entry(WINDOW_TRY_SECONDS if local else 3.0)
+        until = time.monotonic() + WINDOW_WAIT_SECONDS
+        while local and m is not None and m.get("loaded") is False and (left := until - time.monotonic()) > 0:
+            time.sleep(min(1.0, left))
+            with contextlib.suppress(Exception):
+                m = entry(3.0) or m
         if m is not None:
             val = m.get("max_model_len") or m.get("context_length")
             if val:
