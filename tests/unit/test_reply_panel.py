@@ -19,6 +19,7 @@ from localharness.agent.subagent import DelegationResult
 from localharness.channels.base import REVIEW_OFF, ChannelAdapter, reply_line
 from localharness.config.models import AgentConfig, TaskFlowConfig
 from localharness.tools.base import ToolResult, ToolSchema
+from localharness.core.artifacts import CallRecord
 from localharness.core.caps import Caps
 from localharness.core.events import Action, TaskComplete
 from localharness.orchestrator.task_flow.panel import _MOVES, FENCE_CLOSE, FENCE_LABEL, Panel, PanelInputs, reply_brief
@@ -1516,7 +1517,7 @@ async def flag_loop(bus, *extra):
 
 
 async def dispatch(loop, name, **arguments):
-    await loop._dispatch_tool(Session(agent_id="reply-agent", session_id="s", messages=[]), SimpleNamespace(name=name, arguments=arguments))
+    await loop._dispatch_tool(Session(agent_id="reply-agent", session_id="s", messages=[]), SimpleNamespace(name=name, arguments=arguments), CallRecord())
     return loop.fetched
 
 

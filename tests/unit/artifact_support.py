@@ -1,0 +1,78 @@
+"""A real loop and registry whose tools store real artifacts."""
+from __future__ import annotations
+
+import inspect
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from localharness.agent.context import ContentStore, ContextManager
+from localharness.agent.loop import AgentLoop
+from localharness.agent.permissions import PermissionEvaluator
+from localharness.config.models import AgentConfig, PermissionConfig
+from localharness.core.artifacts import artifact_root, write_artifact
+from localharness.core.events import TYPES, Observation
+from localharness.tools.base import Tool, ToolSchema
+from localharness.tools.registry import ToolRegistry
+from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
+WHEN = datetime(2026, 12, 31, 14, 15, tzinfo=timezone.utc).timestamp()
+
+
+def store(state: Path, plugin: str = "image", data: bytes = PNG, mime: str = "image/png"):
+    """What a tool does to store a file, with the file's time set: (tag, absolute path)."""
+    ref = write_artifact(artifact_root(state, plugin), plugin, data, mime)
+    path = (artifact_root(state, plugin) / f"{ref.id}{TYPES[mime][1]}").absolute()
+    os.utime(path, (WHEN, WHEN))
+    return ref, path
+
+
+class ActTool(Tool):
+    """A tool named `name` that runs `act` and answers with what it returns."""
+
+    def __init__(self, name: str, act=lambda: "", ingest: str = "none") -> None:
+        self._name, self._act, self._ingest = name, act, ingest
+
+    def info(self) -> ToolSchema:
+        return ToolSchema(name=self._name, description="d", parameters={"type": "object", "properties": {}},
+                          ingest=self._ingest, host="safe", result_origin="trusted")
+
+    async def _execute(self, **_):
+        said = self._act()
+        said = await said if inspect.isawaitable(said) else said
+        return self.ok(said) if isinstance(said, str) else said
+
+
+async def registry_of(*tools: Tool, held: tuple[str, ...] = (), plugin: str | None = "image") -> ToolRegistry:
+    """`tools` as `plugin`'s own (core's with None), beside tools that only have the names in `held`."""
+    registry = ToolRegistry()
+    for tool in tools:
+        await registry.register(tool, scope="global", source_plugin=plugin)
+    for name in held:
+        await registry.register(ActTool(name), scope="global")
+    return registry
+
+
+def loop_of(bus, registry, calls: tuple[str, ...], *, name: str = "root", gate=None, ctx=None) -> AgentLoop:
+    """A loop whose model makes one call a step, then answers."""
+    responses = [FakeLLMResponse(tool_calls=[FakeToolCall(id=f"{name}-{i}", name=call, arguments={})])
+                 for i, call in enumerate(calls)]
+    return AgentLoop(
+        config=AgentConfig(name=name, role="Test agent.", permissions=PermissionConfig(mode="unattended")),
+        llm=MockLLMClient([*responses, FakeLLMResponse(content="Done.")]), bus=bus,
+        context_manager=ctx or ContextManager(eviction_store=ContentStore()), tool_registry=registry,
+        permission_evaluator=PermissionEvaluator(), gate=gate)
+
+
+def observed(bus, call_id: str = "root-0") -> Observation:
+    [event] = [e for e in bus.history(event_types=[Observation]) if e.tool_call_id == call_id]
+    return event
+
+
+async def observe(bus, act, *, held: tuple[str, ...] = (), plugin: str | None = "image", gate=None,
+                  ingest: str = "none") -> Observation:
+    """The event of one call of a tool that runs `act`."""
+    registry = await registry_of(ActTool("draw", act, ingest), held=held, plugin=plugin)
+    await loop_of(bus, registry, ("draw",), gate=gate).run_turn("go")
+    return observed(bus)

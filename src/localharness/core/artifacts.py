@@ -1,4 +1,4 @@
-"""Stored artifacts: where they live, what they are called, the one writer, and the one checked way to read one."""
+"""Stored artifacts: where they live, what they are called, the one writer, the one checked way to read one, and the stub that stands for one."""
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +6,7 @@ import logging
 import os
 import secrets
 import stat
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from localharness.core.events import ARTIFACT_ID_RE, TYPES, ArtifactRef
 from localharness.core.private_files import ensure_private_dir, open_regular, private_opener
+from localharness.core.sanitize import one_line, visible_text
 from localharness.plugins.api import CORE_PRODUCER, PLUGIN_NAME_RE
 
 log = logging.getLogger(__name__)
@@ -232,3 +233,36 @@ def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactR
         why = "no tool call is open" if call is None else f"it was stored as {plugin!r} in a call of {call.producer!r}"
         log.warning("artifact %s is on no call's list: %s", ref.id, why)
     return ref
+
+
+def peek(text: str) -> tuple[str, str]:
+    """The first and the last 200 characters, each as one clean line."""
+    return one_line(text[:1000])[:200], one_line(text[-1000:])[-200:]
+
+
+def stub_head(ref: ArtifactRef, path: Path | None) -> tuple[str, str]:
+    """A stub's first line and its entry in the index."""
+    facts = f"{ref.mime} · {ref.size} bytes"
+    where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{visible_text(path)}"
+    return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
+
+
+def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str] = str) -> list[str]:
+    """The facts, the path, and the summary of `text`: masked whole before the two lines are cut, and only with a `cover`."""
+    lines = "" if text is None else f"{len(text.splitlines())} lines · "
+    tail = [f"{lines}modified {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC",
+            f"at {visible_text(path)}"]
+    if text is not None and cover is not None:
+        first, last = peek(mask(text))
+        tail += [f"summary (of {cover}):", f"first: {first}", f"last: {last}"]
+    return tail
+
+
+def look_closer(tools: Collection[str]) -> str:
+    """How to see more of a stored text file with the tools the agent holds; empty with none."""
+    readers = "/".join(name for name in ("read", "grep") if name in tools)
+    parts = " and ".join(use for name, use in (
+        ("chunk", "chunk"), ("agent", "agent('cruncher', task='<question>', grant_handles=['<handle>'])")) if name in tools)
+    load = "load_document(path)" + (f", then {parts}" if parts else "") if "load_document" in tools else ""
+    ways = "; ".join(filter(None, (readers and f"{readers} that path", load)))
+    return ways and f"Look closer: {ways}."

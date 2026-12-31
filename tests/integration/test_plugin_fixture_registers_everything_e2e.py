@@ -284,7 +284,8 @@ def test_fixture_registers_everything(tmp_path, monkeypatch, fake_home):
     assert "example_swatch" in calls[0]["tools"], "the root agent did not offer the tool to the model"
     # Callable in a turn: the tool ran and its result reached the model's second request.
     assert len(calls) == 2 and seen["answer"] == "Done."
-    assert re.search(r"Rendered a 8x8 #4a90d9 swatch: artifact art-", seen["tool_text"]), seen["tool_text"]
+    assert seen["tool_text"].startswith("[artifact art-"), seen["tool_text"]
+    assert "\n8x8 #4a90d9 swatch saved" in seen["tool_text"], seen["tool_text"]
     # The PNG is in the core-computed root <state dir>/artifacts/example/ — written out literally, so a
     # root that lost its plugin segment cannot pass by being computed the same wrong way here.
     png = ws / "artifacts" / "example" / f"{seen['art_id']}.png"
@@ -296,7 +297,7 @@ def test_fixture_registers_everything(tmp_path, monkeypatch, fake_home):
     assert obs.artifact.id == seen["art_id"], (obs.artifact, seen["art_id"])
     # The result the model's second request carried names that very file, so the model can tell the
     # user where the swatch is (QA-05). Compared resolved: `ws` is, the session's state dir need not be.
-    saved = re.search(r"saved to (\S+\.png)", seen["tool_text"])
+    saved = re.search(r"^at (\S+\.png)$", seen["tool_text"], re.M)
     assert saved is not None, f"the tool's result names no saved file: {seen['tool_text']}"
     said = Path(saved.group(1))
     assert said.is_absolute() and said.resolve() == png.resolve() and said.is_file(), (said, png)

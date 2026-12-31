@@ -122,14 +122,18 @@ An artifact is a file a plugin makes for you, like the swatch image.
 - Save with `write_artifact(root, "<name>", data, mime)` from `localharness.core.artifacts`. Core
   gives the file an id of its own making (`art-YYYYMMDD-HHMMSS-xxxxxx`), writes exactly one new
   file, never overwrites one, and returns an `ArtifactRef`.
+- In the tool: return facts only, in one line of at most 240 characters; one artifact a call is shown; mint in `_execute` or through `asyncio.to_thread`.
+- Core puts its own lines above yours in the result: the artifact's id, type, size, digest, time and
+  path, and for a text file its line count, its first and last words, and how to read more. An
+  `artifact` in the result's metadata is not read, and a file stored under a name that is not your
+  plugin's is not shown.
 - Only the types in `TYPES` (`localharness.core.events`) are allowed. Anything else is refused before a
   byte is written.
 - The terminal does not display artifacts. The phone app (`localharness mobile`) shows an image
-  artifact inline, and the Discord bot posts it as a file. So the
-  swatch tool's result also names the file it wrote, `<state dir>/artifacts/example/<id>.png`, and
-  the agent can tell you where the swatch is. The state dir is the `.localharness/` folder of the
-  project you started in, if it has one (`localharness init --workspace` makes it), and
-  `~/.localharness/` otherwise.
+  artifact inline, and the Discord bot posts it as a file. The path core puts in the result,
+  `<state dir>/artifacts/example/<id>.png`, is how the agent can tell you where the
+  swatch is. The state dir is the `.localharness/` folder of the project you started in, if it has
+  one (`localharness init --workspace` makes it), and `~/.localharness/` otherwise.
 - The mobile channel (the `mobile` plugin) serves an artifact to your signed-in phone at `/api/artifacts/<name>/<id>`, only
   for a plugin that is on in the running session.
 - The swatch tool takes no arguments, so asking for another color changes nothing. A different

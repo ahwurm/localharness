@@ -6,12 +6,13 @@ ComfyUI is faked at the transport: `generate_image_tool._TRANSPORT = httpx.MockT
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import httpx
 import pytest
 
-from localharness.core.events import ARTIFACT_ID_RE, ArtifactRef
+from localharness.core.events import ARTIFACT_ID_RE
 from localharness.plugins.api import PluginContext, PluginPaths
 from localharness.tools.builtin import generate_image_tool as gi
 from localharness.tools.builtin import register_builtin_tools
@@ -92,6 +93,9 @@ def test_the_schema_is_named_grouped_and_declared_safe(tmp_path):
     assert {"ingest", "host", "result_origin"} <= schema.model_fields_set
     assert (schema.ingest, schema.host, schema.result_origin, schema.gate_family) == (
         "none", "safe", "trusted", None)
+    assert schema.description.endswith(
+        "Takes ~half a minute. This call delivers the picture or its path to the person. "
+        "The result names the file and its path.")
     assert tool.timeout_s == 130.0  # the registry's outer bound never cuts the tool's own deadline
 
 
@@ -101,14 +105,11 @@ async def test_happy_path_writes_a_core_artifact_and_pins_the_graph(monkeypatch,
     rec = _fake_comfy(monkeypatch, history=[{}, _done()])
     r = await _tool(tmp_path).run(prompt="a red fox on snow", width=1000, height=512, steps=8, seed=42)
     assert r.success is True, r.error
-    ref = ArtifactRef.model_validate(r.metadata["artifact"])
-    assert (ref.plugin, ref.kind, ref.mime) == ("image", "image", "image/png")
-    assert ARTIFACT_ID_RE.fullmatch(ref.id)
-    dest = _root(tmp_path) / f"{ref.id}.png"
+    [dest] = _root(tmp_path).iterdir()
+    assert ARTIFACT_ID_RE.fullmatch(dest.stem) and dest.suffix == ".png"
     assert dest.read_bytes() == PNG
-    assert r.metadata["path"] == str(dest.absolute())
-    for needle in (f"artifact {ref.id}", str(dest.absolute()), "992x512", "seed 42", "8 steps"):
-        assert needle in r.output
+    assert "artifact" not in r.metadata and r.metadata["path"] == str(dest.absolute())
+    assert re.fullmatch(r"Image saved: 992x512, seed 42, 8 steps, \d+\.\ds", r.output), r.output
     graph = rec["posted"]["prompt"]
     assert "_comment" not in graph
     assert graph["452"]["inputs"]["prompt"] == "a red fox on snow"
@@ -118,15 +119,22 @@ async def test_happy_path_writes_a_core_artifact_and_pins_the_graph(monkeypatch,
     assert rec["view_params"]["filename"] == "lh_x_00001_.png"
 
 
-@pytest.mark.parametrize(("data", "mime", "suffix"), [(JPEG, "image/jpeg", ".jpg"),
-                                                      (WEBP, "image/webp", ".webp")])
-async def test_the_mime_is_chosen_by_the_bytes(monkeypatch, tmp_path, data, mime, suffix):
+@pytest.mark.parametrize(("data", "suffix"), [(JPEG, ".jpg"), (WEBP, ".webp")])
+async def test_the_kind_is_chosen_by_the_bytes(monkeypatch, tmp_path, data, suffix):
     _fake_comfy(monkeypatch, history=[_done()], view_content=data)
     r = await _tool(tmp_path).run(prompt="x")
     assert r.success is True, r.error
-    ref = ArtifactRef.model_validate(r.metadata["artifact"])
-    assert ref.mime == mime
-    assert (_root(tmp_path) / f"{ref.id}{suffix}").read_bytes() == data
+    [dest] = _root(tmp_path).iterdir()
+    assert dest.suffix == suffix and dest.read_bytes() == data
+
+
+async def test_the_first_of_several_pictures_is_saved_and_the_rest_are_counted(monkeypatch, tmp_path):
+    done = _done()
+    done["p1"]["outputs"]["459"]["images"] *= 4
+    _fake_comfy(monkeypatch, history=[done])
+    r = await _tool(tmp_path).run(prompt="x")
+    assert r.output.endswith("s (4 images generated; saved the first)")
+    assert len(list(_root(tmp_path).iterdir())) == 1
 
 
 async def test_bytes_that_are_no_known_image_are_refused_and_nothing_written(monkeypatch, tmp_path):

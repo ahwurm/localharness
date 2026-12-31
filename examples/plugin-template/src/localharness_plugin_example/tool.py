@@ -27,7 +27,7 @@ def solid_png(size: int, rgb: bytes) -> bytes:
 
 
 class SwatchTool(Tool):
-    """Renders a swatch in the configured color and size, and says which file it saved."""
+    """Renders a swatch in the configured color and size and stores it as an artifact."""
 
     def __init__(self, ctx: PluginContext) -> None:
         self._ctx = ctx
@@ -37,15 +37,15 @@ class SwatchTool(Tool):
             name="example_swatch",  # one namespace with core's tools: prefix yours with your plugin
             # What the model reads: say what the tool can't do too, so it never offers a color it
             # cannot draw.
-            description=("Render a small solid-color swatch image and say where it was saved. It "
-                         "takes no arguments: the color is the user's `example.color` setting and "
+            description=("Render a small solid-color swatch image. This call delivers it or its path "
+                         "to the person. It takes no arguments: the color is the user's `example.color` setting and "
                          "the size is `agent.example.size`, both read when the session starts."),
             parameters={"type": "object", "properties": {}, "required": []},
             # The four safety declarations (SAFE-01). Say what the tool does: a tool that says
             # nothing is treated as the riskiest kind on all four.
             ingest="none",            # it reads no outside content
             host="safe",              # it writes only into the directory core assigned it
-            result_origin="trusted",  # its result: its own text, validated settings, core's path
+            result_origin="trusted",  # its result: its own text and validated settings
             gate_family=None,         # no family: asked about once per workspace in `guarded`. A
                                       # plugin you install has its family honoured only if it asks
                                       # at least as often as an undeclared tool would (SAFE-06).
@@ -56,9 +56,5 @@ class SwatchTool(Tool):
         if root is None:
             return self.err("no artifact directory was assigned to the example plugin")
         color, size = self._ctx.config.color, self._ctx.agent_config.size
-        ref = write_artifact(root, "example", solid_png(size, bytes.fromhex(color[1:])), "image/png")
-        # The file write_artifact made, named in full: the terminal shows no artifacts, so this path,
-        # repeated by the model, is how a terminal user finds the swatch.
-        path = (root / f"{ref.id}.png").absolute()
-        return self.ok(f"Rendered a {size}x{size} {color} swatch: artifact {ref.id}, "
-                       f"saved to {path}", artifact=ref.model_dump())
+        write_artifact(root, "example", solid_png(size, bytes.fromhex(color[1:])), "image/png")
+        return self.ok(f"{size}x{size} {color} swatch saved")

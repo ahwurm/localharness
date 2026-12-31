@@ -35,10 +35,12 @@ ComfyUI; a real model.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import shutil
 import socket
+from pathlib import Path
 
 import httpx
 import pytest
@@ -265,10 +267,16 @@ def test_image_on_end_to_end(tmp_path, monkeypatch, fake_home):
     art = obs["artifact"]
     assert (art["plugin"], art["kind"], art["mime"]) == ("image", "image", "image/png"), art
     assert ARTIFACT_ID_RE.fullmatch(art["id"]), art
-    assert f"artifact {art['id']}" in obs["output"], obs["output"]
     # b. the file is in the core-computed root under the session's state dir (the global dir here)
     png = global_dir / "artifacts" / "image" / f"{art['id']}.png"
     assert png.read_bytes() == PNG, f"no PNG at {png}"
+    # and the result is core's stub of that very file, with the tool's own line last
+    stub = obs["output"].split("\n")
+    assert stub[0] == (f"[artifact {art['id']} — image/png · {len(PNG)} bytes · "
+                       f"sha256 {hashlib.sha256(PNG).hexdigest()[:8]} of the file]"), stub
+    said = Path(stub[2].removeprefix("at "))
+    assert said.is_absolute() and said.resolve() == png.resolve(), stub
+    assert len(stub) == 4 and stub[3].startswith("Image saved: 512x512, seed 7, 4 steps, "), stub
     # c. the generic route serves exactly those bytes, immutable
     got = s["get"]
     assert got.status_code == 200, got.status_code
