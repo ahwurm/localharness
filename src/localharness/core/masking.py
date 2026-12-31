@@ -177,6 +177,10 @@ class Masker:
         for path in {p for p in paths if os.path.isfile(p)} - self._files.keys():
             if self._secret(path) and (text := self._read(path)) is not None:
                 self.add_file(path, text)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Read again each held file whose modification time moved."""
         for path, seen in list(self._mtimes.items()):
             if (now := _mtime(path)) != seen and now and (text := self._read(path)) is not None:
                 self.add_file(path, text)
@@ -212,11 +216,11 @@ class Masker:
             pos = b
         return "".join(out) + text[pos:]
 
-    def text(self, s: str) -> str:
-        """`s` masked; a text that cannot be checked is withheld, never passed through."""
+    def text(self, s: str, config_floor: int = 0) -> str:
+        """`s` masked, config secrets shorter than `config_floor` left; a text that cannot be checked is withheld, never passed through."""
         try:
             lines = [p for ps in self._lines.values() for p in ps]
-            return scrub(self._by_name(_replace(_pem(s), lines)), self._config)
+            return scrub(self._by_name(_replace(_pem(s), lines)), [c for c in self._config if len(c) >= config_floor])
         except Exception:
             return UNCHECKED
 

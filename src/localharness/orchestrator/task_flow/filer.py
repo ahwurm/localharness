@@ -132,6 +132,19 @@ def _open_regular_in(fd: int | Path, name: str) -> int:
     return descriptor
 
 
+def open_beneath(root: Path, parts: tuple[str, ...]) -> int:
+    """A descriptor of the regular file `root/parts`, reached through no link and with no folder made; every refusal is an OSError."""
+    try:
+        folder = _walk(root, True, parts[:-1], False)
+    except Refused as e:
+        raise OSError(str(e)) from e
+    try:
+        return _open_regular_in(folder, parts[-1])
+    finally:
+        if not isinstance(folder, Path):
+            os.close(folder)
+
+
 def _write_in(fd: int | Path, name: str, text: str) -> None:
     atomic_write_text(fd / name, text, newline="") if isinstance(fd, Path) else atomic_write_text(name, text, dir_fd=fd)
 
