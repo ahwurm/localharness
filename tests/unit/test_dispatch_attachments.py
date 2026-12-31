@@ -210,6 +210,18 @@ async def test_a_sentence_that_cannot_be_sent_is_one_warning(fake, tmp_path):
     await ch.stop()
 
 
+async def test_a_sentence_that_hangs_is_one_warning_before_the_bus_cancels(fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 0.5)
+    ch, sd = await _answering(fake, tmp_path)
+    ch._adapter.send = _never_ends
+    ref = _missing(sd)
+    with capture_logs() as logs:
+        await asyncio.wait_for(ch.on_observation(_obs(ref)), 5)
+    assert _sends(fake) == []
+    assert _warnings(logs) == [("discord_artifact_undelivered", ref.id, "it is not there")]
+    await ch.stop()
+
+
 async def test_an_observation_without_artifact_stays_silent(fake, tmp_path):
     ch, _ = await _answering(fake, tmp_path)
     await ch.on_observation(_obs(None))

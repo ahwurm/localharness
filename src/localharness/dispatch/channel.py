@@ -1109,7 +1109,7 @@ class DispatchChannel(ChannelAdapter):
         if conversation is not None:
             counted = self._counted(target)
             why = await self._upload(ref, counted, conversation, deadline)
-            if why is None or await self._say_undelivered(ref, why, counted, conversation):
+            if why is None or await self._say_undelivered(ref, why, counted, conversation, deadline):
                 return
         log.warning(f"{self.channel_id}_artifact_undelivered", artifact=ref.id, why=why)
 
@@ -1132,11 +1132,13 @@ class DispatchChannel(ChannelAdapter):
             sent = _UNDELIVERED
         return UPLOAD_FAILED.format(size=format_size(len(data))) if sent is _UNDELIVERED and not dropped else None
 
-    async def _say_undelivered(self, ref: ArtifactRef, why: str, counted: bool, conversation: Any) -> bool:
+    async def _say_undelivered(self, ref: ArtifactRef, why: str, counted: bool, conversation: Any,
+                               deadline: float) -> bool:
         line = ARTIFACT_FAILED_LINE.format(id=ref.id, why=why)
         try:
-            return await self._deliver(counted, conversation, lambda: self._adapter.send(conversation, line),
-                                       len(line)) is not _UNDELIVERED
+            return await self._deliver(counted, conversation, lambda: asyncio.wait_for(
+                self._adapter.send(conversation, line), max(deadline + 3 - time.monotonic(), 0)),
+                len(line)) is not _UNDELIVERED
         except Exception as e:  # noqa: BLE001
-            log.error(f"{self.channel_id}_send_failed", error=str(e))
+            log.error(f"{self.channel_id}_send_failed", error=repr(e))
             return False
