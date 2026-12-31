@@ -7,6 +7,8 @@ chunk can never relaunder attacker bytes into a trusted exec. The cruncher reads
 (tool_result_get) and processes it independently, then combines — over-window reduce without ever
 holding the whole body in one window."""
 from localharness.agent.context import ContentStore
+from localharness.core.artifacts import clean_then_mask
+from localharness.core.sanitize import one_line
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
 _DEFAULT_MAX_CHARS = 12_000
@@ -57,7 +59,7 @@ class ChunkTool(Tool):
         return ToolSchema(
             name="chunk",
             group="fs.read",
-            gate_family="allow", ingest="none", host="safe", result_origin="trusted",
+            gate_family="allow", ingest="none", host="safe", result_origin="untrusted",
             description=(
                 "Split a large body you hold as a handle (an eviction-stub id, a 'pg-N' page, or a "
                 "granted handle) into smaller numbered pieces, each retained under its own handle. "
@@ -80,6 +82,11 @@ class ChunkTool(Tool):
             estimated_tokens=500,
         )
 
+    def _begins(self, piece: str) -> str:
+        """The piece's first line that is not blank, as the end of its line in the list."""
+        lines = map(one_line, clean_then_mask(piece, self._store._mask or str).split("\n"))
+        return next((f" begins: {line[:80]}" for line in lines if line), "")
+
     async def _execute(self, id: str, max_chars: int | None = None) -> ToolResult:
         body = self._store.get(id)
         if body is None:
@@ -93,7 +100,7 @@ class ChunkTool(Tool):
         # Retain each piece under its own handle; derived_from=id makes taint sticky (untrusted
         # source -> untrusted chunk), so a chunk can never relaunder into a trusted exec.
         handles = [self._store.put(p, derived_from=id) for p in pieces]
-        lines = "\n".join(f"  piece {i}: {h}  (~{len(pieces[i])} chars)" for i, h in enumerate(handles))
+        lines = "\n".join(f"  piece {i}: {h}  (~{len(pieces[i])} chars){self._begins(pieces[i])}" for i, h in enumerate(handles))
         return self.ok(
             f"[chunked '{id}' into {len(handles)} piece(s) of ≤{size} chars — origin {origin}]\n"
             f"{lines}\n"
