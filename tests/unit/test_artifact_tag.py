@@ -64,6 +64,24 @@ async def test_a_store_in_a_bare_executor_is_stored_and_not_listed(tmp_path, cap
     assert _warnings(caplog) == [f"artifact {ref.id} is on no call's list: no tool call is open"]
 
 
+@pytest.mark.parametrize("threaded", [False, True])
+async def test_a_store_after_its_call_has_ended_is_stored_logged_and_not_listed(tmp_path, caplog, threaded):
+    ended = asyncio.Event()
+
+    async def late():
+        await ended.wait()
+        return await asyncio.to_thread(_store, tmp_path) if threaded else _store(tmp_path)
+
+    outer, record = CallRecord(), CallRecord()
+    with recording(outer):
+        with recording(record):
+            left_running = asyncio.create_task(late())
+        ended.set()
+        ref, path = await left_running
+    assert (record.made, outer.made, outer.handed_up) == ([], [], []) and path.read_bytes() == PNG
+    assert _warnings(caplog) == [f"artifact {ref.id} is on no call's list: no tool call is open"]
+
+
 async def test_calls_at_the_same_time_keep_their_own_lists(tmp_path):
     async def call(record):
         with recording(record):
