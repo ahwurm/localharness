@@ -23,6 +23,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **The terminal prints where a picture or file a tool made is stored** — one line with the whole path under the result, once the stored copy was checked; a copy that was replaced or removed is said instead.
 - **A loaded document's result says what the document is** — `load_document` also gives its type, size, line count, time and path, and its first and last words, unless the file is on the secret list. Once that result has left the window, the document is listed with the other things out of view.
 - **A big file the agent read earlier no longer fills the context** — past the newest three big results it is a short stub, also while the window is under half full: the lines that were read, the file's type, size, line count, time and path, and the first and last words. The whole text comes back with one call, and a file that is read again the same way stays whole.
+- **A big text the agent wrote no longer travels whole in every request** — past the newest three, the text of an earlier `write` or `edit` is the same kind of short stub in the requests that follow, and the conversation's history keeps the text. The whole text comes back with one call. A stub the agent copies into a tool's argument is refused, so it never takes the place of the text in a file.
 
 ## [0.42.0] — 2027-01-01
 

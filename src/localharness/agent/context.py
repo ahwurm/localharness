@@ -13,6 +13,7 @@ import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from itertools import islice, takewhile
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
@@ -489,31 +490,34 @@ class ContentStore:
         self.clear_active_references()
 
 
+def _parsed_call(tc: Any) -> tuple[str, str, dict]:
+    """(id, function name, arguments) of one of a message's tool_calls, a dict (replayed history) or an object (fresh provider parse)."""
+    fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
+    name = (fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")) or ""
+    raw = (fn.get("arguments") if isinstance(fn, dict)
+           else getattr(fn, "arguments", None)) or "{}"
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        args = {}
+    tc_id = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
+    return tc_id, name, args if isinstance(args, dict) else {}
+
+
 def _call_meta(messages: list[Message]) -> dict[str, tuple[str, str, str, dict]]:
     """tool_call id -> (function name, hint, path argument, parsed arguments). The hint is the call's first string argument —
-    whitespace-collapsed, capped at _STUB_HINT_CHARS — and is what makes a stub self-describing.
-    tool_calls arrive as dicts (replayed history) or objects (fresh provider parse), so both
-    shapes are read."""
+    whitespace-collapsed, capped at _STUB_HINT_CHARS — and is what makes a stub self-describing."""
     meta: dict[str, tuple[str, str, str, dict]] = {}
     for m in messages:
         if m.get("role") != "assistant":
             continue
         for tc in m.get("tool_calls") or []:
-            fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
-            name = (fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")) or ""
-            raw = (fn.get("arguments") if isinstance(fn, dict)
-                   else getattr(fn, "arguments", None)) or "{}"
-            try:
-                args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-            except (json.JSONDecodeError, TypeError, ValueError):
-                args = {}
-            first = next((v for v in args.values() if isinstance(v, str) and v.strip()), "") \
-                if isinstance(args, dict) else ""
-            path = args.get("path") if isinstance(args, dict) else None
-            tc_id = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
+            tc_id, name, args = _parsed_call(tc)
+            first = next((v for v in args.values() if isinstance(v, str) and v.strip()), "")
+            path = args.get("path")
             if tc_id:
                 meta[tc_id] = (name, " ".join(first.split())[:_STUB_HINT_CHARS],
-                               path if isinstance(path, str) else "", args if isinstance(args, dict) else {})
+                               path if isinstance(path, str) else "", args)
     return meta
 
 
@@ -768,6 +772,60 @@ def _evict_large_tool_results(
         for known in [*gone, entry]:
             store.list_stub(known)
     return out, count
+
+
+_WRITTEN_ARGUMENT = {"write": "content", "edit": "new_string"}
+_WRITTEN_NOTE = "This text was written to the file; do not write it again."
+
+
+def written_body(name: str, arguments: dict) -> str:
+    """The text a `write` or `edit` call puts in its file; empty for any other call."""
+    body = arguments.get(_WRITTEN_ARGUMENT.get(name))
+    return body if isinstance(body, str) else ""
+
+
+def _evict_written_bodies(
+    messages: list[Message],
+    store: "ContentStore",
+    threshold_chars: int = TOOL_EVICT_THRESHOLD_CHARS,
+    keep_last: int = TOOL_EVICT_KEEP_LAST,
+    tools: Collection[str] = (),
+) -> list[Message]:
+    """Request view only: a big body in the arguments of a `write` or `edit` that succeeded becomes its stub past the newest `keep_last`."""
+    from localharness.core.artifacts import WRITTEN_STUB_PREFIX, stub_head, with_handle
+
+    written: list[tuple[int, int, str, dict, list[str]]] = []
+    for i, m in enumerate(messages):
+        # where the call is text in the content, a swapped argument would leave the body there
+        if m.get("role") != "assistant" or any(tag in text_of(m.get("content")) for tag in ("</tool_call>", "</function>")):
+            continue
+        for j, tc in enumerate(m.get("tool_calls") or []):
+            call_id, name, args = _parsed_call(tc)
+            if len(written_body(name, args)) <= threshold_chars:
+                continue
+            # a call id can repeat in a session, so only the results right after the message count
+            answers = [_tool_outcome(t) or {} for t in takewhile(lambda t: t.get("role") == "tool", islice(messages, i + 1, None))
+                       if t.get("tool_call_id") == call_id]
+            if len(answers) == 1 and answers[0].get("ok") is True and answers[0].get("stub"):
+                written.append((i, j, name, args, answers[0]["stub"]))
+    out = list(messages)
+    for i, j, name, args, (_, *tail) in written[:max(0, len(written) - keep_last)]:
+        body = written_body(name, args)
+        rid = store.put(body, origin="untrusted")
+        line, entry = stub_head(prefix=WRITTEN_STUB_PREFIX, what=f"{name} {visible_text(args.get('path'))[:_STUB_HINT_CHARS]}",
+                                tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
+        stub = "\n".join([line, *with_handle(tail, rid, tools, _WRITTEN_NOTE)])
+        if len(stub) >= len(body):
+            continue
+        # half a surrogate pair cannot be sent as UTF-8; its backslash form is its JSON escape
+        arguments = json.dumps({**args, _WRITTEN_ARGUMENT[name]: stub}, ensure_ascii=False).encode(errors="backslashreplace").decode()
+        calls = list(out[i]["tool_calls"])
+        tc = calls[j]
+        calls[j] = ({**tc, "function": {**tc["function"], "arguments": arguments}} if isinstance(tc, dict)
+                    else {"id": tc.id, "type": "function", "function": {"name": name, "arguments": arguments}})
+        out[i] = {**out[i], "tool_calls": calls}
+        store.list_stub(entry)
+    return out
 
 
 def _evict_stale_web_results(
@@ -2464,9 +2522,11 @@ class ContextManager:
         # Generalized large-tool-result eviction: any bulky non-web result body is moved to
         # the ContentStore (deterministic content-hash id) and replaced with a restorable
         # stub the model can re-pull via tool_result_get. Under the threshold only a file's
-        # own stub is used. Skipped if no store wired or the toggle is off.
+        # own stub is used. A big body the model wrote gives way at any usage. Skipped if no
+        # store wired or the toggle is off.
         if self._tool_evict_enabled and self._eviction_store is not None:
             half_full = evict_check.usage_fraction >= TOOL_EVICT_USAGE_FRACTION
+            offered = {t.name for t in tool_schemas or ()}
             repaired, t_evicted = _evict_large_tool_results(
                 repaired, self._eviction_store,
                 threshold_chars=self.evict_threshold_chars(),
@@ -2475,7 +2535,7 @@ class ContextManager:
                 ) * APPROX_CHARS_PER_TOKEN if half_full else None,
                 pinned_call_ids=restore_pins,
                 result_origin=self._result_origin,
-                tools={t.name for t in tool_schemas or ()},
+                tools=offered,
                 only_stubbed=not half_full,
             )
             if t_evicted:
@@ -2484,6 +2544,8 @@ class ContextManager:
                     "(%d restored this turn held pinned)",
                     t_evicted, evict_check.usage_fraction * 100, len(restore_pins),
                 )
+            repaired = _evict_written_bodies(
+                repaired, self._eviction_store, threshold_chars=self.evict_threshold_chars(), tools=offered)
 
         if compact and self._pipeline is not None:
             pre_usage = self._token_counter.estimate_messages(repaired)

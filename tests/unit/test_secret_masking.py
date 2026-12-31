@@ -267,3 +267,51 @@ def test_a_text_the_masker_cannot_check_is_withheld_not_passed_through(monkeypat
     masker = masking.Masker()
     monkeypatch.setattr(masking, "_pem", lambda s: 1 / 0)
     assert masker.text("A_KEY=supersecretvalue") == masking.UNCHECKED
+
+
+COPIED = ("[written body evicted — write /tmp/report.md — ~6000 tokens — call tool_result_get('4c1d77ab02e9') to restore the full body]\n"
+          "text/markdown · 24166 bytes")
+
+
+async def _asked(tool: str, arguments: dict, plugin: str | None = None):
+    """(the result, whether the tool ran) of one call of a tool that takes those arguments."""
+    from localharness.config.models import AgentConfig
+    from localharness.tools.base import Tool, ToolSchema
+    from localharness.tools.registry import ToolRegistry
+
+    ran = []
+
+    class Takes(Tool):
+        def info(self):
+            kinds = {str: "string", list: "array", dict: "object"}
+            return ToolSchema(name=tool, description="d", host="safe", ingest="none", parameters={
+                "type": "object", "properties": {k: {"type": kinds[type(v)]} for k, v in arguments.items()}})
+
+        async def _execute(self, **given):
+            ran.append(given)
+            return self.ok("ran")
+
+    registry = ToolRegistry()
+    registry.set_masker(Masker())
+    await registry.register(Takes(), scope="global", source_plugin=plugin)
+    return await registry.dispatch(tool, arguments, "root", "", AgentConfig(name="root", role="r").tools), ran
+
+
+@pytest.mark.parametrize("tool,arguments,plugin", [
+    ("write", {"path": "/tmp/report.md", "content": COPIED}, None),
+    ("bash_exec", {"command": f"cat > /tmp/report.md <<'E'\n{COPIED}\nE"}, None),
+    ("many_edits", {"edits": [{"new": "a"}, {"new": COPIED}]}, None),
+    ("post_note", {"text": COPIED.split("\n")[0]}, "notes"),
+], ids=["write", "shell", "nested", "a-plugins-tool"])
+async def test_a_written_stub_copied_into_any_tools_argument_is_refused(tool, arguments, plugin):
+    result, ran = await _asked(tool, arguments, plugin)
+    assert not result.success and not ran and result.error == (
+        "That is the stub of a body already written, not the body. Do not write it again: read the file, "
+        "or call tool_result_get for the body.")
+
+
+@pytest.mark.parametrize("text", [
+    "written body evicted", "The prefix is `[written body evicted`.", "[tool result evicted — read a.md — ~10 tokens]"])
+async def test_text_that_only_names_a_written_stub_passes(text):
+    result, ran = await _asked("write", {"path": "/tmp/notes.md", "content": text})
+    assert result.success and ran

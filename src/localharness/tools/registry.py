@@ -1,6 +1,7 @@
 """ToolRegistry: scope resolution, Pydantic dispatch, and hook integration."""
 import difflib
 import functools
+import json
 import logging
 import time
 from collections.abc import Callable, Mapping
@@ -31,11 +32,22 @@ _MASK_REFUSAL = (
 )
 
 
+_WRITTEN_STUB_REFUSAL = (
+    "That is the stub of a body already written, not the body. Do not write it again: read the file, "
+    "or call tool_result_get for the body."
+)
+
+
 _MASK_UNCHECKED = "This result could not be checked for secrets, so it is withheld."
 
 
 def _refuse_a_written_mask(masker: "Masker") -> Callable:
+    """Refuse a masked value written back, and in any tool's argument the stub of a body already written."""
+    from localharness.core.artifacts import WRITTEN_STUB_PREFIX  # at module level this is a cycle
+
     def hook(*, name: str, arguments: dict[str, Any], **_: Any) -> None:
+        if f"{WRITTEN_STUB_PREFIX} — " in json.dumps(arguments, ensure_ascii=False, default=str):
+            raise ToolVetoed(_WRITTEN_STUB_REFUSAL)
         if name not in ("edit", "write", "bash_exec", "python_exec"):
             return
         try:

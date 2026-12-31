@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall
 
+import localharness.agent.context as context
 import localharness.core.artifacts as artifacts
 from localharness.agent.context import (
     _STUB_HINT_CHARS, _TOOL_STUB_PREFIX, APPROX_CHARS_PER_TOKEN, ContentStore, ContextManager, TokenCounter, _content_handle,
@@ -17,11 +21,13 @@ from localharness.agent.loop import Session
 from localharness.config.models import AgentConfig
 from localharness.core.artifacts import (
     CallRecord, is_picture_entry, look_closer, peek, stated_type, stub_head, stub_tail)
-from localharness.core.events import TYPES, ArtifactRef
+from localharness.core.events import TYPES, Action, ArtifactRef
 from localharness.core.masking import Masker
 from localharness.core.types import result_digest
 from localharness.tools.base import ToolResult
+from localharness.tools.builtin.cruncher_exec import UntrustedHandleError, bind_clean_origin_bodies
 from localharness.tools.builtin.read_tool import ReadTool, unnumbered
+from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
 from tests.conftest import FakeToolCall
 from tests.unit.artifact_support import (
     PNG, WHEN, ActTool, file_tools, loop_of, observe, observed, registry_of, store)
@@ -748,3 +754,249 @@ async def test_a_reads_path_is_shown_with_its_control_characters_escaped(bus, tm
     [entry] = content.stubbed
     assert stub.startswith(f"{_TOOL_STUB_PREFIX} — read a\\x1b[2Jb\\u200bc.csv") and entry.startswith("read a\\x1b[2Jb\\u200bc.csv")
     assert not {"\x1b", "\u200b"} & {*stub, *entry}
+
+
+# ---- a big body the task wrote ----
+
+BIG = "# Quarterly report\n\n## Summary\nSales rose in three of four regions.\n" + "A line of the body.\n" * 600 + (
+    "## Open questions\nThe west figures for March are not in yet.\n")
+WORDS = " ".join(BIG.split())
+WRITTEN = "[written body evicted"
+NOTE = "This text was written to the file; do not write it again."
+
+
+def _writes(folder: Path, n: int = 4, text: str = BIG, name: str = "report{}.md", **more) -> list[tuple[str, dict]]:
+    folder.mkdir(exist_ok=True)
+    return [("write", {"path": str(folder.resolve() / name.format(i)), "content": text, **more}) for i in range(n)]
+
+
+def _arguments(messages: list[dict]) -> list[dict]:
+    calls = [call if isinstance(call, dict) else call.model_dump() for m in messages for call in m.get("tool_calls") or ()]
+    return [json.loads(call["function"]["arguments"]) for call in calls]
+
+
+def _swapped(messages: list[dict]) -> list[bool]:
+    return [any(isinstance(v, str) and v.startswith(WRITTEN) for v in arguments.values()) for arguments in _arguments(messages)]
+
+
+def _modified(path: Path) -> str:
+    return f"modified {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC"
+
+
+@pytest.mark.parametrize("masker", [None, Masker()], ids=["calls-kept-as-objects", "calls-kept-as-dicts"])
+async def test_a_big_body_past_the_newest_three_is_its_stub_in_the_request_and_whole_in_history(bus, tmp_path, masker):
+    calls = _writes(tmp_path, purpose="Save the report")
+    loop, content = await _run(bus, *calls, masker=masker, max_context_tokens=1_000_000)
+    path, rid = Path(calls[0][1]["path"]), _content_handle(BIG)
+    entry = f"write {_shown(path)} — ~{len(BIG) // 4} tokens — call tool_result_get('{rid}')"
+    first, *rest = _arguments(loop._llm.sent[-1])
+    assert first.pop("content").split("\n") == [
+        f"{WRITTEN} — {entry} to restore the full body]",
+        f"text/markdown · {path.stat().st_size} bytes · 606 lines · {_modified(path)} · sha1 {rid} of the body written",
+        f"at {path}",
+        "summary (of the whole file):",
+        f"first: {WORDS[:200]}",
+        f"last: {WORDS[-200:]}",
+        f"{NOTE} {CLOSER_OF.format(rid)}"]
+    assert first == {"path": str(path), "purpose": "Save the report"}
+    assert rest == [arguments for _, arguments in calls[1:]]
+    assert content.stubbed == {entry: None}
+    assert _arguments(loop._llm.sent[-2]) == [arguments for _, arguments in calls[:3]]
+
+    history = loop.resume_state()[0]
+    assert _arguments(history) == [arguments for _, arguments in calls]
+    assert {type(call) for m in history for call in m.get("tool_calls") or ()} == {
+        ChatCompletionMessageToolCall if masker is None else dict}
+    actions = [e.tool_params["content"] for e in bus.history(event_types=[Action]) if e.action_type == "tool_call"]
+    assert actions == [BIG] * 4
+
+
+async def test_a_written_body_comes_back_by_its_handle_and_is_never_trusted(bus, tmp_path):
+    _, content = await _run(bus, *_writes(tmp_path), max_context_tokens=1_000_000)
+    rid = _content_handle(BIG)
+    assert (await ToolResultGetTool(content).run(id=rid)).output == BIG and content.origin(rid) == "untrusted"
+    with pytest.raises(UntrustedHandleError):
+        bind_clean_origin_bodies(content, [rid])
+
+
+async def _rewritten(bus, path: Path, call: tuple[str, dict], key: str, **kw) -> list[str]:
+    """The lines that stand for that call's big `key` once nothing protects it."""
+    loop, content = await _run(bus, call, **kw)
+    out = context._evict_written_bodies(loop.resume_state()[0], content, threshold_chars=600, keep_last=0, tools=TOOLS)
+    return _arguments(out)[0][key].split("\n")
+
+
+async def test_an_edits_and_an_appends_stub_count_the_whole_file_and_summarise_the_new_text(bus, tmp_path):
+    path = _file(tmp_path / "a.md", "one\ntwo\nthree\n")
+    for call, key, cover, lines in [
+        (("edit", {"path": str(path), "old_string": "two\n", "new_string": BIG}), "new_string", "the new text only", 608),
+        (("write", {"path": str(path), "content": BIG, "mode": "append"}), "content", "the appended text only", 1214),
+    ]:
+        head, facts, at, covers, first, last, _ = await _rewritten(bus, path, call, key)
+        assert head.startswith(f"{WRITTEN} — {call[0]} {_shown(path)} — ~{len(BIG) // 4} tokens")
+        assert facts.startswith(f"text/markdown · {path.stat().st_size} bytes · {lines} lines · modified")
+        assert (at, covers) == (f"at {path}", f"summary (of {cover}):")
+        assert (first, last) == (f"first: {WORDS[:200]}", f"last: {WORDS[-200:]}")
+
+
+@pytest.mark.parametrize("key", ["purpose", "content"])
+async def test_a_written_stub_names_the_path_whatever_argument_comes_first(bus, tmp_path, key):
+    path = tmp_path.resolve() / "a.md"
+    arguments = {"purpose": "Save it", "content": BIG, "path": str(path)}
+    ordered = {key: arguments.pop(key), **arguments}
+    [head, *_] = await _rewritten(bus, path, ("write", ordered), "content")
+    assert head.startswith(f"{WRITTEN} — write {_shown(path)} — ~")
+
+
+async def test_a_long_path_is_cut_on_the_first_line_and_whole_on_the_line_that_says_where(bus, tmp_path):
+    path = tmp_path.resolve() / ("a folder with a long name " * 4).strip() / "a.md"
+    head, _, at, *_ = await _rewritten(bus, path, ("write", {"path": str(path), "content": BIG}), "content")
+    assert head.startswith(f"{WRITTEN} — write {str(path)[:80]} — ~") and at == f"at {path}"
+
+
+async def test_a_written_stubs_path_is_shown_with_its_control_characters_escaped(bus, tmp_path, monkeypatch):
+    try:
+        _file(tmp_path / "a\x1b[2Jb\u200bc.md", "x")
+    except OSError:
+        pytest.skip("this filesystem takes no such name")
+    monkeypatch.chdir(tmp_path)
+    call = ("write", {"path": "a\x1b[2Jb\u200bc.md", "content": BIG})
+    loop, content = await _run(bus, call, *_writes(tmp_path / "b", 3), max_context_tokens=1_000_000)
+    stub, [entry] = _arguments(loop._llm.sent[-1])[0]["content"], content.stubbed
+    assert stub.startswith(f"{WRITTEN} — write a\\x1b[2Jb\\u200bc.md — ~") and entry.startswith("write a\\x1b[2Jb\\u200bc.md — ~")
+    assert stub.split("\n")[2] == f"at {tmp_path.resolve()}{os.sep}a\\x1b[2Jb\\u200bc.md"
+    assert not {"\x1b", "\u200b"} & {*stub, *entry}
+
+
+async def test_a_known_value_in_a_written_path_stays_masked(bus, tmp_path):
+    path = tmp_path / f"API_KEY={VALUE}" / "a.md"
+    lines = await _rewritten(bus, path, ("write", {"path": str(path), "content": BIG}), "content", masker=_masker(tmp_path))
+    assert path.exists() and lines[2].startswith("at ") and "[masked API_KEY" in lines[2] and VALUE not in "\n".join(lines)
+
+
+async def test_a_body_written_to_a_pictures_name_has_only_its_facts_its_path_and_the_sentence(bus, tmp_path):
+    path, rid = tmp_path.resolve() / "a.png", _content_handle(BIG)
+    lines = await _rewritten(bus, path, ("write", {"path": str(path), "content": BIG}), "content")
+    assert lines[1:] == [
+        f"image/png · {path.stat().st_size} bytes · {_modified(path)} · sha1 {rid} of the body written", f"at {path}", NOTE]
+
+
+async def test_a_body_written_through_an_editor_is_counted_itself_and_no_disk_is_read(bus, tmp_path):
+    path, rid = _file(tmp_path / "a.md", "stale\n" * 9), _content_handle(BIG)
+
+    async def saved(target, text=None):
+        path.unlink(missing_ok=True)  # a `stat` after this would fail
+        return "stale"
+
+    def wire(registry):
+        tool = next(t for t in registry.global_tools() if t.info().name == "write")
+        tool.file_read_hook = tool.file_write_hook = saved
+
+    lines = await _rewritten(bus, path, ("write", {"path": str(path), "content": BIG}), "content", wire=wire)
+    assert lines[1:4] == [f"text/markdown · {len(BIG)} bytes · 606 lines · sha1 {rid}, of the body written",
+                          f"at {path}", "summary (of the whole file):"]
+
+
+@SECRET
+async def test_a_secret_file_that_was_written_has_facts_and_no_words(bus, tmp_path, folder, settings):
+    path = tmp_path.resolve() / folder / "report.md"
+    loop, _ = await _run(bus, ("write", {"path": str(path), "content": BIG}), gate=_gate(settings=settings(path)))
+    assert len(_stamp(loop)["stub"]) == 3 and _stamp(loop)["stub"][2] == f"at {path}"
+
+
+async def test_a_file_written_with_no_gate_settings_has_no_words(bus, tmp_path):
+    loop, _ = await _run(bus, *_writes(tmp_path, 1), gate=_gate())
+    assert len(_stamp(loop)["stub"]) == 3
+
+
+@pytest.mark.parametrize("value", [VALUE, "sword\u200bfish-parade-1937"], ids=["plain", "zero-width"])
+async def test_a_known_value_across_the_cut_of_a_written_body_stays_masked(bus, tmp_path, value):
+    text = "x" * 188 + f" API_KEY={value}\n" + "a line\n" * 1_300
+    loop, _ = await _run(bus, *_writes(tmp_path, text=text), masker=_masker(tmp_path), max_context_tokens=1_000_000)
+    stub = _arguments(loop._llm.sent[-1])[0]["content"]
+    assert stub.startswith(WRITTEN) and stub.split("\n")[4].endswith("API_KEY=[ma") and "parade" not in stub
+
+
+async def _denying(*_a, **_k):
+    return GateOutcome(allowed=False, reason="not here")
+
+
+@pytest.mark.parametrize("calls,kw", [
+    (lambda folder: [("write", {"path": str(folder), "content": f"{BIG}{i}"}) for i in range(4)], {}),
+    (_writes, {"gate": SimpleNamespace(check=_denying, taint=None, run=None, settings=GateSettings())}),
+    (lambda folder: _writes(folder, text=BIG[:7_900]), {}),
+    (_writes, {"tool_evict_enabled": False}),
+], ids=["failed", "denied", "small", "eviction-off"])
+async def test_a_body_that_was_not_written_or_is_small_stays_whole_and_is_not_listed(bus, tmp_path, calls, kw):
+    calls = calls(tmp_path)
+    loop, content = await _run(bus, *calls, max_context_tokens=1_000_000, **kw)
+    assert _arguments(loop._llm.sent[-1]) == [arguments for _, arguments in calls] and content.stubbed == {}
+
+
+@pytest.mark.parametrize("said,swapped", [("On it.", True), ("<tool_call>x</tool_call>", False), ("<function=write>x</function>", False)])
+async def test_a_call_written_in_the_assistants_own_text_keeps_its_body(bus, tmp_path, said, swapped):
+    loop, content = await _run(bus, *_writes(tmp_path))
+    content.stubbed.clear()
+    loop._conversation = [{**m, "content": said} if m["role"] == "assistant" and m.get("tool_calls") else m for m in loop._conversation]
+    assert _swapped(await _packed(loop)) == [swapped, False, False, False] and bool(content.stubbed) == swapped
+
+
+async def test_a_written_stub_no_shorter_than_the_body_replaces_nothing(bus, tmp_path):
+    loop, content = await _run(bus, *_writes(tmp_path, 1, "x" * 600))
+    history = loop.resume_state()[0]
+    assert _stamp(loop)["stub"]
+    assert context._evict_written_bodies(history, content, threshold_chars=500, keep_last=0) == history and content.stubbed == {}
+
+
+async def test_only_the_old_big_one_of_two_calls_in_one_message_changes(bus, tmp_path):
+    small, big = _writes(tmp_path / "a", 1, "a small one\n")[0], _writes(tmp_path / "b", 1)[0]
+    later = _writes(tmp_path / "c", 3)
+    loop, _ = await _run(bus, [small, big], *later, max_context_tokens=1_000_000)
+    assert _swapped(loop._llm.sent[-1]) == [False, True, False, False, False]
+    assert _arguments(loop._llm.sent[-1])[0] == small[1]
+
+
+async def test_a_call_whose_stamp_does_not_say_it_succeeded_keeps_its_body(bus, tmp_path):
+    loop, content = await _run(bus, *_writes(tmp_path, 1))
+    call, answer = history = [m for m in loop.resume_state()[0] if m["role"] == "tool" or m.get("tool_calls")]
+    failed = [call, {**answer, "_lh": {"outcome": {**answer["_lh"]["outcome"], "ok": False}}}]
+    assert _swapped(context._evict_written_bodies(history, content, keep_last=0)) == [True]
+    assert context._evict_written_bodies(failed, content, keep_last=0) == failed
+
+
+async def test_a_call_is_judged_by_the_answer_right_after_it_when_ids_repeat(bus, tmp_path):
+    failed = ("write", {"path": str(tmp_path), "content": BIG})
+    loop, content = await _run(bus, failed, *_writes(tmp_path, 1), failed)
+    history = [{**m, **({"tool_call_id": "one"} if m["role"] == "tool" else {}),
+                **({"tool_calls": [{**m["tool_calls"][0].model_dump(), "id": "one"}]} if m.get("tool_calls") else {})}
+               for m in loop.resume_state()[0]]
+    assert _swapped(context._evict_written_bodies(history, content, keep_last=0)) == [False, True, False]
+
+
+async def test_a_call_with_half_a_character_in_another_argument_can_still_be_sent(bus, tmp_path):
+    loop, _ = await _run(bus, *_writes(tmp_path, purpose="Save \ud83d é"), max_context_tokens=1_000_000)
+    [raw, *_] = [c["function"]["arguments"] for m in loop._llm.sent[-1] for c in m.get("tool_calls") or () if isinstance(c, dict)]
+    assert "é" in raw and raw.encode() and json.loads(raw)["purpose"] == "Save \ud83d é"
+
+
+@pytest.mark.parametrize("full", [0.1, 0.55])
+async def test_the_written_pass_runs_at_any_fill_and_reads_no_disk(bus, tmp_path, full):
+    loop, _ = await _run(bus, *_writes(tmp_path))
+    before = await _packed(loop, full=full)
+    for path in tmp_path.glob("*.md"):
+        path.unlink()
+    assert _swapped(before) == [True, False, False, False] and _arguments(await _packed(loop, full=full)) == _arguments(before)
+
+
+async def test_a_write_answers_as_it_did_and_only_a_body_over_500_characters_is_in_the_stamp(bus, tmp_path):
+    [(_, small)], [(_, big)] = _writes(tmp_path, 1, "x" * 500), _writes(tmp_path / "b", 1, "x" * 501)
+    loop, _ = await _run(bus, ("write", small), ("write", big))
+    assert "stub" not in _stamp(loop) and _stamp(loop, 1)["stub"]
+    assert _results(loop.resume_state()[0]) == [f"Created {small['path']} (500 bytes)", f"Created {big['path']} (501 bytes)"]
+
+
+async def test_another_servers_tool_named_write_gets_no_stub(bus):
+    registry = await registry_of(ActTool("write", lambda: "ok"), plugin=None)
+    loop = loop_of(bus, registry, (("write", {"path": "a", "content": BIG}),))
+    await loop.run_turn("go")
+    assert _stamp(loop)["ok"] is True and "stub" not in _stamp(loop)
