@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 import urllib.error
 from types import SimpleNamespace
 from typing import Any
@@ -1032,16 +1033,17 @@ async def test_a_response_timeout_stays_llm_error(bus, sessions, sleeps, first, 
     assert loop.last_terminated_reason == "error"
 
 
-def _tokenize_failure(exc: Exception) -> ProviderConnectionError:
+def _tokenize_failure(exc: Exception, url: str = "http://127.0.0.1:9/tokenize") -> ProviderConnectionError:
     from localharness.agent.context import TokenCounter
     tc = TokenCounter(offline=True)
-    tc._tokenize_url = "http://127.0.0.1:9/tokenize"
+    tc._tokenize_url = url
     tc._last_post_error, tc._last_post_exc = f"{type(exc).__name__}: {exc}", exc
     return tc._tokenize_failure("count")
 
 
 async def test_a_token_count_response_timeout_stays_llm_error(bus, sessions, sleeps):
-    llm = _scripted([_tokenize_failure(TimeoutError("timed out")) for _ in range(2)], wait=None)
+    remote = "http://192.0.2.7:9/tokenize"
+    llm = _scripted([_tokenize_failure(TimeoutError("timed out"), remote) for _ in range(2)], wait=None)
     loop = _loop(llm, bus)
 
     await loop.run_turn("go")
@@ -1098,3 +1100,123 @@ async def test_a_500_and_a_401_stay_llm_error(bus, sessions, sleeps, status):
     assert [f.reason for f in _failed(bus)] == ["llm_error"]
     assert sessions[0].terminated_reason == "error"
     assert loop.last_terminated_reason == "error"
+
+
+# ---------------------------------------------------------------------------
+# A count the server took and did not answer
+# ---------------------------------------------------------------------------
+
+
+def _unanswered() -> ProviderConnectionError:
+    return _tokenize_failure(TimeoutError("timed out"))
+
+
+def _unanswered_builds(loop: AgentLoop, times: float = float("inf")) -> list[int]:
+    real, builds = loop._ctx.build_messages, []
+
+    async def build(*a: Any, **k: Any):
+        builds.append(1)
+        if len(builds) <= times:
+            raise _unanswered()
+        return await real(*a, **k)
+
+    loop._ctx.build_messages = build  # type: ignore[method-assign]
+    return builds
+
+
+def _unattended_on_unanswered(bus: Any, pair: FakePair, *, wait: float | None = 30.0,
+                              times: float = float("inf")) -> tuple[AgentLoop, list[int]]:
+    loop = _loop(_scripted([_answer("ok")], wait=wait), bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+    return loop, _unanswered_builds(loop, times)
+
+
+@pytest.mark.parametrize("wait", [30.0, None])
+async def test_at_the_terminal_an_unanswered_count_ends_the_turn_at_once(bus, sessions, sleeps, wait):
+    pair = FakePair()
+    loop = _loop(_scripted([_answer("never reached")], wait=wait), bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: False
+    builds = _unanswered_builds(loop)
+
+    summary = await loop.run_turn("go")
+
+    sentence = str(_unanswered())
+    assert "accepted the request and did not answer" in sentence
+    assert summary == sentence
+    assert [(f.reason, f.detail) for f in _failed(bus)] == [("llm_error", sentence)]
+    assert len(builds) == 1 and pair.calls == [] and sleeps == [] and _lost(bus) == []
+
+
+async def test_with_nobody_there_an_unanswered_count_is_asked_again_after_a_pause(bus, sessions, sleeps):
+    pair = FakePair()
+    loop, builds = _unattended_on_unanswered(bus, pair, times=1)
+
+    assert await loop.run_turn("go") == "ok"
+
+    assert sleeps == [0.37] and len(builds) == 2 and len(pair.calls) == 1 and _failed(bus) == []
+
+
+@pytest.mark.parametrize("wait, counts, pauses", [(30.0, 51, 50), (None, 2, 1)])
+async def test_a_turn_that_gives_up_on_an_unanswered_count_says_it_asked_again(
+    bus, sessions, sleeps, wait, counts, pauses
+):
+    loop, builds = _unattended_on_unanswered(bus, FakePair(), wait=wait)
+
+    summary = await loop.run_turn("go")
+
+    assert len(builds) == counts and sleeps == [0.37] * pauses
+    assert summary.endswith("This turn asked it more than once.") and "was lost" not in summary
+    assert [(f.reason, f.detail) for f in _failed(bus)] == [("llm_error", summary)]
+
+
+async def test_an_unanswered_count_past_the_time_limit_says_it_asked_again(bus, sessions, sleeps):
+    loop, builds = _unattended_on_unanswered(bus, FakePair())
+    loop._reconnect_bound = lambda session=None: 30.0 if len(builds) < 2 else 0.0  # type: ignore[method-assign]
+
+    summary = await loop.run_turn("go")
+
+    assert len(builds) == 2 and summary.endswith("This turn asked it more than once.")
+
+
+async def test_a_cancel_from_outside_during_a_blocked_count_ends_the_turn(bus, sessions, monkeypatch):
+    monkeypatch.setattr(client_mod, "_QUEUE_VISIBILITY_SECONDS", 0)
+    pair = FakePair()
+    loop = _loop(_scripted([_answer("never reached")]), bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: True
+    builds: list[int] = []
+
+    async def build(*_a: Any, **_k: Any):
+        builds.append(1)
+        phone = threading.Thread(target=running.call_soon_threadsafe, args=(task.cancel,))
+        phone.start()
+        phone.join()
+        raise _unanswered()
+
+    loop._ctx.build_messages = build  # type: ignore[method-assign]
+    running = asyncio.get_running_loop()
+    task = asyncio.ensure_future(loop.run_turn("go"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(builds) == 1 and pair.calls == []
+
+
+async def test_an_unanswered_count_after_a_reply_ends_the_turn_without_re_sending(bus, sessions, sleeps):
+    pair = FakePair()
+    llm = _scripted([_answer("ok")])
+    loop = _loop(llm, bus, server_recovery=lambda: pair)
+    loop._unattended_surface = lambda: False
+    real = loop._ctx._token_counter.count_messages
+
+    def count(*a: Any, **k: Any):
+        if llm.calls:
+            raise _unanswered()
+        return real(*a, **k)
+
+    loop._ctx._token_counter.count_messages = count  # type: ignore[method-assign]
+
+    summary = await loop.run_turn("go")
+
+    assert len(llm.calls) == 1 and pair.calls == [] and len(_failed(bus)) == 1
+    assert "ProviderUnansweredError" in summary and str(_unanswered()) in summary

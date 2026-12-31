@@ -497,6 +497,7 @@ _TRUNCATED_REPLY_NUDGE = (
 _GRACE_SECONDS = 60.0
 _MAX_RECONNECTS = 50
 _RECONNECTS_SPENT = f"The model server was lost {_MAX_RECONNECTS} times in this turn. Check the server, then send the task again."
+_ASKED_AGAIN = "This turn asked it more than once."
 _TOOL_CUT = ("Error: cancelled at the time limit of {minutes:g} min "
              "(permissions.budget.max_duration_minutes); the call may have partly run.")
 _SUMMARY_SECONDS = 45.0
@@ -3311,10 +3312,13 @@ class AgentLoop:
         """What a ProviderConnectionError does at either seam: (send the request again, the note the turn's ending gets otherwise)."""
         from localharness.provider import client as _client  # read at call time: tests patch it
 
+        unanswered = isinstance(exc, _client.ProviderUnansweredError)
+        unattended = getattr(self._live_turn and self._live_turn[1], "unattended", False)
+        if unanswered and not unattended:
+            return False, ""
         if session.connection_retry_used:
-            unattended = getattr(self._live_turn and self._live_turn[1], "unattended", False)
             if not unattended or self._reconnect_bound(session) <= 0:
-                return False, ""
+                return False, _ASKED_AGAIN if unanswered else ""
             session.reconnect_used = False
             self._forget_outages()
         if self._kill.is_killed():
@@ -3331,7 +3335,10 @@ class AgentLoop:
             return True, ""
         session.reconnects += 1
         if session.reconnects > _MAX_RECONNECTS:
-            return False, _RECONNECTS_SPENT
+            return False, _ASKED_AGAIN if unanswered else _RECONNECTS_SPENT
+        if unanswered:
+            # /models may answer at once, so this is where a cancel still unread in its socket lands
+            await asyncio.sleep(_client._QUEUE_VISIBILITY_SECONDS)
         session.reconnect_used = True
         session.connection_retry_used = True
         cfg = self._llm.config  # read now: a rebind since the loop was built is what the poll must use
