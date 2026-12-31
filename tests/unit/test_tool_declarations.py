@@ -36,7 +36,7 @@ OLD_MEMORY_TOOLS = frozenset({"memory_search", "memory_get"})
 
 DECLARATION = ("gate_family", "ingest", "host", "result_origin")
 
-EXPECTED: dict[str, tuple[str, str, str, str]] = {  # tool name -> DECLARATION values
+EXPECTED: dict[str, tuple[str | None, str, str, str]] = {  # tool name -> DECLARATION values
     "glob": ("allow", "none", "safe", "trusted"),
     "grep": ("allow", "none", "safe", "trusted"),
     "read": ("allow", "none", "safe", "trusted"),
@@ -55,11 +55,12 @@ EXPECTED: dict[str, tuple[str, str, str, str]] = {  # tool name -> DECLARATION v
     "web_fetch": ("network", "untrusted", "safe", "untrusted"),
     "web_page_query": ("network", "untrusted", "safe", "untrusted"),
     "git_read": ("allow", "none", "safe", "trusted"),
+    "export": (None, "none", "safe", "trusted"),
 }
 
 
 async def _builtin_schemas() -> dict[str, ToolSchema]:
-    """All 19 builtin schemas, offline. `register_builtin_tools` wires 15 — the memory verbs and
+    """Every builtin schema, offline. `register_builtin_tools` wires most — the memory verbs and
     tool_result_get only when handed a store, and their constructors merely keep it — and the
     four the start/subagent paths wire (git_read only with a boundary) are built directly with the
     smallest arguments."""
@@ -67,6 +68,7 @@ async def _builtin_schemas() -> dict[str, ToolSchema]:
     from localharness.tools.builtin import register_builtin_tools
     from localharness.tools.builtin.agent_tool import AgentTool
     from localharness.tools.builtin.cruncher_exec import CruncherExecTool
+    from localharness.tools.builtin.export_tool import ExportTool
     from localharness.tools.builtin.git_read_tool import GitReadTool
     from localharness.tools.registry import ToolRegistry
 
@@ -82,9 +84,9 @@ async def _builtin_schemas() -> dict[str, ToolSchema]:
         await registry.register(_mt, scope="global")
     tools = [*registry._tools["global"].values(),
              CruncherExecTool(seed={}), AgentTool(agent_runner=_runner),
-             GitReadTool(Path("."))]
+             GitReadTool(Path(".")), ExportTool(None, Path("."), lambda: None)]
     schemas = {tool.info().name: tool.info() for tool in tools}
-    assert len(tools) == len(schemas) == 18 and set(schemas) == set(EXPECTED), sorted(schemas)
+    assert len(tools) == len(schemas) == 19 and set(schemas) == set(EXPECTED), sorted(schemas)
     return schemas
 
 
@@ -280,9 +282,12 @@ def test_a_duck_typed_schema_cannot_smuggle_an_unknown_family():
 
 async def test_the_gate_and_the_declaration_agree_on_every_builtin():
     """Through the gate's real schema read (`tool_meta_from_schema`, what the loop calls on
-    `tool.info()`): every builtin lands in exactly the branch it declares."""
-    for name, schema in (await _builtin_schemas()).items():
-        assert _kind(name, tool_meta_from_schema(schema)) == schema.gate_family, name
+    `tool.info()`): every builtin lands in exactly the branch it declares, and `export`, the one that
+    declares none, in the ask an undeclared tool gets."""
+    schemas = await _builtin_schemas()
+    assert [name for name, schema in schemas.items() if schema.gate_family is None] == ["export"]
+    for name, schema in schemas.items():
+        assert _kind(name, tool_meta_from_schema(schema)) == (schema.gate_family or UNFAMILIAR_TOOL_KIND), name
     mcp = _mcp_schema()
     assert _kind(mcp.name, tool_meta_from_schema(mcp)) == "mcp"
 
