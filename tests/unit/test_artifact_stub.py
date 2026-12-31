@@ -123,6 +123,46 @@ async def test_a_known_value_across_the_cut_stays_masked(bus, tmp_path):
     assert "swordfish" not in output and first.endswith("API_KEY=[ma")
 
 
+SPLIT = ["swordfish\x1b[0m-parade-1937", "sword\u200bfish-parade-1937", "swordfish-par\0ade-1937"]
+
+
+async def _masked_output(bus, tmp_path, data: bytes, said: str = "Exported.") -> str:
+    masker = Masker()
+    masker.add_file(str(tmp_path / ".env"), "API_KEY=swordfish-parade-1937\n")
+
+    def act():
+        store(tmp_path, "image", data, "text/markdown")
+        return said
+
+    registry = await registry_of(ActTool("draw", act), held=TOOLS)
+    registry.set_masker(masker)
+    await loop_of(bus, registry, ("draw",)).run_turn("go")
+    return observed(bus).output
+
+
+@pytest.mark.parametrize("data", [
+    *(f"API_KEY={value} end\n".encode() for value in SPLIT),
+    "API_KEY=swordfish-parade-1937 end\n".encode("utf-16"),
+    "API_KEY=swordfish-parade-1937 end\n".encode("utf-16-le"),
+], ids=["escape", "zero-width", "nul", "utf-16", "utf-16-no-mark"])
+async def test_a_known_value_split_by_characters_nobody_sees_stays_masked_in_the_summary(bus, tmp_path, data):
+    output = await _masked_output(bus, tmp_path, data)
+    assert "parade" not in output and output.count("API_KEY=[masked API_KEY, 21 chars] end") == 2
+
+
+@pytest.mark.parametrize("value", SPLIT, ids=["escape", "zero-width", "nul"])
+async def test_a_known_value_split_by_characters_nobody_sees_stays_masked_in_the_tools_own_words(bus, tmp_path, value):
+    output = await _masked_output(bus, tmp_path, b"a line\n", f"Saved with\nAPI_KEY={value} end")
+    assert output.endswith("\nSaved with API_KEY=[masked API_KEY, 21 chars] end")
+
+
+async def test_a_key_block_split_by_characters_nobody_sees_is_folded_and_the_note_stays_one_line(bus, tmp_path):
+    key = "-----BEG\u200bIN X KEY-----\n" + "abcdefghijkl\n" * 5 + "-----END X KEY-----"
+    output = await _masked_output(bus, tmp_path, key.encode(), key)
+    assert "abcdefghijkl" not in output
+    assert output.split("\n")[-1] == "-----BEGIN X KEY----- [masked, 5 lines] -----END X KEY-----"
+
+
 async def test_the_line_count_is_the_files_own_when_the_masker_folds_a_block(bus, tmp_path):
     key = "-----BEGIN X KEY-----\n" + "abcdefghijkl\n" * 5 + "-----END X KEY-----\n"
     registry = await registry_of(ActTool("draw", _reports(tmp_path, key)), held=TOOLS)

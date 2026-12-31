@@ -15,7 +15,7 @@ from pathlib import Path
 
 from localharness.core.events import ARTIFACT_ID_RE, TYPES, ArtifactRef
 from localharness.core.private_files import ensure_private_dir, open_regular, private_opener
-from localharness.core.sanitize import one_line, visible_text
+from localharness.core.sanitize import one_line, sanitize_for_display, visible_text
 from localharness.plugins.api import CORE_PRODUCER, PLUGIN_NAME_RE
 
 log = logging.getLogger(__name__)
@@ -242,6 +242,11 @@ def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactR
     return ref
 
 
+def clean_then_mask(text: str, mask: Callable[[str], str]) -> str:
+    """Masked last: removing an invisible character can join the two halves of a secret."""
+    return mask(sanitize_for_display(text.replace("\r", " ")))
+
+
 def peek(text: str) -> tuple[str, str]:
     """The first and the last 200 characters, each as one clean line."""
     return one_line(text[:1000])[:200], one_line(text[-1000:])[-200:]
@@ -259,12 +264,12 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
 
 
 def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str] = str) -> list[str]:
-    """The facts, the path, and the summary of `text`: masked whole before the two lines are cut, and only with a `cover`."""
+    """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`."""
     lines = "" if text is None else f"{len(text.splitlines())} lines · "
     tail = [f"{lines}modified {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC",
             f"at {visible_text(path)}"]
     if text is not None and cover is not None:
-        first, last = peek(mask(text))
+        first, last = peek(clean_then_mask(text, mask))
         tail += [f"summary (of {cover}):", f"first: {first}", f"last: {last}"]
     return tail
 
