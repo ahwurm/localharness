@@ -230,6 +230,11 @@ const mk = (tag) => ({
   disabled: false, open: false, onclick: null,
   appendChild(n) { n.parent = this; this.children.push(n); return n; },
   replaceChildren(...ns) { this.children = []; ns.forEach((n) => this.appendChild(n)); },
+  replaceWith(n) {
+    const p = this.parent;
+    if (p) { p.children.splice(p.children.indexOf(this), 1, n); n.parent = p; }
+    this.parent = null;
+  },
   remove() {
     const p = this.parent;
     if (p) p.children.splice(p.children.indexOf(this), 1);
@@ -598,6 +603,28 @@ console.log(JSON.stringify({first, second: {imgs: imgs(), more: $("picmore").hid
     assert got["first"] == {"imgs": [tile(3), tile(2)], "more": False}
     assert got["second"] == {"imgs": [tile(3), tile(2), tile(1)], "more": True}
     assert got["asked"] == ["/api/artifacts", "/api/artifacts?before=art-20260930-142502-abcdef"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="no JS engine on this box")
+def test_a_gallery_picture_that_does_not_load_says_so_in_its_place(page, tmp_path):
+    got = _js(page, tmp_path, GALLERY_FETCH + """
+await loadPictures(false);
+$("picgrid").children[0].onerror();
+console.log(JSON.stringify($("picgrid").children.map((e) => [e.tagName, e.textContent, e.src || ""])));
+""")
+    assert got == [
+        ["div", "artifact art-20260930-142503-abcdef could not be delivered: it did not load", ""],
+        ["img", "", "/api/artifacts/image/art-20260930-142502-abcdef"]]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="no JS engine on this box")
+def test_an_empty_gallery_says_there_is_nothing_to_show(page, tmp_path):
+    got = _js(page, tmp_path, """
+globalThis.fetch = async () => ({json: async () => ({items: [], truncated: false})});
+await loadPictures(false);
+console.log(JSON.stringify($("picnote").textContent));
+""")
+    assert got == "no pictures to show"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="no JS engine on this box")

@@ -185,6 +185,7 @@
   .row.tool img.genimg { display:block; max-width:100%; border-radius:8px; margin-top:6px; }
   #picgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
   #picgrid img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  #picgrid .meta { overflow-wrap: anywhere; }  /* an id is one long word: it must not widen its column */
   #picview img { width: 100%; height: auto; }
 
   /* the markdown subset (answers + narration): quiet structure, phone-first */
@@ -1760,10 +1761,11 @@ const loadPage = async (older, gen) => {
   for (const it of d.items || []) {
     const img = el("img");
     img.loading = "lazy"; img.alt = ""; img.src = artUrl(it); img.onclick = () => openViewer(it);
+    img.onerror = () => img.replaceWith(el("div", "meta", `artifact ${it.id} could not be delivered: it did not load`));
     $("picgrid").appendChild(img); P.items.push(it); P.before = it.id;
   }
   $("picmore").hidden = !d.truncated;
-  $("picnote").textContent = P.items.length ? "" : "no pictures yet";
+  $("picnote").textContent = P.items.length ? "" : "no pictures to show";
 };
 $("picBtn").onclick = () => { $("drawer").close(); $("pics").showModal(); loadPictures(false); };
 $("picmore").onclick = () => loadPictures(true);
