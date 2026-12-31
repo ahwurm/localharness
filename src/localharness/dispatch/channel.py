@@ -1123,13 +1123,17 @@ class DispatchChannel(ChannelAdapter):
         except TimeoutError:
             return UNREADABLE
         dropped = counted and not self._owner_room()
-        try:
-            sent = await self._deliver(counted, conversation, lambda: asyncio.wait_for(
-                self._adapter.send_file(conversation, data, found.path.name, found.mime),
-                deadline - time.monotonic()), 0)
-        except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
-            log.error(f"{self.channel_id}_send_file_failed", error=repr(e))
-            sent = _UNDELIVERED
+
+        async def send() -> Any:
+            try:
+                return await asyncio.wait_for(
+                    self._adapter.send_file(conversation, data, found.path.name, found.mime),
+                    deadline - time.monotonic())
+            except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
+                log.error(f"{self.channel_id}_send_file_failed", error=repr(e))
+                return _UNDELIVERED
+
+        sent = await self._deliver(counted, conversation, send, 0)
         return UPLOAD_FAILED.format(size=format_size(len(data))) if sent is _UNDELIVERED and not dropped else None
 
     async def _say_undelivered(self, ref: ArtifactRef, why: str, counted: bool, conversation: Any,

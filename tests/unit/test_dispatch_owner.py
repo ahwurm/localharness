@@ -749,6 +749,21 @@ async def test_a_hung_sentence_to_the_owner_is_warned_and_spends_nothing(fake, t
         await ch.stop()
 
 
+async def test_a_failed_upload_to_the_owner_logs_the_upload_only(fake, tmp_path):
+    event, roots = _artifact_event(tmp_path)
+    ch = await _channel(fake, artifact_roots=roots)
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        ch._adapter.send_file = _refused
+        with capture_logs() as logs:
+            await ch.on_observation(event)
+        assert [e["event"] for e in logs] == ["discord_send_file_failed"]
+        assert ch._owner_sent == 1  # the sentence; the failed upload is refunded
+    finally:
+        await ch.stop()
+
+
 async def test_a_slow_owner_lookup_and_a_slow_upload_share_one_deadline(fake, tmp_path, monkeypatch):
     monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 1.2)
     event, roots = _artifact_event(tmp_path)
