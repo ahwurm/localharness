@@ -30,7 +30,7 @@ from localharness.cli.plugins_cmd import CONSENT, THIRD_PARTY_CONFIRM
 from localharness.config.loader import (
     AGENT_CORE_GLOBAL_ONLY_SECTIONS, AGENT_GLOBAL_ONLY_FIELDS, ASK_GLOBAL_ONLY_FIELDS, HARNESS_GLOBAL_ONLY_FIELDS,
 )
-from localharness.config.models import TaskFlowConfig
+from localharness.config.models import ContextConfig, TaskFlowConfig
 from localharness.config.plugin_sections import CORE_HARNESS_KEYS, global_only_paths
 from localharness.config.skills import MAX_ENTRIES, ORIGINS
 from localharness.config.trust import LAUNCH_KEYS, LAUNCH_MODEL_KEYS, LAUNCH_MODEL_KIND
@@ -256,6 +256,12 @@ def test_private_kept_bites():
         "kept in code, not listed in SECURITY.md: phone pairing (mobile/*, audit.jsonl)",
         "listed in SECURITY.md, not kept in code: phone pairing (mobile/*)"]
     assert check_private_kept("## Something else\n", kept)
+
+
+def test_the_context_page_and_the_setting_say_when_a_file_read_again_stays_whole():
+    said = "While the window is under half full, a file read again the same way stays whole."
+    assert said in _read("docs/architecture/context-and-memory.md")
+    assert said in ContextConfig.model_fields["tool_result_eviction"].description
 
 
 def test_the_docs_name_the_projects_run_folder():
