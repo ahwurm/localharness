@@ -1922,7 +1922,7 @@ class AgentLoop:
 
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
-        from localharness.core.artifacts import recording, stub_head
+        from localharness.core.artifacts import clean_then_mask, recording, stub_head
 
         with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's and untrusted
             lookup = getattr(self._tools, "lookup_tool", None)
@@ -1955,7 +1955,7 @@ class AgentLoop:
         if record.made and result.success:
             try:
                 entry, lines = await asyncio.to_thread(self._stub, record, session.resolved_tool_names or ())
-                note = one_line(result.output)
+                note = one_line(clean_then_mask(result.output, self._mask() or str))
                 if len(note) > Caps.FINDING:
                     note = note[:Caps.FINDING - 1] + "…"
                 result = result.model_copy(update={"output": "\n".join([*lines, *filter(None, [note])])})
