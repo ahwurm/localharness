@@ -1,5 +1,6 @@
 """ReadTool: Read file contents with line numbers."""
 import asyncio
+import re
 from collections.abc import Callable
 from itertools import accumulate, takewhile
 
@@ -76,6 +77,30 @@ def render_numbered(text: str, *, start: int = 0) -> str:
     model has read whole is byte-identical to its snapshot.
     """
     return "\n".join(f"{start + i + 1}\t{line}" for i, line in enumerate(text.splitlines()))
+
+
+_NUMBERED_RE = re.compile(r"^([0-9]+)\t")
+
+
+def unnumbered(result: ToolResult) -> tuple[str, str]:
+    """The file lines a `read` result shows, each with its newline and without its number, and the words for which lines those are.
+
+    The registry may have put its own lines above them, and may have cut the result again inside a row."""
+    rows = result.output.split("\n")
+    rows = rows[[bool(_NUMBERED_RE.match(row)) for row in rows].index(True):]
+    first = int(_NUMBERED_RE.match(rows[0])[1])
+    last, part = first + result.metadata["lines_returned"] - 1, False
+    if result.truncated:
+        closing = rows.pop()
+        if closing.startswith("... [output cut"):
+            half = rows.pop() if len(rows) > 1 else ""
+            part = len(rows) == 1 and not re.match(r"[0-9]|\[lines ", half)
+            last = max(int(m[1]) for row in rows if (m := _NUMBERED_RE.match(row)))
+        else:
+            part = closing.startswith("[line ")
+    whole = not result.truncated and (first, last) == (1, result.metadata["total_lines"])
+    cover = f"the start of line {first} only" if part else "the whole file" if whole else f"lines {first}-{last} only"
+    return "".join(_NUMBERED_RE.sub("", row) + "\n" for row in rows), cover
 
 
 class ReadTool(Tool):

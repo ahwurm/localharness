@@ -17,7 +17,7 @@ The window holds the system prompt, the tool schemas, the conversation, and room
 **Packing** (`ContextManager.build_messages`): runs on every request, in this order.
 
 1. **Web eviction** (`_evict_stale_web_results`), at 50% usage: all but the newest two `web_fetch` and `web_search` results become a stub naming the call. The model runs it again to re-read.
-2. **Eviction to handles** (`_evict_large_tool_results`), at 50%: results over a size threshold, except the newest three (fewer when those would take over a quarter of the window), become a stub with the tool, its first argument, an approximate token count, and a handle. The body moves to the `ContentStore`.
+2. **Eviction to handles** (`_evict_large_tool_results`): a result over a size threshold, past the newest three, becomes a stub and its body moves to the `ContentStore`. A file the model read gives way at any usage, unless the same call was made again. Every other result waits for 50%, when the newest three also give way if they would take over a quarter of the window. The stub names the tool, its first argument, an approximate token count, and a handle; a file's stub adds its type, size, line count, time, path, and first and last words.
 3. **Summary compaction** (`SummaryCompactionStage`), at 80%: the model summarizes the middle of the history, keeping the first 4 and last 8 messages, widening the span until usage lands at 60%. At most three summaries fire per turn. The summary replaces the old messages in the session's history and is written to `compact.md`.
 4. **Full compaction** (`FullAutoCompactStage`), at 95%: the same summarizer, keeping only the first message and the last two.
 5. **Emergency floor** (`_hard_truncate_to_budget`): if the request still does not fit, localharness drops the oldest user exchanges whole, then shrinks the largest bodies to head and tail. The final exchange is never emptied.
@@ -45,7 +45,7 @@ The window holds the system prompt, the tool schemas, the conversation, and room
 |---|---|---|
 | `agent.context.max_context_tokens` | 131072 | The window planned against; match the served window. |
 | `agent.context.compaction_threshold_pct` | 80.0 | Where summary compaction starts. |
-| `agent.context.tool_result_eviction` | true | Eviction of bulky results to handles. |
+| `agent.context.tool_result_eviction` | true | Eviction of bulky results to handles: a file the model read at any usage, every other result from 50%. |
 | `agent.memory.archival.enabled` | false | Archiving unused facts. |
 
 ## In the code
@@ -58,7 +58,7 @@ The window holds the system prompt, the tool schemas, the conversation, and room
 
 ## Questions
 
-**What happens when the context window fills up?** localharness evicts bulky tool results at 50% usage, summarizes old history at 80% by default, runs a heavier summary at 95%, and as a last resort drops the oldest exchanges.
+**What happens when the context window fills up?** localharness stubs big files the model read earlier at any usage, evicts other bulky tool results at 50%, summarizes old history at 80% by default, runs a heavier summary at 95%, and as a last resort drops the oldest exchanges.
 
 **Can the model get back an evicted tool result?** Yes: it calls `tool_result_get` with the handle in the stub. A web result has no handle, so it calls the web tool again.
 

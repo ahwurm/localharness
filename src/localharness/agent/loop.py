@@ -48,7 +48,7 @@ from localharness.core.private_files import open_regular
 from localharness.core.run_folder import SCRATCH_SENTENCE, end_kept_turn, kept_line, kept_names, note_written, told
 from localharness.core.sanitize import one_line, visible_text
 from localharness.agent.context import (
-    APPROX_CHARS_PER_TOKEN, fixed_tokens, floor_schemas, harness_floor, response_reserve)
+    APPROX_CHARS_PER_TOKEN, TOOL_EVICT_FLOOR_CHARS, fixed_tokens, floor_schemas, harness_floor, response_reserve)
 from localharness.agent.context import (
     BUDGET_NOTE_PREFIX, ActiveReferenceError, ActiveReferenceOverflow, repeats,
 )
@@ -204,6 +204,7 @@ def _tool_message(
     denied: bool = False,
     staged: bool = False,
     outside: bool = False,
+    stub: Collection[str] = (),
 ) -> Message:
     """A tool-role message stamped with a private outcome the model never sees.
 
@@ -221,6 +222,7 @@ def _tool_message(
             staged=staged,
             result=result_digest(content),
             **({"outside": True} if outside else {}),
+            **({"stub": list(stub)} if stub else {}),
         ))
     except Exception:  # noqa: BLE001 — unstamped is the safe direction
         log.debug("could not stamp tool message for %s", getattr(tool_call, "name", "?"))
@@ -1901,9 +1903,11 @@ class AgentLoop:
 
         return walk(node)
 
-    def _stub(self, record: CallRecord, tool_call: Any, result: ToolResult, held: Collection[str]) -> tuple[str, list[str]]:
-        """The index entry and the lines of what the call stored or loaded; `held` is what the agent was offered."""
+    def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
+              held: Collection[str]) -> tuple[str, list[str]]:
+        """The index entry and the lines of what the call stored or loaded, or for a `read` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
         from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail, with_handle
+        from localharness.tools.builtin.read_tool import unnumbered
         from localharness.tools.secret_files import is_secret
 
         mask, settings = self._mask() or str, getattr(self._gate, "settings", None)
@@ -1919,7 +1923,14 @@ class AgentLoop:
             text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
             cover = cover_of(path, "the whole file") if "read" in held else None
             return entry, [head, *stub_tail(path, text, cover, mask), *filter(None, [look_closer(held)])]
-        path, handle = Path(result.metadata["paths"][0]), result.metadata["doc_handle"]
+        path = Path(result.metadata["paths"][0])
+        if tool_call.name == "read":
+            text, cover = unnumbered(result)
+            hooked = getattr(tool, "file_read_hook", None) is not None
+            return "", ["" if cover == "the whole file" else cover.removesuffix(" only"), *stub_tail(
+                path, text, cover_of(path, cover), mask, of="text read",
+                lines=None if hooked else result.metadata["total_lines"], hooked=hooked)]
+        handle = result.metadata["doc_handle"]
         if (body := self._ctx._content_store.get(handle)) is None:
             raise LookupError(f"the store holds no {handle}")
         _, entry = stub_head(what=f"load_document {visible_text(path)}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
@@ -1934,9 +1945,11 @@ class AgentLoop:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and add the stub of what it stored or loaded."""
         from localharness.core.artifacts import clean_then_mask, recording, stub_head
 
+        tool = None
         with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's and untrusted
             lookup = getattr(self._tools, "lookup_tool", None)
-            schema = lookup(tool_call.name, self._config.name, self._config.division or "", self._config.tools).info()
+            tool = lookup(tool_call.name, self._config.name, self._config.division or "", self._config.tools)
+            schema = tool.info()
             record.producer, record.untrusted = schema.source_plugin or CORE_PRODUCER, ingests_untrusted(schema)
         if schema_of := getattr(self._tools, "schema_of", None):  # test fakes may lack it
             self.fetched |= fetches(schema_of(tool_call.name), tool_call.arguments)
@@ -1962,9 +1975,14 @@ class AgentLoop:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
         self._note_paths(session, tool_call, result.metadata)
-        if (record.made or tool_call.name == "load_document") and result.success:
+        if (record.made or tool_call.name in ("read", "load_document")) and result.success and (
+                tool_call.name != "read" or len(result.output) > TOOL_EVICT_FLOOR_CHARS):
             try:
-                entry, lines = await asyncio.to_thread(self._stub, record, tool_call, result, session.resolved_tool_names or ())
+                entry, lines = await asyncio.to_thread(
+                    self._stub, record, tool, tool_call, result, session.resolved_tool_names or ())
+                if not entry:
+                    record.stub = lines
+                    return result
                 if record.made:
                     note = one_line(clean_then_mask(result.output, self._mask() or str))
                     if len(note) > Caps.FINDING:
@@ -3205,7 +3223,7 @@ class AgentLoop:
                     result_content = "No tool registry available."
                     is_error = True
 
-                session.push(_tool_message(tool_call, result_content, ok=not is_error, outside=outside))
+                session.push(_tool_message(tool_call, result_content, ok=not is_error, outside=outside, stub=record.stub))
 
                 await self._bus.publish(Observation(
                     agent_id=session.agent_id,
@@ -4054,15 +4072,16 @@ class AgentLoop:
             self._mark_instruction_calls(tool_call)
             result_content = ""
             success = outside = False
+            record = CallRecord()
             if self._tools is not None:
                 try:
-                    result = await self._dispatch_tool(session, tool_call, CallRecord())
+                    result = await self._dispatch_tool(session, tool_call, record)
                     result_content = result.output
                     success = result.success
                     outside = bool(result.metadata.get("outside"))
                 except Exception as exc:
                     result_content = self._masked(f"Error: {exc}")
-            session.push(_tool_message(tool_call, result_content, ok=success, outside=outside))
+            session.push(_tool_message(tool_call, result_content, ok=success, outside=outside, stub=record.stub))
             executed += 1
 
         return StepResult(

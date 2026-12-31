@@ -868,3 +868,29 @@ async def test_a_loaded_document_the_emergency_floor_drops_is_in_the_note_of_tha
     built, budget = await small.build_messages([*history, {"role": "user", "content": _PROSE * 260}])
     assert not any(m["role"] == "tool" for m in built) and budget.usage_fraction <= 1.0
     assert entry in built[-1]["content"].rpartition("\n\n")[2]
+
+
+async def test_two_reads_of_one_file_are_two_entries_each_with_its_lines(bus, tmp_path):
+    path = (tmp_path / "notes.md").resolve()
+    path.write_text("a line of notes\n" * 1_400)
+    history, store, _ = await _session(
+        bus, ("read", {"path": str(path), "limit": 600}), ("read", {"path": str(path), "offset": 601, "limit": 700}))
+    out, n = _evict_large_tool_results(history, store, keep_last=0, only_stubbed=True)
+    first, second = (m["content"] for m in history if m["role"] == "tool")
+    entries = [f"read {str(path)[:_STUB_HINT_CHARS]} lines {lines} — ~{len(body) // 4} tokens — "
+               f"call tool_result_get('{_content_handle(body)}')"
+               for lines, body in (("1-600", first), ("601-1300", second))]
+    assert n == 2 and list(store.stubbed) == entries
+    assert _out_of_view_note(store.stubbed, out, 100_000) == (
+        f"[out of view: 2 stubbed earlier in this session — {'; '.join(entries)}.{LAST}")
+
+
+@pytest.mark.parametrize("tool", ["read", "bash_exec"])
+def test_a_result_with_no_stub_leaves_one_line_and_only_from_half_full(tool):
+    store, body = ContentStore(), _big_body(0)
+    msgs = _exchange("c0", body, tool=tool)
+    assert _evict_large_tool_results(msgs, store, keep_last=0, only_stubbed=True, tools=("read", "chunk")) == (msgs, 0)
+    assert store.stubbed == {}
+    out, n = _evict_large_tool_results(msgs, store, keep_last=0, tools=("read", "chunk"))
+    entry = f"{tool} /f/c0 — ~{len(body) // 4} tokens — call tool_result_get('{_content_handle(body)}')"
+    assert n == 1 and out[1]["content"] == f"{_TOOL_STUB_PREFIX} — {entry} to restore the full body]"
