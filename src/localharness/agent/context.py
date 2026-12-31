@@ -723,9 +723,7 @@ def _evict_large_tool_results(
     `pinned_call_ids` (#134) are results the model restored THIS turn: they are SKIPPED, never
     evicted — but they still count toward the keep-last window, so a pin costs exactly its own
     eviction and never pushes another body into protection (non-pinned bodies evict first).
-    A `read` whose stamp carries a `stub` gets those lines under its first line, and what `tools`, the
-    ones offered in this request, can do with it; it stays whole when that is no shorter. With
-    `only_stubbed` no other result is touched, and a call that repeats an earlier stale one stays whole.
+    With `only_stubbed` only a `read` whose stamp has a `stub` gives way, and a repeat of an earlier stale call stays whole.
     Returns (new list, evicted count); input messages are never mutated. Deterministic:
     same input -> same stubs (same id), so the prompt stays prefix-cache stable.
     Each stub's entry goes into the store's index as out of view, and so does an artifact whose own stub is evicted.
@@ -2532,9 +2530,8 @@ class ContextManager:
 
         # Generalized large-tool-result eviction: any bulky non-web result body is moved to
         # the ContentStore (deterministic content-hash id) and replaced with a restorable
-        # stub the model can re-pull via tool_result_get. Under the threshold only a file's
-        # own stub is used. A big body the model wrote gives way at any usage. Skipped if no
-        # store wired or the toggle is off.
+        # stub the model can re-pull via tool_result_get. Skipped if no store wired or the
+        # toggle is off.
         if self._tool_evict_enabled and self._eviction_store is not None:
             half_full = evict_check.usage_fraction >= TOOL_EVICT_USAGE_FRACTION
             offered = {t.name for t in tool_schemas or ()}
