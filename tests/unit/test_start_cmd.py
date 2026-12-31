@@ -2548,6 +2548,29 @@ async def test_hard_fail_in_resource_window_closes_store(tmp_path, monkeypatch):
                 await real_close(s)  # hang-safety on a RED run: reap the leaked worker thread
 
 
+async def test_start_on_a_silent_server_says_so_and_exits(tmp_path, monkeypatch):
+    import typer
+    from localharness.cli.start_cmd import _start_async
+    from localharness.provider.client import ProviderUnansweredError
+
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    printed = _capture_err_console(monkeypatch)
+    sentence = "The model server at http://localhost:11434/tokenize accepted the request and did not answer"
+
+    class _SilentTokenCounter:
+        def __init__(self, *a, **k):
+            raise ProviderUnansweredError(sentence)
+    monkeypatch.setattr("localharness.agent.context.TokenCounter", _SilentTokenCounter)
+
+    with pytest.raises(typer.Exit) as ei:
+        await _start_async(None, False, False, str(tmp_path))
+
+    out = "\n".join(printed)
+    assert ei.value.exit_code == 1
+    assert sentence in out and "Error:" in out
+    assert "exposes an exact tokenizer" not in out and "localharness doctor" not in out
+
+
 async def test_ordered_shutdown_closes_every_llm_client_it_opened(tmp_path, monkeypatch):
     """#154: the ordered shutdown closed MCP, the gates and the store but never the LLM client —
     so every session leaked its httpx pool, and the startup capability probe leaked a second one.

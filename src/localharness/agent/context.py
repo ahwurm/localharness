@@ -848,8 +848,9 @@ class TokenCounter:
     is serial and model-bottlenecked, so a ~9ms round-trip is acceptable — and is probed once
     at construction. A runtime KNOWN to serve /tokenize (vllm/llamacpp) that is unreachable is
     a HARD error (doctor's check 5c reports the same); an UNKNOWN runtime degrades to labeled
-    approximate rather than blocking `start` (#8's leniency for the ambiguous case). Counts
-    are content-hash cached.
+    approximate rather than blocking `start` (#8's leniency for the ambiguous case), unless it is
+    local, took the request and stayed silent, which settles nothing and raises. Counts are
+    content-hash cached.
 
     count_messages is MESSAGE-LEVEL exact on both live runtimes (verified == the real call's
     usage.prompt_tokens, tools block included): vLLM applies the chat template server-side
@@ -913,7 +914,8 @@ class TokenCounter:
         and are wrong for a different model). Called at construction AND after a REPL /model
         swap so mid-session counting tracks the live model, not the construction-time one (#25).
         Same fail-loud contract as construction: a KNOWN exact runtime (vllm/llamacpp) whose
-        /tokenize is unreachable raises; an unknown runtime degrades to labeled approximate.
+        /tokenize is unreachable raises; an unknown runtime degrades to labeled approximate, except
+        that a local server which stays silent raises.
         Exception-safe (#30): a failed re-probe RESTORES the prior binding before re-raising, so
         the counter is never left _mode=live + _tokenize_url=None — the half-set state that made
         count() raise on EVERY later turn (a bricked session the caller reported as a clean swap)."""
@@ -1001,6 +1003,8 @@ class TokenCounter:
                     is not None
                 )
                 if not self._messages_exact:
+                    if self._unanswered():
+                        raise self._tokenize_failure("message-level tokenize")
                     log.warning(
                         "TokenCounter: %s answers /tokenize but not message-level counting "
                         "(vLLM messages-mode / llama.cpp /apply-template) — content counts "
@@ -1009,6 +1013,8 @@ class TokenCounter:
                         self._mode,
                     )
                 break  # exact mode locked onto the shape the server actually speaks
+            if self._unanswered():
+                raise self._tokenize_failure("/tokenize call")
         else:
             # No exact source answered. A runtime we KNOW serves /tokenize (vllm/llamacpp)
             # being unreachable is a HARD error — exact counting is required and doctor

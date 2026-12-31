@@ -49,6 +49,7 @@ from localharness.core.events import (
 from localharness.core.interrupt import sigint_cancels
 from localharness.core.run_folder import is_private
 from localharness.orchestrator.task_flow.verbs import clear_line, mid_turn, render, task_command, task_read, turn_end
+from localharness.provider.client import ProviderUnansweredError
 from localharness.provider.runtimes import RUNTIMES, row_of
 from localharness.provider.server import key_destination
 
@@ -3264,6 +3265,9 @@ class OrchestratorREPL:
             except Exception as exc:  # noqa: BLE001 — never let a counter refresh strand a done swap
                 log.warning("TokenCounter rebind after /model swap failed: %s", exc)
                 notes.append(
+                    "token counting still uses the previous model (the server has not answered, "
+                    "probably still loading): switch to another model and back, or restart localharness"
+                    if isinstance(exc, ProviderUnansweredError) else
                     "token counting could not rebind and still uses the previous "
                     "model, so counts may not match — re-run /model to retry"
                 )

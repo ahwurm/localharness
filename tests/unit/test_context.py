@@ -196,8 +196,8 @@ def _patch_urlopen(monkeypatch, handler):
     _patch_open(monkeypatch, fake_urlopen)
 
 
-def _patch_slow_server(monkeypatch, answers_at=float("inf")):
-    """A server that takes every POST and answers none before `answers_at`, on a fake clock."""
+def _patch_slow_server(monkeypatch, answers_at=float("inf"), silent=lambda req: False):
+    """A server that takes every POST, answers none before `answers_at` and no `silent` one, on a fake clock."""
     from types import SimpleNamespace
     from localharness.agent import context as ctxmod
 
@@ -209,8 +209,8 @@ def _patch_slow_server(monkeypatch, answers_at=float("inf")):
         def read(self): return b'{"count": 3, "tokens": [1, 2, 3], "prompt": "p"}'
 
     def fake_urlopen(req, timeout=0):
-        posts.append((req.full_url, timeout))
-        if now[0] + timeout < answers_at:
+        posts.append((req.full_url, timeout, req.data))
+        if silent(req) or now[0] + timeout < answers_at:
             now[0] += timeout
             raise TimeoutError("timed out")
         now[0] = max(now[0], answers_at)
@@ -232,7 +232,7 @@ def test_a_count_on_a_local_server_waits_until_it_answers(monkeypatch, answers_a
     tc = _vllm_counter(monkeypatch)
     posts = _patch_slow_server(monkeypatch, answers_at)
     assert tc.count("a load is under way") == 3
-    assert [t for _, t in posts] == [30.0] * tries
+    assert [t for _, t, _ in posts] == [30.0] * tries
 
 
 @pytest.mark.parametrize("wait, tries", [(90.0, 3), (60.0, 2)])
@@ -251,7 +251,7 @@ def test_a_count_nobody_answers_says_the_server_took_it(monkeypatch, wait, tries
         f"try again. If it happens again, check the server."
     )
     assert isinstance(ei.value.cause, TimeoutError)
-    assert [t for _, t in posts] == [30.0] * tries
+    assert [t for _, t, _ in posts] == [30.0] * tries
 
 
 @pytest.mark.parametrize("failure, error, words", [
@@ -310,7 +310,7 @@ def test_a_count_on_a_remote_server_gets_one_try_of_ten_seconds(monkeypatch):
     with pytest.raises(ProviderConnectionError, match="may have been stopped") as ei:
         tc.count("fresh text")
     assert type(ei.value) is ProviderConnectionError
-    assert [t for _, t in posts] == [10.0]
+    assert [t for _, t, _ in posts] == [10.0]
 
 
 @pytest.mark.parametrize("answers_at, left", [(80, 10.0), (89.5, 1.0)])
@@ -321,8 +321,41 @@ def test_both_posts_of_a_llamacpp_message_count_share_one_wait(monkeypatch, answ
     tc = TokenCounter(base_url="http://localhost:8080/v1", model="qwen", provider_type="llamacpp")
     posts = _patch_slow_server(monkeypatch, answers_at)
     assert tc.count_messages([{"role": "user", "content": "hi"}]) == 3
-    assert [(url.rsplit("/", 1)[1], t) for url, t in posts] == (
+    assert [(url.rsplit("/", 1)[1], t) for url, t, _ in posts] == (
         [("apply-template", 30.0)] * 3 + [("tokenize", left)])
+
+
+@pytest.mark.parametrize("ptype, key", [("vllm", b'"prompt"'), ("llamacpp", b'"content"'), ("openai", b'"prompt"')])
+def test_a_silent_local_server_settles_nothing_at_construction(monkeypatch, caplog, ptype, key):
+    from localharness.agent.context import TokenCounter
+    from localharness.provider.client import ProviderUnansweredError
+
+    posts = _patch_slow_server(monkeypatch)
+    with pytest.raises(ProviderUnansweredError, match="accepted the request and did not answer"):
+        TokenCounter(base_url="http://localhost:8000/v1", model="qwen", provider_type=ptype)
+    assert [t for _, t, _ in posts] == [30.0] * 3
+    assert all(key in body for _, _, body in posts)
+    assert "APPROXIMATE" not in caplog.text
+
+
+def test_a_silent_message_probe_shares_the_wait_and_settles_nothing(monkeypatch, caplog):
+    from localharness.agent.context import TokenCounter
+    from localharness.provider.client import ProviderUnansweredError
+
+    posts = _patch_slow_server(monkeypatch, 80, silent=lambda req: b'"messages"' in req.data)
+    with pytest.raises(ProviderUnansweredError):
+        TokenCounter(base_url="http://localhost:8000/v1", model="qwen", provider_type="vllm")
+    assert [t for _, t, _ in posts] == [30.0] * 3 + [10.0]
+    assert "message-level" not in caplog.text
+
+
+def test_a_silent_remote_server_of_an_unknown_type_still_counts_approximately(monkeypatch):
+    from localharness.agent.context import TokenCounter
+
+    posts = _patch_slow_server(monkeypatch)
+    tc = TokenCounter(base_url="http://192.0.2.7:8000/v1", model="qwen", provider_type="openai")
+    assert tc.approximate
+    assert [t for _, t, _ in posts] == [10.0, 10.0]
 
 
 def test_token_counter_vllm_ok_uses_exact_no_warning(monkeypatch, caplog):
@@ -1948,6 +1981,18 @@ def test_rebind_failure_restores_prior_binding_and_count_survives(monkeypatch):
     # The #30 symptom was count() raising on EVERY later turn. The restored exact binding answers.
     monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 5)
     assert tc.count("a later turn") == 5
+
+
+def test_a_rebind_that_meets_silence_keeps_the_previous_binding(monkeypatch):
+    from localharness.provider.client import ProviderUnansweredError
+
+    tc = _vllm_counter(monkeypatch)
+    _patch_slow_server(monkeypatch)
+    with pytest.raises(ProviderUnansweredError):
+        tc.rebind(base_url="http://localhost:8000/v1", model="model-b", provider_type="vllm")
+    assert (tc._model, tc._mode, tc._messages_exact) == ("qwen", "vllm", True)
+    _patch_vllm_server(monkeypatch, [])
+    assert tc.count("a later turn") == 3
 
 
 # --- #31: served-window probe (id-matched, never raises) feeds the /model budget refit --- #
