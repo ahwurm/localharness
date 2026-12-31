@@ -278,7 +278,7 @@ async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | No
             schemas = [*schemas, skill_schema()]
     except Exception:  # noqa: BLE001 — the loop's own count degrades the same way: no schemas
         schemas = []
-    # agent and task register after this count and the slash form is the longer one: over-prices, never under
+    # LATE_TOOLS register after this count and the slash form is the longer one: over-prices, never under
     held = {s.name for s in schemas} | LATE_TOOLS | ({"skill"} if skills else set())
     index = render_index(root, machine_dir, held, config_dir_flag, slash=True,
                          scratch=RunFolder(machine_dir / "run" / ("0" * 12)).scratch) if machine_dir is not None else ""
