@@ -9,6 +9,7 @@ names one immutable file, so it is cached as immutable.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 from pathlib import Path
@@ -19,6 +20,7 @@ import pytest
 from localharness.channels.mobile import auth
 from localharness.channels.mobile import server as server_mod
 from localharness.channels.mobile.protocol import PROTOCOL_VERSION
+from localharness.core import artifacts
 from localharness.core.artifacts import (
     MAX_ARTIFACT_BYTES,
     artifact_root,
@@ -38,6 +40,14 @@ IMMUTABLE = "private, max-age=31536000, immutable"
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
 WEBP = b"RIFF\x04\x00\x00\x00WEBP"
 CSV = b"name,count\nparser,2\n"
+
+
+async def test_the_status_map_has_a_row_for_each_reason_the_resolver_raises_and_no_other():
+    """A reason with no row is a KeyError in the route."""
+    tree = ast.parse(Path(artifacts.__file__).read_text(encoding="utf-8"))
+    raised = {getattr(artifacts, call.args[0].id) for call in ast.walk(tree)
+              if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "ArtifactRefused"}
+    assert set(server_mod.ARTIFACT_STATUS) == raised
 
 
 async def _served(tmp_path):
