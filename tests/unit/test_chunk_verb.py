@@ -1,9 +1,12 @@
 """J3 chunk verb (R7/R8) — lossless split + sticky origin taint, including across the grant boundary."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from localharness.agent.context import ContentStore
+from localharness.agent.context import ContentStore, _content_handle, _evict_large_tool_results
+from localharness.core.masking import Masker
 from localharness.tools.builtin import bind_agent_store_tools, register_builtin_tools
 from localharness.tools.builtin.chunk_tool import ChunkTool, split_lossless
 from localharness.tools.registry import ToolRegistry
@@ -107,3 +110,55 @@ async def test_chunk_is_a_store_backed_verb_rebound_per_agent():
     store = ContentStore()
     bind_agent_store_tools(reg, store)
     assert reg._tools["global"]["chunk"]._store is store
+
+
+async def _listed(body: str, max_chars: int = 12_000, store: ContentStore | None = None) -> tuple[list[str], list[str]]:
+    """(the list's lines, the pieces' handles) of one chunk of `body`."""
+    store = store or ContentStore()
+    result = await ChunkTool(store).run(id=store.put(body), max_chars=max_chars)
+    return [line for line in result.output.split("\n") if line.startswith("  piece ")], result.metadata["chunk_handles"]
+
+
+async def test_each_line_says_how_its_piece_begins():
+    body = "# Quarterly report\n\n" + "A line of the body.\n" * 40 + "\n\n  \n## Open questions\nThe west figures are not in yet.\n"
+    lines, handles = await _listed(body, 840)
+    pieces = split_lossless(body, 840)
+    assert len(pieces) == 2 and pieces[1].startswith("\n"), "premise: the second piece opens with blank lines"
+    assert lines == [f"  piece 0: {handles[0]}  (~{len(pieces[0])} chars) begins: # Quarterly report",
+                     f"  piece 1: {handles[1]}  (~{len(pieces[1])} chars) begins: ## Open questions"]
+
+
+@pytest.mark.parametrize("body,begins", [
+    ("x" * 81 + "\nnext\n", " begins: " + "x" * 80),
+    ("\x1b[2J \x07\n\u200b\n\x1b[31mre\u200bd\x1b[0m\t\tline\r\nnext\n", " begins: red line"),
+    (" \n\t\n\u200b\n", ""),
+], ids=["long", "control-characters", "only-blank-lines"])
+async def test_how_a_piece_begins_is_one_clean_line_of_at_most_80_characters(body, begins):
+    [line], [handle] = await _listed(body)
+    assert line == f"  piece 0: {handle}  (~{len(body)} chars){begins}"
+
+
+@pytest.mark.parametrize("granted", [False, True], ids=["own", "granted"])
+async def test_a_known_value_split_by_a_character_nobody_sees_stays_masked_in_the_list(granted):
+    masker = Masker()
+    masker.add_file(".env", "API_KEY=swordfish-parade-1937\n")
+    store = ContentStore(mask=masker.text)
+    body = "x" * 60 + " API_KEY=sword\u200bfish-parade-1937\n"
+    if granted:
+        store = ContentStore(parent=store, granted=frozenset({store.put(body)}))
+    [line], _ = await _listed(body, store=store)
+    assert line.endswith(" begins: " + "x" * 60 + " API_KEY=[masked API") and "fish" not in line and "parade" not in line
+
+
+async def test_an_evicted_list_is_untrusted_while_the_pieces_of_a_trusted_body_stay_trusted():
+    reg, store = ToolRegistry(), ContentStore()
+    await register_builtin_tools(reg)
+    h = store.put("A line of the body.\n" * 200)
+    result = await ChunkTool(store).run(id=h, max_chars=100)
+    call = {"id": "c0", "type": "function", "function": {"name": "chunk", "arguments": json.dumps({"id": h})}}
+    _, n = _evict_large_tool_results(
+        [{"role": "assistant", "content": "", "tool_calls": [call]},
+         {"role": "tool", "tool_call_id": "c0", "content": result.output}],
+        store, threshold_chars=1_000, keep_last=0, result_origin=reg.result_origin)
+    assert n == 1 and store.origin(_content_handle(result.output)) == "untrusted"
+    assert {store.origin(piece) for piece in result.metadata["chunk_handles"]} == {"trusted"}
