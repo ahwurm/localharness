@@ -1766,6 +1766,12 @@ async def test_the_link_of_a_file_under_an_awkward_folder_name_turns_back_into_i
     assert _file_of(str(link.content.uri)) == path
 
 
+async def test_the_links_type_and_size_are_the_stored_files_not_the_tags(tmp_path):
+    ref, _ = _csv(tmp_path)
+    _, link = await _sent(tmp_path, ref.model_copy(update={"size": 1, "mime": "text/markdown"}), core_roots(tmp_path))
+    assert (link.content.mime_type, link.content.size) == ("text/csv", len(ROWS))
+
+
 async def test_a_picture_with_no_digest_gets_a_link_with_no_meta(tmp_path):
     ref, _ = store(tmp_path, "core")
     _, link = await _sent(tmp_path, ref.model_copy(update={"digest": None}), core_roots(tmp_path))
