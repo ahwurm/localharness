@@ -4,6 +4,11 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Added
+- With the browser plugin on, the web researcher and the search verifier also have `browser_search`, which reads Bing in the headless browser (about 10 to 15 s), so search does not rest on one route. `web_search` is unchanged.
+
 ## [0.41.4] — 2026-12-31
 
 Two fixes for a local model server that is still loading a model: a token count now waits for it where it ended the turn, and the context budget is no longer fitted to a model that is still warming up.

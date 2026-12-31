@@ -1,4 +1,4 @@
-"""The browser plugin: browser_fetch, the browser_open, click, type and scroll session tools, the signed-in `browser` commands, the Chromium download and its doctor rows.
+"""The browser plugin: browser_fetch, browser_search, the browser_open, click, type and scroll session tools, the signed-in `browser` commands, the Chromium download and its doctor rows.
 
 Off by default. plugins/builtin.py imports this module for every `--help`, `doctor` and `plugins list`,
 so it imports only pydantic and the plugin API; playwright, the tool and the runtime are imported
@@ -363,7 +363,7 @@ def _reader_row(ctx: PluginContext, folder: Path, g, first: bool) -> Check:
 
 
 class BrowserPlugin(Plugin):
-    """reads JavaScript-rendered pages through a sandboxed headless Chromium, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make"""
+    """reads JavaScript-rendered pages through a sandboxed headless Chromium, searches Bing with it, clicks through them anonymously, and lets one agent read your own account's pages through a sign-in you make"""
 
     manifest = PluginManifest(
         name="browser", version="0.1.0", kind="tools", enabled_by_default=False, requires_extra="browser",
@@ -372,7 +372,7 @@ class BrowserPlugin(Plugin):
         setup_action="Download Playwright's headless Chromium now? About 100 MB from Playwright's CDN; "
                      "it runs as a program on this machine (sandboxed by default).",
         setup_help=setup_help(), agent_prompt=BROWSER_AGENT_PROMPT,
-        next_steps="browser_fetch reads pages that need JavaScript, and browser_open, click, type and scroll "
+        next_steps="browser_fetch reads pages that need JavaScript, browser_search searches Bing, and browser_open, click, type and scroll "
                    "let the web researcher click through them anonymously, once Chromium is downloaded and "
                    "`localharness doctor` shows every browser row passing; `localharness plugins enable "
                    "browser` does the download.",
@@ -390,15 +390,17 @@ class BrowserPlugin(Plugin):
         """Nothing without Chromium: a tool that cannot work never reaches a prompt or the model's budget."""
         if _binary(ctx.config) is None:
             return []
+        from localharness.tools.builtin.browser_search import BrowserSearchTool
         from localharness.tools.builtin.browser_session import (
             BrowserClickTool, BrowserOpenTool, BrowserScrollTool, BrowserTypeTool)
         from localharness.tools.builtin.browser_tool import BrowserFetchTool, BrowserRuntime
-        from localharness.tools.builtin.web_tool import WebFetchTool
+        from localharness.tools.builtin.web_tool import _SEARXNG_URL, WebFetchTool
 
         self._runtime = BrowserRuntime(ctx.config)
         fetch = next((t for t in ctx.tools.global_tools() if isinstance(t, WebFetchTool)), None)
         session = (cls(self._runtime) for cls in (BrowserOpenTool, BrowserClickTool, BrowserTypeTool, BrowserScrollTool))
-        return [BrowserFetchTool(self._runtime, save_root=getattr(fetch, "save_root", None)), *session]
+        search = [] if _SEARXNG_URL else [BrowserSearchTool(self._runtime)]
+        return [BrowserFetchTool(self._runtime, save_root=getattr(fetch, "save_root", None)), *search, *session]
 
     async def start(self, ctx: PluginContext) -> None:
         """Gives a sign-in's agent its one tool, read from the sign-ins on disk at each ask so a login or a forget takes effect at once."""
