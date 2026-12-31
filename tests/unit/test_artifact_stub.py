@@ -451,6 +451,34 @@ async def test_a_document_gone_before_the_stub_leaves_the_receipt_and_lists_noth
     assert output == "\n".join(_receipt(REPORT)) and content.stubbed == {}
 
 
+DOWNLOADED = Path(".localharness", "downloads")
+
+
+@pytest.mark.parametrize("folder", [Path("notes"), DOWNLOADED], ids=["a-file-of-the-project", "a-saved-page"])
+async def test_a_receipt_that_quotes_the_document_is_never_a_trusted_handle(bus, tmp_path, folder):
+    path = _file(tmp_path / folder / "report.md", REPORT)
+    loop, content = await _run(bus, ("load_document", {"path": str(path)}), masker=Masker())
+    history, receipt = loop.resume_state()[0], observed(bus).output
+    assert "first: # Quarterly report" in receipt
+    _, _, [handed_on] = loop._turn_evidence(Session(agent_id="root", session_id="s", messages=history))
+    _, evicted = _evict_large_tool_results(history, content, threshold_chars=500, keep_last=0,
+                                           result_origin=loop._tools.result_origin)
+    saved = folder == DOWNLOADED
+    assert evicted == 1 and content.source(_content_handle(receipt)) == (str(path) if saved else None)
+    for handle in (handed_on, _content_handle(receipt)):
+        assert "first: # Quarterly report" in content.get(handle)
+        with pytest.raises(UntrustedHandleError):
+            bind_clean_origin_bodies(content, [handle])
+    assert content.origin(_content_handle(REPORT)) == ("untrusted" if saved else "trusted")
+
+
+async def test_a_saved_page_the_turn_read_is_handed_on_untrusted_and_a_project_file_is_not(bus, tmp_path):
+    paths = [_file(tmp_path / folder / "report.md", REPORT) for folder in (Path("notes"), DOWNLOADED)]
+    loop, content = await _run(bus, *(("read", {"path": str(path)}) for path in paths), masker=Masker())
+    _, _, handles = loop._turn_evidence(Session(agent_id="root", session_id="s", messages=loop.resume_state()[0]))
+    assert [*map(content.origin, handles)] == ["trusted", "untrusted"]
+
+
 ROWS = [f"north,2026-01,{i:05d}" for i in range(4213)]
 SALES = "region,month,total\n" + "\n".join(ROWS[1:]) + "\n"
 CLOSER_OF = "Look closer: read/grep that path; chunk('{0}'); agent('cruncher', task='<question>', grant_handles=['{0}'])."

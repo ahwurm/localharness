@@ -27,7 +27,7 @@ from localharness.agent.gate import (
     tool_meta_from_schema,
 )
 from localharness.agent.gate_types import REVIEW_NO_CARD_REASON, GateOutcome, ToolMeta
-from localharness.agent.taint import DISPATCHING
+from localharness.agent.taint import DISPATCHING, under_downloads
 from localharness.agent.verdict import DELEGATE_TOOLS, WRITE_TOOL_PATH_PARAMS, call_paths, candidate_basenames
 from localharness.core.types import (
     Message,
@@ -3546,7 +3546,7 @@ class AgentLoop:
                 if not isinstance(arguments, dict):
                     arguments = {}
                 origin = self._tools.result_origin(name, arguments) if self._tools is not None else None
-                if call.get("id") in outside:
+                if call.get("id") in outside or name == "read" and under_downloads(str(arguments.get("path") or "")):
                     origin = "untrusted"
                 calls.append((name, origin, str(arguments.get("command") or "") if name == "bash_exec" else ""))
                 if name in WRITE_TOOLS | {"read", "load_document"} and isinstance(arguments.get("path"), str):

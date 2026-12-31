@@ -7,8 +7,9 @@ tool RETAINS the full body in the agent's ContentStore on produce and returns on
 handle, so the orchestrator holds a grantable handle without the bytes ever entering its window. It
 then delegates over-window analysis to the cruncher with grant_handles=[<handle>].
 
-Origin is TRUSTED (a local file the agent was pointed at, like `read`), except a page saved from the
-web, whose handle is untrusted and keeps its path so reading it back marks the reader."""
+The document's handle is TRUSTED (a local file the agent was pointed at, like `read`), except a page saved
+from the web, whose handle is untrusted and keeps its path so reading it back marks the reader. The result
+is declared untrusted: it quotes the document."""
 import asyncio
 import os
 
@@ -30,7 +31,7 @@ class LoadDocumentTool(Tool):
         return ToolSchema(
             name="load_document",
             group="fs.read",
-            gate_family="allow", ingest="none", host="safe", result_origin="trusted",
+            gate_family="allow", ingest="none", host="safe", result_origin="untrusted",
             description=(
                 "Load a large local document and retain its FULL text under a handle WITHOUT pulling "
                 "it into context. Returns the handle + a short stub. Use for a document too big to "

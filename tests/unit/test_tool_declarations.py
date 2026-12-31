@@ -41,7 +41,7 @@ EXPECTED: dict[str, tuple[str, str, str, str]] = {  # tool name -> DECLARATION v
     "grep": ("allow", "none", "safe", "trusted"),
     "read": ("allow", "none", "safe", "trusted"),
     "chunk": ("allow", "none", "safe", "untrusted"),
-    "load_document": ("allow", "none", "safe", "trusted"),
+    "load_document": ("allow", "none", "safe", "untrusted"),
     "tool_result_get": ("allow", "none", "safe", "trusted"),
     "memory_search": ("allow", "none", "safe", "untrusted"),
     "memory_get": ("allow", "none", "safe", "untrusted"),
@@ -163,7 +163,7 @@ async def test_no_builtin_changed_class_against_the_old_name_sets():
 
     assert declaring("ingest", "untrusted") == OLD_UNTRUSTED_INGEST
     assert declaring("host", "dangerous") == OLD_HOST_DANGEROUS
-    assert declaring("result_origin", "untrusted") == OLD_MEMORY_TOOLS | OLD_UNTRUSTED_INGEST | {"chunk"}
+    assert declaring("result_origin", "untrusted") == OLD_MEMORY_TOOLS | OLD_UNTRUSTED_INGEST | {"chunk", "load_document"}
 
 
 async def test_fetches_follows_every_builtins_declaration_and_an_exec_surface_only_by_what_it_runs():

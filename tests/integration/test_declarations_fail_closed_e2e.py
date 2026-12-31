@@ -170,7 +170,7 @@ async def test_declarations_fail_closed_one_declaration_three_readers(tmp_path):
     assert {n for n, s in schemas.items() if ingests_untrusted(s)} == OLD_UNTRUSTED_INGEST
     assert {n for n, s in schemas.items() if is_host_dangerous(s)} == OLD_HOST_DANGEROUS
     assert {n for n, s in schemas.items() if s.result_origin == "untrusted"} == (
-        OLD_MEMORY_TOOLS | OLD_UNTRUSTED_INGEST | {"chunk"})
+        OLD_MEMORY_TOOLS | OLD_UNTRUSTED_INGEST | {"chunk", "load_document"})
 
     # --- 5. After the root floor: bash beside the memory tools, no web verb ------------------
     cfg = ToolConfig()
