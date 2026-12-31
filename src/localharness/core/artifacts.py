@@ -286,9 +286,12 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
 
 
+WHOLE_FILE = "the whole file"
+
+
 def part_shown(cover: str) -> str:
     """The part of a file the first line names, from what the summary says it covers; empty for the whole file."""
-    return "" if cover == "the whole file" else cover.removesuffix(" only")
+    return "" if cover == WHOLE_FILE else cover.removesuffix(" only")
 
 
 def is_picture_entry(entry: str) -> bool:

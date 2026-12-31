@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from itertools import accumulate, takewhile
 
+from localharness.core.artifacts import WHOLE_FILE
 from localharness.tools.builtin.grep_tool import BINARY_SNIFF_BYTES
 from localharness.tools.builtin.paths import FileTooLarge, read_user_file, resolve_user_path
 
@@ -99,7 +100,7 @@ def unnumbered(result: ToolResult) -> tuple[str, str]:
         else:
             part = closing.startswith("[line ")
     whole = not result.truncated and (first, last) == (1, result.metadata["total_lines"])
-    cover = f"the start of line {first} only" if part else "the whole file" if whole else f"lines {first}-{last} only"
+    cover = f"the start of line {first} only" if part else WHOLE_FILE if whole else f"lines {first}-{last} only"
     return "".join(_NUMBERED_RE.sub("", row) + "\n" for row in rows), cover
 
 
