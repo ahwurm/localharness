@@ -264,7 +264,7 @@ the chat (any answer in a private chat, and a scratch answer in `guarded`) reads
 
 **A paired phone can do what you can do at the terminal** — including switching the session to
 `unattended`, answering "always" and launching a model. To keep those three to the terminal and
-ACP clients, set `channels.remote_unattended: false` in your machine config: the phone then gets one line
+Zed, set `channels.remote_unattended: false` in your machine config: the phone then gets one line
 naming the setting for `unattended` and for a launch, its questions offer no "always", and the list
 marks each launch row `launch from the terminal`. A switch to a model already served still takes
 one tap. The default, `true`, locks none of the three, and `localharness doctor` shows a row while
