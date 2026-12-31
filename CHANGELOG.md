@@ -15,6 +15,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **When a file cannot be delivered on Discord, one line says so and why** — it names the artifact and the reason, or the size of an upload that failed, and never a path on your machine; the copy stays there, under `artifacts/`. What is uploaded is the bytes that were checked.
 - **The agent's own write tools can no longer change or delete a stored picture or file** — `write`, `edit` and a shell write, delete, move or link the gate reads under `.localharness/artifacts/` in a project, or under `~/.localharness/artifacts/`, are refused in every mode. You can still delete files there by hand; a script, an interpreter and a path the gate cannot resolve (a wildcard) are not covered.
 - **A stored picture or file is readable by your account only** — it is written with owner-only access, in folders that are owner-only too. A plugin's artifact that is over 64 MB, of a type the harness does not know, or bound for an artifact folder that is a link is refused before anything is written.
+- **A plugin named `core` is refused** — that is the harness's own name on what it stores, so no plugin's files can pass as the harness's; rename the plugin.
 
 ## [0.42.0] — 2027-01-01
 
