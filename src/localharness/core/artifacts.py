@@ -195,6 +195,7 @@ class CallRecord:
     made: list[tuple[ArtifactRef, Path]] = field(default_factory=list)
     untrusted: bool = True
     handed_up: list[tuple[ArtifactRef, Path | None]] = field(default_factory=list)
+    closed: bool = False
 
 
 _open_call: ContextVar[CallRecord | None] = ContextVar("open_call", default=None)
@@ -210,6 +211,7 @@ def recording(record: CallRecord) -> Iterator[None]:
         yield
     finally:
         _open_call.reset(token)
+        record.closed = True  # a task or thread the call left running still holds the record
         if outer is not None:
             outer.handed_up += [(ref, None if record.untrusted else path) for ref, path in record.made] + record.handed_up
 
@@ -233,7 +235,8 @@ def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactR
     path = (root / f"{ref.id}{suffix}").absolute()
     with open(path, "xb", opener=private_opener) as fh:
         fh.write(data)
-    call = _open_call.get()
+    if (call := _open_call.get()) is not None and call.closed:
+        call = None
     if call is not None and call.producer == plugin:
         call.made.append((ref, path))
     else:
