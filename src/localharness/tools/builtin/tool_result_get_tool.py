@@ -9,7 +9,7 @@ class ToolResultGetTool(Tool):
     Bulky tool results are replaced in-context with a stub like
     `[tool result evicted — read_file /notes/y120.md — ~N tokens — call tool_result_get('<id>')
     to restore the full body]`, and the request's last message ends with an `[out of view: …]`
-    line listing every such stub. This tool returns the exact original body for that id from
+    line that lists it too. This tool returns the exact original body for that id from
     the ContentStore."""
 
     def __init__(self, store: ContentStore) -> None:
@@ -24,8 +24,9 @@ class ToolResultGetTool(Tool):
                 "Restore the full body of a previously evicted tool result. When you see a "
                 "stub like \"[tool result evicted — <tool> <argument> — ~N tokens — call "
                 "tool_result_get('<id>') to restore the full body]\", or the tail note "
-                "\"[out of view: ...]\" listing such stubs, pass that exact <id> here to get "
-                "the original content back. Do it BEFORE a step that depends on that content. "
+                "\"[out of view: ...]\", pass the id from a tool_result_get('<id>') in it here to get "
+                "the original content back. An art- id there is a stored file, not one of these: "
+                "read it at its listed path. Do it BEFORE a step that depends on that content. "
                 "For a substantive dependent step, optionally set active_step and source to keep "
                 "up to four required snapshots available. A new step replaces the set; the same "
                 "source replaces its revision. Send an empty active_step to release the set. "
