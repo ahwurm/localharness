@@ -48,7 +48,7 @@ from starlette.routing import Route
 
 from localharness.config import session_presence
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
-from localharness.core.events import ARTIFACT_ID_RE, ARTIFACT_MIMES
+from localharness.core.events import ARTIFACT_ID_RE, TYPES
 from localharness.core.private_files import open_regular
 from localharness.tools.builtin import netguard
 
@@ -293,8 +293,8 @@ def _unauthorized() -> JSONResponse:
     return _json({"error": auth.UNAUTHENTICATED_ERROR}, status=401)
 
 
-_SUFFIX_MIMES: dict[str, str] = {s: m for m, s in ARTIFACT_MIMES.items()} | {".jpeg": "image/jpeg"}
-"""The artifact route's suffix -> media type: core's allowlist read backwards (PAPI-10)."""
+_SUFFIX_MIMES: dict[str, str] = {s: m for m, (k, s) in TYPES.items() if k == "image"} | {".jpeg": "image/jpeg"}
+"""The artifact route's suffix -> media type: the picture rows of core's table."""
 # Chosen only by MobileServer._artifact_policy — the one decision point `--incognito` flips.
 ARTIFACT_CACHE_CONTROL = "private, max-age=31536000, immutable"
 ARTIFACT_NO_STORE = "no-store"
@@ -1016,7 +1016,7 @@ class MobileServer:
         if found is None:
             return PlainTextResponse("not found", status_code=404)
         path, mime = found
-        if mime not in ARTIFACT_MIMES:
+        if mime is None:
             return PlainTextResponse("unsupported media type", status_code=415)
         return FileResponse(path, media_type=mime, headers={"Cache-Control": cache_control})
 
@@ -1042,7 +1042,7 @@ class MobileServer:
                 continue
             for stem, entries in groups.items():
                 hit = _sole_file(entries) if ARTIFACT_ID_RE.fullmatch(stem) else None
-                if hit is not None and hit[1] in ARTIFACT_MIMES:
+                if hit is not None and hit[1] is not None:
                     found.append((stem, plugin, *hit))
         found.sort(key=lambda f: (f[0], f[1]), reverse=True)
         if before:

@@ -28,8 +28,8 @@ from urllib.parse import quote
 
 import httpx
 
-from localharness.core.artifacts import write_artifact
-from localharness.core.events import ARTIFACT_MIMES
+from localharness.core.artifacts import sniff_mime, write_artifact
+from localharness.core.events import TYPES
 from localharness.plugins.api import Check, PluginContext
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
@@ -209,17 +209,6 @@ async def generate(base: str, graph: dict[str, Any], deadline_s: float) -> tuple
                                    "loads the model weights — retry once, or raise image.timeout_s)")
 
 
-def sniff_mime(data: bytes) -> str | None:
-    """The artifact mime by magic bytes — the template's save node decides the format, not us."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
 def _snap(v: int, lo: int = 256, hi: int = 2048) -> int:
     # Diffusion latents need /8 dims; /16 is safe across model families. Snap, don't reject —
     # the actual size is reported in the result text.
@@ -308,7 +297,7 @@ class GenerateImageTool(Tool):
             return self.err("ComfyUI returned a file that is not a PNG, JPEG or WEBP image — check "
                             f"the save node in template '{tpl_name}'")
         ref = write_artifact(root, "image", data, mime)
-        path = (root / f"{ref.id}{ARTIFACT_MIMES[mime]}").absolute()
+        path = (root / f"{ref.id}{TYPES[mime][1]}").absolute()
         note = f" ({count} images generated; saved the first)" if count > 1 else ""
         return self.ok(
             f"Image saved: artifact {ref.id}, {path} ({w}x{h}, seed {seed}, {steps} steps, "

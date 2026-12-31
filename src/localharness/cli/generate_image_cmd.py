@@ -13,9 +13,8 @@ from typing import Any, Optional
 import httpx
 import typer
 
-from localharness.tools.builtin.generate_image_tool import (
-    _snap, build_graph, generate, load_template, sniff_mime,
-)
+from localharness.core.artifacts import sniff_mime
+from localharness.tools.builtin.generate_image_tool import _snap, build_graph, generate, load_template
 
 app = typer.Typer(help="Make a picture with your local ComfyUI server.")
 

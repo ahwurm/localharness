@@ -6,7 +6,7 @@ by that same name, so the two must agree.
 
 Events are immutable (frozen=True). Use model_copy(update={...}) to create modified instances.
 
-ArtifactRef also lives here, with the one artifact-id shape and the mime allowlist: a typed
+ArtifactRef also lives here, with the one artifact-id shape and the table of kinds: a typed
 reference to a file a plugin produced — not an event.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from localharness.agent.gate_types import DecisionKind, PendingCall
 from localharness.config.defaults import DEFAULT_MAX_CONTEXT_TOKENS
@@ -31,22 +31,23 @@ and every consumer fullmatches before touching a filesystem, so an id can never 
 glob or markup. A plugin cannot substitute its own pattern. re.ASCII keeps the digit class to 0-9;
 Python's default would also accept other scripts' digits."""
 
-ARTIFACT_MIMES: dict[str, str] = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
-"""The core allowlist (PAPI-10): the only media types an artifact may have and the only ones the
-artifact route serves (anything else is 415), with the suffix core writes for each."""
+TYPES: dict[str, tuple[str, str]] = {
+    "image/png": ("image", ".png"), "image/jpeg": ("image", ".jpg"), "image/webp": ("image", ".webp"),
+    "text/plain": ("file", ".txt"), "text/csv": ("file", ".csv"), "text/markdown": ("file", ".md"),
+}
+"""The one artifact allowlist: media type -> (kind, suffix)."""
 
 
 class ArtifactRef(BaseModel):
-    """A typed reference to one file a plugin produced (PAPI-10, decision 13).
-
-    Carried on Observation.artifact since web protocol v4. `plugin` reaches the phone's artifact
-    URL just as `id` does, so it is held to the plugin-name rule."""
+    """A typed reference to one stored file; `plugin` and `id` reach the phone's artifact URL."""
 
     model_config = ConfigDict(frozen=True)
     plugin: str
-    kind: Literal["image"]
+    kind: Literal["image", "file"]
     id: str
-    mime: Literal["image/png", "image/jpeg", "image/webp"]
+    mime: str
+    size: Optional[int] = None
+    digest: Optional[str] = None
 
     @field_validator("id")
     @classmethod
@@ -65,6 +66,12 @@ class ArtifactRef(BaseModel):
         if not PLUGIN_NAME_RE.fullmatch(value):
             raise ValueError(f"artifact plugin {value!r} is not a plugin name")
         return value
+
+    @model_validator(mode="after")
+    def _a_row_of_the_table(self) -> "ArtifactRef":
+        if TYPES.get(self.mime, ("",))[0] != self.kind:
+            raise ValueError(f"artifact {self.kind!r} of type {self.mime!r} is not a row of TYPES")
+        return self
 
 
 class BaseEvent(BaseModel):
@@ -312,6 +319,7 @@ class Observation(BaseEvent):
     # never from output text. Additive/default-None: every replayed JSONL line stays valid; an older
     # line carrying the unreleased v2 image field loads (unknown keys are ignored) and shows no picture.
     artifact: Optional[ArtifactRef] = None
+    delegation_artifacts: tuple[ArtifactRef, ...] = ()
     # How a delegated child's run ended: the runtime's status, never its text, and only for the core delegate tool.
     delegation_status: Optional[DelegationStatus] = None
 

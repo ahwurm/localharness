@@ -1,6 +1,6 @@
 {
   "_note": "Regenerate ONLY together with a PROTOCOL_VERSION bump, or for a prose-only correction to a description — which moves a digest without moving the wire, and is said so in the commit. One more exception: additive OPTIONAL fields the phone page does not read re-record without a bump (cb96515 reasoning_cut; 499c6df Action gained model, prompt_tokens, completion_tokens, latency_ms; PermissionRequest gained trusts_pages; Observation gained staged; PermissionRequest, inside PermissionStaged, gained asks, touched and card; SignInRead gained pressed and stopped). See test_mobile_protocol.py and the PROTOCOL_VERSION log in channels/mobile/protocol.py.",
-  "protocol_version": 15,
+  "protocol_version": 16,
   "types": {
     "Action": "e048a7657afae88e",
     "Activity": "85576967aed2ef65",
@@ -21,7 +21,7 @@
     "ExpectationAttached": "c8bda93795dffae6",
     "GapDetected": "c84722ab0154d63d",
     "Heartbeat": "4e43c5fa407474a2",
-    "Hello": "2d4ba54192a82445",
+    "Hello": "428fa1f9394e4987",
     "InputRouted": "c506d2b31b0dc06c",
     "InstructionsChanged": "46492190ef133334",
     "Lagged": "7a6c3216423b1834",
@@ -31,7 +31,7 @@
     "MutationArchived": "f856ff589712e82c",
     "NarrowingNotice": "aee20757384ceee3",
     "Notice": "1bb1bdc402efe036",
-    "Observation": "4ad66d5c9ff088a1",
+    "Observation": "66ca545d642181be",
     "OutcomeObserved": "74896493f1026c34",
     "ParseFailed": "c94d10c0a2e52906",
     "PermissionAsked": "8ec757a04efbd20b",
