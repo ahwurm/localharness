@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 import math
+import os
 import re
 import time
 import uuid
@@ -1908,14 +1909,16 @@ class AgentLoop:
               held: Collection[str]) -> tuple[str, list[str]]:
         """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
         from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail, with_handle
-        from localharness.tools.builtin.paths import read_user_file
+        from localharness.tools.builtin.paths import read_user_file, user_path
         from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
         from localharness.tools.secret_files import is_secret
 
         mask, settings = self._mask() or str, getattr(self._gate, "settings", None)
 
         def cover_of(path: Path, cover: str) -> str | None:
-            return None if settings is None or is_secret(path, settings, path.anchor) else cover
+            # the file tools resolve links, and the secret name can be the link's own
+            typed = () if record.made else (Path(os.path.abspath(Path(user_path(tool_call.arguments["path"])).expanduser())),)
+            return None if settings is None or any(is_secret(p, settings, p.anchor) for p in (path, *typed)) else cover
 
         if record.made:
             ref, path = record.made[0]
