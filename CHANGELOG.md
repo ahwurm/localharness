@@ -8,7 +8,7 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ### Fixed
 - **A short model load no longer ends a turn** — a token count waited 10 seconds for `/tokenize`, and at the terminal the turn ended after two tries with "it may have been stopped; restart it" while the server was up. On a local endpoint a count now waits 30 seconds a try and 90 in all. If no answer comes and someone is at the terminal, the turn ends and says the server accepted the request and did not answer, and is probably still loading. With nobody there the turn keeps asking, as before. A start that meets the same silence says so and exits, where a server of an unknown type used to start on approximate counting; a `/model` says so and keeps counting with the previous model. A remote endpoint is as before (#214, reported by @carlos1112-afk).
-- **The context budget is no longer fitted to a model that is still warming up** — when an OpenAI-compatible server at a local address lists the model with `loaded: false`, the window probe waits up to 15 seconds for it (#214, reported by @carlos1112-afk).
+- **The context budget is no longer fitted to a model that is still warming up** — when a server at a local address, set up as vLLM or of unknown type, lists the model with `loaded: false`, the window probe waits up to 15 seconds for it (#214, reported by @carlos1112-afk).
 
 ### Known limitations
 - **While a count waits, the terminal and the phone do not respond:** Esc, the status line and the phone's cancel do nothing for as long as the load lasts, at most 90 seconds for one count, and no line says that the harness is waiting. A server that answers every count slowly holds them for longer.
