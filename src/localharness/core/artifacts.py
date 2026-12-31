@@ -263,7 +263,7 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
 
 
-def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str] = str) -> list[str]:
+def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[str], str]) -> list[str]:
     """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`."""
     lines = "" if text is None else f"{len(text.splitlines())} lines · "
     tail = [f"{lines}modified {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d %H:%M} UTC",

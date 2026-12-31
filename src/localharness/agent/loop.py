@@ -1909,7 +1909,7 @@ class AgentLoop:
         ref, path = record.made[0]
         head, entry = stub_head(ref, path)
         if ref.kind == "image":
-            return entry, [head, *stub_tail(path, None, None)]
+            return entry, [head, *stub_tail(path, None, None, str)]
         text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
         settings = getattr(self._gate, "settings", None)
         shown = "read" in held and settings is not None and not is_secret(path, settings, path.anchor)
