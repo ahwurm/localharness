@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
 
 from localharness.core.artifacts import WRITTEN_STUB_PREFIX, stub_head
-from localharness.core.masking import Masker, exempt, parse
+from localharness.core.masking import MIN_VALUE_CHARS, Masker, exempt, parse
 from localharness.tools.base import ToolResult
 
 KEY = "sk-live-abcdef123456"
@@ -268,6 +269,67 @@ def test_a_text_the_masker_cannot_check_is_withheld_not_passed_through(monkeypat
     masker = masking.Masker()
     monkeypatch.setattr(masking, "_pem", lambda s: 1 / 0)
     assert masker.text("A_KEY=supersecretvalue") == masking.UNCHECKED
+
+
+NEW_KEY = "sk-live-zyxwvu654321"
+
+
+def _held(tmp_path, *names: str):
+    """A masker holding each file, and the list of the files it reads from here on."""
+    reads: list[str] = []
+
+    def read(path: str) -> str | None:
+        reads.append(path)
+        with open(path) as fh:
+            return fh.read()
+
+    m, paths = Masker(names=lambda tool, arguments: [], read=read), [tmp_path / name for name in names]
+    for path in paths:
+        path.write_text(f"API_KEY={KEY}\n")
+        m.add_file(str(path), path.read_text())
+    return m, paths, reads
+
+
+def _rewrite(path, text: str) -> None:
+    path.write_text(text)
+    later = os.stat(path).st_mtime + 5
+    os.utime(path, (later, later))
+
+
+def test_a_refresh_reads_again_only_the_held_files_that_changed(tmp_path):
+    m, (changed, same), reads = _held(tmp_path, "one.env", "two.env")
+    _rewrite(changed, f"API_KEY={NEW_KEY}\n")
+    assert NEW_KEY in m.text(f"API_KEY={NEW_KEY}")
+    m.refresh()
+    assert reads == [str(changed)]
+    assert m.text(f"API_KEY={NEW_KEY}") == "API_KEY=[masked API_KEY, 20 chars]"
+    m.refresh()
+    assert reads == [str(changed)]
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_held_file_that_cannot_be_read_again_keeps_its_old_values(tmp_path, gone):
+    m, (path,), _ = _held(tmp_path, "one.env")
+    _rewrite(path, f"API_KEY={NEW_KEY}\n")
+    m._read = lambda path: None
+    if gone:
+        path.unlink()
+    m.refresh()
+    assert m.text(f"API_KEY={KEY}") == "API_KEY=[masked API_KEY, 20 chars]"
+
+
+def test_a_tool_result_still_picks_up_a_rewritten_file(tmp_path):
+    m, (changed,), _ = _held(tmp_path, "one.env")
+    _rewrite(changed, f"API_KEY={NEW_KEY}\n")
+    assert m.result("bash_exec", {}, ToolResult(output=f"API_KEY={NEW_KEY}")).output == "API_KEY=[masked API_KEY, 20 chars]"
+
+
+def test_a_floor_leaves_a_short_config_secret_and_nothing_else():
+    m = masker(f"API_KEY={KEY}\n")
+    m.add_config(["ollama", "eightchr"])
+    said = f"ollama eightchr API_KEY={KEY}"
+    assert m.text(said) == "********** ********** API_KEY=[masked API_KEY, 20 chars]"
+    assert m.text(said, MIN_VALUE_CHARS) == "ollama ********** API_KEY=[masked API_KEY, 20 chars]"
 
 
 COPIED_LINE = stub_head(prefix=WRITTEN_STUB_PREFIX, what="write /tmp/report.md", tokens=6000, handle="4c1d77ab02e9")[0]

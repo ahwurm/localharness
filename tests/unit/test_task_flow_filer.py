@@ -10,7 +10,7 @@ import pytest
 from localharness.core.caps import Caps
 from localharness.orchestrator.task_flow import filer
 from localharness.orchestrator.task_flow.filer import (
-    SESSION_DOCS, TRUNCATION_MARKER, Docs, Refused, Spine, render_section)
+    SESSION_DOCS, TRUNCATION_MARKER, Docs, Refused, Spine, open_beneath, render_section)
 from localharness.orchestrator.task_flow.panel import Finding, parse
 
 BOUND = Caps.DOC + len(TRUNCATION_MARKER)
@@ -241,3 +241,61 @@ def test_a_junction_is_refused_like_a_symlink_on_windows(tmp_path, op, component
     with pytest.raises(Refused):
         act(Docs(root, True, "a"), op)
     assert snap(outside) == before
+
+
+def project(tmp_path: Path) -> Path:
+    root = tmp_path / "proj"
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "top.txt").write_bytes(b"top")
+    (root / "a" / "b" / "deep.txt").write_bytes(b"deep")
+    return root
+
+
+@pytest.mark.parametrize(("parts", "data"), [(("top.txt",), b"top"), (("a", "b", "deep.txt"), b"deep")])
+def test_a_file_beneath_a_folder_is_opened_as_its_own_bytes(tmp_path, parts, data):
+    with os.fdopen(open_beneath(project(tmp_path), parts), "rb") as fh:
+        assert fh.read() == data
+
+
+@pytest.mark.parametrize("component", ["", "a", "a/b"])
+def test_a_file_behind_a_linked_folder_is_an_os_error(tmp_path, component):
+    root = project(tmp_path)
+    (root / component).rename(tmp_path / "outside")
+    _dir_link(tmp_path / "outside", root / component)
+    with pytest.raises(OSError, match="is a link or not a folder; the filer does not follow it"):
+        open_beneath(root, ("a", "b", "deep.txt"))
+
+
+def test_a_link_at_the_files_own_name_is_an_os_error(tmp_path):
+    root = project(tmp_path)
+    os.symlink(root / "top.txt", root / "a" / "link.txt")
+    with pytest.raises(OSError):
+        open_beneath(root, ("a", "link.txt"))
+
+
+@pytest.mark.parametrize("parts", [("gone.txt",), ("gone", "deep.txt"), ("a", "b"), ("top.txt", "x")])
+def test_a_missing_file_or_folder_and_a_folder_are_os_errors_and_nothing_is_made(tmp_path, parts):
+    root = project(tmp_path)
+    before = snap(root)
+    with pytest.raises(OSError):
+        open_beneath(root, parts)
+    assert snap(root) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
+def test_a_pipe_is_an_os_error_and_does_not_block(tmp_path):
+    root = project(tmp_path)
+    os.mkfifo(root / "a" / "pipe.txt")
+    with pytest.raises(OSError):
+        open_beneath(root, ("a", "pipe.txt"))
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="no /proc/self/fd")
+def test_opening_beneath_a_folder_leaves_no_folder_open(tmp_path):
+    root = project(tmp_path)
+    before = len(os.listdir("/proc/self/fd"))
+    os.close(open_beneath(root, ("a", "b", "deep.txt")))
+    for parts in (("a", "b", "gone.txt"), ("a", "gone", "deep.txt"), ("a", "b")):
+        with pytest.raises(OSError):
+            open_beneath(root, parts)
+    assert len(os.listdir("/proc/self/fd")) == before
