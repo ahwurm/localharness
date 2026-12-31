@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 
 import pytest
 
 import localharness.core.artifacts as artifacts
-from localharness.agent.loop import Session
+from localharness.agent.loop import BudgetTracker, Session
 from localharness.core.artifacts import CORE_PRODUCER, CallRecord, artifact_root, recording, write_artifact
 from localharness.core.types import human_message
 from localharness.tools.base import Tool
 from tests.unit import artifact_support
 from tests.unit.artifact_support import PNG, ActTool, loop_of, observe, observed, registry_of
+from tests.unit.llm_support import capture
 
 
 def _store(state: Path, plugin: str = CORE_PRODUCER):
@@ -26,7 +28,7 @@ def _warnings(caplog) -> list[str]:
 
 
 def test_a_record_is_cores_and_empty_until_something_is_stored():
-    assert CallRecord() == CallRecord(producer="core", made=[])
+    assert CallRecord() == CallRecord(producer="core", made=[], untrusted=True, handed_up=[])
     assert CallRecord().made is not CallRecord().made
 
 
@@ -282,3 +284,142 @@ async def test_a_call_that_gets_no_stub_is_not_in_the_index(bus, tmp_path):
     loop = loop_of(bus, registry, ("draw", "fail"))
     await loop.run_turn("go")
     assert loop._ctx._content_store.stubbed == {}
+
+
+# --- what a helper made ---------------------------------------------------------------------------
+
+
+def _picture(ref, path=None) -> str:
+    return f"{ref.id} — image/png · {len(PNG)} bytes" + (f" — picture at {path}" if path else "")
+
+
+def _delegate(child, said: str = "The helper is done."):
+    """The act of an `agent` call: `child` runs its turn inside it."""
+    async def act():
+        await child.run_turn("go")
+        return said
+    return act
+
+
+async def _parent(bus, act, *others):
+    """A root that calls `agent`, then each of `others`: (loop, the messages of each request)."""
+    registry = await registry_of(ActTool("agent", act), *others, plugin=None)
+    loop = loop_of(bus, registry, ("agent", *(tool.info().name for tool in others)))
+    return loop, capture(loop._llm)
+
+
+async def test_a_childs_and_a_grandchilds_files_reach_the_root(bus, tmp_path):
+    made = []
+    grandchild = loop_of(bus, await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made)))),
+                         ("draw",), name="grandchild")
+    registry = await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made))))
+    await registry.register(ActTool("agent", _delegate(grandchild)), scope="global")
+    child = loop_of(bus, registry, ("draw", "agent", "draw"), name="child")
+    root, seen = await _parent(bus, _delegate(child))
+    await root.run_turn("go")
+    assert len(made) == 3
+    event = observed(bus)
+    assert event.delegation_artifacts == tuple(ref for ref, _ in made)
+    assert event.artifact is None and event.output == "The helper is done."
+    assert seen[-1][-1]["content"].endswith(
+        f"[out of view: 3 stubbed earlier in this session — {'; '.join(_picture(*m) for m in made)}.]")
+    assert root._ctx._content_store.stubbed == {_picture(*m): None for m in made}
+    # one level down the same rule holds, and the child's own are listed under their calls
+    assert observed(bus, "child-1").delegation_artifacts == (made[1][0],)
+    assert child._ctx._content_store.stubbed == {
+        _picture(*made[0]): "child-0", _picture(*made[1]): None, _picture(*made[2]): "child-2"}
+
+
+async def test_a_file_from_a_child_that_was_cancelled_reaches_the_root(bus, tmp_path):
+    made, stored = [], asyncio.Event()
+
+    async def store_and_hang():
+        _saver(tmp_path, made)()
+        stored.set()
+        await asyncio.Event().wait()
+
+    child = loop_of(bus, await registry_of(ActTool("draw", store_and_hang)), ("draw",), name="child")
+
+    async def act():
+        running = asyncio.create_task(child.run_turn("go"))
+        await stored.wait()
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+        return "It was stopped."
+
+    root, seen = await _parent(bus, act)
+    await root.run_turn("go")
+    assert observed(bus).delegation_artifacts == (made[0][0],) and observed(bus).output == "It was stopped."
+    assert _picture(*made[0]) in seen[-1][-1]["content"]
+
+
+async def test_a_delegation_that_is_itself_cut_keeps_what_the_child_made(bus, tmp_path, monkeypatch):
+    made = []
+
+    async def store_and_hang():
+        _saver(tmp_path, made)()
+        await asyncio.Event().wait()
+
+    child = loop_of(bus, await registry_of(ActTool("draw", store_and_hang)), ("draw",), name="child")
+    root, seen = await _parent(bus, _delegate(child))
+    monkeypatch.setattr(BudgetTracker, "cut", lambda self, session: asyncio.timeout(
+        0.5 if session.agent_id == "root" else None))
+    await root.run_turn("go")
+    event = observed(bus)
+    assert event.error and event.artifact is None and event.delegation_artifacts == (made[0][0],)
+    assert _picture(*made[0]) in seen[-1][-1]["content"]
+
+
+async def test_a_file_from_a_childs_failed_call_reaches_the_root(bus, tmp_path):
+    made = []
+    child = loop_of(bus, await registry_of(ActTool("draw", _then(Tool.err(None, "it broke"), _saver(tmp_path, made)))),
+                    ("draw",), name="child")
+    root, _ = await _parent(bus, _delegate(child))
+    await root.run_turn("go")
+    assert observed(bus, "child-0").artifact is None
+    assert observed(bus).delegation_artifacts == (made[0][0],)
+    assert root._ctx._content_store.stubbed == {_picture(*made[0]): None}
+
+
+async def test_an_untrusted_tools_file_goes_up_without_its_path(bus, tmp_path):
+    made = []
+    registry = await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made)), ingest="untrusted"))
+    child = loop_of(bus, registry, ("draw",), name="child")
+    root, seen = await _parent(bus, _delegate(child))
+    await root.run_turn("go")
+    [(ref, path)] = made
+    assert observed(bus).delegation_artifacts == (ref,)
+    assert root._ctx._content_store.stubbed == {_picture(ref): None}
+    assert str(path) not in str(seen[-1])
+    assert f"\nat {path}\n" in observed(bus, "child-0").output
+
+
+async def test_a_child_whose_registry_cannot_look_a_tool_up_counts_as_untrusted(bus, tmp_path):
+    made = []
+    child = loop_of(bus, NoLookup(_then("Saved.", _saver(tmp_path, made, "core"))), ("draw",), name="child")
+    root, _ = await _parent(bus, _delegate(child))
+    await root.run_turn("go")
+    assert observed(bus).delegation_artifacts == (made[0][0],)
+    assert root._ctx._content_store.stubbed == {_picture(made[0][0]): None}
+
+
+async def test_the_call_after_a_delegation_has_none_of_its_files(bus, tmp_path):
+    made = []
+    child = loop_of(bus, await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path, made)))), ("draw",), name="child")
+    root, _ = await _parent(bus, _delegate(child), ActTool("list", lambda: "Nothing."))
+    await root.run_turn("go")
+    after = observed(bus, "root-1")
+    assert (after.artifact, after.delegation_artifacts, after.output) == (None, (), "Nothing.")
+
+
+def test_a_call_hands_up_its_own_files_then_what_was_handed_to_it(tmp_path):
+    outer, middle, inner = CallRecord(), CallRecord(untrusted=False), CallRecord()
+    with recording(outer):
+        with pytest.raises(RuntimeError), recording(middle):
+            own = _store(tmp_path)
+            with recording(inner):
+                below = _store(tmp_path)
+            raise RuntimeError
+    assert (middle.made, middle.handed_up) == ([own], [(below[0], None)])
+    assert outer.handed_up == [own, (below[0], None)] and outer.made == []
