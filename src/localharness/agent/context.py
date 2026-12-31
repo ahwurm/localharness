@@ -849,9 +849,8 @@ class TokenCounter:
     is serial and model-bottlenecked, so a ~9ms round-trip is acceptable — and is probed once
     at construction. A runtime KNOWN to serve /tokenize (vllm/llamacpp) that is unreachable is
     a HARD error (doctor's check 5c reports the same); an UNKNOWN runtime degrades to labeled
-    approximate rather than blocking `start` (#8's leniency for the ambiguous case), unless it is
-    local, took the request and stayed silent, which settles nothing and raises. Counts are
-    content-hash cached.
+    approximate rather than blocking `start` (#8's leniency for the ambiguous case; a silent local
+    server raises instead). Counts are content-hash cached.
 
     count_messages is MESSAGE-LEVEL exact on both live runtimes (verified == the real call's
     usage.prompt_tokens, tools block included): vLLM applies the chat template server-side
@@ -915,8 +914,8 @@ class TokenCounter:
         and are wrong for a different model). Called at construction AND after a REPL /model
         swap so mid-session counting tracks the live model, not the construction-time one (#25).
         Same fail-loud contract as construction: a KNOWN exact runtime (vllm/llamacpp) whose
-        /tokenize is unreachable raises; an unknown runtime degrades to labeled approximate, except
-        that a local server which stays silent raises.
+        /tokenize is unreachable raises; an unknown runtime degrades to labeled approximate; a
+        silent local server raises.
         Exception-safe (#30): a failed re-probe RESTORES the prior binding before re-raising, so
         the counter is never left _mode=live + _tokenize_url=None — the half-set state that made
         count() raise on EVERY later turn (a bricked session the caller reported as a clean swap)."""
@@ -1085,14 +1084,14 @@ class TokenCounter:
         return self._mode == "approximate"
 
     def _deadline(self) -> float | None:
-        """When a whole count stops waiting; None off this machine, where a POST gets one try."""
+        """When a whole count stops waiting; None for a remote endpoint, where a POST gets one try."""
         from localharness.provider.detector import is_local_endpoint
         if not is_local_endpoint(self._tokenize_url or ""):
             return None
         return time.monotonic() + COUNT_WAIT_SECONDS
 
     def _unanswered(self) -> bool:
-        """True when the last POST, on this machine, was accepted and got no reply."""
+        """True when the last POST to a local endpoint was accepted and got no reply."""
         return isinstance(self._last_post_exc, TimeoutError) and self._deadline() is not None
 
     def _post_json(self, url: str, payload: dict, until: float | None = None) -> dict | None:

@@ -497,7 +497,7 @@ _TRUNCATED_REPLY_NUDGE = (
 _GRACE_SECONDS = 60.0
 _MAX_RECONNECTS = 50
 _RECONNECTS_SPENT = f"The model server was lost {_MAX_RECONNECTS} times in this turn. Check the server, then send the task again."
-_ASKED_AGAIN = "This turn asked it more than once."
+_ASKED_AGAIN = "This turn asked the model server more than once."
 _TOOL_CUT = ("Error: cancelled at the time limit of {minutes:g} min "
              "(permissions.budget.max_duration_minutes); the call may have partly run.")
 _SUMMARY_SECONDS = 45.0

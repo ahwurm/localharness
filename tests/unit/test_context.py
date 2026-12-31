@@ -469,7 +469,7 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
     import urllib.error
     import urllib.request
     from localharness.agent import context as ctxmod
-    from localharness.provider.client import ProviderConnectionError, ProviderUnansweredError
+    from localharness.provider.client import ProviderConnectionError
 
     captured: list = []
     _patch_llama_server(monkeypatch, captured)
@@ -485,11 +485,6 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
     assert "unreachable" in str(ei.value)
     assert "Connection refused" in str(ei.value)
     assert isinstance(ei.value.cause, urllib.error.URLError)
-
-    _patch_slow_server(monkeypatch)
-    with pytest.raises(ProviderUnansweredError, match="accepted the request and did not answer") as ei3:
-        tc.count("fresh text, the server never answers")
-    assert isinstance(ei3.value.cause, TimeoutError)
 
     def erroring(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)

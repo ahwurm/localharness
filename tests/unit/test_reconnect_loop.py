@@ -1165,7 +1165,7 @@ async def test_a_turn_that_gives_up_on_an_unanswered_count_says_it_asked_again(
     summary = await loop.run_turn("go")
 
     assert len(builds) == counts and sleeps == [0.37] * pauses
-    assert summary.endswith("This turn asked it more than once.") and "was lost" not in summary
+    assert summary.endswith("This turn asked the model server more than once.") and "was lost" not in summary
     assert [(f.reason, f.detail) for f in _failed(bus)] == [("llm_error", summary)]
 
 
@@ -1175,7 +1175,7 @@ async def test_an_unanswered_count_past_the_time_limit_says_it_asked_again(bus, 
 
     summary = await loop.run_turn("go")
 
-    assert len(builds) == 2 and summary.endswith("This turn asked it more than once.")
+    assert len(builds) == 2 and summary.endswith("This turn asked the model server more than once.")
 
 
 async def test_a_cancel_from_outside_during_a_blocked_count_ends_the_turn(bus, sessions, monkeypatch):
