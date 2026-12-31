@@ -272,7 +272,7 @@ it is on. A `localharness mobile` that no person at a terminal started is locked
 setting says, and the phone can only make its mode stricter. Discord is refused a launch whatever
 the setting, since it cannot put the launch question. See [SECURITY.md](../SECURITY.md#a-paired-phone-or-discord-account).
 
-**Memory and Pictures appear only when the session has them.** The drawer's Memory button shows
+**Memory appears only when the session has it; Pictures unless the chat is private or incognito.** The drawer's Memory button shows
 when memory is on: list and search facts, open one with its history, edit it, forget it (two
 taps). There is no promote button. The Pictures button shows in every chat that is not private or
 incognito: a grid of every picture kept in this folder, newest first, 60 at a time, and a
