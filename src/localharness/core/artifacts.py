@@ -273,8 +273,8 @@ def peek(text: str) -> tuple[str, str]:
 
 
 def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefix: str = "", what: str = "",
-              tokens: int = 0, handle: str = "") -> tuple[str, str]:
-    """A stub's first line and its entry in the index: a stored artifact's, an evicted body's under `prefix`, or with neither a loaded document's, which has no such line."""
+              tokens: int = 0, handle: str = "", mask: Callable[[str], str] = str) -> tuple[str, str]:
+    """A stub's first line and its entry in the index: a stored artifact's, whose path goes through `mask`, an evicted body's under `prefix`, or with neither a loaded document's, which has no such line."""
     if ref is None:
         entry = f"{what and what + ' — '}~{tokens} tokens — "
         if not prefix:
@@ -282,7 +282,7 @@ def stub_head(ref: ArtifactRef | None = None, path: Path | None = None, *, prefi
         entry += f"call tool_result_get('{handle}')"
         return f"{prefix} — {entry} to restore the full body]", entry
     facts = f"{ref.mime} · {ref.size} bytes"
-    where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{visible_text(path)}"
+    where = "" if path is None else f" — {'picture at ' if ref.kind == 'image' else ''}{mask(visible_text(path))}"
     return f"[artifact {ref.id} — {facts} · sha256 {(ref.digest or '')[:8]} of the file]", f"{ref.id} — {facts}{where}"
 
 

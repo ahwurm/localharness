@@ -748,7 +748,8 @@ def _evict_large_tool_results(
         stale = [i for i in stale if messages[i].get("tool_call_id") not in pinned_call_ids]
     if not stale:
         return messages, 0
-    out, count, calls = list(messages), 0, set()
+    # history masks a call's arguments as JSON text, where a value JSON escapes does not match
+    out, count, calls, mask = list(messages), 0, set(), store._mask or str
     for i in stale:
         m = out[i]
         body = m.get("content") or ""
@@ -762,7 +763,7 @@ def _evict_large_tool_results(
         origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
         saved = name in ("read", "load_document") and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
-        words = (name, visible_text(hint) if tail else hint, part)
+        words = (name, mask(visible_text(hint)) if tail else hint, part)
         line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in words if s),
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
         if tail and len(line := "\n".join([line, *with_handle(tail, rid, tools)])) >= len(body):
@@ -808,11 +809,11 @@ def _evict_written_bodies(
                        if t.get("tool_call_id") == call_id]
             if len(answers) == 1 and answers[0].get("ok") is True and answers[0].get("stub"):
                 written.append((i, j, name, args, answers[0]["stub"]))
-    out = list(messages)
+    out, mask = list(messages), store._mask or str
     for i, j, name, args, (_, *tail) in written[:max(0, len(written) - keep_last)]:
         body = written_body(name, args)
         rid = store.put(body, origin="untrusted")
-        line, entry = stub_head(prefix=WRITTEN_STUB_PREFIX, what=f"{name} {visible_text(args.get('path'))[:_STUB_HINT_CHARS]}",
+        line, entry = stub_head(prefix=WRITTEN_STUB_PREFIX, what=f"{name} {mask(visible_text(args.get('path')))[:_STUB_HINT_CHARS]}",
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
         stub = "\n".join([line, *with_handle(tail, rid, tools, _WRITTEN_NOTE)])
         if len(stub) >= len(body):

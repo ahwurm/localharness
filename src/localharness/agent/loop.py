@@ -1919,7 +1919,7 @@ class AgentLoop:
 
         if record.made:
             ref, path = record.made[0]
-            head, entry = stub_head(ref, path)
+            head, entry = stub_head(ref, path, mask=mask)
             if ref.kind == "image":
                 return entry, [head, *stub_tail(path, None, None, mask)]
             text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
@@ -1941,7 +1941,7 @@ class AgentLoop:
         handle = result.metadata["doc_handle"]
         if (body := self._ctx._content_store.get(handle)) is None:
             raise LookupError(f"the store holds no {handle}")
-        _, entry = stub_head(what=f"load_document {visible_text(path)}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
+        _, entry = stub_head(what=f"load_document {mask(visible_text(path))}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
         tail = stub_tail(path, body, cover_of(path, "the whole file"), mask, of="text loaded")
         return entry, with_handle(tail, handle, {*held} - {"agent"})  # the receipt names the cruncher
 
@@ -1978,7 +1978,7 @@ class AgentLoop:
         finally:
             DISPATCHING.reset(token)
             for ref, path in record.handed_up:
-                self._list_stub(stub_head(ref, path)[1], None)
+                self._list_stub(stub_head(ref, path, mask=self._mask() or str)[1], None)
         if getattr(tool_call, "foreground", False) and result.success:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))

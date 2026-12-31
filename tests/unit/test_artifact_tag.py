@@ -11,6 +11,7 @@ import pytest
 import localharness.core.artifacts as artifacts
 from localharness.agent.loop import BudgetTracker, Session
 from localharness.core.artifacts import CallRecord, artifact_root, recording, write_artifact
+from localharness.core.masking import Masker
 from localharness.core.types import human_message
 from localharness.tools.base import Tool
 from tests.unit.artifact_support import PNG, ActTool, loop_of, observe, observed, registry_of, store
@@ -340,6 +341,19 @@ async def test_a_childs_and_a_grandchilds_files_reach_the_root(bus, tmp_path):
     assert observed(bus, "child-1").delegation_artifacts == (made[1][0],)
     assert child._ctx._content_store.stubbed == {
         _picture(*made[0]): "child-0", _picture(*made[1]): None, _picture(*made[2]): "child-2"}
+
+
+async def test_a_known_value_in_the_path_of_a_helpers_file_is_masked_in_the_parents_index(bus, tmp_path):
+    made, value = [], "swordfish-parade-1937"
+    masker = Masker()
+    masker.add_file(str(tmp_path / ".env"), f"API_KEY={value}\n")
+    child = loop_of(bus, await registry_of(ActTool("draw", _then("Saved.", _saver(tmp_path / f"API_KEY={value}", made)))),
+                    ("draw",), name="child")
+    root, seen = await _parent(bus, _delegate(child))
+    root._tools.set_masker(masker)
+    await root.run_turn("go")
+    [entry] = root._ctx._content_store.stubbed
+    assert entry == _picture(*made[0]).replace(value, "[masked API_KEY, 21 chars]") and value not in str(seen[-1])
 
 
 async def test_a_file_from_a_child_that_was_cancelled_reaches_the_root(bus, tmp_path):

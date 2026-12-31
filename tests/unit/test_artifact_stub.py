@@ -902,6 +902,39 @@ async def test_a_known_value_in_a_written_path_stays_masked(bus, tmp_path):
     assert path.exists() and lines[2].startswith("at ") and "[masked API_KEY" in lines[2] and VALUE not in "\n".join(lines)
 
 
+MASKED = "API_KEY=[masked API_KEY, 21 chars]"
+
+
+@pytest.mark.parametrize("value", [VALUE, "sw\u00f8rdfish-parade-1937"], ids=["plain", "escaped-in-json"])
+@pytest.mark.parametrize("name,more", [("load_document", {}), ("read", {}), ("write", {"content": BIG})])
+async def test_a_known_value_in_a_path_is_masked_in_the_index_as_on_the_line_that_says_where(
+        bus, tmp_path, monkeypatch, name, more, value):
+    masker = Masker()
+    masker.add_file(str(tmp_path / ".env"), f"API_KEY={value}\n")
+    _file(tmp_path / f"API_KEY={value}" / "a.md", BIG)
+    monkeypatch.chdir(tmp_path)
+    call = (name, {"path": f"API_KEY={value}/a.md", **more})
+    later = [] if name == "load_document" else (_writes if more else _reads)(tmp_path / "b", 3)
+    loop, content = await _run(bus, call, *later, masker=masker, max_context_tokens=1_000_000)
+    text = observed(bus).output if name == "load_document" else (
+        _arguments(loop._llm.sent[-1])[0]["content"] if more else _results(loop._llm.sent[-1])[0])
+    [at] = [line for line in text.split("\n") if line.startswith("at ")]
+    [entry] = content.stubbed
+    assert at.endswith(f"{MASKED}{os.sep}a.md") and entry.startswith(f"{name} ") and f"{MASKED}{os.sep}a.md" in entry.replace("/", os.sep)
+    assert "parade" not in text + entry
+
+
+@pytest.mark.parametrize("mime,data", [("image/png", PNG), ("text/markdown", REPORT.encode())], ids=["picture", "text"])
+async def test_a_known_value_in_an_artifacts_path_is_masked_in_the_index_as_on_the_line_that_says_where(bus, tmp_path, mime, data):
+    registry = await registry_of(
+        ActTool("draw", lambda: store(tmp_path / f"API_KEY={VALUE}", "image", data, mime) and "Saved."), held=TOOLS)
+    registry.set_masker(_masker(tmp_path))
+    loop = loop_of(bus, registry, ("draw",))
+    await loop.run_turn("go")
+    [entry] = loop._ctx._content_store.stubbed
+    assert MASKED in entry and MASKED in observed(bus).output and VALUE not in entry + observed(bus).output
+
+
 async def test_a_body_written_to_a_pictures_name_has_only_its_facts_its_path_and_the_sentence(bus, tmp_path):
     path, rid = tmp_path.resolve() / "a.png", _content_handle(BIG)
     lines = await _rewritten(bus, path, ("write", {"path": str(path), "content": BIG}), "content")
