@@ -17,11 +17,14 @@ the protocol, and the rest of that path is exercised by the live smoke in the ph
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import socket
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import pytest
 from acp.agent.connection import AgentSideConnection
@@ -42,13 +45,18 @@ from localharness.agent.gate import PermissionGate
 from localharness.agent.loop import AgentLoop
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.channels.acp import NOTHING_PENDING, PENDING_UNKNOWN, AcpChannel
-from localharness.core.events import Action, TaskComplete, TurnFailed
+from localharness.core.artifacts import artifact_root, core_roots
+from localharness.core.events import Action, Observation, TaskComplete, TurnFailed
+from localharness.core.masking import Masker
 from localharness.core.run_folder import COMMIT_MARKER
 from localharness.config.grants import GrantStore
 from localharness.config.models import AgentConfig
 from localharness.core.bus import EventBus
 from localharness.tools import Tool, ToolRegistry, ToolResult, ToolSchema
+from localharness.tools.builtin.export_tool import ExportTool
+from localharness.tools.builtin.write_tool import WriteTool
 from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
+from tests.unit.artifact_support import ActTool, loop_of, registry_of, store
 from tests.unit.task_support import opened
 
 pytestmark = pytest.mark.asyncio
@@ -1643,3 +1651,158 @@ async def test_reply_line_is_silent_for_a_child_an_empty_finding_and_a_reply_no_
     assert ch._conn.texts == ["x"]
     await ch.on_task_complete(_complete("s", verdict="pass", notes=2))
     assert ch._conn.texts[-1] == "◆ reply pass · 2 notes · /task show reply"
+
+
+# ------------------------------------------------------------------ a stored file
+
+links = pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege Windows withholds")
+
+ROWS = b"id,total\n1,2\n"
+FAILED = "artifact {id} could not be delivered: {why}"
+NOT_THERE = "it is not there"
+NOT_THE_COPY = "it does not match the exported copy"
+
+
+def _file_of(uri: str) -> Path:
+    return Path(url2pathname(urlsplit(uri).path))
+
+
+def _dumped(item: Any) -> dict[str, Any]:
+    return item.content.model_dump(by_alias=True, exclude_none=True)
+
+
+async def _sent(tmp_path: Path, ref: Any, roots: Any) -> list[Any]:
+    """The content of the one update a result that stored `ref` becomes."""
+    channel = _speaking(tmp_path)
+    channel._conn, channel.artifact_roots = FakeClient(), roots
+    await channel.on_observation(Observation(
+        agent_id="a", session_id="s", observation_type="tool_result", tool_call_id="tc-1", tool_name="draw",
+        output="Saved.", artifact=ref))
+    [update] = channel._conn.tool_updates()
+    return update.content
+
+
+def _csv(state: Path) -> tuple[Any, Path]:
+    return store(state, "core", ROWS, "text/csv")
+
+
+async def test_an_exported_file_reaches_the_client_as_one_checked_link(tmp_path, monkeypatch, keep_cwd):
+    state, session = tmp_path / "state", None
+    session = await _start(
+        tmp_path,
+        monkeypatch,
+        responses=_plan(("write", {"path": "report.csv", "content": ROWS.decode()}),
+                        ("export", {"path": "report.csv"})),
+        tools=[WriteTool(), ExportTool(Masker(), state, lambda: session.gate)],
+        mode="auto",
+    )
+    session.agent.artifact_roots = core_roots(state)
+    await session.conn.prompt(session_id=session.session_id, prompt=[text_block("send me the report")])
+
+    written, exported = session.client.tool_starts()
+    assert [Path(at.path).name for at in written.locations] == ["report.csv"] and exported.locations is None
+    done = {u.tool_call_id: u for u in session.client.tool_updates()}
+    assert [c.content.type for c in done[written.tool_call_id].content] == ["text"]
+    update = done[exported.tool_call_id]
+    assert update.status == "completed" and update.locations is None
+    said, link = update.content
+    assert said.content.text == update.raw_output and update.raw_output.endswith(
+        f"Exported {tmp_path / 'project' / 'report.csv'}. To change it, edit that file and export again.")
+    [copy] = (state / "artifacts" / "core").iterdir()
+    wire = _dumped(link)
+    assert set(wire) == {"type", "name", "uri", "mimeType", "size", "_meta"}
+    assert (wire["type"], wire["name"], wire["mimeType"], wire["size"]) == ("resource_link", copy.name, "text/csv", len(ROWS))
+    assert _file_of(wire["uri"]) == copy.absolute() and copy.read_bytes() == ROWS
+    assert wire["_meta"] == {"localharness.digest": hashlib.sha256(ROWS).hexdigest()}
+
+
+async def test_a_helpers_file_is_linked_once_on_the_helpers_own_call(tmp_path):
+    state, bus, made = tmp_path / "state", EventBus(), []
+    child = loop_of(bus, await registry_of(ActTool("draw", lambda: made.append(store(state)) or "Saved.")),
+                    ("draw",), name="child")
+
+    async def delegate() -> str:
+        await child.run_turn("go")
+        return "The helper is done."
+
+    root = loop_of(bus, await registry_of(ActTool("agent", delegate), plugin=None), ("agent",))
+    channel = _speaking(tmp_path)
+    channel.bus, channel._conn = bus, FakeClient()
+    channel.artifact_roots = {"image": artifact_root(state, "image")}
+    await channel.start()
+    await root.run_turn("go")
+    await channel.stop()
+
+    done = {u.tool_call_id: [c.content.type for c in u.content] for u in channel._conn.tool_updates()}
+    assert len(made) == 1 and done == {"child-0": ["text", "resource_link"], "root-0": ["text"]}
+
+
+async def test_the_link_of_a_file_under_an_awkward_folder_name_turns_back_into_its_path(tmp_path):
+    state = tmp_path / "a state #1 100%"
+    ref, path = _csv(state)
+    _, link = await _sent(tmp_path, ref, core_roots(state))
+    assert _file_of(str(link.content.uri)) == path
+
+
+async def test_a_picture_with_no_digest_gets_a_link_with_no_meta(tmp_path):
+    ref, _ = store(tmp_path, "core")
+    _, link = await _sent(tmp_path, ref.model_copy(update={"digest": None}), core_roots(tmp_path))
+    assert set(_dumped(link)) == {"type", "name", "uri", "mimeType", "size"}
+
+
+def _replaced(state, ref, path):
+    path.write_bytes(b"id\n2\n")
+
+
+def _wrong_digest(state, ref, path):
+    return ref.model_copy(update={"digest": "0" * 64})
+
+
+def _empty_digest(state, ref, path):
+    return ref.model_copy(update={"digest": ""})
+
+
+def _no_such_root(state, ref, path):
+    folder = artifact_root(state, "image")
+    folder.mkdir(parents=True)
+    (folder / path.name).write_bytes(ROWS)
+    return ref.model_copy(update={"plugin": "image"})
+
+
+def _two_of_the_stem(state, ref, path):
+    path.with_suffix(".html").write_bytes(ROWS)
+
+
+def _another_kind(state, ref, path):
+    path.rename(path.with_suffix(".html"))
+
+
+def _linked_file(state, ref, path):
+    outside = state.parent / "outside.csv"
+    path.rename(outside)
+    path.symlink_to(outside)
+
+
+def _linked_folder(state, ref, path):
+    (state / "artifacts").rename(state.parent / "elsewhere")
+    (state / "artifacts").symlink_to(state.parent / "elsewhere", target_is_directory=True)
+
+
+@pytest.mark.parametrize(("spoil", "why"), [
+    pytest.param(_replaced, NOT_THE_COPY, id="replaced"),
+    pytest.param(_wrong_digest, NOT_THE_COPY, id="wrong-digest"),
+    pytest.param(_empty_digest, NOT_THE_COPY, id="empty-digest"),
+    pytest.param(_no_such_root, NOT_THERE, id="no-such-root"),
+    pytest.param(_two_of_the_stem, NOT_THERE, id="two-of-the-stem"),
+    pytest.param(_another_kind, "it is not an allowed kind", id="another-kind"),
+    pytest.param(_linked_file, NOT_THERE, id="linked-file", marks=links),
+    pytest.param(_linked_folder, "its folder is a link", id="linked-folder", marks=links),
+])
+async def test_a_copy_that_fails_a_check_is_one_sentence_and_no_link(tmp_path, spoil, why):
+    state = tmp_path / "state"
+    ref, path = _csv(state)
+    ref = spoil(state, ref, path) or ref
+    said, refused = await _sent(tmp_path, ref, core_roots(state))
+    assert said.content.text == "Saved."
+    assert refused.content.type == "text" and refused.content.text == FAILED.format(id=ref.id, why=why)
+    assert "file:" not in refused.content.text and str(tmp_path) not in refused.content.text
