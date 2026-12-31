@@ -22,7 +22,7 @@ from localharness.agent.context import (
 )
 from localharness.core.artifacts import is_picture_entry
 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
-from tests.unit.artifact_support import file_tools, loop_of
+from tests.unit.artifact_support import _run
 
 
 def _msgs(big_body: str, n_results: int = 4):
@@ -835,20 +835,11 @@ async def test_trusted_agent_call_still_evicts_as_trusted():
 # ---- what the file tools leave in the index ----
 
 
-async def _session(bus, *calls):
-    """(the history, the store, the context) after a session that made those calls of the real file tools."""
-    store = ContentStore()
-    registry = await file_tools(store)
-    ctx = ContextManager(eviction_store=store, result_origin=registry.result_origin)
-    loop = loop_of(bus, registry, calls, ctx=ctx)
-    await loop.run_turn("go")
-    return loop.resume_state()[0], store, ctx
-
-
 async def test_a_loaded_document_is_listed_only_once_its_receipt_has_left_the_request(bus, tmp_path):
     path = (tmp_path / "notes.md").resolve()
     path.write_text("a line of notes\n" * 900)
-    history, store, ctx = await _session(bus, ("load_document", {"path": str(path)}))
+    loop, store = await _run(bus, ("load_document", {"path": str(path)}))
+    history, ctx = loop.resume_state()[0], loop._ctx
     [(entry, call)] = store.stubbed.items()
     assert call == "root-0" and not is_picture_entry(entry) and "tool_result_get" not in entry
     assert entry == (f"load_document {path} — ~{len(path.read_text()) // 4} tokens — "
@@ -863,8 +854,8 @@ async def test_a_loaded_document_is_listed_only_once_its_receipt_has_left_the_re
 async def test_a_loaded_document_the_emergency_floor_drops_is_in_the_note_of_that_request(bus, tmp_path):
     path = (tmp_path / "notes.md").resolve()
     path.write_text("a line of notes\n" * 900)
-    history, store, _ = await _session(bus, ("load_document", {"path": str(path)}))
-    [entry] = store.stubbed
+    loop, store = await _run(bus, ("load_document", {"path": str(path)}))
+    history, [entry] = loop.resume_state()[0], store.stubbed
     small = ContextManager(max_context_tokens=4_500, eviction_store=store)
     built, budget = await small.build_messages([*history, {"role": "user", "content": _PROSE * 260}])
     assert not any(m["role"] == "tool" for m in built) and budget.usage_fraction <= 1.0
@@ -874,8 +865,9 @@ async def test_a_loaded_document_the_emergency_floor_drops_is_in_the_note_of_tha
 async def test_two_reads_of_one_file_are_two_entries_each_with_its_lines(bus, tmp_path):
     path = (tmp_path / "notes.md").resolve()
     path.write_text("a line of notes\n" * 1_400)
-    history, store, _ = await _session(
+    loop, store = await _run(
         bus, ("read", {"path": str(path), "limit": 600}), ("read", {"path": str(path), "offset": 601, "limit": 700}))
+    history = loop.resume_state()[0]
     out, n = _evict_large_tool_results(history, store, keep_last=0, only_stubbed=True)
     first, second = (m["content"] for m in history if m["role"] == "tool")
     entries = [f"read {str(path)[:_STUB_HINT_CHARS]} lines {lines} — ~{len(body) // 4} tokens — "
@@ -890,14 +882,15 @@ async def test_the_note_in_full_for_a_partial_read_a_written_body_and_a_picture(
     data, report = (tmp_path / "sales.csv").resolve(), (tmp_path / "report.md").resolve()
     data.write_text("north,2026-01,1200\n" * 4_213)
     written = "A line of the report.\n" * 600
-    ctx = (await _session(bus, ("read", {"path": str(data), "limit": 1_203}), ("write", {"path": str(report), "content": written}),
-                          *[("write", {"path": str(tmp_path / f"{i}.md"), "content": written}) for i in range(3)],
-                          *[("read", {"path": str(data), "offset": 2_000 + i, "limit": 1_203}) for i in range(3)]))
-    history, store, manager = ctx
+    loop, store = await _run(
+        bus, ("read", {"path": str(data), "limit": 1_203}), ("write", {"path": str(report), "content": written}),
+        *[("write", {"path": str(tmp_path / f"{i}.md"), "content": written}) for i in range(3)],
+        *[("read", {"path": str(data), "offset": 2_000 + i, "limit": 1_203}) for i in range(3)])
+    history = loop.resume_state()[0]
     store.stubbed.clear()
     store.list_stub(PICTURE)
     body = next(m["content"] for m in history if m["role"] == "tool")
-    built, _ = await manager.build_messages([*history, {"role": "user", "content": "and now?"}])
+    built, _ = await loop._ctx.build_messages([*history, {"role": "user", "content": "and now?"}])
     assert built[-1]["content"] == (
         f"and now?\n\n[out of view: 3 stubbed earlier in this session — {PICTURE}; "
         f"read {str(data)[:_STUB_HINT_CHARS]} lines 1-1203 — ~{len(body) // 4} tokens — call tool_result_get('{_content_handle(body)}'); "

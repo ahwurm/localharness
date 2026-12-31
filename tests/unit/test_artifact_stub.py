@@ -30,7 +30,7 @@ from localharness.tools.builtin.read_tool import ReadTool, unnumbered
 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
 from tests.conftest import FakeToolCall
 from tests.unit.artifact_support import (
-    PNG, WHEN, ActTool, file_tools, loop_of, observe, observed, registry_of, store)
+    PNG, WHEN, ActTool, _run, file_tools, loop_of, observe, observed, registry_of, store)
 
 ID = "art-20261231-141500-a1b2c3"
 REPORT = "# Quarterly report\n\n## Summary\nSales rose in three of four regions.\n" + "A line of the body.\n" * 60 + (
@@ -310,20 +310,6 @@ def _file(path: Path, data: str | bytes) -> Path:
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
     os.utime(path, (WHEN, WHEN))
     return path.resolve()
-
-
-async def _run(bus, *calls, gate=None, masker=None, held=("agent", "grep"), wire=lambda registry: None, **context):
-    """The loop after those calls of the real file tools, and its content store."""
-    content = ContentStore()
-    registry = await file_tools(content, held)
-    if masker is not None:
-        registry.set_masker(masker)
-        content.adopt_mask(registry.mask)
-    wire(registry)
-    loop = loop_of(bus, registry, calls, gate=gate, ctx=ContextManager(
-        eviction_store=content, result_origin=registry.result_origin, **context))
-    await loop.run_turn("go")
-    return loop, content
 
 
 async def _loaded(bus, path: Path, **kw) -> tuple[str, ContentStore]:
