@@ -35,8 +35,8 @@ log = logging.getLogger("localharness.agent.context")
 # both are always attempted, so a stale provider_type degrades to a warning, never a failure.
 _EXACT_SHAPES = ("vllm", "llamacpp")
 
-# A local server loading or swapping a model holds an accepted count for 11-14 s (measured); a
-# swap can run twice in a row.
+# A local server loading or swapping a model holds an accepted count for 11-14 s, and a swap can
+# run twice in a row (both measured by the reporter of #214).
 COUNT_TRY_SECONDS = 30.0
 COUNT_WAIT_SECONDS = 90.0
 _UNANSWERED = (
