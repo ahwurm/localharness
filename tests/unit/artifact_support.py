@@ -102,6 +102,20 @@ def loop_of(bus, registry, calls: tuple[str | tuple[str, dict] | list, ...], *, 
         permission_evaluator=PermissionEvaluator(), gate=gate)
 
 
+async def _run(bus, *calls, gate=None, masker=None, held=("agent", "grep"), wire=lambda registry: None, **context):
+    """The loop after those calls of the real file tools, and its content store."""
+    content = ContentStore()
+    registry = await file_tools(content, held)
+    if masker is not None:
+        registry.set_masker(masker)
+        content.adopt_mask(registry.mask)
+    wire(registry)
+    loop = loop_of(bus, registry, calls, gate=gate, ctx=ContextManager(
+        eviction_store=content, result_origin=registry.result_origin, **context))
+    await loop.run_turn("go")
+    return loop, content
+
+
 def observed(bus, call_id: str = "root-0") -> Observation:
     [event] = [e for e in bus.history(event_types=[Observation]) if e.tool_call_id == call_id]
     return event
