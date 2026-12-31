@@ -792,6 +792,14 @@ async def test_a_reads_path_is_shown_with_its_control_characters_escaped(bus, tm
     assert not {"\x1b", "\u200b"} & {*stub, *entry}
 
 
+async def test_a_reads_stub_names_the_path_whatever_argument_comes_first(bus, tmp_path):
+    [(_, arguments), *later] = _reads(tmp_path)
+    loop, content = await _run(bus, ("read", {"why": "see the totals", **arguments}), *later, max_context_tokens=1_000_000)
+    [entry] = content.stubbed
+    assert entry.startswith(f"read {_shown(Path(arguments['path']))} lines 1-")
+    assert _results(loop._llm.sent[-1])[0].startswith(f"{_TOOL_STUB_PREFIX} — {entry} to restore")
+
+
 # ---- a big body the task wrote ----
 
 BIG = "# Quarterly report\n\n## Summary\nSales rose in three of four regions.\n" + "A line of the body.\n" * 600 + (

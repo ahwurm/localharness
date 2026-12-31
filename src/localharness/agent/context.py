@@ -763,7 +763,7 @@ def _evict_large_tool_results(
         origin: Origin = "untrusted" if is_outside_reply(m) or not name else result_origin(name, arguments)
         saved = name in ("read", "load_document") and under_downloads(path)
         rid = store.put(body, origin="untrusted" if saved else origin, source=path if saved else None)
-        words = (name, mask(visible_text(hint)) if tail else hint, part)
+        words = (name, mask(visible_text(path))[:_STUB_HINT_CHARS] if tail else hint, part)
         line, entry = stub_head(prefix=_TOOL_STUB_PREFIX, what=" ".join(s for s in words if s),
                                 tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=rid)
         if tail and len(line := "\n".join([line, *with_handle(tail, rid, tools)])) >= len(body):
