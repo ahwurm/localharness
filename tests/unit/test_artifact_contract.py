@@ -5,6 +5,7 @@ tag to a row of one table. ArtifactRef is a typed reference, NOT an event.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -284,6 +285,24 @@ def test_write_artifact_never_overwrites(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         write_artifact(tmp_path, "example", b"second", "image/png")
     assert (tmp_path / "art-20260929-120000-abcdef.png").read_bytes() == b"first"
+
+
+def test_a_write_that_fails_half_way_leaves_no_file(tmp_path, monkeypatch):
+    def full_disk(path, mode, **kwargs):
+        fh = open(path, mode, **kwargs)
+        write = fh.write
+
+        def half(data):
+            write(data[:3])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        fh.write = half
+        return fh
+
+    monkeypatch.setattr(artifacts, "open", full_disk, raising=False)
+    with pytest.raises(OSError, match="No space left"):
+        write_artifact(tmp_path, "example", PNG, "image/png")
+    assert not list(tmp_path.iterdir())
 
 
 def test_artifact_ref_is_not_an_event():
