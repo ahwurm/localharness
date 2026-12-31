@@ -10,7 +10,7 @@ from localharness.agent.loop import AgentLoop
 from localharness.agent.permissions import PermissionEvaluator
 from localharness.config.models import AgentConfig, PermissionConfig
 from localharness.core.artifacts import write_artifact
-from localharness.core.events import ARTIFACT_ID_RE, ArtifactRef, Observation, TurnCompleted
+from localharness.core.events import ARTIFACT_ID_RE, Observation, TurnCompleted
 from localharness.tools.base import Tool
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -57,7 +57,7 @@ def _ok(**metadata):
 async def test_a_dumped_artifact_reaches_the_observation(mock_llm_client, bus, tmp_path):
     ref = write_artifact(tmp_path, "image", PNG, "image/png")
     obs = await _observe(mock_llm_client, bus, _ok(artifact=ref.model_dump()))
-    assert obs.artifact == ArtifactRef(plugin="image", kind="image", id=ref.id, mime="image/png")
+    assert obs.artifact == ref
     assert ARTIFACT_ID_RE.fullmatch(obs.artifact.id)
     assert obs.error is None
 

@@ -1,4 +1,4 @@
-"""Stored artifacts: where they live, what they are called, and the one checked way to read one."""
+"""Stored artifacts: where they live, what they are called, the one writer, and the one checked way to read one."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from localharness.core.events import ARTIFACT_ID_RE, TYPES, ArtifactRef
-from localharness.core.private_files import open_regular
+from localharness.core.private_files import ensure_private_dir, open_regular, private_opener
 from localharness.plugins.api import CORE_PRODUCER, PLUGIN_NAME_RE
 
 ARTIFACTS_DIR_NAME = "artifacts"
@@ -67,9 +67,15 @@ def mint_artifact_id(now: datetime | None = None) -> str:
     return f"art-{now or datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
 
+_ALIASES = {".jpeg": ".jpg"}
+_SUFFIXES = [name for _, own in TYPES.values()
+             for name in (own, *(alias for alias, of in _ALIASES.items() if of == own))]
+EXPORTABLE = f"{', '.join(_SUFFIXES[:-1])}, and {_SUFFIXES[-1]}"
+
+
 def type_for(suffix: str) -> tuple[str, str, str] | None:
     """The row `suffix` names, as (mime, kind, suffix): any letter case, and `.jpeg` for `.jpg`."""
-    wanted = ".jpg" if suffix.lower() == ".jpeg" else suffix.lower()
+    wanted = _ALIASES.get(suffix.lower(), suffix.lower())
     return next(((mime, kind, own) for mime, (kind, own) in TYPES.items() if own == wanted), None)
 
 
@@ -176,15 +182,21 @@ def core_roots(state_dir: Path) -> dict[str, Path]:
 
 
 def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactRef:
-    """Write `data` as one new file `<id><suffix>` under `root` (created if missing) and return its
-    reference. A mime off the allowlist, or a bad plugin name, raises ValueError before anything is
-    written; an existing file is never overwritten (FileExistsError)."""
-    if mime not in TYPES:
-        raise ValueError(f"artifact mime {mime!r} is not allowed — only {', '.join(TYPES)}")
-    kind, suffix = TYPES[mime]
-    ref = ArtifactRef(plugin=plugin, kind=kind, id=mint_artifact_id(), mime=mime)
+    """Store `data` as one new owner-only file under `root` and return its tag; a refusal is a ValueError, before anything is written."""
     root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / f"{ref.id}{suffix}").open("xb") as fh:
+    if mime not in TYPES:
+        raise ValueError(f"artifact type {mime} is not one core knows ({EXPORTABLE})")
+    if len(data) > MAX_ARTIFACT_BYTES:
+        raise ValueError(f"artifact is larger than {format_size(MAX_ARTIFACT_BYTES)}")
+    if not PLUGIN_NAME_RE.fullmatch(plugin):
+        raise ValueError(f"{plugin!r} is not a plugin name")
+    if (link := linked_folder(root)) is not None:
+        raise ValueError(f"{link} is a link, so nothing is written there; replace the link with a folder")
+    kind, suffix = TYPES[mime]
+    ref = ArtifactRef(plugin=plugin, kind=kind, id=mint_artifact_id(), mime=mime,
+                      size=len(data), digest=content_digest(data))
+    for folder in (root.parent, root):
+        ensure_private_dir(folder)
+    with open(root / f"{ref.id}{suffix}", "xb", opener=private_opener) as fh:
         fh.write(data)
     return ref
