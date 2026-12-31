@@ -13,6 +13,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **A picture that does not load in the phone's gallery says so** — one sentence with the artifact's id takes the place of the broken image, and an empty gallery reads "no pictures to show".
 - **A long approval card on Discord is no longer written to disk first** — it is sent as a text file straight from memory, so no copy waits under `artifacts/`.
 - **When a file cannot be delivered on Discord, one line says so and why** — it names the artifact and the reason, or the size of an upload that failed, and never a path on your machine; the copy stays there, under `artifacts/`. What is uploaded is the bytes that were checked.
+- **The agent's own write tools can no longer change or delete a stored picture or file** — `write`, `edit` and a shell command that writes, deletes, moves or links something under `artifacts/` are refused in every mode, so a stored file stays as it was stored. You can still delete files there by hand; a script the agent runs is not stopped.
 
 ## [0.42.0] — 2027-01-01
 

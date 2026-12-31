@@ -1,4 +1,4 @@
-"""The gate's deny class on an agent's task and session folders: refused in every mode, keyed to the path class."""
+"""The gate's deny class on an agent's task and session folders and on stored artifacts: refused in every mode, keyed to the path class."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from localharness.agent.gate_types import GateSettings, Grant, ToolMeta, Verdict
-from localharness.agent.verdict import PRIVATE_STATE_REASON, GateContext, evaluate
+from localharness.agent.verdict import PRIVATE_STATE_REASON, READ_ONLY_DENY_REASON, GateContext, evaluate
+from localharness.core.artifacts import artifact_root
 
 SETTINGS = GateSettings()
 WRITE_META = ToolMeta(destructive=True, group="fs.write")
@@ -211,3 +212,74 @@ def test_gate_state_dirs_are_realpathed_and_reach_the_context(ws, tmp_path):
     assert gate.state_dirs == (state.resolve(),)
     target = state / "agents" / "a" / "sessions" / "x.md"
     assert is_private(write(gate.context(), target))
+
+
+ARTIFACTS_REASON = ("the artifacts folder holds the harness's stored artifacts and only the harness writes it; to change one, "
+                    "edit the file it was made from (the person can delete files there by hand).")
+ALL_MODES = (*MODES, "read-only")
+STORED = "art-20261231-120000-1a2b3c.png"
+
+
+@pytest.fixture(params=("global", "project", "state"))
+def held(request, ws, tmp_path):
+    """The folder that holds `artifacts/`, and a context of any mode that knows it."""
+    folder = {"global": ws.parent / ".localharness", "project": ws / ".localharness",
+              "state": tmp_path.resolve() / "state"}[request.param]
+    dirs = (folder,) if request.param == "state" else ()
+    return folder, lambda mode="guarded", **kw: make_ctx(ws, mode=mode, state_dirs=dirs, **kw)
+
+
+def assert_artifacts_denied(result, mode):
+    assert (result.verdict, result.reason) == (
+        Verdict.DENY, READ_ONLY_DENY_REASON if mode == "read-only" else ARTIFACTS_REASON)
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("tool", ("write", "edit"))
+def test_a_write_or_edit_of_a_stored_artifact_is_denied(held, mode, tool):
+    folder, ctx = held
+    stored = artifact_root(folder, "core") / STORED
+    for path in (stored, stored.parent, stored.parent.parent, folder / "ARTIFACTS" / "core" / STORED):
+        assert_artifacts_denied(write(ctx(mode), path, tool), mode)
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("command", (
+    "echo x > {f}", "echo x >> {f}", "printf x | tee {f}", "cp /tmp/x {f}", "mv /tmp/x {f}", "mv {f} /tmp/x", "rm {f}",
+    "rm -rf {a}", "mv {a} {a}.bak", "ln -s /tmp/x {f}", "ln {f} /tmp/x", "cd {a} && rm core/x.png", "rm {upper}",
+))
+def test_a_shell_write_delete_move_or_link_of_a_stored_artifact_is_denied(held, mode, command):
+    folder, ctx = held
+    stored = artifact_root(folder, "core") / STORED
+    assert_artifacts_denied(shell(ctx(mode), command.format(
+        f=stored.as_posix(), a=stored.parent.parent.as_posix(),
+        upper=(folder / "ARTIFACTS" / "core" / STORED).as_posix())), mode)
+
+
+def test_a_relative_and_a_home_spelling_of_a_stored_artifact_are_denied(ws):
+    for path in (f".localharness/artifacts/core/{STORED}", f"~/.localharness/artifacts/core/{STORED}"):
+        assert_artifacts_denied(write(make_ctx(ws), path), "guarded")
+        assert_artifacts_denied(shell(make_ctx(ws), f"rm {path}"), "guarded")
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_a_read_of_a_stored_artifact_is_allowed(held, mode):
+    folder, ctx = held
+    stored = artifact_root(folder, "core") / STORED
+    assert evaluate("read", {"path": str(stored)}, READ_META, ctx(mode), SETTINGS).verdict is Verdict.ALLOW
+    assert shell(ctx(mode), f"cat {stored.as_posix()}").verdict is Verdict.ALLOW
+
+
+def test_what_only_looks_like_the_artifacts_folder_is_not_denied(ws, held):
+    folder, ctx = held
+    scratch = ws / ".localharness" / "run" / "r1" / "scratch"
+    for path in (folder / "artifacts-old" / "x", ws / "artifacts" / "x", scratch / "artifacts" / "x"):
+        assert write(ctx(scratch=scratch), path).verdict is not Verdict.DENY
+        assert shell(ctx(scratch=scratch), f"echo x > {path.as_posix()}").verdict is not Verdict.DENY
+
+
+@pytest.mark.parametrize("command", ("python3 make_report.py", "sh make_report.sh", "python3 -c \"open('{f}', 'w')\"", "cp {f} report.png"))
+def test_a_script_an_interpreter_or_a_copy_out_is_not_denied(held, command):
+    folder, ctx = held
+    stored = artifact_root(folder, "core") / STORED
+    assert shell(ctx(), command.format(f=stored.as_posix())).verdict is not Verdict.DENY

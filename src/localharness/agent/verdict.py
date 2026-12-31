@@ -246,6 +246,8 @@ _NO_TRACE_DIRS = (".agents", WORKSPACE_DIR_NAME)
 _DOWNLOADS_HOLDS = "the downloads folder holds pages saved from the web or an MCP server, and only the harness writes it; "
 DOWNLOADS_WRITE_REASON = _DOWNLOADS_HOLDS + "re-fetch with save_to, or edit a copy in the workspace"
 DOWNLOADS_MCP_WRITE_REASON = _DOWNLOADS_HOLDS + "ask the server's agent again, or edit a copy in the workspace"
+ARTIFACTS_WRITE_REASON = ("the artifacts folder holds the harness's stored artifacts and only the harness writes it; to change one, "
+                          "edit the file it was made from (the person can delete files there by hand).")
 DOWNLOAD_EXEC_DETAIL = "runs a file saved from the web or an MCP server"
 MOVE_INTO_RUN_REASON = "moves {source} into this session's scratch, which is deleted when the session ends"
 SCRATCH_ASK_REASON = "writes this session's scratch (deleted when it ends): {path}"
@@ -1290,11 +1292,13 @@ def _private_parts(path: Path, ctx: GateContext) -> Optional[tuple[str, ...]]:
 
 
 def _private_reason(path: Path, ctx: GateContext, removal: bool) -> Optional[str]:
-    """Why ``path`` is harness state: an agent's tasks or sessions folder, or for a removal its folder (a dotted ``a.yaml`` file is a definition, a dotted folder is not)."""
+    """Why ``path`` is harness state: the stored artifacts, an agent's tasks or sessions folder, or for a removal its folder (a dotted ``a.yaml`` file is a definition, a dotted folder is not)."""
     parts = _private_parts(path, ctx)
     if parts is None:
         return None
     low = tuple(part.casefold() for part in parts)
+    if low[:1] == ("artifacts",):
+        return ARTIFACTS_WRITE_REASON
     if len(low) >= 3 and low[0] == "agents" and low[2] in ("tasks", "sessions"):
         return PRIVATE_STATE_REASON
     if removal and len(low) == 2 and low[0] == "agents" and ("." not in low[1] or path.is_dir()):
