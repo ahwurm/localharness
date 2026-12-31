@@ -36,7 +36,7 @@ A project cannot set the two machine-level ones: ComfyUI runs whatever graph it 
 ## Not there yet
 
 - LocalHarness does not install or start ComfyUI and does not download its model files (about 17 GB for the shipped template, under the Qwen Research License: personal, non-commercial use). The [setup guide](../reference-architectures/image-generation.md) says what to run.
-- The terminal does not display pictures.
+- The terminal does not display pictures; it prints where each one is stored.
 
 ## More
 
