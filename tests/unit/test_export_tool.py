@@ -10,17 +10,26 @@ import pytest
 import localharness.core.artifacts as artifacts
 import localharness.core.masking as masking
 import localharness.tools.builtin.export_tool as export_tool
-from localharness.agent.gate import PermissionGate
-from localharness.agent.gate_types import GateSettings
-from localharness.agent.verdict import derive_boundary
+from localharness.agent.gate import PermissionGate, tool_meta_from_schema
+from localharness.agent.gate_types import Decision, GateSettings, Verdict
+from localharness.agent.subagent import _config_child_allowed, builtin_toolset
+from localharness.agent.verdict import derive_boundary, evaluate
 from localharness.channels.acp import acp_kind_for_group
+from localharness.cli.repl import OrchestratorREPL
 from localharness.config.grants import GrantStore
+from localharness.config.models import AgentConfig
 from localharness.core.artifacts import CallRecord, recording
 from localharness.core.masking import Masker
 from localharness.core.run_folder import RunFolder
+from localharness.tools.builtin.agent_tool import BUILTIN_AGENT_NAMES
 from localharness.tools.builtin.export_tool import ExportTool
+from localharness.tools.registry import ToolRegistry
 from localharness.tools.secret_files import read_secret
 from tests.unit.artifact_support import loop_of, observed, registry_of
+from tests.unit.test_narrowed_root_tool_list import _call, _lookup, _root, _shown
+from tests.unit.test_project_agent_held_to_machine import _theirs, _yours
+from tests.unit.test_start_root_agent_fail_closed import ROOT, session_home
+from tests.unit.test_workspace_state_landing import _drive
 
 DESCRIPTION = (
     "Export a file so the person gets its original bytes to open or download. Call it when the person "
@@ -442,3 +451,113 @@ def test_the_tool_declares_what_it_is(ws):
     assert (schema.ingest, schema.result_origin, schema.gate_family, schema.destructive, schema.group, schema.host) == (
         "none", "trusted", None, True, "artifact", "safe")
     assert acp_kind_for_group(schema.group) == "other"
+
+
+# ------------------------------------------------------------------ what the gate answers
+
+def judged(ws: Path, mode: str, **gate):
+    """The gate's verdict on one export, read off the tool's own schema."""
+    tool = session(ws, mode=mode, **gate)
+    ctx = tool._gate().context()
+    return evaluate("export", {"path": str(ws / "a.txt")}, tool_meta_from_schema(tool.info()), ctx, GateSettings())
+
+
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize(("mode", "verdict"), [
+    ("guarded", Verdict.ASK), ("auto", Verdict.ALLOW), ("trusted", Verdict.ALLOW), ("unattended", Verdict.ALLOW),
+    ("read-only", Verdict.DENY)])
+def test_each_mode_answers_an_export_as_it_does_a_tool_in_no_family(ws, monkeypatch, mode, verdict, background):
+    monkeypatch.setattr(PermissionGate, "background", background)
+    result = judged(ws, mode)
+    assert result.verdict is verdict
+    if mode == "read-only":
+        assert result.reason == "not permitted in read-only mode"
+
+
+async def test_an_always_in_guarded_answers_the_next_file(ws):
+    asked = []
+
+    async def always(request):
+        asked.append(request)
+        return Decision(kind="allow_always")
+
+    tool = session(ws, mode="guarded", asker=always, channel_name="test")
+    meta = tool_meta_from_schema(tool.info())
+    for name in ("a.txt", "b.txt"):
+        outcome = await tool._gate().check("export", {"path": str(ws / name)}, meta, agent_id="a", session_id="s")
+        assert outcome.allowed
+    assert len(asked) == 1 and str(ws / "a.txt") in asked[0].display
+
+
+# ------------------------------------------------------------------ who holds it
+
+@pytest.mark.parametrize("context", [None, {"tool_result_eviction": False}])
+async def test_a_default_root_is_shown_export_and_stores_a_project_file_with_it(tmp_path, monkeypatch, context):
+    project, conf = tmp_path / "proj", tmp_path / "conf"
+    path = put(project / "report.md", "# Parser report\n")
+    monkeypatch.chdir(project)
+
+    async def probe(agent):
+        return _shown(agent), _lookup(agent, "export"), await _call(
+            agent, "export", {"path": "report.md", "purpose": "The report they asked for."})
+
+    shown, found, result = await _root(conf, monkeypatch, probe, context=context)
+    assert "export" in shown and found is not None
+    assert (result.error, result.output) == (None, NOTE.format(full=path.resolve()))
+    [copy] = (conf / "artifacts" / "core").iterdir()
+    assert copy.read_bytes() == path.read_bytes()
+
+
+async def _not_held(agent) -> None:
+    result = await _call(agent, "export", {"path": "report.md"})
+    assert "export" not in _shown(agent) and _lookup(agent, "export") is None
+    assert (result.success, result.error_type) == (False, "permission_denied")
+    assert result.error == f"Tool 'export' exists but is not permitted for agent '{agent._config.name}'"
+
+
+async def test_a_root_that_inherits_nothing_holds_export_only_when_it_lists_it(tmp_path, monkeypatch):
+    await _root(tmp_path / "a", monkeypatch, _not_held, tools={"inherit": [], "add": ["read"]})
+
+    async def probe(agent):
+        return "export" in _shown(agent) and _lookup(agent, "export") is not None
+
+    assert await _root(tmp_path / "b", monkeypatch, probe, tools={"inherit": [], "add": ["read", "export"]})
+
+
+@pytest.mark.parametrize(("yours", "theirs", "holds"), [
+    ({}, None, True), ({"deny": ["export"]}, None, False), ({}, {"deny": ["export"]}, False),
+    ({"deny": ["export"]}, {"add": ["export"]}, False)])
+async def test_your_file_or_the_projects_takes_export_away_and_the_projects_cannot_give_it_back(
+        tmp_path, monkeypatch, fake_home, yours, theirs, holds):
+    home, project, seen = session_home(tmp_path, monkeypatch, fake_home, agent=None), tmp_path / "home" / "proj", []
+    put(project / "report.md")
+    _yours(home, ROOT, tools=yours)
+    if theirs is not None:
+        _theirs(project / ".localharness", ROOT, tools=theirs)
+
+    async def run(self):
+        if holds:
+            assert (await _call(self._agent, "export", {"path": "report.md"})).success
+        else:
+            await _not_held(self._agent)
+        seen.append(self._agent._config.name)
+
+    monkeypatch.setattr(OrchestratorREPL, "run", run)
+    await _drive()
+    assert seen == [ROOT]
+    assert bool(list((tmp_path / "home").rglob("artifacts/core/*"))) is holds
+
+
+async def test_no_built_in_helper_holds_export_and_a_configured_one_only_when_its_file_adds_it(tmp_path, monkeypatch):
+    def holds(tools: dict, base) -> bool:
+        cfg = AgentConfig(name="helper", role="r", tools=tools)
+        return ToolRegistry.from_allowed(_config_child_allowed(cfg), base_registry=base).has("export")
+
+    async def probe(agent):
+        base = agent._tools
+        assert base.has("export")
+        built_in = [name for name in BUILTIN_AGENT_NAMES if "export" in builtin_toolset(name, base)]
+        return built_in, [holds(tools, base) for tools in (
+            {}, {"add": ["read"]}, {"add": ["read", "export"]}, {"add": ["read", "export"], "deny": ["export"]})]
+
+    assert await _root(tmp_path, monkeypatch, probe) == ([], [False, False, True, False])
