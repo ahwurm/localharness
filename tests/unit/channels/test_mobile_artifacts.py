@@ -3,16 +3,14 @@ driven over the real ASGI wire: real routes, real auth, real files on disk.
 
 Posture, the same the image-only route on the image branch had, now for any plugin: authenticated
 like every GET; served only for a plugin whose root core computed and handed this session — any
-other name 404s before a single filesystem call; only a core-minted id; only the core media-type
-allowlist (else 415); a symlink is never served, so nothing leaves the root; an id names
-one immutable file, so it is cached as immutable.
+other name 404s before any listing; only a core-minted id; only checked bytes (kind, size cap, a
+picture's first bytes, the digest); a symlink is never served, so nothing leaves the root; an id
+names one immutable file, so it is cached as immutable.
 """
 from __future__ import annotations
 
 import asyncio
-import os
 import re
-import threading
 from pathlib import Path
 
 import httpx
@@ -21,7 +19,14 @@ import pytest
 from localharness.channels.mobile import auth
 from localharness.channels.mobile import server as server_mod
 from localharness.channels.mobile.protocol import PROTOCOL_VERSION
-from localharness.core.artifacts import artifact_root, core_roots, mint_artifact_id, write_artifact
+from localharness.core.artifacts import (
+    MAX_ARTIFACT_BYTES,
+    artifact_root,
+    content_digest,
+    core_roots,
+    mint_artifact_id,
+    write_artifact,
+)
 from tests.unit.channels.test_mobile_server import BEARER, JSON, TOKEN, _stack
 
 pytestmark = pytest.mark.asyncio
@@ -30,6 +35,9 @@ PNG = (server_mod.PACKAGED_UI_DIR / "icon-192.png").read_bytes()  # a real PNG t
 GIF = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00"
        b",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")  # a 1x1 GIF: off the allowlist
 IMMUTABLE = "private, max-age=31536000, immutable"
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
+WEBP = b"RIFF\x04\x00\x00\x00WEBP"
+CSV = b"name,count\nparser,2\n"
 
 
 async def _served(tmp_path):
@@ -75,27 +83,101 @@ async def test_an_image_plugin_png_is_served_from_the_generic_route(tmp_path):
     assert r.headers["cache-control"] == IMMUTABLE == server_mod.ARTIFACT_CACHE_CONTROL
 
 
-async def test_a_plugin_that_is_not_on_404s_without_touching_any_filesystem(tmp_path, monkeypatch):
+async def test_a_plugin_that_is_not_on_is_refused_before_any_listing(tmp_path, monkeypatch):
     root, _, client = await _served(tmp_path)
     ref = write_artifact(root, "example", PNG, "image/png")
-    (tmp_path / "state" / "artifacts" / "image").mkdir()
-    (tmp_path / "state" / "artifacts" / "image" / f"{ref.id}.png").write_bytes(PNG)
+    _put(artifact_root(tmp_path / "state", "image"), f"{ref.id}.png")
 
     def touched(*_a, **_k):
-        raise AssertionError("the route touched the filesystem for a plugin that is not on")
+        raise AssertionError("the route listed a folder for a plugin that is not on")
 
-    def on_this_thread(real):  # the app runs on this thread; other threads keep the real call
-        here = threading.get_ident()
-        return lambda *a, **k: touched() if threading.get_ident() == here else real(*a, **k)
+    monkeypatch.setattr("localharness.core.artifacts.stem_candidates", touched)
+    monkeypatch.setattr(auth, "confine", touched)
+    for plugin in ("image", "Example"):
+        got = await client.get(f"/api/artifacts/{plugin}/{ref.id}", headers=BEARER)
+        assert (got.status_code, got.text) == (404, _failed(ref.id, "it is not there")), plugin
 
-    with monkeypatch.context() as spies:  # only around the requests: teardown may stat freely
-        spies.setattr(server_mod, "_find_artifact", touched)
-        spies.setattr(auth, "confine", touched)
-        for name in ("stat", "lstat", "listdir", "scandir"):
-            spies.setattr(os, name, on_this_thread(getattr(os, name)))
-        statuses = [(await client.get(f"/api/artifacts/{plugin}/{ref.id}", headers=BEARER)).status_code
-                    for plugin in ("image", "Example")]
-    assert statuses == [404, 404]
+
+def _failed(artifact_id, why):
+    return f"artifact {artifact_id} could not be delivered: {why}"
+
+
+async def test_a_picture_is_served_with_and_without_its_digest_and_a_wrong_one_is_409(tmp_path):
+    root, _, client = await _served(tmp_path)
+    ref = write_artifact(root, "example", PNG, "image/png")
+    url = f"/api/artifacts/example/{ref.id}"
+    for query in ("", f"?digest={content_digest(PNG)}"):
+        got = await client.get(url + query, headers=BEARER)
+        assert (got.status_code, got.content) == (200, PNG), query
+        assert got.headers["content-type"] == "image/png" and got.headers["cache-control"] == IMMUTABLE
+        assert "content-disposition" not in got.headers
+    wrong = await client.get(f"{url}?digest={content_digest(b'other')}", headers=BEARER)
+    assert (wrong.status_code, wrong.text) == (409, _failed(ref.id, "it does not match the exported copy"))
+    assert wrong.headers["content-type"].startswith("text/plain")
+
+
+async def test_a_text_kind_is_an_attachment_and_only_with_its_digest(tmp_path):
+    root, _, client = await _served(tmp_path)
+    ref = write_artifact(root, "example", CSV, "text/csv")
+    url = f"/api/artifacts/example/{ref.id}"
+    got = await client.get(f"{url}?digest={content_digest(CSV)}", headers=BEARER)
+    assert (got.status_code, got.content) == (200, CSV)
+    assert got.headers["content-type"] == "application/octet-stream"
+    assert got.headers["content-disposition"] == f'attachment; filename="{ref.id}.csv"'
+    assert got.headers["cache-control"] == IMMUTABLE
+    for query in ("", "?digest="):
+        refused = await client.get(url + query, headers=BEARER)
+        assert (refused.status_code, refused.text) == (
+            409, _failed(ref.id, "it does not match the exported copy")), query
+
+
+def _linked_root(root, ref_id, tmp_path, monkeypatch):
+    _put(tmp_path / "elsewhere", f"{ref_id}.png")
+    root.parent.mkdir(parents=True)
+    root.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+
+
+def _unreadable(root, ref_id, tmp_path, monkeypatch):
+    _put(root, f"{ref_id}.png")
+
+    def refuse(*_a, **_k):
+        raise PermissionError("no")
+
+    monkeypatch.setattr("localharness.core.artifacts.open_regular", refuse)
+
+
+def _over_the_cap(root, ref_id, tmp_path, monkeypatch):
+    root.mkdir(parents=True)
+    with (root / f"{ref_id}.png").open("wb") as fh:
+        fh.truncate(MAX_ARTIFACT_BYTES + 1)
+
+
+REFUSALS = [
+    (404, "it is not there", lambda *_: None),
+    (404, "its folder is a link", _linked_root),
+    (404, "it could not be read", _unreadable),
+    (415, "it is not an allowed kind", lambda root, ref_id, *_: _put(root, f"{ref_id}.gif", GIF)),
+    (415, "it is not the type it claims", lambda root, ref_id, *_: _put(root, f"{ref_id}.png", b"not a picture")),
+    (413, "it is larger than 64.0 MB", _over_the_cap),
+]
+
+
+@pytest.mark.parametrize("status,why,plant", REFUSALS, ids=[r[1] for r in REFUSALS])
+async def test_a_refusal_is_its_status_and_one_sentence_with_no_path(tmp_path, monkeypatch, status, why, plant):
+    root, _, client = await _served(tmp_path)
+    artifact_id = mint_artifact_id()
+    plant(root, artifact_id, tmp_path, monkeypatch)
+    got = await client.get(f"/api/artifacts/example/{artifact_id}", headers=BEARER)
+    assert (got.status_code, got.text) == (status, _failed(artifact_id, why))
+    assert str(tmp_path) not in got.text
+
+
+async def test_a_private_chat_is_answered_no_store(tmp_path):
+    root, channel, client = await _served(tmp_path)
+    ref = write_artifact(root, "example", PNG, "image/png")
+    channel.private = True
+    got = await client.get(f"/api/artifacts/example/{ref.id}", headers=BEARER)
+    assert got.status_code == 200 and got.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize("bad", ["art-1", "{id}.png", "{id}.png.png", "ART-{rest}", "{id}x"])
@@ -106,7 +188,7 @@ async def test_an_id_not_of_the_core_minted_shape_404s(tmp_path, bad):
     bad = bad.format(id=ref.id, rest=ref.id[4:])
     (root / f"{bad}.png").write_bytes(PNG)
     got = await client.get(f"/api/artifacts/example/{bad}", headers=BEARER)
-    assert got.status_code == 404
+    assert (got.status_code, got.text) == (404, "not found")
 
 
 async def test_a_traversal_never_reaches_a_file(tmp_path):
@@ -250,15 +332,15 @@ async def _two_roots(tmp_path, **kw):
 async def test_the_listing_merges_every_bound_root_newest_first(tmp_path):
     roots, _, client = await _two_roots(tmp_path)
     _put(roots["example"], "art-20260930-120000-aaaaaa.png")
-    _put(roots["image"], "art-20260930-130000-aaaaaa.webp", PNG[:10])
-    _put(roots["example"], "art-20260930-140000-aaaaaa.jpg")
+    _put(roots["image"], "art-20260930-130000-aaaaaa.webp", WEBP)
+    _put(roots["example"], "art-20260930-140000-aaaaaa.jpg", JPEG)
     got = await client.get("/api/artifacts", headers=BEARER)
     assert got.status_code == 200
     body = got.json()
     assert body["truncated"] is False
     assert body["items"] == [
-        {"plugin": "example", "id": "art-20260930-140000-aaaaaa", "mime": "image/jpeg", "bytes": len(PNG)},
-        {"plugin": "image", "id": "art-20260930-130000-aaaaaa", "mime": "image/webp", "bytes": 10},
+        {"plugin": "example", "id": "art-20260930-140000-aaaaaa", "mime": "image/jpeg", "bytes": len(JPEG)},
+        {"plugin": "image", "id": "art-20260930-130000-aaaaaa", "mime": "image/webp", "bytes": len(WEBP)},
         {"plugin": "example", "id": "art-20260930-120000-aaaaaa", "mime": "image/png", "bytes": len(PNG)},
     ]
     assert str(tmp_path) not in got.text  # ids, never a path
@@ -268,7 +350,7 @@ async def test_the_listing_pages_sixty_at_a_time(tmp_path):
     roots, _, client = await _two_roots(tmp_path)
     ids = [f"art-20260930-120000-{i:06x}" for i in range(61)]
     for artifact_id in ids:
-        _put(roots["example"], f"{artifact_id}.png", b"x")
+        _put(roots["example"], f"{artifact_id}.png")
     first = (await client.get("/api/artifacts", headers=BEARER)).json()
     assert [i["id"] for i in first["items"]] == ids[:0:-1] and first["truncated"] is True
     older = (await client.get(f"/api/artifacts?before={ids[1]}", headers=BEARER)).json()
@@ -286,12 +368,47 @@ async def test_the_listing_skips_everything_the_artifact_route_would_not_serve(t
     (root / "art-20260930-120002-000000.png").symlink_to(tmp_path / "gone.png")  # dangling
     _put(root / "art-20260930-120003-000000", "art-20260930-120003-000001.png")  # a subfolder
     _put(root, "art-20260930-120004-bbbbbb.gif", GIF)
-    _put(root, "art-20260930-120005-cccccc.PNG")
+    upper = _put(root, "art-20260930-120005-cccccc.PNG")
     _put(root, "notes.png")
     _put(root, "art-20260930-120006-dddddd.png")
     _put(root, "art-20260930-120006-dddddd.webp")  # an ambiguous stem
     items = (await client.get("/api/artifacts", headers=BEARER)).json()["items"]
-    assert [i["id"] for i in items] == [keep.removesuffix(".png")]
+    assert [i["id"] for i in items] == [upper.removesuffix(".PNG"), keep.removesuffix(".png")]
+
+
+async def test_the_listing_finds_sixty_pictures_behind_newer_text_files(tmp_path):
+    roots, _, client = await _two_roots(tmp_path)
+    pictures = [f"art-20260930-120000-{i:06x}" for i in range(61)]
+    for artifact_id in pictures:
+        _put(roots["example"], f"{artifact_id}.png")
+    for i in range(70):
+        _put(roots["image"], f"art-20260930-130000-{i:06x}.csv", CSV)
+    _put(roots["image"], "art-20260930-140000-000000.png", b"not a picture")
+    body = (await client.get("/api/artifacts", headers=BEARER)).json()
+    assert [i["id"] for i in body["items"]] == pictures[:0:-1] and body["truncated"] is True
+
+
+@pytest.mark.parametrize("broken", ["linked", "unreadable"])
+async def test_a_root_that_cannot_be_listed_leaves_the_others_answering(tmp_path, monkeypatch, broken):
+    roots, _, client = await _two_roots(tmp_path)
+    name = _put(roots["example"], "art-20260930-120000-aaaaaa.png")
+    other = "art-20260930-130000-aaaaaa.png"
+    if broken == "linked":
+        _put(tmp_path / "elsewhere", other)
+        roots["image"].symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    else:
+        _put(roots["image"], other)
+        real = Path.iterdir
+
+        def iterdir(self):
+            if self == roots["image"]:
+                raise PermissionError("no")
+            return real(self)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+    got = await client.get("/api/artifacts", headers=BEARER)
+    assert got.status_code == 200
+    assert [i["id"] for i in got.json()["items"]] == [name.removesuffix(".png")]
 
 
 async def test_the_listing_is_authed_and_404s_with_no_root_bound(tmp_path):

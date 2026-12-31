@@ -46,9 +46,25 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
 
+from localharness.channels.base import ARTIFACT_FAILED_LINE
 from localharness.config import session_presence
+from localharness.core.artifacts import (
+    FOLDER_IS_A_LINK,
+    NOT_ALLOWED,
+    NOT_THERE,
+    TOO_LARGE,
+    UNREADABLE,
+    WRONG_COPY,
+    WRONG_TYPE,
+    ArtifactRefused,
+    Found,
+    check_entry,
+    locate,
+    read,
+    stem_candidates,
+)
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
-from localharness.core.events import ARTIFACT_ID_RE, TYPES
+from localharness.core.events import ARTIFACT_ID_RE
 from localharness.core.private_files import open_regular
 from localharness.tools.builtin import netguard
 
@@ -293,44 +309,13 @@ def _unauthorized() -> JSONResponse:
     return _json({"error": auth.UNAUTHENTICATED_ERROR}, status=401)
 
 
-_SUFFIX_MIMES: dict[str, str] = {s: m for m, (k, s) in TYPES.items() if k == "image"} | {".jpeg": "image/jpeg"}
-"""The artifact route's suffix -> media type: the picture rows of core's table."""
 # Chosen only by MobileServer._artifact_policy — the one decision point `--incognito` flips.
 ARTIFACT_CACHE_CONTROL = "private, max-age=31536000, immutable"
 ARTIFACT_NO_STORE = "no-store"
 ARTIFACT_PAGE = 60
+ARTIFACT_STATUS = {NOT_THERE: 404, FOLDER_IS_A_LINK: 404, UNREADABLE: 404, NOT_ALLOWED: 415,
+                   WRONG_TYPE: 415, TOO_LARGE: 413, WRONG_COPY: 409}
 LINE_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
-
-
-def _stem_candidates(root: Path) -> dict[str, list[Path]]:
-    """Every entry directly under `root` — any suffix, folders and symlinks included — by stem."""
-    groups: dict[str, list[Path]] = {}
-    for entry in root.iterdir():
-        groups.setdefault(entry.stem, []).append(entry)
-    return groups
-
-
-def _sole_file(entries: list[Path]) -> tuple[Path, str | None] | None:
-    """The ONE ambiguity rule, shared by the artifact route and the gallery listing: a stem names an
-    artifact only when it names exactly one entry and that entry is a regular file, never a symlink
-    (so it cannot leave the root). Answers it with the media type its suffix names (None if off the
-    allowlist)."""
-    if len(entries) != 1:
-        return None
-    path = entries[0]
-    try:
-        if path.is_symlink() or not path.is_file():
-            return None
-    except OSError:
-        return None
-    return path, _SUFFIX_MIMES.get(path.suffix)
-
-
-def _find_artifact(root: Path, artifact_id: str) -> tuple[Path, str | None] | None:
-    """The file `<artifact_id>.<suffix>` directly under `root`, by the one ambiguity rule."""
-    if not root.is_dir():
-        return None
-    return _sole_file(_stem_candidates(root).get(artifact_id, []))
 
 
 class MobileServer:
@@ -999,32 +984,34 @@ class MobileServer:
         return got
 
     async def artifact(self, request: Request) -> Response:
-        """One file a plugin produced (PAPI-10). Authenticated like every GET (the cookie lets a
-        same-origin <img> load with no token in any URL); only for a plugin that is ON this session
-        and whose root core computed and accepted — anything else 404s before any filesystem access;
-        only a core-minted id; only the core media-type allowlist (else 415); realpath-confined; an
-        id names one immutable file, so it is cached as immutable."""
+        """One stored artifact's checked bytes, from an accepted root under a core-minted id; `?digest=` names the copy, and a text kind needs it."""
         refusal = self._authed(request, post=False)
         if refusal is not None:
             return refusal
         roots, cache_control, _ = self._artifact_policy()
-        root = roots.get(request.path_params.get("plugin") or "")
+        plugin = request.path_params.get("plugin") or ""
         artifact_id = request.path_params.get("artifact_id") or ""
-        if root is None or not ARTIFACT_ID_RE.fullmatch(artifact_id):
+        if not ARTIFACT_ID_RE.fullmatch(artifact_id):
             return PlainTextResponse("not found", status_code=404)
-        found = _find_artifact(root, artifact_id)
-        if found is None:
-            return PlainTextResponse("not found", status_code=404)
-        path, mime = found
-        if mime is None:
-            return PlainTextResponse("unsupported media type", status_code=415)
-        return FileResponse(path, media_type=mime, headers={"Cache-Control": cache_control})
+
+        def checked() -> tuple[Found, bytes]:
+            found = locate(roots, plugin, artifact_id)
+            return found, read(found, request.query_params.get("digest"))
+
+        try:
+            found, data = await asyncio.to_thread(checked)
+        except ArtifactRefused as exc:
+            return PlainTextResponse(ARTIFACT_FAILED_LINE.format(id=artifact_id, why=exc.why),
+                                     status_code=ARTIFACT_STATUS[exc.why])
+        headers = {"Cache-Control": cache_control}
+        if found.kind == "image":
+            return Response(data, media_type=found.mime, headers=headers)
+        # saved, never rendered: a text kind must not run on the page's own origin
+        headers["Content-Disposition"] = f'attachment; filename="{found.path.name}"'
+        return Response(data, media_type="application/octet-stream", headers=headers)
 
     async def artifact_list(self, request: Request) -> Response:
-        """The gallery: artifact ids across this session's bound roots, newest first, ARTIFACT_PAGE per
-        page (`?before=<id>` for older). Files directly under each root only; core-minted stem, an
-        allowlisted suffix; listed exactly when the artifact route would serve it (`_sole_file`). Answers plugin, id, mime, bytes — never a path. One listing per request,
-        nothing on the chat path."""
+        """The gallery: the accepted roots' checked pictures, newest first, ARTIFACT_PAGE a page (`?before=<id>` for older); ids, never a path."""
         refusal = self._authed(request, post=False)
         if refusal is not None:
             return refusal
@@ -1034,27 +1021,31 @@ class MobileServer:
         before = request.query_params.get("before") or ""
         if before and not ARTIFACT_ID_RE.fullmatch(before):
             return _json({"error": "before must be an artifact id"}, status=400)
-        found: list[tuple[str, str, Path, str]] = []
-        for plugin, root in roots.items():
-            try:
-                groups = _stem_candidates(root) if root.is_dir() else {}
-            except OSError:  # an unreadable root lists nothing, the others still answer
-                continue
-            for stem, entries in groups.items():
-                hit = _sole_file(entries) if ARTIFACT_ID_RE.fullmatch(stem) else None
-                if hit is not None and hit[1] is not None:
-                    found.append((stem, plugin, *hit))
-        found.sort(key=lambda f: (f[0], f[1]), reverse=True)
-        if before:
-            found = [f for f in found if f[0] < before]
-        items = []
-        for artifact_id, plugin, entry, mime in found[:ARTIFACT_PAGE]:
-            try:
-                size = entry.stat().st_size
-            except OSError:
-                continue
-            items.append({"plugin": plugin, "id": artifact_id, "mime": mime, "bytes": size})
-        return _json({"items": items, "truncated": len(found) > ARTIFACT_PAGE})
+
+        def pictures() -> list[dict]:
+            found: list[tuple[str, str, list[Path]]] = []
+            for plugin, root in roots.items():
+                try:
+                    groups = stem_candidates(root)
+                except ArtifactRefused:  # an unreadable or linked root lists nothing, the others still answer
+                    continue
+                found += [(stem, plugin, entries) for stem, entries in groups.items()
+                          if ARTIFACT_ID_RE.fullmatch(stem) and (not before or stem < before)]
+            items: list[dict] = []
+            for artifact_id, plugin, entries in sorted(found, key=lambda f: f[:2], reverse=True):
+                try:
+                    hit = check_entry(entries)
+                except ArtifactRefused:
+                    continue
+                if hit.kind != "image":
+                    continue
+                items.append({"plugin": plugin, "id": artifact_id, "mime": hit.mime, "bytes": hit.size})
+                if len(items) > ARTIFACT_PAGE:  # one more than a page says there is more
+                    break
+            return items
+
+        items = await asyncio.to_thread(pictures)
+        return _json({"items": items[:ARTIFACT_PAGE], "truncated": len(items) > ARTIFACT_PAGE})
 
     async def sessions(self, request: Request) -> Response:
         """The history list: every top-level session log on disk, newest first (the drawer behind ☰).
@@ -1704,7 +1695,7 @@ _VERBS: tuple[tuple[str, str, str], ...] = (
      "?q= full-text filters on what was said, rows gain a `match` snippet"),
     ("GET", "/api/sessions/{id}/events", "replay off disk as NDJSON; ?from={seq}"),
     ("GET", "/api/artifacts",
-     "the picture gallery: newest artifact ids across this session's plugins, 60 a page; "
+     "the picture gallery: the newest checked pictures in the accepted roots, 60 a page; "
      "?before=<id> for older; {items: [{plugin, id, mime, bytes}], truncated}"),
     ("GET", "/api/permissions", "everything awaiting a human: {blocking, parked}"),
     ("GET", "/api/tools", "the live registry: name -> group, destructive"),
@@ -1713,7 +1704,8 @@ _VERBS: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/grants", "the permanent grants in force (read-only)"),
     ("GET", "/api/tool-results/{eviction_id}", "a ContentStore-evicted body, live session only"),
     ("GET", "/api/artifacts/{plugin}/{id}",
-     "one file a plugin produced; core-computed root, image/png|jpeg|webp only, immutable"),
+     "one stored artifact, checked: an accepted root, an allowed kind within the size cap, a picture's "
+     "first bytes; ?digest=<sha256> must match and a text kind needs it, sent as an attachment; immutable"),
     ("GET", "/api/schema", "JSON Schema for every event and frame"),
     ("GET", "/api/protocol", "this document, as data"),
 )

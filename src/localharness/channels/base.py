@@ -60,6 +60,10 @@ One line per denial, not a block: denials arrive mid-turn while the model re-pla
 person needs the reason, not a report."""
 
 
+ARTIFACT_FAILED_LINE = "artifact {id} could not be delivered: {why}"
+"""What every front end that cannot deliver says; it names the id and never a path."""
+
+
 PENDING_NOTICE_LINE = (
     "⏸ needs you  #{id}  {rendering}   ({total} pending · /approve {id} · /deny {id})"
 )
