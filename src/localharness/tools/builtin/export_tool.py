@@ -1,6 +1,7 @@
 """ExportTool: store a copy of a project file for the person, or say in one sentence why not."""
 import asyncio
 import codecs
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from localharness.core.run_folder import TMP_DIR
 from localharness.orchestrator.task_flow.filer import open_beneath
 from localharness.plugins.api import CORE_PRODUCER
 from localharness.tools.base import Tool, ToolResult, ToolSchema, UnsupportedPath
-from localharness.tools.builtin.paths import resolve_user_path
+from localharness.tools.builtin.paths import resolve_user_path, user_path
 from localharness.tools.secret_files import is_secret
 
 _TELL = "tell the person, and do not copy, rename, or pack it to export it."
@@ -45,11 +46,11 @@ def _place(path: str, full: Path, ctx: GateContext) -> Path:
     return ctx.boundary
 
 
-def _check_path(full: Path, ctx: GateContext, settings: GateSettings) -> None:
+def _check_path(full: Path, written: Path, ctx: GateContext, settings: GateSettings) -> None:
     scratch = ctx.scratch.resolve() if ctx.scratch is not None else None
     in_scratch = scratch is not None and full.is_relative_to(scratch)
     parts = {part.casefold() for part in (full.relative_to(scratch) if in_scratch else full).parts}
-    if is_secret(full, settings, full.anchor):
+    if any(is_secret(p, settings, p.anchor) for p in (full, written)):  # the secret name can be the link's own
         raise _NotExported(f"{full} is a secret file; {_TELL}")
     if ".git" in parts:
         raise _NotExported(f"{full} is in a .git folder; {_TELL}")
@@ -103,19 +104,20 @@ class ExportTool(Tool):
             raise
         except (OSError, RuntimeError, ValueError):
             return self.err(f"Not exported: there is no file at {path}.")
+        written = Path(os.path.abspath(Path(user_path(path)).expanduser()))
         gate = self._gate()
         ctx = gate.context()
         try:
             boundary = _place(path, full, ctx)
-            await asyncio.to_thread(self._store, full, boundary, ctx, gate.settings)
+            await asyncio.to_thread(self._store, full, written, boundary, ctx, gate.settings)
         except _NotExported as why:
             return self.err(f"Not exported: {why}")
         except (OSError, ValueError) as e:
             return self.err(f"Not exported: {path} could not be read or written ({e}); tell the person where it is.")
         return self.ok(f"Exported {full}. To change it, edit that file and export again.")
 
-    def _store(self, full: Path, boundary: Path, ctx: GateContext, settings: GateSettings) -> None:
-        _check_path(full, ctx, settings)
+    def _store(self, full: Path, written: Path, boundary: Path, ctx: GateContext, settings: GateSettings) -> None:
+        _check_path(full, written, ctx, settings)
         if (row := type_for(full.suffix)) is None:
             raise _NotExported(f"{full} is not a kind that can be exported ({EXPORTABLE}); tell the person where it is, "
                                "and do not rename it to export it.")

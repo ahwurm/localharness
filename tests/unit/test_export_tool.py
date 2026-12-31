@@ -252,6 +252,14 @@ async def test_a_secret_file_is_refused(ws, name):
     await refused(session(ws), ws, put(ws / name), SECRET)
 
 
+@links
+async def test_a_secret_name_that_leads_to_a_plain_file_is_refused(ws, monkeypatch):
+    target = put(ws / "conf" / "local.txt")
+    (ws / ".env.local").symlink_to(target)
+    monkeypatch.chdir(ws)
+    await refused(session(ws), ws, ".env.local", SECRET.replace("{full}", str(target)))
+
+
 async def test_a_file_on_the_machines_own_secret_list_is_refused(ws):
     settings = GateSettings(secret_paths_home=(str(ws / "vault"),), secret_paths_workspace=("payroll*",))
     for name in ("vault/notes.txt", "sub/payroll-may.csv"):
