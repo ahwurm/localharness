@@ -1621,6 +1621,16 @@ class TestArtifactLine:
         assert out.getvalue().splitlines()[-1] == f"  artifact: {path}"
 
     @pytest.mark.asyncio
+    async def test_an_escape_sequence_in_the_path_is_shown_and_not_sent_to_the_terminal(self, tmp_path):
+        try:
+            ch, out, ref, path = self._stored(tmp_path / "drafts\x1b[2J")
+        except OSError:
+            pytest.skip("this filesystem takes no such name")
+        await ch.on_observation(_burst_result("export").model_copy(update={"artifact": ref}))
+        assert "\x1b" not in out.getvalue()
+        assert out.getvalue().splitlines()[-1] == "  artifact: " + str(path).replace("\x1b", "\\x1b")
+
+    @pytest.mark.asyncio
     async def test_a_result_with_no_tag_prints_no_line(self, tmp_path):
         ch, out, _, _ = self._stored(tmp_path)
         await ch.on_observation(_burst_result("export"))

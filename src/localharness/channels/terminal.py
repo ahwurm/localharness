@@ -57,6 +57,7 @@ from localharness.config.models import TerminalKeysConfig
 from localharness.core.bus import EventBus
 from localharness.core.private_files import link_refusal, touch_private
 from localharness.core.caps import Caps, capped
+from localharness.core.sanitize import visible_text
 from localharness.core.run_folder import goes, is_private, kept_names
 from localharness.channels.input_router import FORCE_PREFIX
 from localharness.core.artifacts import ArtifactRefused, locate, read
@@ -2530,7 +2531,7 @@ class TerminalChannel(ChannelAdapter):
             return found.path
 
         try:
-            line = f"artifact: {await asyncio.to_thread(checked)}"
+            line = f"artifact: {visible_text(await asyncio.to_thread(checked))}"
         except ArtifactRefused as exc:
             line = ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why)
         await self._print_notice_line(line, soft_wrap=True)
