@@ -228,6 +228,11 @@ def test_peek_is_two_clean_lines():
     assert peek("") == ("", "")
 
 
+def test_the_facts_of_a_file_are_not_made_without_a_masker(tmp_path):
+    with pytest.raises(TypeError, match="mask"):
+        stub_tail(tmp_path, "API_KEY=swordfish-parade-1937", "the whole file")
+
+
 def test_a_path_is_shown_with_its_control_characters_escaped(tmp_path):
     odd = tmp_path / "a\nb"
     try:
@@ -235,4 +240,4 @@ def test_a_path_is_shown_with_its_control_characters_escaped(tmp_path):
     except OSError:
         pytest.skip("this filesystem takes no such name")
     os.utime(odd, (WHEN, WHEN))
-    assert stub_tail(odd, None, None) == ["modified 2026-12-31 14:15 UTC", f"at {tmp_path / 'a'}\\x0ab"]
+    assert stub_tail(odd, None, None, str) == ["modified 2026-12-31 14:15 UTC", f"at {tmp_path / 'a'}\\x0ab"]
