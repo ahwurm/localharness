@@ -322,6 +322,13 @@ async def test_a_held_value_is_refused_whichever_byte_comes_first(ws, mark, enco
     await refused(session(ws, masker=masker), ws, put(ws / "a.csv", mark + f"API_KEY={KEY}".encode(encoding)), MASKED)
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+async def test_a_held_value_that_spans_lines_is_refused_with_either_line_end(ws, newline):
+    lines = 'NOTE_KEY="first-secret-line\nsecond-secret-line"\n'
+    masker = held(**{str(ws / ".env"): lines})
+    await refused(session(ws, masker=masker), ws, put(ws / "a.txt", lines.replace("\n", newline)), MASKED)
+
+
 async def test_the_bytes_of_a_picture_are_read_for_a_held_value_too(ws):
     masker = held(**{str(ws / ".env"): f"API_KEY={KEY}\n"})
     await refused(session(ws, masker=masker), ws, put(ws / "a.png", PNG + f"\nAPI_KEY={KEY}\n".encode()), MASKED)
