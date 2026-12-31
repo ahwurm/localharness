@@ -61,6 +61,7 @@ def _check_path(full: Path, ctx: GateContext, settings: GateSettings) -> None:
 
 def _check_text(full: Path, data: bytes, masker: Masker | None) -> None:
     text = data.decode(next((name for mark, name in _MARKS if data.startswith(mark)), "utf-8-sig"), "replace")
+    text = text.replace("\r\n", "\n")  # the masker's held values have LF line ends
     try:
         masker.refresh()
         masked = masker.text(text, MIN_VALUE_CHARS)
