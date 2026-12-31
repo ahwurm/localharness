@@ -316,10 +316,10 @@ def test_the_line_the_one_list_the_empty_slot_the_route(tmp_path, monkeypatch, f
                    "valid": await client.get(f"/api/artifacts/kept/{served.id}", headers=BEARER)}
 
             def touched(*_a, **_k):
-                raise AssertionError("the route touched a root for a plugin that is off")
+                raise AssertionError("the route listed a root for a plugin that is off")
 
             with monkeypatch.context() as spies:
-                spies.setattr(server_mod, "_find_artifact", touched)
+                spies.setattr("localharness.core.artifacts.stem_candidates", touched)
                 spies.setattr(auth, "confine", touched)
                 got["off"] = await client.get(f"/api/artifacts/dormant/{off.id}", headers=BEARER)
             return got
