@@ -21,6 +21,7 @@ import hashlib
 import os
 import socket
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -1675,15 +1676,36 @@ async def _sent(tmp_path: Path, ref: Any, roots: Any) -> list[Any]:
     """The content of the one update a result that stored `ref` becomes."""
     channel = _speaking(tmp_path)
     channel._conn, channel.artifact_roots = FakeClient(), roots
-    await channel.on_observation(Observation(
-        agent_id="a", session_id="s", observation_type="tool_result", tool_call_id="tc-1", tool_name="draw",
-        output="Saved.", artifact=ref))
+    await channel.on_observation(_stored(ref))
     [update] = channel._conn.tool_updates()
     return update.content
 
 
+def _stored(ref: Any) -> Observation:
+    return Observation(agent_id="a", session_id="s", observation_type="tool_result", tool_call_id="tc-1",
+                       tool_name="draw", output="Saved.", artifact=ref)
+
+
 def _csv(state: Path) -> tuple[Any, Path]:
     return store(state, "core", ROWS, "text/csv")
+
+
+async def test_a_check_cut_short_still_sends_the_result_and_no_link(tmp_path, monkeypatch):
+    held, release = threading.Event(), threading.Event()
+    monkeypatch.setattr("localharness.channels.acp.locate_and_read", lambda *_: (held.set(), release.wait(5)))
+    ref, _ = _csv(tmp_path)
+    channel = _speaking(tmp_path)
+    channel._conn = FakeClient()
+    sending = asyncio.create_task(channel.on_observation(_stored(ref)))
+    assert await asyncio.to_thread(held.wait, 5)
+    sending.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+    finally:
+        release.set()
+    [update] = channel._conn.tool_updates()
+    assert update.status == "completed" and [c.content.text for c in update.content] == ["Saved."]
 
 
 async def test_an_exported_file_reaches_the_client_as_one_checked_link(tmp_path, monkeypatch, keep_cwd):

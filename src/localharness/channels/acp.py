@@ -1306,24 +1306,28 @@ class AcpChannel(ChannelAdapter):
         self._pending_calls.pop(call_id, None)  # the call is over; it can pair with nothing now
         output = event.output or event.error or ""
         content = [tool_content(text_block(output))] if output else []
-        if ref := event.artifact:
-            try:
-                found, _ = await asyncio.to_thread(locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest)
-            except ArtifactRefused as exc:
-                content.append(tool_content(text_block(ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why))))
-            else:
-                link = resource_link_block(found.path.name, found.path.as_uri(), mime_type=found.mime, size=found.size)
-                if ref.digest:
-                    link = link.model_copy(update={"field_meta": {"localharness.digest": ref.digest}})  # sent as _meta
-                content.append(tool_content(link))
-        await self._update(
-            update_tool_call(
-                call_id,
-                status="failed" if event.error else "completed",
-                content=content or None,
-                raw_output=output or None,
+        try:
+            if ref := event.artifact:
+                try:
+                    found, _ = await asyncio.to_thread(
+                        locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest)
+                except ArtifactRefused as exc:
+                    content.append(tool_content(text_block(ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why))))
+                else:
+                    link = resource_link_block(
+                        found.path.name, found.path.as_uri(), mime_type=found.mime, size=found.size)
+                    if ref.digest:  # field_meta is sent as _meta
+                        link = link.model_copy(update={"field_meta": {"localharness.digest": ref.digest}})
+                    content.append(tool_content(link))
+        finally:  # a cancel or the bus's time limit during the check still sends the result
+            await self._update(
+                update_tool_call(
+                    call_id,
+                    status="failed" if event.error else "completed",
+                    content=content or None,
+                    raw_output=output or None,
+                )
             )
-        )
 
     # ------------------------------------------------------------ ChannelAdapter output
 
