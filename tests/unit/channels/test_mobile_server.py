@@ -29,10 +29,11 @@ JSON = {"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"}
 BEARER = {"Authorization": f"Bearer {TOKEN}"}
 
 
-async def _stack(tmp_path, **kw):
+async def _stack(tmp_path, *, artifact_roots=None, **kw):
     bus = EventBus(persist_path=tmp_path / "bus-events.jsonl")
     channel = MobileChannel(bus=bus, config={})
     await channel.start()
+    channel.artifact_roots = artifact_roots or {}
     channel.bind_runtime(
         session_id="s1", agent_id="orchestrator",
         session_dir=tmp_path / "sessions", **kw.pop("runtime", {}),

@@ -375,7 +375,7 @@ class MobileChannel(ChannelAdapter):
         self.kept: tuple[str, ...] = ()
         self._turns = 0
         self._memory_slot = MemorySlot()
-        self._artifact_roots: dict[str, Path] = {}
+        self.first_roots: Mapping[str, Path] = {}  # served before a session, and again after a private chat
 
         # Web Push, when a phone has enrolled. Optional on purpose: `--replay` sets none, and a
         # box nobody has paired a phone with must behave exactly as it did before A2.
@@ -433,7 +433,6 @@ class MobileChannel(ChannelAdapter):
         private_dir: Optional[Path] = None,
         bus: Any = None,
         memory_slot: MemorySlot | None = None,
-        artifact_roots: Optional[Mapping[str, Path]] = None,
     ) -> None:
         """Hand the channel the session objects the HTTP surface has to answer questions about.
 
@@ -441,9 +440,6 @@ class MobileChannel(ChannelAdapter):
         call rather than reaching through the bus for each: `/api/tools`, `/api/permissions` and
         `/api/health` are *state* questions, and a channel that has to reconstruct state from an
         event stream it also forwards is a channel with two sources of truth.
-
-        `artifact_roots` are the core-computed roots of the plugins that are ON this session and
-        whose root core accepted — the only places `/api/artifacts/{plugin}/{id}` serves from.
         """
         self.rebind_bus(bus)
         self.session_id = session_id
@@ -455,7 +451,6 @@ class MobileChannel(ChannelAdapter):
         self._session_dir = session_dir
         self._private_dir = private_dir
         self._memory_slot = memory_slot if memory_slot is not None else MemorySlot()
-        self._artifact_roots = dict(artifact_roots or {})
         # The session exists from this line on, with two client-visible consequences. First,
         # "ready" is published HERE — the bring-up task only returns when the whole session
         # ends, so publishing ready from its `else` branch meant the build row and the ribbon
@@ -484,6 +479,8 @@ class MobileChannel(ChannelAdapter):
 
     def forget_chat(self) -> None:
         """The chat is over: its run, privacy and turn count go, so the next one starts clean."""
+        if self.bringup_private:
+            self.artifact_roots = self.first_roots
         self.run = self.private = self._private_dir = None
         self.kept = ()
         self._turns = 0
@@ -532,7 +529,6 @@ class MobileChannel(ChannelAdapter):
         self._full_card = None
         self._model_list_resolver = None
         self._memory_slot = MemorySlot()  # closes with the session — a dead store must not answer
-        self._artifact_roots = {}  # the next session's plugins decide what is served
         self._turn_running = False
         self._activity = ""
         self._open_asks.clear()
@@ -544,10 +540,6 @@ class MobileChannel(ChannelAdapter):
     def memory_slot(self) -> MemorySlot:
         """This session's memory slot — the phone's only path to memory (WEBP-03); empty when unbound."""
         return self._memory_slot
-
-    def artifact_roots(self) -> dict[str, Path]:
-        """Every root bound this session (a copy)."""
-        return dict(self._artifact_roots)
 
     async def start(self) -> None:
         """Subscribe to the bus. Idempotent — the REPL starts the channel that already exists.

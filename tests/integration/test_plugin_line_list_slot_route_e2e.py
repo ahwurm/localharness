@@ -308,7 +308,7 @@ def test_the_line_the_one_list_the_empty_slot_the_route(tmp_path, monkeypatch, f
 
     async def route():
         (tmp_path / "mobile").mkdir()
-        _, channel, _, client = await _stack(tmp_path / "mobile", runtime={"artifact_roots": lifecycle.artifact_roots})
+        _, channel, _, client = await _stack(tmp_path / "mobile", artifact_roots=lifecycle.artifact_roots)
         try:
             got = {"unauthenticated": await client.get(f"/api/artifacts/kept/{served.id}"),
                    "refused root": await client.get(f"/api/artifacts/strays/{strayed.id}", headers=BEARER),

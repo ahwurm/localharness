@@ -342,6 +342,17 @@ def test_the_chat_survives_a_sleep_and_forget_chat_clears_it():
     assert (channel.private, channel._turns, channel.run, channel._private_dir) == (None, 0, None, None)
 
 
+@pytest.mark.parametrize("private", [True, False])
+def test_forgetting_a_private_chat_puts_the_first_artifact_roots_back(tmp_path, private):
+    channel = _channel_with(private)
+    channel.first_roots = {"core": tmp_path / "first"}
+    channel.artifact_roots = {"core": tmp_path / "session"}
+    channel.reset_session()
+    assert channel.artifact_roots == {"core": tmp_path / "session"}
+    channel.forget_chat()
+    assert channel.artifact_roots == {"core": tmp_path / ("first" if private else "session")}
+
+
 def test_has_turns_counts_a_root_turn_a_sleeping_chat_and_a_waiting_line():
     assert not _channel_with(True).has_turns()
     assert _channel_with(True, 1).has_turns()

@@ -968,8 +968,8 @@ class MobileServer:
         return _json({"eviction_id": eviction_id, "body": body})
 
     def _artifact_policy(self) -> tuple[dict[str, Path], str, bool]:
-        """The roots served (only those bound this session), the artifact route's Cache-Control, and whether the gallery listing exists; incognito or a private chat turns the last two off."""
-        roots, private = self.channel.artifact_roots(), self.incognito or self.channel.bringup_private
+        """The roots served, the artifact route's Cache-Control, and whether the gallery listing exists; incognito or a private chat turns the last two off."""
+        roots, private = self.channel.artifact_roots, self.incognito or self.channel.bringup_private
         return (roots, ARTIFACT_NO_STORE if private else ARTIFACT_CACHE_CONTROL,
                 bool(roots) and not private)
 

@@ -20,7 +20,7 @@ When the check fails, it prints six short lines (the three model files and how t
 - `localharness generate-image "<prompt>"` with `--width`, `--height`, `--steps`, `--seed` and `--out`.
 - A `doctor` check that asks ComfyUI whether it answers and has the template's model files.
 
-Pictures are saved under `<state dir>/artifacts/image/` (the project's `.localharness/` in a project, `~/.localharness/` otherwise), named by an id LocalHarness makes (`art-YYYYMMDD-HHMMSS-xxxxxx`) and kept until you delete them. The web app serves only that folder and only ids of that shape, and a new project's `.localharness/.gitignore` keeps them out of git. `localharness generate-image` writes where `--out` says, or to `./image-<YYYYmmdd-HHMMSS>-<hex6>.png` in the current folder. The phone app shows them inline and in its Pictures gallery, and the Discord bot posts them as files.
+Pictures are saved under `<state dir>/artifacts/image/` (the project's `.localharness/` in a project, `~/.localharness/` otherwise), named by an id LocalHarness makes (`art-YYYYMMDD-HHMMSS-xxxxxx`) and kept until you delete them. The web app serves only folders under `artifacts/` and only ids of that shape, and a new project's `.localharness/.gitignore` keeps them out of git. `localharness generate-image` writes where `--out` says, or to `./image-<YYYYmmdd-HHMMSS>-<hex6>.png` in the current folder. The phone app shows them inline and in its Pictures gallery, and the Discord bot posts them as files.
 
 ## Settings
 

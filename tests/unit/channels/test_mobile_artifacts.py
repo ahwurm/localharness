@@ -15,14 +15,13 @@ import re
 import threading
 from pathlib import Path
 
+import httpx
 import pytest
 
 from localharness.channels.mobile import auth
 from localharness.channels.mobile import server as server_mod
-from localharness.channels.mobile.channel import MobileChannel
 from localharness.channels.mobile.protocol import PROTOCOL_VERSION
-from localharness.core.artifacts import artifact_root, mint_artifact_id, write_artifact
-from localharness.core.bus import EventBus
+from localharness.core.artifacts import artifact_root, core_roots, mint_artifact_id, write_artifact
 from tests.unit.channels.test_mobile_server import BEARER, JSON, TOKEN, _stack
 
 pytestmark = pytest.mark.asyncio
@@ -36,7 +35,7 @@ IMMUTABLE = "private, max-age=31536000, immutable"
 async def _served(tmp_path):
     """A session with the example plugin ON: its root is the one core computes for it."""
     root = artifact_root(tmp_path / "state", "example")
-    _, channel, _, client = await _stack(tmp_path, runtime={"artifact_roots": {"example": root}})
+    _, channel, _, client = await _stack(tmp_path, artifact_roots={"example": root})
     return root, channel, client
 
 
@@ -69,7 +68,7 @@ async def test_an_image_plugin_png_is_served_from_the_generic_route(tmp_path):
     """The image plugin needs no route of its own: its PNG rides the generic one."""
     root = artifact_root(tmp_path / "state", "image")
     ref = write_artifact(root, "image", PNG, "image/png")
-    _, _, _, client = await _stack(tmp_path, runtime={"artifact_roots": {"image": root}})
+    _, _, _, client = await _stack(tmp_path, artifact_roots={"image": root})
     r = await client.get(f"/api/artifacts/image/{ref.id}", headers=BEARER)
     assert r.status_code == 200 and r.content == PNG
     assert r.headers["content-type"] == "image/png"
@@ -158,28 +157,70 @@ async def test_a_missing_root_a_missing_file_and_a_directory_404(tmp_path):
     assert (await client.get(url, headers=BEARER)).status_code == 404
 
 
-async def test_the_session_owns_the_roots(tmp_path):
-    """bind_runtime takes a copy of the core-computed roots; a new session starts with none."""
-    root = artifact_root(tmp_path / "state", "example")
-    roots = {"example": root}
-    channel = MobileChannel(bus=EventBus(persist_path=tmp_path / "bus.jsonl"), config={})
-    assert channel.artifact_roots() == {}
-    channel.bind_runtime(session_id="s1", agent_id="orchestrator", artifact_roots=roots)
-    roots["image"] = root
-    assert channel.artifact_roots() == {"example": root}
-    channel.reset_session()
-    assert channel.artifact_roots() == {}
-    channel.bind_runtime(session_id="s2", agent_id="orchestrator")
-    assert channel.artifact_roots() == {}
-
-
-async def test_a_reset_session_stops_serving(tmp_path):
+async def test_a_reset_session_keeps_serving(tmp_path):
     root, channel, client = await _served(tmp_path)
     ref = write_artifact(root, "example", PNG, "image/png")
     url = f"/api/artifacts/example/{ref.id}"
     assert (await client.get(url, headers=BEARER)).status_code == 200
     channel.reset_session()
-    assert (await client.get(url, headers=BEARER)).status_code == 404
+    assert (await client.get(url, headers=BEARER)).status_code == 200
+
+
+async def _really_served(tmp_path, monkeypatch, *, replay=None):
+    """The MobileServer the real `_serve` builds, only uvicorn's listen faked."""
+    import uvicorn
+
+    from localharness.cli import mobile_cmd
+
+    built: list = []
+
+    class _Spy(server_mod.MobileServer):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            built.append(self)
+
+    async def no_listen(self, *a, **kw):
+        return None
+
+    monkeypatch.setattr(server_mod, "MobileServer", _Spy)
+    monkeypatch.setattr(uvicorn.Server, "serve", no_listen)
+    monkeypatch.setattr(mobile_cmd, "_open_tty", lambda: None, raising=False)  # never the real /dev/tty
+    await mobile_cmd._serve(config_dir=str(tmp_path), host="127.0.0.1", port=0, token=TOKEN, ui_dir=None,
+                            replay=replay, fixtures=None, speed=1.0, verbose=False, agent=None)
+    return built[0]
+
+
+async def test_the_folders_pictures_are_served_before_any_session(tmp_path, monkeypatch):
+    ref = write_artifact(artifact_root(tmp_path, "core"), "core", PNG, "image/png")
+    server = await _really_served(tmp_path, monkeypatch)
+    assert server.channel.artifact_roots == server.channel.first_roots == core_roots(tmp_path)
+    assert server.channel.session_id is None
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app),
+                                 base_url="http://web.test") as client:
+        got = await client.get(f"/api/artifacts/core/{ref.id}", headers=BEARER)
+    assert got.status_code == 200 and got.content == PNG
+
+
+async def test_a_projects_folder_is_the_one_served_before_a_session(tmp_path, monkeypatch):
+    from localharness.cli import mobile_cmd
+
+    asked: list = []
+
+    def layer(config_dir, **kw):
+        asked.append(kw)
+        return tmp_path / "project" / ".localharness"
+
+    monkeypatch.setattr(mobile_cmd, "resolve_workspace_layer", layer)
+    server = await _really_served(tmp_path, monkeypatch)
+    assert server.channel.artifact_roots == core_roots(tmp_path / "project" / ".localharness")
+    assert asked == [{"interactive": False}]  # read without asking
+
+
+async def test_a_replay_has_no_roots(tmp_path, monkeypatch):
+    log = tmp_path / "events.jsonl"
+    log.write_text("", encoding="utf-8")
+    server = await _really_served(tmp_path, monkeypatch, replay=str(log))
+    assert server.channel.artifact_roots == {}
 
 
 async def test_the_wire_protocol_did_not_move(tmp_path):
@@ -202,7 +243,7 @@ def _put(root, name, data=PNG):
 
 async def _two_roots(tmp_path, **kw):
     roots = {p: artifact_root(tmp_path / "state", p) for p in ("example", "image")}
-    _, channel, server, client = await _stack(tmp_path, runtime={"artifact_roots": roots}, **kw)
+    _, channel, server, client = await _stack(tmp_path, artifact_roots=roots, **kw)
     return roots, server, client
 
 
@@ -378,11 +419,13 @@ async def test_screens_follow_the_slot_and_the_policy(tmp_path):
 
     root = {"image": artifact_root(tmp_path / "state", "image")}
     assert await screens() == {"memory": False, "pictures": False, "incognito": False}
-    on = {"memory_slot": _fake_slot(), "artifact_roots": root}
-    assert await screens(runtime=dict(on)) == {"memory": True, "pictures": True,
-                                               "incognito": False}
-    assert await screens(runtime=dict(on), incognito=True) == {"memory": True, "pictures": False,
-                                                               "incognito": True}
+
+    def on():
+        return {"runtime": {"memory_slot": _fake_slot()}, "artifact_roots": root}
+
+    assert await screens(**on()) == {"memory": True, "pictures": True, "incognito": False}
+    assert await screens(**on(), incognito=True) == {"memory": True, "pictures": False,
+                                                     "incognito": True}
 
 
 async def test_the_memory_button_means_a_browse_api_exists(tmp_path):
