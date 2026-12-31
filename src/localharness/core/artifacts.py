@@ -1,14 +1,56 @@
-"""Where a plugin's artifacts live and what they are called — both decided by core."""
+"""Stored artifacts: where they live, what they are called, and the one checked way to read one."""
 from __future__ import annotations
 
+import hashlib
+import os
 import secrets
+import stat
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from localharness.core.events import TYPES, ArtifactRef
-from localharness.plugins.api import PLUGIN_NAME_RE
+from localharness.core.events import ARTIFACT_ID_RE, TYPES, ArtifactRef
+from localharness.core.private_files import open_regular
+from localharness.plugins.api import CORE_PRODUCER, PLUGIN_NAME_RE
 
 ARTIFACTS_DIR_NAME = "artifacts"
+MAX_ARTIFACT_BYTES = 64 << 20
+
+
+def format_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+NOT_THERE = "it is not there"
+FOLDER_IS_A_LINK = "its folder is a link"
+UNREADABLE = "it could not be read"
+NOT_ALLOWED = "it is not an allowed kind"
+TOO_LARGE = f"it is larger than {format_size(MAX_ARTIFACT_BYTES)}"
+WRONG_TYPE = "it is not the type it claims"
+WRONG_COPY = "it does not match the exported copy"
+
+
+class ArtifactRefused(Exception):
+    """Why a stored artifact cannot be handed over; `why` is one of the reasons above."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+@dataclass(frozen=True)
+class Found:
+    path: Path
+    mime: str
+    kind: str
+    size: int
 
 
 def artifact_root(state_dir: Path, plugin: str) -> Path:
@@ -45,6 +87,92 @@ def sniff_mime(data: bytes) -> str | None:
 def bytes_match(mime: str, data: bytes) -> bool:
     """Whether `data` may be stored or sent as `mime`: only a picture's bytes are checked."""
     return TYPES[mime][0] != "image" or sniff_mime(data) == mime
+
+
+def content_digest(data: bytes) -> str:
+    """The full lowercase hex sha256 a tag carries."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_bounded(fd: int) -> bytes:
+    """At most one byte past the cap from `fd`, which is closed: the cap does not rest on `stat`."""
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read(MAX_ARTIFACT_BYTES + 1)
+
+
+def linked_folder(root: Path) -> Path | None:
+    """The first of `root.parent` and `root` that is a link; a clone can ship either."""
+    return next((folder for folder in (root.parent, root) if os.path.islink(folder)), None)
+
+
+@contextmanager
+def _refusing() -> Iterator[None]:
+    try:
+        yield
+    except FileNotFoundError:
+        raise ArtifactRefused(NOT_THERE) from None
+    except OSError:
+        raise ArtifactRefused(UNREADABLE) from None
+
+
+@_refusing()
+def stem_candidates(root: Path) -> dict[str, list[Path]]:
+    """Every entry directly under `root`, any suffix, folders and links included, by stem."""
+    if linked_folder(root) is not None:
+        raise ArtifactRefused(FOLDER_IS_A_LINK)
+    groups: dict[str, list[Path]] = {}
+    for entry in root.iterdir():
+        groups.setdefault(entry.stem, []).append(entry)
+    return groups
+
+
+@_refusing()
+def check_entry(entries: list[Path]) -> Found:
+    """The artifact one stem's entries name: exactly one regular file of a listed kind, within the cap."""
+    if len(entries) != 1:
+        raise ArtifactRefused(NOT_THERE)
+    [entry] = entries
+    info = entry.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ArtifactRefused(NOT_THERE)
+    row = type_for(entry.suffix)
+    if row is None:
+        raise ArtifactRefused(NOT_ALLOWED)
+    mime, kind, _ = row
+    if info.st_size > MAX_ARTIFACT_BYTES:
+        raise ArtifactRefused(TOO_LARGE)
+    if kind == "image":
+        with os.fdopen(open_regular(entry, nofollow=True), "rb") as fh:
+            if not bytes_match(mime, fh.read(16)):
+                raise ArtifactRefused(WRONG_TYPE)
+    # abspath, never resolve(): resolving would follow a linked folder
+    return Found(Path(os.path.abspath(entry)), mime, kind, info.st_size)
+
+
+def locate(roots: Mapping[str, Path], plugin: str, artifact_id: str) -> Found:
+    """`plugin`'s artifact of that id; nothing is touched unless both are ones core knows."""
+    root = roots.get(plugin)
+    if root is None or not ARTIFACT_ID_RE.fullmatch(artifact_id):
+        raise ArtifactRefused(NOT_THERE)
+    return check_entry(stem_candidates(root).get(artifact_id, []))
+
+
+@_refusing()
+def read(found: Found, digest: str | None = None) -> bytes:
+    """The checked bytes; a sender sends these and never opens the path again."""
+    data = read_bounded(open_regular(found.path, nofollow=True))
+    if len(data) > MAX_ARTIFACT_BYTES:
+        raise ArtifactRefused(TOO_LARGE)
+    if not bytes_match(found.mime, data):
+        raise ArtifactRefused(WRONG_TYPE)
+    if (found.kind != "image" and not digest) or (digest is not None and digest != content_digest(data)):
+        raise ArtifactRefused(WRONG_COPY)
+    return data
+
+
+def core_roots(state_dir: Path) -> dict[str, Path]:
+    """The accepted roots every session has, before the plugins' own."""
+    return {CORE_PRODUCER: artifact_root(state_dir, CORE_PRODUCER)}
 
 
 def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactRef:

@@ -46,6 +46,8 @@ PLUGIN_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 """A plugin name: a lower-case letter, then up to 63 lower-case letters, digits, `_` or `-`. The
 name is also the plugin's config key (`<name>:` and `agent.<name>`), so it is one dot-path segment."""
 
+CORE_PRODUCER = "core"
+
 GLOBAL_ONLY_KEY = "x-localharness-global-only"
 GLOBAL_ONLY: dict[str, Any] = {GLOBAL_ONLY_KEY: True}
 """Mark a ConfigModel field that names a network endpoint, a credential or an access list:
