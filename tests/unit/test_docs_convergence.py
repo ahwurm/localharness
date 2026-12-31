@@ -3034,3 +3034,14 @@ def test_the_move_is_in_security_md_and_the_changelog_says_it_is_not_usable_yet(
     assert "`move_email` files a conversation under a place you listed" in security and "the keys to press" in security
     assert "bar the rows it opens and the mails it files, is." in security
     assert "**Not usable yet: no site's keys are in this build" in changelog.split("## [0.40.0]")[0]
+
+
+def test_the_docs_say_where_a_made_picture_is_named():
+    from localharness.agent.context import _OUT_OF_VIEW_PREFIX
+
+    page = _read("docs/architecture/context-and-memory.md")
+    for needle in (f"localharness ends the last message with one `{_OUT_OF_VIEW_PREFIX} ...]` line",
+                   "pictures or files a tool made whose result has left the window", "pictures or files a helper made",
+                   "localharness keeps each entry after a compaction removes its stub"):
+        assert needle in page, needle
+    assert "- The terminal does not display pictures; it prints where each one is stored." in _read("docs/plugins/image.md")
