@@ -1,6 +1,6 @@
 # Exported files: getting what the agent made
 
-A report the agent wrote is a path on the machine it runs on. On a phone or in a chat app that path opens nothing, and reading the whole file back into the conversation fills a small model's context window. localharness exports the file instead. The agent has one call for it, `export(path)`, and the tool's description tells the model to make it when you ask for a file or a report, and for no other file. localharness stores a copy of the file's own bytes, an artifact, and puts a short stub of it in the conversation.
+A report the agent wrote is a path on the machine it runs on. On a phone or in a chat app that path opens nothing, and reading the whole file back into the conversation fills a small model's context window. localharness exports the file instead. The agent has one call for it, `export(path)`, and the tool's description tells the model to make it when you ask for a file or a report, and for no other file. localharness stores a copy of the file's own bytes, an artifact, and puts a stub of it in the conversation.
 
 ## Where the file reaches you
 
