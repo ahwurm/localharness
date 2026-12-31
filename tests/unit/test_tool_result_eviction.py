@@ -78,6 +78,12 @@ async def test_tool_result_get_unknown_id():
     assert res.error_type == "not_found"
 
 
+def test_the_tool_says_which_id_in_the_out_of_view_line_is_its_own():
+    said = ToolResultGetTool(ContentStore()).info().description
+    assert f'the tail note "{_OUT_OF_VIEW_PREFIX} ...]", pass the id from a tool_result_get(\'<id>\') in it' in said
+    assert "An art- id there is a stored file, not one of these: read it at its listed path." in said
+
+
 def test_ids_are_deterministic():
     # Same body -> same id, independent of store instance/time (no randomness).
     body = "deterministic body content"
