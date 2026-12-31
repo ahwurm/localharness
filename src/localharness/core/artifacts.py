@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import secrets
 import stat
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from localharness.core.events import ARTIFACT_ID_RE, TYPES, ArtifactRef
 from localharness.core.private_files import ensure_private_dir, open_regular, private_opener
 from localharness.plugins.api import CORE_PRODUCER, PLUGIN_NAME_RE
+
+log = logging.getLogger(__name__)
 
 ARTIFACTS_DIR_NAME = "artifacts"
 MAX_ARTIFACT_BYTES = 64 << 20
@@ -181,6 +185,27 @@ def core_roots(state_dir: Path) -> dict[str, Path]:
     return {CORE_PRODUCER: artifact_root(state_dir, CORE_PRODUCER)}
 
 
+@dataclass
+class CallRecord:
+    """One tool call: the producer its stores must carry, and each (tag, absolute path) it stored."""
+
+    producer: str = CORE_PRODUCER
+    made: list[tuple[ArtifactRef, Path]] = field(default_factory=list)
+
+
+_open_call: ContextVar[CallRecord | None] = ContextVar("open_call", default=None)
+
+
+@contextmanager
+def recording(record: CallRecord) -> Iterator[None]:
+    """`asyncio.to_thread` carries the open record; `run_in_executor` and a bare thread do not."""
+    token = _open_call.set(record)
+    try:
+        yield
+    finally:
+        _open_call.reset(token)
+
+
 def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactRef:
     """Store `data` as one new owner-only file under `root` and return its tag; a refusal is a ValueError, before anything is written."""
     root = Path(root)
@@ -197,6 +222,13 @@ def write_artifact(root: Path, plugin: str, data: bytes, mime: str) -> ArtifactR
                       size=len(data), digest=content_digest(data))
     for folder in (root.parent, root):
         ensure_private_dir(folder)
-    with open(root / f"{ref.id}{suffix}", "xb", opener=private_opener) as fh:
+    path = (root / f"{ref.id}{suffix}").absolute()
+    with open(path, "xb", opener=private_opener) as fh:
         fh.write(data)
+    call = _open_call.get()
+    if call is not None and call.producer == plugin:
+        call.made.append((ref, path))
+    else:
+        why = "no tool call is open" if call is None else f"it was stored as {plugin!r} in a call of {call.producer!r}"
+        log.warning("artifact %s is on no call's list: %s", ref.id, why)
     return ref
