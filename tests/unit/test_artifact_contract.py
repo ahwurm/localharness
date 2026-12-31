@@ -6,6 +6,8 @@ tag to a row of one table. ArtifactRef is a typed reference, NOT an event.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,7 +17,8 @@ from pydantic import ValidationError
 import localharness.core.artifacts as artifacts
 from localharness.channels.mobile.protocol import event_schemas
 from localharness.core.artifacts import (
-    ARTIFACTS_DIR_NAME, artifact_root, bytes_match, mint_artifact_id, type_for, write_artifact)
+    ARTIFACTS_DIR_NAME, EXPORTABLE, MAX_ARTIFACT_BYTES, artifact_root, bytes_match, content_digest, locate,
+    mint_artifact_id, read, type_for, write_artifact)
 from localharness.core.events import (
     ARTIFACT_ID_RE, EVENT_TYPE_MAP, TYPES, ArtifactRef, BaseEvent, deserialize_event)
 
@@ -26,6 +29,12 @@ ROWS = {
     "image/png": ("image", ".png"), "image/jpeg": ("image", ".jpg"), "image/webp": ("image", ".webp"),
     "text/plain": ("file", ".txt"), "text/csv": ("file", ".csv"), "text/markdown": ("file", ".md"),
 }
+
+KINDS = ".png, .jpg, .jpeg, .webp, .txt, .csv, and .md"
+
+links = pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege Windows withholds")
+posix_only = pytest.mark.skipif(os.name != "posix",
+                                reason="POSIX mode bits; Windows access control is an ACL")
 
 
 def _ref(**overrides) -> ArtifactRef:
@@ -88,6 +97,10 @@ def test_a_suffix_maps_to_its_row_or_to_nothing(given, row):
     assert type_for(given) == row
 
 
+def test_the_words_for_the_kinds_are_the_tables_suffixes():
+    assert EXPORTABLE == KINDS
+
+
 @pytest.mark.parametrize("mime,data", [("image/png", PNG), ("image/jpeg", JPEG), ("image/webp", WEBP)])
 def test_a_pictures_bytes_must_be_its_type(mime, data):
     assert bytes_match(mime, data)
@@ -142,15 +155,125 @@ def test_write_artifact_writes_exactly_one_named_file(tmp_path, mime, suffix):
     assert (ref.plugin, ref.kind, ref.mime) == ("example", "image", mime)
 
 
-@pytest.mark.parametrize("plugin,mime,match", [
-    ("example", "image/gif", "image/png"),  # the error names the allowlist
-    ("../x", "image/png", "plugin name"),
+def _refusal(*args) -> str:
+    with pytest.raises(ValueError) as refused:
+        write_artifact(*args)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("plugin,size,mime,says", [
+    ("example", 6, "image/gif", f"artifact type image/gif is not one core knows ({KINDS})"),
+    ("example", MAX_ARTIFACT_BYTES + 1, "text/plain", "artifact is larger than 64.0 MB"),
+    ("../x", 6, "image/png", "'../x' is not a plugin name"),
+    ("", 6, "image/png", "'' is not a plugin name"),
+    # the order: the type, the size, the name
+    ("../x", MAX_ARTIFACT_BYTES + 1, "image/gif", f"artifact type image/gif is not one core knows ({KINDS})"),
+    ("../x", MAX_ARTIFACT_BYTES + 1, "text/plain", "artifact is larger than 64.0 MB"),
 ])
-def test_write_artifact_refuses_and_writes_nothing(tmp_path, plugin, mime, match):
-    root = tmp_path / "artifacts" / "example"
-    with pytest.raises(ValueError, match=match):
-        write_artifact(root, plugin, b"GIF89a", mime)
+def test_write_artifact_refuses_and_writes_nothing(tmp_path, plugin, size, mime, says):
+    assert _refusal(tmp_path / "artifacts" / "example", plugin, bytes(size), mime) == says
     assert list(tmp_path.rglob("*")) == []
+
+
+def test_the_cap_is_the_last_size_that_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(artifacts, "MAX_ARTIFACT_BYTES", 8)
+    root = artifact_root(tmp_path, "example")
+    assert write_artifact(root, "example", bytes(8), "text/plain").size == 8
+    assert _refusal(root, "example", bytes(9), "text/plain") == "artifact is larger than 8 B"
+    assert len(list(root.iterdir())) == 1
+
+
+@links
+@pytest.mark.parametrize("dangling", [False, True])
+@pytest.mark.parametrize("linked", ["example", "artifacts"])
+def test_write_artifact_refuses_a_linked_folder_and_writes_nothing(tmp_path, linked, dangling):
+    root, elsewhere = artifact_root(tmp_path / "state", "example"), tmp_path / "elsewhere"
+    link = root if linked == "example" else root.parent
+    if not dangling:
+        elsewhere.mkdir()
+    link.parent.mkdir(parents=True)
+    link.symlink_to(elsewhere, target_is_directory=True)
+    before = sorted(tmp_path.rglob("*"))
+    assert _refusal(root, "example", PNG, "image/png") == (
+        f"{link} is a link, so nothing is written there; replace the link with a folder")
+    assert sorted(tmp_path.rglob("*")) == before
+    assert not elsewhere.exists() if dangling else list(elsewhere.iterdir()) == []
+
+
+@links
+def test_a_folder_swapped_for_a_link_after_a_store_is_refused_until_it_is_a_folder_again(tmp_path):
+    root, elsewhere = artifact_root(tmp_path / "state", "example"), tmp_path / "elsewhere"
+    write_artifact(root, "example", PNG, "image/png")
+    root.rename(elsewhere)
+    root.symlink_to(elsewhere, target_is_directory=True)
+    assert "is a link" in _refusal(root, "example", PNG, "image/png")
+    assert len(list(elsewhere.iterdir())) == 1
+    root.unlink()
+    ref = write_artifact(root, "example", PNG, "image/png")
+    assert [p.name for p in root.iterdir()] == [f"{ref.id}.png"]
+
+
+@links
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_link_at_the_files_own_name_is_not_written_through(tmp_path, monkeypatch, exists):
+    monkeypatch.setattr(artifacts, "mint_artifact_id", lambda now=None: "art-20260929-120000-abcdef")
+    root, outside = artifact_root(tmp_path, "example"), tmp_path / "outside.png"
+    root.mkdir(parents=True)
+    if exists:
+        outside.write_bytes(b"mine")
+    (root / "art-20260929-120000-abcdef.png").symlink_to(outside)
+    with pytest.raises(FileExistsError):
+        write_artifact(root, "example", PNG, "image/png")
+    assert outside.read_bytes() == b"mine" if exists else not outside.exists()
+
+
+@links
+def test_a_link_above_the_artifacts_folder_is_written_through(tmp_path):
+    """A person may keep their whole config folder behind a link of their own."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "state").symlink_to(tmp_path / "real", target_is_directory=True)
+    ref = write_artifact(artifact_root(tmp_path / "state", "example"), "example", PNG, "image/png")
+    assert (tmp_path / "real" / "artifacts" / "example" / f"{ref.id}.png").read_bytes() == PNG
+
+
+@pytest.mark.parametrize("mime,data", [("image/png", PNG), ("text/csv", b"a,b\n"), ("text/plain", b"")])
+def test_the_tag_carries_the_size_and_digest_that_read_checks(tmp_path, mime, data):
+    root = artifact_root(tmp_path, "example")
+    ref = write_artifact(root, "example", data, mime)
+    assert (ref.size, ref.digest) == (len(data), content_digest(data))
+    assert read(locate({"example": root}, "example", ref.id), ref.digest) == data
+
+
+def _modes(*paths: Path) -> list[int]:
+    return [stat.S_IMODE(path.stat().st_mode) for path in paths]
+
+
+@posix_only
+@pytest.mark.parametrize("already", [None, 0o775])
+def test_a_stored_file_is_owner_only_in_owner_only_folders(tmp_path, already):
+    root = artifact_root(tmp_path, "example")
+    previous = os.umask(0)
+    try:
+        if already:
+            root.mkdir(parents=True)
+            root.chmod(already)
+            root.parent.chmod(already)
+        ref = write_artifact(root, "example", PNG, "image/png")
+    finally:
+        os.umask(previous)
+    assert _modes(root / f"{ref.id}.png", root, root.parent) == [0o600, 0o700, 0o700]
+
+
+@posix_only
+def test_the_file_is_owner_only_from_its_first_byte(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "chmod", lambda *a, **k: None)
+    monkeypatch.setattr(os, "fchmod", lambda *a, **k: None)
+    previous = os.umask(0)
+    try:
+        ref = write_artifact(artifact_root(tmp_path, "example"), "example", PNG, "image/png")
+    finally:
+        os.umask(previous)
+    assert _modes(artifact_root(tmp_path, "example") / f"{ref.id}.png") == [0o600]
 
 
 def test_write_artifact_never_overwrites(tmp_path, monkeypatch):

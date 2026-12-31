@@ -108,7 +108,8 @@ def _wrong_digest(sd):
 
 
 def _text_without_a_digest(sd):
-    return write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
+    ref = write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
+    return ref.model_copy(update={"digest": None})
 
 
 def _no_root(sd):
