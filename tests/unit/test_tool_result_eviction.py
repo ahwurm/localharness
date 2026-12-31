@@ -84,7 +84,7 @@ def test_the_tool_says_which_id_in_the_out_of_view_line_is_its_own():
     said = ToolResultGetTool(ContentStore()).info().description
     assert f'the tail note "{_OUT_OF_VIEW_PREFIX} ...]", pass the id from a tool_result_get(\'<id>\') in it' in said
     assert said.startswith("Restore the full body of a previously evicted tool result, or of a big text you wrote. When you see a stub")
-    assert "An art- id there is a stored file, not one of these: read it at its listed path." in said
+    assert "An art- id there is a stored file, not one of these; a text one that lists a path can be read at that path." in said
 
 
 def test_ids_are_deterministic():
