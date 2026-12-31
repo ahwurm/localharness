@@ -6,6 +6,10 @@ All notable changes to LocalHarness are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Ask for a file or a report, and the agent exports it** — one call, `export`, stores a copy of the file's own bytes and gets it to you: the terminal prints where the copy is, the phone shows a download link (a picture shows in the chat), and Discord gets the file. It takes .png, .jpg, .jpeg, .webp, .txt, .csv, and .md files of up to 64 MB inside the project folder, and refuses a secret file, text that holds a value the harness masks, and the harness's own files. `auto` runs it unasked, `guarded` asks, and `read-only` refuses it; `tools.deny: [export]` in an agent's file takes it away. See [Exported files](docs/artifacts.md) (discussion #162).
+- **For plugin authors, the name `export` is taken and an artifact's `kind` may be `file`** — a plugin with a tool named `export` is off, with a line saying why, until the tool is renamed, and the session starts; the tag of a stored text, CSV, or Markdown file has the kind `file`, where `image` was the only kind.
+
 ### Changed
 - **For plugin authors, the list of artifact types is now `TYPES`** — `ARTIFACT_MIMES`, the three picture types a plugin could import from `localharness.core.events`, is replaced by `TYPES`, which also lists the plain text, CSV and Markdown types and gives each type its kind and suffix.
 - **On the phone, the Pictures button no longer waits for a session** — it shows in every chat that is not private or incognito; image-plugin pictures appear once a session with the plugin has started.
