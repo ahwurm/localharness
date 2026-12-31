@@ -300,7 +300,7 @@ def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[s
     """The facts, the path, and the summary of `text`: cleaned and masked whole before the two lines are cut, and only with a `cover`.
 
     With `of`, what a body with a handle is, the facts also give the type, the size and the handle's place. `lines` is the
-    file's count when `text` is a part of it. `hooked` counts `text` alone: an editor's buffer may be ahead of the disk."""
+    file's count when `text` is a part of it or already masked. `hooked` counts `text` alone: an editor's buffer may be ahead of the disk."""
     info, kind = None if hooked else path.stat(), stated_type(path)
     size = len(text.encode()) if info is None else info.st_size
     if kind.startswith("image/"):

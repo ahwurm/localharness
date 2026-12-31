@@ -1942,7 +1942,7 @@ class AgentLoop:
         if (body := self._ctx._content_store.get(handle)) is None:
             raise LookupError(f"the store holds no {handle}")
         _, entry = stub_head(what=f"load_document {mask(visible_text(path))}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
-        tail = stub_tail(path, body, cover_of(path, "the whole file"), mask, of="text loaded")
+        tail = stub_tail(path, body, cover_of(path, "the whole file"), mask, of="text loaded", lines=result.metadata["lines"])
         return entry, with_handle(tail, handle, {*held} - {"agent"})  # the receipt names the cruncher
 
     def _list_stub(self, entry: str, call_id: str | None) -> None:

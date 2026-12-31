@@ -80,5 +80,6 @@ class LoadDocumentTool(Tool):
             f"agent('cruncher', task='<your question about the document>', grant_handles=['{handle}']).",
             doc_handle=handle,
             chars=len(body),
+            lines=len(body.splitlines()),
             paths=[real],
         )

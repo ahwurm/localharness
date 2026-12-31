@@ -421,6 +421,14 @@ async def test_a_crlf_document_counts_the_files_bytes_and_the_texts_lines(bus, t
     assert f"sha1 {_content_handle('region,total' + chr(10) + 'north,1' + chr(10) + 'south,2' + chr(10))} of" in output
 
 
+async def test_a_loaded_document_and_a_read_of_it_count_the_files_own_lines_when_the_masker_folds_a_block(bus, tmp_path):
+    path = _file(tmp_path / "a.md", "a line\n" * 100 + "-----BEGIN X KEY-----\n" + "abcdefghijkl\n" * 25 + "-----END X KEY-----\n")
+    output, _ = await _loaded(bus, path, masker=Masker())
+    loop, _ = await _run(bus, ("read", {"path": str(path)}), masker=Masker())
+    assert " bytes · 127 lines · modified" in output and " bytes · 127 lines · modified" in _stamp(loop)["stub"][1]
+    assert "abcdefghijkl" not in output
+
+
 async def test_a_loaded_picture_has_only_its_facts_and_its_path(bus, tmp_path):
     path = _file(tmp_path / "a.png", PNG)
     output, content = await _loaded(bus, path)
