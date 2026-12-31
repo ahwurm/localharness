@@ -291,6 +291,7 @@ def is_picture_entry(entry: str) -> bool:
     return re.match(rf"{ARTIFACT_ID_RE.pattern} — image/", entry) is not None
 
 
+WRITTEN_STUB_PREFIX = "[written body evicted"
 _HANDLE_SLOT = "{handle}"
 
 
@@ -309,18 +310,18 @@ def stub_tail(path: Path, text: str | None, cover: str | None, mask: Callable[[s
         facts.insert(0, f"{len(text.splitlines()) if lines is None else lines} lines")
     if of:
         facts = [kind, f"{size} bytes", *facts, f"sha1 {_HANDLE_SLOT}{',' if hooked else ''} of the {of}"]
-    tail = [" · ".join(facts), f"at {visible_text(path)}"]
+    tail = [" · ".join(facts), f"at {mask(visible_text(path))}"]
     if text is not None and cover is not None:
         first, last = peek(clean_then_mask(text, mask))
         tail += [f"summary (of {cover}):", f"first: {first}", f"last: {last}"]
     return tail
 
 
-def with_handle(tail: list[str], handle: str, tools: Collection[str]) -> list[str]:
-    """`stub_tail`'s lines with `handle` put in the facts line, the one that holds no word of the file, and `look_closer` unless they are a picture's."""
+def with_handle(tail: list[str], handle: str, tools: Collection[str], note: str = "") -> list[str]:
+    """`stub_tail`'s lines with `handle` put in the facts line, the one that holds no word of the file, then on one line `note` and, unless they are a picture's, `look_closer`."""
     facts, *rest = tail
     closer = "" if facts.startswith("image/") else look_closer(tools, handle)
-    return [facts.replace(_HANDLE_SLOT, handle), *rest, *filter(None, [closer])]
+    return [facts.replace(_HANDLE_SLOT, handle), *rest, *filter(None, [" ".join(filter(None, (note, closer)))])]
 
 
 def look_closer(tools: Collection[str], handle: str = "") -> str:

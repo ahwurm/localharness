@@ -21,8 +21,8 @@ class ToolResultGetTool(Tool):
             group="fs.read",
             gate_family="allow", ingest="none", host="safe", result_origin="trusted",
             description=(
-                "Restore the full body of a previously evicted tool result. When you see a "
-                "stub like \"[tool result evicted — <tool> <argument> — ~N tokens — call "
+                "Restore the full body of a previously evicted tool result, or of a big text you wrote. "
+                "When you see a stub like \"[tool result evicted — <tool> <argument> — ~N tokens — call "
                 "tool_result_get('<id>') to restore the full body]\", or the tail note "
                 "\"[out of view: ...]\", pass the id from a tool_result_get('<id>') in it here to get "
                 "the original content back. An art- id there is a stored file, not one of these: "

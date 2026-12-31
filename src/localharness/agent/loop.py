@@ -48,7 +48,8 @@ from localharness.core.private_files import open_regular
 from localharness.core.run_folder import SCRATCH_SENTENCE, end_kept_turn, kept_line, kept_names, note_written, told
 from localharness.core.sanitize import one_line, visible_text
 from localharness.agent.context import (
-    APPROX_CHARS_PER_TOKEN, TOOL_EVICT_FLOOR_CHARS, fixed_tokens, floor_schemas, harness_floor, response_reserve)
+    APPROX_CHARS_PER_TOKEN, TOOL_EVICT_FLOOR_CHARS, fixed_tokens, floor_schemas, harness_floor, response_reserve,
+    written_body)
 from localharness.agent.context import (
     BUDGET_NOTE_PREFIX, ActiveReferenceError, ActiveReferenceOverflow, repeats,
 )
@@ -1905,9 +1906,10 @@ class AgentLoop:
 
     def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
               held: Collection[str]) -> tuple[str, list[str]]:
-        """The index entry and the lines of what the call stored or loaded, or for a `read` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
+        """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
         from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail, with_handle
-        from localharness.tools.builtin.read_tool import unnumbered
+        from localharness.tools.builtin.paths import read_user_file
+        from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
         from localharness.tools.secret_files import is_secret
 
         mask, settings = self._mask() or str, getattr(self._gate, "settings", None)
@@ -1923,10 +1925,16 @@ class AgentLoop:
             text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
             cover = cover_of(path, "the whole file") if "read" in held else None
             return entry, [head, *stub_tail(path, text, cover, mask), *filter(None, [look_closer(held)])]
+        hooked = getattr(tool, "file_read_hook", None) is not None
+        if body := written_body(tool_call.name, tool_call.arguments):
+            path = Path(result.metadata["path"])
+            cover = ("the new text only" if tool_call.name == "edit" else
+                     "the appended text only" if tool_call.arguments.get("mode") == "append" else "the whole file")
+            lines = None if hooked else len(read_user_file(path, MAX_READ_BYTES).decode("utf-8", "replace").splitlines())
+            return "", ["", *stub_tail(path, body, cover_of(path, cover), mask, of="body written", lines=lines, hooked=hooked)]
         path = Path(result.metadata["paths"][0])
         if tool_call.name == "read":
             text, cover = unnumbered(result)
-            hooked = getattr(tool, "file_read_hook", None) is not None
             return "", ["" if cover == "the whole file" else cover.removesuffix(" only"), *stub_tail(
                 path, text, cover_of(path, cover), mask, of="text read",
                 lines=None if hooked else result.metadata["total_lines"], hooked=hooked)]
@@ -1975,8 +1983,8 @@ class AgentLoop:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
         self._note_paths(session, tool_call, result.metadata)
-        if (record.made or tool_call.name in ("read", "load_document")) and result.success and (
-                tool_call.name != "read" or len(result.output) > TOOL_EVICT_FLOOR_CHARS):
+        text = result.output if tool_call.name == "read" else written_body(tool_call.name, tool_call.arguments)
+        if (record.made or tool_call.name == "load_document" or len(text) > TOOL_EVICT_FLOOR_CHARS) and result.success:
             try:
                 entry, lines = await asyncio.to_thread(
                     self._stub, record, tool, tool_call, result, session.resolved_tool_names or ())

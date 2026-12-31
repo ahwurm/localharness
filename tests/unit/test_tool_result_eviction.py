@@ -83,6 +83,7 @@ async def test_tool_result_get_unknown_id():
 def test_the_tool_says_which_id_in_the_out_of_view_line_is_its_own():
     said = ToolResultGetTool(ContentStore()).info().description
     assert f'the tail note "{_OUT_OF_VIEW_PREFIX} ...]", pass the id from a tool_result_get(\'<id>\') in it' in said
+    assert said.startswith("Restore the full body of a previously evicted tool result, or of a big text you wrote. When you see a stub")
     assert "An art- id there is a stored file, not one of these: read it at its listed path." in said
 
 
@@ -883,6 +884,24 @@ async def test_two_reads_of_one_file_are_two_entries_each_with_its_lines(bus, tm
     assert n == 2 and list(store.stubbed) == entries
     assert _out_of_view_note(store.stubbed, out, 100_000) == (
         f"[out of view: 2 stubbed earlier in this session — {'; '.join(entries)}.{LAST}")
+
+
+async def test_the_note_in_full_for_a_partial_read_a_written_body_and_a_picture(bus, tmp_path):
+    data, report = (tmp_path / "sales.csv").resolve(), (tmp_path / "report.md").resolve()
+    data.write_text("north,2026-01,1200\n" * 4_213)
+    written = "A line of the report.\n" * 600
+    ctx = (await _session(bus, ("read", {"path": str(data), "limit": 1_203}), ("write", {"path": str(report), "content": written}),
+                          *[("write", {"path": str(tmp_path / f"{i}.md"), "content": written}) for i in range(3)],
+                          *[("read", {"path": str(data), "offset": 2_000 + i, "limit": 1_203}) for i in range(3)]))
+    history, store, manager = ctx
+    store.stubbed.clear()
+    store.list_stub(PICTURE)
+    body = next(m["content"] for m in history if m["role"] == "tool")
+    built, _ = await manager.build_messages([*history, {"role": "user", "content": "and now?"}])
+    assert built[-1]["content"] == (
+        f"and now?\n\n[out of view: 3 stubbed earlier in this session — {PICTURE}; "
+        f"read {str(data)[:_STUB_HINT_CHARS]} lines 1-1203 — ~{len(body) // 4} tokens — call tool_result_get('{_content_handle(body)}'); "
+        f"write {str(report)[:_STUB_HINT_CHARS]} — ~{len(written) // 4} tokens — call tool_result_get('{_content_handle(written)}').{LAST}")
 
 
 @pytest.mark.parametrize("tool", ["read", "bash_exec"])

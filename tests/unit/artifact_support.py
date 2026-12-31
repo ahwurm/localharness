@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall, Function
 
 from localharness.agent.context import ContentStore, ContextManager
 from localharness.agent.loop import AgentLoop
@@ -20,7 +23,7 @@ from localharness.tools.builtin.load_document_tool import LoadDocumentTool
 from localharness.tools.builtin.read_tool import ReadTool
 from localharness.tools.builtin.write_tool import WriteTool
 from localharness.tools.registry import ToolRegistry
-from tests.conftest import FakeLLMResponse, FakeToolCall, MockLLMClient
+from tests.conftest import FakeLLMResponse, MockLLMClient
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
 WHEN = datetime(2026, 12, 31, 14, 15, tzinfo=timezone.utc).timestamp()
@@ -81,10 +84,17 @@ class RecordingLLM(MockLLMClient):
         return await super().stream_complete(messages=messages, **kwargs)
 
 
-def loop_of(bus, registry, calls: tuple[str | tuple[str, dict], ...], *, name: str = "root", gate=None, ctx=None) -> AgentLoop:
-    """A loop whose model makes one call a step, a tool's name or (name, arguments), then answers."""
-    responses = [FakeLLMResponse(tool_calls=[FakeToolCall(id=f"{name}-{i}", name=tool, arguments=arguments)])
-                 for i, (tool, arguments) in enumerate((c, {}) if isinstance(c, str) else c for c in calls)]
+def _called(call_id: str, call: str | tuple[str, dict]) -> ChatCompletionMessageToolCall:
+    tool, arguments = (call, {}) if isinstance(call, str) else call
+    return ChatCompletionMessageToolCall(
+        id=call_id, type="function", function=Function(name=tool, arguments=json.dumps(arguments)))
+
+
+def loop_of(bus, registry, calls: tuple[str | tuple[str, dict] | list, ...], *, name: str = "root", gate=None, ctx=None) -> AgentLoop:
+    """A loop whose model makes one call a step, a tool's name or (name, arguments), or a list of them at once, then answers."""
+    responses = [FakeLLMResponse(tool_calls=[_called(f"{name}-{i}" + (f".{j}" if j else ""), call)
+                                             for j, call in enumerate(step if isinstance(step, list) else [step])])
+                 for i, step in enumerate(calls)]
     return AgentLoop(
         config=AgentConfig(name=name, role="Test agent.", permissions=PermissionConfig(mode="unattended")),
         llm=RecordingLLM([*responses, FakeLLMResponse(content="Done.")]), bus=bus,

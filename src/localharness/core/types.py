@@ -37,8 +37,8 @@ class ToolOutcome(TypedDict):
     it and ``staged`` whether the gate staged it for a human. ``result`` is the
     :func:`result_digest` of the exact content the model was given. ``outside`` is set when the
     result carried the outside-content flag: the reply of a server's agent, or one relayed from it.
-    ``stub`` is what the eviction of a big ``read`` needs of its file: the part line 1 names (empty for
-    the whole file), then ``stub_tail``'s lines.
+    ``stub`` is what the eviction of a big ``read``, or of the body of a ``write`` or ``edit``, needs of its
+    file: the part line 1 names (empty but for a partial read), then ``stub_tail``'s lines.
     """
 
     call: str
