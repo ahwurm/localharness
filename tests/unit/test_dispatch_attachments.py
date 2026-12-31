@@ -58,24 +58,23 @@ def _sends(fake) -> list:
 async def test_a_real_artifact_is_posted_as_one_file_to_the_conversation(fake, tmp_path):
     ch, sd = await _answering(fake, tmp_path)
     ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
-    path = artifact_root(sd, "image") / f"{ref.id}.png"
     await ch.on_observation(_obs(ref))
     assert _sends(fake) == [("send", "c7", ""), ("file", "c7", f"{ref.id}.png")], fake.log
-    assert [f.fp for f in fake.files] == [str(path)]
+    assert [f.data for f in fake.files] == [PNG]
     await ch.stop()
 
 
-async def test_send_file_gets_the_conversation_path_and_mime(fake, tmp_path):
+async def test_send_file_gets_the_conversation_the_bytes_the_name_and_the_mime(fake, tmp_path):
     ch, sd = await _answering(fake, tmp_path)
     ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
     calls = []
 
-    async def send_file(conversation, path, mime):
-        calls.append((conversation.id, path, mime))
+    async def send_file(conversation, data, name, mime):
+        calls.append((conversation.id, data, name, mime))
 
     ch._adapter.send_file = send_file
     await ch.on_observation(_obs(ref))
-    assert calls == [(7, artifact_root(sd, "image") / f"{ref.id}.png", "image/png")]
+    assert calls == [(7, PNG, f"{ref.id}.png", "image/png")]
     await ch.stop()
 
 

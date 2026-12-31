@@ -279,15 +279,14 @@ async def test_send_edit_and_reply_show_a_masked_links_address(ch, fake):
     assert fake.log[-1] == ("send", "c7", f"answer: {SHOWN}")
 
 
-async def test_every_send_path_suppresses_embeds(ch, fake, tmp_path):
+async def test_every_send_path_suppresses_embeds(ch, fake):
     adapter = ch._adapter
-    png = tmp_path / "a.png"
-    png.write_bytes(b"\x89PNG")
     fake.suppressed.clear()
     sent = await adapter.send(fake.channel(7), "https://example.com/?q=x")
     await adapter.edit(sent, "<https://example.com/?q=x>")
     await adapter.reply(sent, EVIL)
-    await adapter.send_file(fake.channel(7), png, "image/png")
+    await adapter.send_file(fake.channel(7), b"\x89PNG", "a.png", "image/png")
+    assert [(f.filename, f.data) for f in fake.files] == [("a.png", b"\x89PNG")]
     assert fake.suppressed == [("send", True), ("edit", True), ("reply", True), ("send", True)]
     fake.suppressed.clear()
     await ch.send_message("answer: https://example.com/a")

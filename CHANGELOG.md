@@ -11,6 +11,7 @@ All notable changes to LocalHarness are documented here. The format follows
 - **On the phone, the Pictures button and a finished chat's pictures no longer wait for a session to start** — the folder's kept pictures can be seen before the first message and after a chat ends, and the button shows in every chat that is not private or incognito.
 - **The phone is sent only files that were checked, and says why when one cannot be** — a stored picture or text file is read once, held to its type, the 64 MB cap and its digest, and those bytes are what the phone gets; a refusal is one sentence that names the artifact and never a path on your machine.
 - **A picture that does not load in the phone's gallery says so** — one sentence with the artifact's id takes the place of the broken image, and an empty gallery reads "no pictures to show".
+- **A long approval card on Discord is no longer written to disk first** — it is sent as a text file straight from memory, so no copy waits under `artifacts/`.
 
 ## [0.42.0] — 2027-01-01
 

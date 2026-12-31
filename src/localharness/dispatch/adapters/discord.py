@@ -10,13 +10,13 @@ chunking and asks live in DispatchChannel."""
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 import structlog
@@ -298,6 +298,6 @@ class DiscordAdapter:
     async def reply(self, handle: Any, text: str) -> Any:
         return await handle.reply(plain_links(text), suppress_embeds=True)
 
-    async def send_file(self, conversation: Any, path: Any, mime: str) -> Any:
-        file = self._discord.File(str(path), filename=Path(path).name)
+    async def send_file(self, conversation: Any, data: bytes, name: str, mime: str) -> Any:
+        file = self._discord.File(io.BytesIO(data), filename=name)
         return await conversation.send(file=file, suppress_embeds=True)

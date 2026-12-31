@@ -114,7 +114,7 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
         ask = sends(lambda t: "cargo publish" in t)[-1]
         await _wait_for(lambda: ("react", ask[3], "❌") in a.log, "the ask's reactions")
         ref = write_artifact(artifact_root(repl._channel._state_dir, "image"), "image", PNG, "image/png")
-        got["png"] = artifact_root(repl._channel._state_dir, "image") / f"{ref.id}.png"
+        got["png"] = f"{ref.id}.png"
         await repl._bus.publish(Observation(agent_id="a", session_id="s", observation_type="tool_result",
                                             tool_name="generate_image", output="ok", artifact=ref))
         await _wait_for(lambda: any(r[0] == "file" for r in a.log), "the file reply")
@@ -175,5 +175,5 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
     assert sends(lambda t: "guarded" in t) and sends(lambda t: "unattended" in t), log
     assert got["mode"] == "unattended", got["mode"]
     # the artifact went out as a file to the conversation being answered
-    assert [r for r in log if r[0] == "file"] == [("file", CONV, str(got["png"]), "image/png")], log
+    assert [r for r in log if r[0] == "file"] == [("file", CONV, PNG, got["png"], "image/png")], log
     assert log[-1] == ("close", None, "")

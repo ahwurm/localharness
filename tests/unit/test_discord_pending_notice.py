@@ -23,7 +23,7 @@ from localharness.agent.gate_types import PendingCall, PermissionRequest
 from localharness.core.bus import EventBus
 from localharness.core.events import PermissionResolved, PermissionStaged
 from localharness.dispatch.adapters.discord import DiscordAdapter
-from localharness.dispatch.channel import EXPAND, HOW_TO_ANSWER, PENDING_REACTIONS, DispatchChannel, _chunk
+from localharness.dispatch.channel import EXPAND, HOW_TO_ANSWER, PENDING_REACTIONS, DispatchChannel
 from tests.dispatch_support import build_dispatch_discord, discord_events, install_fake_discord
 
 SESSION = "sess-1"
@@ -354,18 +354,16 @@ async def test_a_dialog_answer_without_a_pending_id_never_closes_a_notice():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("with_state", [True, False])
-async def test_a_card_holding_a_fence_goes_as_one_file_with_a_state_dir_and_as_cut_pieces_without(tmp_path, with_state):
+async def test_a_card_holding_a_fence_goes_as_one_file():
     ch = _discord_channel()
     files = []
 
-    async def send_file(conversation, path, mime):
-        files.append(path.read_text(encoding="utf-8"))
+    async def send_file(conversation, data, name, mime):
+        files.append((data.decode("utf-8"), name, mime))
 
     ch._adapter.send_file = send_file
-    ch._state_dir = tmp_path if with_state else None
     text = "```python\n" + "\n".join(f"{i:04d} " + "c" * 55 for i in range(80)) + "\n```"
     conversation = _InboundMessage().channel
     await ch.send_full_card(text, conversation=conversation)
-    assert (files, conversation.sent) == (([text], []) if with_state else ([], _chunk(text, 2000)))
+    assert (files, conversation.sent) == ([(text, "call.txt", "text/plain")], [])
     await _close(ch)
