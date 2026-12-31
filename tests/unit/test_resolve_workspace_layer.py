@@ -325,6 +325,18 @@ def test_outside_project_stored_trust_false_is_inert_with_notice(project, monkey
     assert _squash(str(project)) in _squash(capsys.readouterr().err)
 
 
+@pytest.mark.parametrize("decision", (None, False))
+def test_a_quiet_lookup_leaves_the_layer_out_and_says_nothing(project, capsys, decision):
+    from localharness.cli.workspace import resolve_workspace_layer
+    from localharness.config import trust
+
+    if decision is False:
+        trust.record_trust(project, False)
+    assert resolve_workspace_layer(interactive=False, quiet=True) is None
+    assert capsys.readouterr() == ("", "")
+    assert trust.is_trusted(project) is decision
+
+
 def test_undecided_without_tty_is_inert_and_records_nothing(project, capsys):
     """Fail closed, but do NOT record: a later interactive session here still gets asked once."""
     from localharness.cli.workspace import resolve_workspace_layer

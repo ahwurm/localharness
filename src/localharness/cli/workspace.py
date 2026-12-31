@@ -137,6 +137,7 @@ def resolve_workspace_layer(
     *,
     interactive: Optional[bool] = None,
     asker: Optional[TrustAsker] = None,
+    quiet: bool = False,
 ) -> Optional[Path]:
     """The workspace layer for this invocation, or None. See the module docstring's table.
 
@@ -190,7 +191,8 @@ def resolve_workspace_layer(
         log.info("workspace layer: %s (trusted)", found)
         return found
     if decision is False:
-        _notice(f"Workspace {real} is not trusted — its config layer is ignored.")
+        if not quiet:
+            _notice(f"Workspace {real} is not trusted — its config layer is ignored.")
         return None
 
     if interactive is None:
@@ -199,11 +201,12 @@ def resolve_workspace_layer(
     if not interactive:
         # Fail closed (SECURITY.md: deny on doubt) but do NOT record — a later interactive
         # session in this directory still gets asked once.
-        _notice(
-            f"Found a workspace at {real} from outside this project — ignoring its config "
-            "layer, because this run is non-interactive and the question was never asked. "
-            "Run an interactive localharness command here to decide."
-        )
+        if not quiet:
+            _notice(
+                f"Found a workspace at {real} from outside this project — ignoring its config "
+                "layer, because this run is non-interactive and the question was never asked. "
+                "Run an interactive localharness command here to decide."
+            )
         return None
 
     # Trust is for what you saw (R18): the question lists the MCP servers the workspace's agent
