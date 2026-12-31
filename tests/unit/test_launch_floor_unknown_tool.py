@@ -11,7 +11,7 @@ def _agent(*add):
 async def test_the_floor_does_not_warn_about_tools_that_register_after_it():
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
-        await launch_floor(_agent("agent", "task"))
+        await launch_floor(_agent("agent", "task", "export"))
     assert not [str(w.message) for w in seen if "unknown tool" in str(w.message)]
 
 
