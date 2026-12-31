@@ -128,7 +128,6 @@ class DispatchPlugin(Plugin):
     def __init__(self) -> None:
         self.startup_warnings: list[str] = []
         self._settings: DiscordSettings | None = None
-        self._state_dir: Path | None = None
         self._config_dir: Path | None = None
 
     async def configure(self, ctx: PluginContext) -> Availability:
@@ -139,7 +138,6 @@ class DispatchPlugin(Plugin):
     async def start(self, ctx: PluginContext) -> None:
         """Resolve the settings once. No network."""
         self._settings = _effective(ctx)
-        self._state_dir = ctx.paths.state_dir
         self._config_dir = ctx.paths.global_config_dir
 
     def channels(self) -> dict[str, type[ChannelAdapter]]:
@@ -162,8 +160,7 @@ class DispatchPlugin(Plugin):
         files = ConfigLoader(config_dir=self._config_dir).plugin_layer_files()[:2]
         return DispatchChannel(bus, {"adapter": adapter, "allow": set(s.allow), "channels": set(s.channels),
                                      "ack": s.ack, "owner": s.resolved_owner(),
-                                     "state_dir": self._state_dir, "config_dir": self._config_dir,
-                                     "live": _live_access(files)})
+                                     "config_dir": self._config_dir, "live": _live_access(files)})
 
     def doctor(self, ctx: PluginContext) -> list[Check]:
         """Configured or not, from the settings (doctor runs without start()). Never the token, and

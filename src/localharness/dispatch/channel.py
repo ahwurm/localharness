@@ -16,7 +16,6 @@ Config dict: `adapter` (ChatAdapter), `allow` (user ids, required to start), `ch
 `owner` (the user id a send with no message to answer goes to; "" = nobody),
 `live` (() -> (allow, channels, owner) | None: the settings as they read now, None when unusable; an account or
 conversation counts only when these and the start values both allow it; absent, the start values stand),
-`state_dir` (Path | None; read by the outbound attachment path),
 `config_dir` (Path | None; the session lock `<config_dir>/dispatch/<platform>.lock` is taken in
 start() and kept until the process ends; None takes none).
 """
@@ -28,21 +27,27 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, NamedTuple, Protocol
+from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, Mapping, NamedTuple, Protocol
 
 import structlog
 
 from localharness.agent.card import SEE_REACT, brief
 from localharness.agent.gate_types import CALL_NOT_SHOWN_REASON, NOT_SHOWN_LINE, OWNER_REVIEW, CardNotSent
 from localharness.agent.verdict import CODE_EXEC_TOOLS, SHELL_COMMAND_PARAMS
-from localharness.channels.base import ChannelAdapter, _call_receipt, proven, sanitize_for_display
+from localharness.channels.base import (
+    ARTIFACT_FAILED_LINE,
+    ChannelAdapter,
+    _call_receipt,
+    proven,
+    sanitize_for_display,
+)
 from localharness.channels.errors import ChannelStartError
-from localharness.core.artifacts import artifact_root
+from localharness.core.artifacts import UNREADABLE, ArtifactRefused, Found, format_size, locate, read
 from localharness.core.bus import EventBus
 from localharness.core.content import image_label
 from localharness.core.events import (
-    TYPES,
     Action,
+    ArtifactRef,
     Escalation,
     Heartbeat,
     InstructionsChanged,
@@ -70,6 +75,10 @@ OWNER_UNREACHABLE_LINE = ("{channel_id}: cannot message the owner. Share a serve
                           "allow direct messages from its members.")
 OWNER_LOOKUP_TIMEOUT_S = 10.0
 """The bus cancels a handler after 30 s; looking the owner up must end well inside that."""
+ARTIFACT_DEADLINE_S = 25.0
+"""The bus cancels a handler after 30 s, and a failed upload still has to be said."""
+UPLOAD_FAILED = "the upload of {size} failed"
+NO_CONVERSATION = "no conversation to send it to"
 OWNER_LOOKUP_BACKOFF_S = 30.0
 """A failed owner lookup is not repeated for this long, so a hung gateway costs one wait, not one per send."""
 LOCK_HELD_LINE = ("{channel} is already answered by session {pid}. If that is the background session, stop it "
@@ -77,6 +86,11 @@ LOCK_HELD_LINE = ("{channel} is already answered by session {pid}. If that is th
                   "it back in 30 seconds). Otherwise end that session.")
 LOCK_FAILED_LINE = "{channel}: cannot lock {path}: {why}. A session never answers {channel} without that lock."
 _UNDELIVERED = object()
+
+
+def _checked(roots: Mapping[str, Path], ref: ArtifactRef) -> tuple[Found, bytes]:
+    found = locate(roots, ref.plugin, ref.id)
+    return found, read(found, ref.digest)
 
 
 def session_lock(config_dir: Path, channel: str) -> BinaryIO:
@@ -458,7 +472,6 @@ class DispatchChannel(ChannelAdapter):
         self._owner: str = str(config.get("owner") or "")
         self._live: Callable[[], tuple[AbstractSet[str], AbstractSet[str], str] | None] = (
             config.get("live") or (lambda: (self._allow, self._channels, self._owner)))
-        self._state_dir = config.get("state_dir")
         self._config_dir = config.get("config_dir")
         self._lock: BinaryIO | None = None
         self._queue: asyncio.Queue = asyncio.Queue()
@@ -1082,10 +1095,8 @@ class DispatchChannel(ChannelAdapter):
         pass
 
     async def on_observation(self, event: Observation) -> None:
-        """Today's tool-result handling, then a typed artifact (G3) posted as a file reply to the
-        conversation being answered, or to the owner when none is. The file is resolved only as
-        `<id><suffix>` under core's `artifact_root(state_dir, ref.plugin)` and must be one regular,
-        non-symlink file with an allowlisted mime; anything else is logged and nothing is sent."""
+        """A tool result, then its artifact: the checked bytes, or one line saying why not, where the answer goes."""
+        deadline = time.monotonic() + ARTIFACT_DEADLINE_S
         if self.background and event.staged:
             return
         target = self._target()
@@ -1093,23 +1104,39 @@ class DispatchChannel(ChannelAdapter):
         ref = event.artifact
         if ref is None:
             return
-        suffix = TYPES[ref.mime][1] if ref.kind == "image" else None
-        path = (artifact_root(self._state_dir, ref.plugin) / f"{ref.id}{suffix}"
-                if self._state_dir is not None and suffix else None)
-        try:
-            ok = path is not None and not path.is_symlink() and path.is_file()
-        except OSError:
-            ok = False
-        if not ok:
-            log.warning(f"{self.channel_id}_artifact_skipped", artifact=ref.id, mime=ref.mime,
-                        state_dir=self._state_dir is not None)
-            return
         conversation = target if target is not None else await self._owner_conversation()
-        if conversation is None:
-            return
+        why: str | None = NO_CONVERSATION
+        if conversation is not None:
+            counted = self._counted(target)
+            why = await self._upload(ref, counted, conversation, deadline)
+            if why is None or await self._say_undelivered(ref, why, counted, conversation):
+                return
+        log.warning(f"{self.channel_id}_artifact_undelivered", artifact=ref.id, why=why)
+
+    async def _upload(self, ref: ArtifactRef, counted: bool, conversation: Any, deadline: float) -> str | None:
+        """Why the artifact did not go out, or None when it did or the owner's cap dropped it."""
         try:
-            data = await asyncio.to_thread(path.read_bytes)
-            await self._deliver(self._counted(target), conversation,
-                                lambda: self._adapter.send_file(conversation, data, path.name, ref.mime), 0)
+            found, data = await asyncio.wait_for(
+                asyncio.to_thread(_checked, self.artifact_roots, ref), deadline - time.monotonic())
+        except ArtifactRefused as refused:
+            return refused.why
+        except TimeoutError:
+            return UNREADABLE
+        dropped = counted and not self._owner_room()
+        try:
+            sent = await self._deliver(counted, conversation, lambda: asyncio.wait_for(
+                self._adapter.send_file(conversation, data, found.path.name, found.mime),
+                deadline - time.monotonic()), 0)
         except Exception as e:  # noqa: BLE001 — a failed upload must never end the turn
-            log.error(f"{self.channel_id}_send_file_failed", error=str(e))
+            log.error(f"{self.channel_id}_send_file_failed", error=repr(e))
+            sent = _UNDELIVERED
+        return UPLOAD_FAILED.format(size=format_size(len(data))) if sent is _UNDELIVERED and not dropped else None
+
+    async def _say_undelivered(self, ref: ArtifactRef, why: str, counted: bool, conversation: Any) -> bool:
+        line = ARTIFACT_FAILED_LINE.format(id=ref.id, why=why)
+        try:
+            return await self._deliver(counted, conversation, lambda: self._adapter.send(conversation, line),
+                                       len(line)) is not _UNDELIVERED
+        except Exception as e:  # noqa: BLE001
+            log.error(f"{self.channel_id}_send_failed", error=str(e))
+            return False

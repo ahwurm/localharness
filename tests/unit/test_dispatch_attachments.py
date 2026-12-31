@@ -1,11 +1,10 @@
 """G3 (Phase 49): typed artifacts go OUT as file replies; inbound attachments stay metadata only.
 
-Outbound: an Observation carrying an ArtifactRef, while a message is being answered, is posted to
-that conversation as one file — resolved only as `<id><suffix>` under core's
-`artifact_root(state_dir, ref.plugin)`, one regular non-symlink file, mime on the core allowlist.
-Anything else: one warning, nothing sent, the turn goes on. Driven through the REAL DiscordAdapter
-on the recording fake `discord` (tests.dispatch_support), whose channel logs a file send as
-`("send", c<id>, "")` followed by `("file", c<id>, <filename>)` and keeps the `File` in `fake.files`.
+Outbound: an Observation carrying an ArtifactRef is posted as one file, the bytes core's resolver
+checked, to the conversation being answered. A refusal or a failed upload is one line there, with
+the reason and no path. Driven through the REAL DiscordAdapter on the recording fake `discord`
+(tests.dispatch_support), whose channel logs a file send as `("send", c<id>, "")` followed by
+`("file", c<id>, <filename>)` and keeps the `File` in `fake.files`.
 
 Inbound: the adapter normalises uploads to `(filename, size, content_type)`; picture uploads are
 read (only once the allow gate admits the author) into image parts that `take_images()` hands the
@@ -14,12 +13,13 @@ REPL, and every picture that cannot be read is named in the text. Other files st
 from __future__ import annotations
 
 import asyncio
+import time
 import types
 
 import pytest
 from structlog.testing import capture_logs
 
-from localharness.core.artifacts import artifact_root, write_artifact
+from localharness.core.artifacts import artifact_root, content_digest, write_artifact
 from localharness.core.bus import EventBus
 from localharness.core.content import MAX_IMAGE_BYTES
 from localharness.core.events import ArtifactRef, Observation
@@ -36,10 +36,11 @@ def fake(monkeypatch, tmp_path):
     return install_fake_discord(monkeypatch)
 
 
-async def _answering(fake, tmp_path, *, state_dir="default"):
+async def _answering(fake, tmp_path):
     """A started channel that is answering one allowlisted message in conversation 7."""
-    sd = tmp_path / "state" if state_dir == "default" else state_dir
-    ch = build_dispatch_discord(EventBus(), allow={"42"}, channels=set(), ack="", state_dir=sd)
+    sd = tmp_path / "state"
+    ch = build_dispatch_discord(EventBus(), allow={"42"}, channels=set(), ack="",
+                                artifact_roots={"image": artifact_root(sd, "image")})
     await ch.start()
     await fake.deliver(fake.message(42, 7, "draw me a cat"))
     assert await read_turn(ch) == "draw me a cat"
@@ -90,48 +91,122 @@ def _symlink(sd):
     return real
 
 
-def _text_kind(sd):
-    """A tag core accepts and Discord does not post: only the picture rows go out."""
-    return write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
-
-
-def _wrong_suffix_dir(sd):
-    """The stem names a directory, not a file."""
-    ref = ArtifactRef(plugin="image", kind="image", id="art-20261002-120000-abc123", mime="image/png")
+def _directory(sd):
+    """The id names a directory, not a file."""
+    ref = _missing(sd)
     (artifact_root(sd, "image") / f"{ref.id}.png").mkdir(parents=True)
     return ref
 
 
-@pytest.mark.parametrize("make", [_missing, _symlink, _text_kind, _wrong_suffix_dir])
-async def test_anything_but_one_regular_allowlisted_file_sends_nothing(fake, tmp_path, make):
+def _wrong_bytes(sd):
+    return write_artifact(artifact_root(sd, "image"), "image", b"<html>", "image/png")
+
+
+def _wrong_digest(sd):
+    ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
+    return ref.model_copy(update={"digest": content_digest(b"another file")})
+
+
+def _text_without_a_digest(sd):
+    return write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
+
+
+def _no_root(sd):
+    return write_artifact(artifact_root(sd, "drawing"), "drawing", PNG, "image/png")
+
+
+def _failed(ref, why):
+    return ("send", "c7", f"artifact {ref.id} could not be delivered: {why}")
+
+
+@pytest.mark.parametrize("make, why", [
+    (_missing, "it is not there"),
+    (_symlink, "it is not there"),
+    (_directory, "it is not there"),
+    (_no_root, "it is not there"),
+    (_wrong_bytes, "it is not the type it claims"),
+    (_wrong_digest, "it does not match the exported copy"),
+    (_text_without_a_digest, "it does not match the exported copy"),
+])
+async def test_a_refused_artifact_is_one_line_with_the_reason_and_no_path(fake, tmp_path, make, why):
     ch, sd = await _answering(fake, tmp_path)
     ref = make(sd)
     with capture_logs() as logs:
         await ch.on_observation(_obs(ref))
-    assert _sends(fake) == [] and fake.files == [], fake.log
-    assert [e["event"] for e in logs if e["log_level"] == "warning"] == ["discord_artifact_skipped"], logs
+    assert _sends(fake) == [_failed(ref, why)] and fake.files == [], fake.log
+    assert logs == []
     await ch._send("the turn goes on")
-    assert _sends(fake) == [("send", "c7", "the turn goes on")]
+    assert _sends(fake)[1:] == [("send", "c7", "the turn goes on")]
     await ch.stop()
 
 
-async def test_no_state_dir_sends_nothing(fake, tmp_path):
-    ch, _ = await _answering(fake, tmp_path, state_dir=None)
+async def test_a_text_file_whose_tag_has_its_digest_is_uploaded(fake, tmp_path):
+    ch, sd = await _answering(fake, tmp_path)
+    ref = write_artifact(artifact_root(sd, "image"), "image", b"a,b\n", "text/csv")
+    await ch.on_observation(_obs(ref.model_copy(update={"digest": content_digest(b"a,b\n")})))
+    assert _sends(fake) == [("send", "c7", ""), ("file", "c7", f"{ref.id}.csv")]
+    assert [f.data for f in fake.files] == [b"a,b\n"]
+    await ch.stop()
+
+
+async def _too_large(*_):
+    raise RuntimeError("413 payload too large")
+
+
+async def _never_ends(*_):
+    await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("send_file", [_too_large, _never_ends])
+async def test_a_failed_or_slow_upload_is_one_line_with_the_size(fake, tmp_path, monkeypatch, send_file):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 1.0)
+    ch, sd = await _answering(fake, tmp_path)
+    ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
+    ch._adapter.send_file = send_file
+    with capture_logs() as logs:
+        await asyncio.wait_for(ch.on_observation(_obs(ref)), 5)
+    assert _sends(fake) == [_failed(ref, "the upload of 40 B failed")]
+    assert [e["event"] for e in logs] == ["discord_send_file_failed"]
+    await ch._send("the turn goes on")
+    assert _sends(fake)[1:] == [("send", "c7", "the turn goes on")]
+    await ch.stop()
+
+
+async def test_a_check_that_outlasts_the_deadline_could_not_be_read(fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 0.05)
+    monkeypatch.setattr("localharness.dispatch.channel.locate", lambda *_: time.sleep(0.3))
+    ch, sd = await _answering(fake, tmp_path)
+    ref = _missing(sd)
+    await ch.on_observation(_obs(ref))
+    assert _sends(fake) == [_failed(ref, "it could not be read")]
+    await ch.stop()
+
+
+def _warnings(logs):
+    return [(e["event"], e["artifact"], e["why"]) for e in logs if e["log_level"] == "warning"]
+
+
+async def test_no_conversation_is_one_warning_and_nothing_sent(fake, tmp_path):
     sd = tmp_path / "state"
+    ch = build_dispatch_discord(EventBus(), allow={"42"}, channels=set(), ack="",
+                                artifact_roots={"image": artifact_root(sd, "image")})
+    await ch.start()
     ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
     with capture_logs() as logs:
         await ch.on_observation(_obs(ref))
-    assert _sends(fake) == [] and [e["event"] for e in logs] == ["discord_artifact_skipped"]
+    assert _sends(fake) == [] and fake.files == []
+    assert _warnings(logs) == [("discord_artifact_undelivered", ref.id, "no conversation to send it to")]
     await ch.stop()
 
 
-async def test_no_message_being_answered_sends_nothing(fake, tmp_path):
-    sd = tmp_path / "state"
-    ch = build_dispatch_discord(EventBus(), allow={"42"}, channels=set(), ack="", state_dir=sd)
-    await ch.start()
-    ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
-    await ch.on_observation(_obs(ref))
-    assert _sends(fake) == [] and fake.files == []
+async def test_a_sentence_that_cannot_be_sent_is_one_warning(fake, tmp_path):
+    ch, sd = await _answering(fake, tmp_path)
+    ch._adapter.send = _too_large
+    ref = _missing(sd)
+    with capture_logs() as logs:
+        await ch.on_observation(_obs(ref))
+    assert _sends(fake) == []
+    assert _warnings(logs) == [("discord_artifact_undelivered", ref.id, "it is not there")]
     await ch.stop()
 
 
@@ -139,20 +214,6 @@ async def test_an_observation_without_artifact_stays_silent(fake, tmp_path):
     ch, _ = await _answering(fake, tmp_path)
     await ch.on_observation(_obs(None))
     assert _sends(fake) == []
-    await ch.stop()
-
-
-async def test_a_failed_upload_is_logged_and_swallowed(fake, tmp_path):
-    ch, sd = await _answering(fake, tmp_path)
-    ref = write_artifact(artifact_root(sd, "image"), "image", PNG, "image/png")
-
-    async def boom(*_):
-        raise RuntimeError("413 payload too large")
-
-    ch._adapter.send_file = boom
-    with capture_logs() as logs:
-        await ch.on_observation(_obs(ref))
-    assert [e["event"] for e in logs if e["log_level"] == "error"] == ["discord_send_file_failed"]
     await ch.stop()
 
 

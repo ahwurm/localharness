@@ -24,6 +24,7 @@ from localharness.agent.gate_types import (
 from localharness.channels.base import ChannelAdapter
 from localharness.channels.terminal import TerminalChannel
 from localharness.config.grants import GrantStore
+from localharness.core.artifacts import core_roots
 from localharness.core.bus import EventBus
 from localharness.core.events import Observation
 from localharness.dispatch.adapters.discord import plain_links
@@ -41,8 +42,9 @@ def fake(monkeypatch, tmp_path):
     return install_fake_discord(monkeypatch)
 
 
-async def _channel(fake, *, owner="42", state_dir=None):
-    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=["7"], ack="", owner=owner, state_dir=state_dir)
+async def _channel(fake, *, owner="42", artifact_roots=None):
+    ch = build_dispatch_discord(EventBus(), allow=("42",), channels=["7"], ack="", owner=owner,
+                                artifact_roots=artifact_roots)
     await ch.start()
     return ch
 
@@ -197,8 +199,8 @@ SHELL = ToolMeta(group="shell")
 DELETE = {"command": "rm -rf ~/old-notes", "timeout_s": 30}
 
 
-async def _held(fake, tmp_path, *, owner="42", mode="auto", state_dir=None):
-    ch = await _channel(fake, owner=owner, state_dir=state_dir)
+async def _held(fake, tmp_path, *, owner="42", mode="auto", artifact_roots=None):
+    ch = await _channel(fake, owner=owner, artifact_roots=artifact_roots)
     ch.background = True
     workspace = tmp_path / "project"
     workspace.mkdir(exist_ok=True)
@@ -321,7 +323,7 @@ async def test_a_call_no_notice_can_reach_the_owner_about_is_refused_and_the_own
 @pytest.mark.parametrize("command", ["rm -rf ~/" + "a" * 2500, "rm -rf ~/x && echo ```y```"], ids=["long", "fence"])
 async def test_a_long_call_or_one_with_a_code_fence_is_parked_and_sent_as_a_file(fake, tmp_path, command):
     state = tmp_path / "state"
-    ch, gate = await _held(fake, tmp_path, state_dir=state)
+    ch, gate = await _held(fake, tmp_path, artifact_roots=core_roots(state))
     send_file, on_disk = ch._adapter.send_file, []
 
     async def sending(*args):

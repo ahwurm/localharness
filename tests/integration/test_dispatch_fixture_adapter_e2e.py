@@ -87,7 +87,7 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
     _register(monkeypatch)
 
     from localharness.cli.repl import OrchestratorREPL
-    from localharness.core.artifacts import artifact_root, write_artifact
+    from localharness.core.artifacts import CORE_PRODUCER, write_artifact
     from localharness.core.events import Observation, UserMessage
     from localharness.plugins import resolve
 
@@ -113,7 +113,7 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
         await say("42", "publish it", lambda: sends(lambda t: "cargo publish" in t), "the ask")
         ask = sends(lambda t: "cargo publish" in t)[-1]
         await _wait_for(lambda: ("react", ask[3], "❌") in a.log, "the ask's reactions")
-        ref = write_artifact(artifact_root(repl._channel._state_dir, "image"), "image", PNG, "image/png")
+        ref = write_artifact(repl._channel.artifact_roots[CORE_PRODUCER], CORE_PRODUCER, PNG, "image/png")
         got["png"] = f"{ref.id}.png"
         await repl._bus.publish(Observation(agent_id="a", session_id="s", observation_type="tool_result",
                                             tool_name="generate_image", output="ok", artifact=ref))
