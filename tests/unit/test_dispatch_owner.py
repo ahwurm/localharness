@@ -733,6 +733,22 @@ async def test_an_undelivered_artifact_is_one_counted_line_to_the_owner(fake, tm
         await ch.stop()
 
 
+async def test_a_hung_sentence_to_the_owner_is_warned_and_spends_nothing(fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 0.5)
+    event, _ = _artifact_event(tmp_path)
+    ch = await _channel(fake, artifact_roots={})
+    try:
+        await _answered_turn(fake, ch)
+        ch.turn_ended()
+        ch._adapter.send = _never_ends
+        with capture_logs() as logs:
+            await asyncio.wait_for(ch.on_observation(event), 5)
+        assert "discord_artifact_undelivered" in [e["event"] for e in logs]
+        assert (ch._owner_sent, ch._owner_chars) == (0, 0)
+    finally:
+        await ch.stop()
+
+
 async def test_a_slow_owner_lookup_and_a_slow_upload_share_one_deadline(fake, tmp_path, monkeypatch):
     monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 1.2)
     event, roots = _artifact_event(tmp_path)
