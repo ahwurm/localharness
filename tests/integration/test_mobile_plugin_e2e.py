@@ -8,13 +8,15 @@ under node, fed the exact bodies the server returned.
 
 STUBBED: the LLM probe, the tokenizer and the REPL's read loop (`_stub_start_boundaries`; the
 `drive` below stands in for the loop and does its HTTP work while the session is live); ComfyUI
-(the image e2e's MockTransport — the image plugin is only here to bind an artifact root).
+(the image e2e's MockTransport — the image plugin is only here to bind an artifact root); the
+model's replies in the export turn (`LLMClient.stream_complete`).
 
 NOT proven here: the owner's phone (46-09's device checkpoint).
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shutil
 import sys
@@ -30,9 +32,10 @@ from localharness.cli.app import app
 from localharness.cli.slash_commands import set_plugin_rows
 from localharness.cli.mobile_cmd import MISSING_DEPENDENCY
 from localharness.core.bus import EventBus
+from tests.conftest import FakeLLMResponse, FakeToolCall
 from tests.integration.test_image_plugin_e2e import _fake_comfy, _machine
 from tests.unit.channels.test_mobile_artifacts import IMMUTABLE, PNG
-from tests.unit.channels.test_mobile_reference_page import BUTTONS, PAGE, _drive
+from tests.unit.channels.test_mobile_reference_page import BUTTONS, DRAWN, HELLO, PAGE, _drive
 from tests.unit.channels.test_mobile_server import BEARER, TOKEN
 from tests.unit.channels.test_mobile_server import JSON as JSON_POST
 from tests.unit.test_plugin_cli_mount import _help_rows
@@ -149,6 +152,7 @@ def _web_session(monkeypatch, work, *, incognito: bool = False) -> dict:
 
     async def drive(self):  # stands in for OrchestratorREPL.run
         await self._channel.start()
+        out["repl"] = self
         try:
             server = MobileServer(self._channel, token=TOKEN, incognito=incognito)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app),
@@ -383,3 +387,60 @@ console.log(JSON.stringify({srcs: $("picgrid").children.map((e) => e.src), more:
 """, tmp_path)
     want = [f"/api/artifacts/image/{i}" for i in reversed(s["ids"])]
     assert got == {"srcs": want, "more": True}, (len(got["srcs"]), len(set(got["srcs"])))
+
+
+ROWS = b"name,count\r\nbolt,4\r\nwasher,12\r\n"
+
+
+def test_a_file_the_model_exports_is_a_download_on_the_phone(tmp_path, monkeypatch, fake_home):
+    """One turn in a real session: `export` on a project file, with no question, then the route and
+    the page. The copy is what was exported, not what the file holds later."""
+    global_dir, proj = _machine(tmp_path, monkeypatch, fake_home, project=True)
+    source = proj / "report.csv"
+    source.write_bytes(ROWS)
+    calls: list = []
+
+    async def model(self, messages, tools=None, on_token=None, **_):
+        calls.append(None)
+        if len(calls) == 1:
+            return FakeLLMResponse(tool_calls=[FakeToolCall(id="c1", name="export",
+                                                            arguments={"path": "report.csv"})]), None
+        return FakeLLMResponse(content="Done."), None
+
+    monkeypatch.setattr("localharness.provider.client.LLMClient.stream_complete", model)
+
+    async def work(ch, c, out):
+        repl = out["repl"]
+        phone = ch.attach_client()
+        out["answer"] = await asyncio.wait_for(await repl._dispatch_input("send me report.csv"), 30)
+        frames = []
+        while not phone.queue.empty():
+            frames.append(phone.queue.get_nowait())
+        out["asks"] = [t for t, _, _ in frames if "Ask" in t]
+        out["mode"] = repl._session_gate().mode
+        (out["obs"],) = [json.loads(p) for t, _, p in frames if t == "Observation"]
+        source.write_bytes(b"name,count\r\nbolt,5\r\n")
+        art = out["obs"]["artifact"]
+        url = f"/api/artifacts/core/{art['id']}"
+        out["get"] = await c.get(url, params={"digest": art["digest"]}, headers=BEARER)
+        out["bare"] = await c.get(url, headers=BEARER)
+
+    s = _web_session(monkeypatch, work)
+    assert s["answer"] == "Done." and s["mode"] == "auto" and s["asks"] == [], (s["mode"], s["asks"])
+    obs, art = s["obs"], s["obs"]["artifact"]
+    digest = hashlib.sha256(ROWS).hexdigest()
+    assert (art["plugin"], art["kind"], art["mime"], art["size"], art["digest"]) == (
+        "core", "file", "text/csv", len(ROWS), digest), art
+    lines = obs["output"].split("\n")
+    assert lines[0] == (f"[artifact {art['id']} — text/csv · {len(ROWS)} bytes · "
+                        f"sha256 {digest[:8]} of the file]"), lines
+    assert lines[-1] == f"Exported {source.resolve()}. To change it, edit that file and export again.", lines
+    assert (global_dir / "artifacts" / "core" / f"{art['id']}.csv").read_bytes() == ROWS
+    got = s["get"]
+    assert (got.status_code, got.content) == (200, ROWS)
+    assert got.headers["content-type"] == "application/octet-stream"
+    assert got.headers["content-disposition"] == f'attachment; filename="{art["id"]}.csv"'
+    assert s["bare"].status_code == 409, s["bare"].status_code
+    drawn = _page(HELLO + f"onEvent(\"Observation\", {json.dumps(obs)});" + DRAWN, tmp_path)
+    assert [f[:3] for f in drawn["found"]] == [
+        ["a", f"download {art['id']} (text/csv)", f"/api/artifacts/core/{art['id']}?digest={digest}"]], drawn

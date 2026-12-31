@@ -177,3 +177,90 @@ async def test_fixture_platform_runs_through_the_real_start(tmp_path, monkeypatc
     # the artifact went out as a file to the conversation being answered
     assert [r for r in log if r[0] == "file"] == [("file", CONV, PNG, got["png"], "image/png")], log
     assert log[-1] == ("close", None, "")
+
+
+ROWS = b"name,count\r\nbolt,4\r\nwasher,12\r\n"
+
+
+async def test_a_file_the_model_exports_is_uploaded_to_the_conversation_that_asked(tmp_path, monkeypatch):
+    """A project folder apart from the config folder; `export` runs unasked in `auto`, and the
+    platform is handed the exported bytes."""
+    isolate_discord_env(monkeypatch, tmp_path)
+    at_a_terminal(monkeypatch)
+    fixture.INSTANCES.clear()
+    _register(monkeypatch)
+    config, project = tmp_path / "config", tmp_path / "project"
+    config.mkdir()
+    (project / ".git").mkdir(parents=True)
+    source = project / "report.csv"
+    source.write_bytes(ROWS)
+    monkeypatch.chdir(project)
+
+    from localharness.cli.repl import OrchestratorREPL
+    from localharness.core.artifacts import CORE_PRODUCER
+    from localharness.core.events import Observation
+    from localharness.plugins import resolve
+
+    monkeypatch.setitem(resolve.resolve.__kwdefaults__, "extra_installed", lambda e: True)
+    real_run = OrchestratorREPL.run
+    got: dict = {"tags": [], "calls": 0}
+
+    async def feeder(repl):
+        await _wait_for(lambda: fixture.INSTANCES and fixture.INSTANCES[-1]._on_message, "connect")
+        a = got["a"] = fixture.INSTANCES[-1]
+        sent = lambda text: any(r[0] == "send" and text in r[2] for r in a.log)  # noqa: E731
+        await a.push("42", CONV, "mode auto")
+        await _wait_for(lambda: sent("auto"), "the mode reply")
+        got["mode"] = repl._session_gate().mode
+        await a.push("42", CONV, "send me report.csv")
+        await _wait_for(lambda: sent("Sent.") and any(r[0] == "file" for r in a.log), "the file")
+        source.write_bytes(b"name,count\r\nbolt,5\r\n")
+        (tag,) = got["tags"]
+        stored = repl._channel.artifact_roots[CORE_PRODUCER] / f"{tag.id}.csv"
+        got["stored"] = stored.read_bytes()
+        await a.push("42", CONV, "/quit")
+
+    async def run(self):
+        async def record(event):
+            if event.artifact:
+                got["tags"].append(event.artifact)
+        self._bus.subscribe(Observation, record)
+
+        async def guarded_feed():
+            try:
+                await feeder(self)
+            except BaseException as e:  # surface the step, then end the real loop at once
+                got["error"] = e
+                if "a" in got:
+                    await got["a"].push("42", CONV, "/quit")
+        feed = asyncio.ensure_future(guarded_feed())
+        try:
+            await real_run(self)
+        finally:
+            feed.cancel()
+
+    async def model(self, messages, tools=None, on_token=None, **_):
+        if messages[-1].get("role") == "tool":
+            return FakeLLMResponse(content="Sent."), None
+        got["calls"] += 1
+        return FakeLLMResponse(tool_calls=[FakeToolCall(
+            id="c1", name="export", arguments={"path": "report.csv"})]), None
+
+    _stub_start_boundaries(config, monkeypatch, repl_run=run)
+    _offline_provider(config)
+    with (config / "config.yaml").open("a", encoding="utf-8") as f:
+        f.write("dispatch:\n  enabled: true\n  discord:\n    allow: ['42']\n")
+    _let_the_stub_tokenizer_run_a_turn(monkeypatch)
+    monkeypatch.setattr("localharness.provider.client.LLMClient.stream_complete", model)
+
+    from localharness.cli.start_cmd import _start_async
+    await asyncio.wait_for(_start_async(None, False, False, str(config), channel_mode="fixturechat"), 60)
+
+    assert "error" not in got, (got.get("error"), got.get("a") and got["a"].log)
+    log = got["a"].log
+    assert got["mode"] == "auto" and got["calls"] == 1, got
+    assert not [r for r in log if r[0] == "react" and r[2] == "❌"], log  # nothing was asked
+    (tag,) = got["tags"]
+    assert [r for r in log if r[0] == "file"] == [
+        ("file", CONV, ROWS, f"{tag.id}.csv", "text/csv")], log
+    assert got["stored"] == ROWS
