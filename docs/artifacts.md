@@ -21,7 +21,7 @@ localharness checks the file the path leads to, writes nothing when a check fail
 
 - **Not a regular file inside the project:** a missing file, a folder, a file outside the project folder, or one under the session's temporary folder (`$TMPDIR`). A session started in your home folder, or above it, has no project folder and can export nothing: start localharness inside a project folder.
 - **Not a listed kind:** any other suffix, or a picture whose bytes are not the type its name says.
-- **Larger than 64.0 MB.**
+- **Larger than the limit above.**
 - **A secret, or one of the harness's own files:** a file on the secret-path list, as written or as resolved; anything in a `.git`, `.localharness`, `.agents`, or config folder (for a file in this session's scratch folder, only the folders inside the scratch count); and a file whose text holds a value localharness masks as secret, or that it could not check.
 
 ## What the checks do not catch
