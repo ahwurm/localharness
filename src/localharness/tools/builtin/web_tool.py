@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from localharness.core.artifacts import peek
 from localharness.core.run_folder import is_private
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import netguard
@@ -357,9 +358,8 @@ def save_page(store: Any, save_root: Path, text: str, stored: str, url: str, htm
         return refuse(WRITE_REFUSED.format(why=exc.strerror or exc))
     fid = store.put_web(stored)
     shown = shown_path(save_root, *DOWNLOADS, name)
-    lines = [f"saved {len(text)} chars to {shown} (fetch_id={fid})",
-             f"first: {' '.join(text[:1000].split())[:200]}",
-             f"last: {' '.join(text[-1000:].split())[-200:]}"]
+    first, last = peek(text)
+    lines = [f"saved {len(text)} chars to {shown} (fetch_id={fid})", f"first: {first}", f"last: {last}"]
     if capped:
         lines.append(f"PREFIX ONLY: download capped at {FETCH_MAX_BODY_BYTES} bytes")
     if replaced:

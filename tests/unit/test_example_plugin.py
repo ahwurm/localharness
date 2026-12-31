@@ -23,7 +23,8 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 import localharness
-from localharness.core.events import ArtifactRef
+from localharness.core.artifacts import CallRecord, recording
+from localharness.core.events import ARTIFACT_ID_RE
 from localharness.plugins.api import Plugin, PluginContext, PluginPaths
 
 PKG = "localharness_plugin_example"
@@ -140,6 +141,8 @@ async def test_the_tool_declares_all_four_axes_honestly(plugin_cls, tmp_path):
     assert {"ingest", "host", "result_origin", "gate_family"} <= schema.model_fields_set
     assert (schema.ingest, schema.host, schema.result_origin, schema.gate_family) == (
         "none", "safe", "trusted", None)
+    assert schema.description.startswith("Render a small solid-color swatch image. "
+                                         "This call delivers it or its path to the person. ")
     assert schema.source_plugin is None  # core stamps provenance at registration, not the plugin
 
 
@@ -148,12 +151,9 @@ async def test_the_tool_writes_one_png_into_the_core_computed_root(plugin_cls, t
     (tool,) = await plugin_cls().tools(_ctx(plugin_cls, tmp_path, root, size=4))
     result = await tool.run()
     assert result.success, result.error
-    ref = ArtifactRef.model_validate(result.metadata["artifact"])
-    assert (ref.plugin, ref.kind, ref.mime) == ("example", "image", "image/png")
-    # QA-05: the result names the file it saved, so the model can tell the user where the swatch is.
-    path = root / f"{ref.id}.png"
-    assert result.output == f"Rendered a 4x4 #4a90d9 swatch: artifact {ref.id}, saved to {path}"
-    assert list(root.iterdir()) == [path]
+    assert result.output == "4x4 #4a90d9 swatch saved" and "artifact" not in result.metadata
+    [path] = root.iterdir()
+    assert ARTIFACT_ID_RE.fullmatch(path.stem) and path.suffix == ".png"
     ihdr, pixels = _png(path.read_bytes())
     assert ihdr == (4, 4, 8, 2, 0, 0, 0)  # 4x4, 8-bit truecolor, no interlace
     assert pixels == (b"\x00" + bytes.fromhex("4a90d9") * 4) * 4
@@ -161,16 +161,17 @@ async def test_the_tool_writes_one_png_into_the_core_computed_root(plugin_cls, t
 
 async def test_the_saved_path_is_absolute_even_from_a_relative_root(plugin_cls, tmp_path, monkeypatch):
     """A relative config dir (`--config-dir x`, LOCALHARNESS_DIR=x) gives the plugin a relative root;
-    the path the model repeats to the user must still open from any directory."""
+    the path core puts in the result must still open from any directory."""
     monkeypatch.chdir(tmp_path)
     root = Path("state") / "artifacts" / "example"
     (tool,) = await plugin_cls().tools(_ctx(plugin_cls, tmp_path, root))
-    result = await tool.run()
+    record = CallRecord("example")
+    with recording(record):
+        result = await tool.run()
     assert result.success, result.error
-    ref = ArtifactRef.model_validate(result.metadata["artifact"])
-    saved = Path(result.output.split(", saved to ", 1)[-1])
-    assert saved.is_absolute(), result.output
-    assert saved.resolve() == (tmp_path / root / f"{ref.id}.png").resolve() and saved.is_file()
+    [(ref, saved)] = record.made
+    assert saved.is_absolute() and saved.is_file()
+    assert saved.resolve() == (tmp_path / root / f"{ref.id}.png").resolve()
 
 
 async def test_the_tool_says_it_takes_no_arguments_and_where_its_settings_live(plugin_cls, tmp_path):

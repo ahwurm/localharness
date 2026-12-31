@@ -38,7 +38,7 @@ v3: TurnCompleted/TurnFailed gained optional `tool_names` — the ground-truth r
 exact tool set resolved for the model that turn (the 2026-09-29 which-tools-did-it-see
 dispute is unanswerable from a v2 log; additive, older clients ignore it).
 v4: Observation gained the optional `artifact` field — an ArtifactRef (plugin, kind, id, mime)
-that a plugin tool returns through ToolResult.metadata["artifact"], validated by the loop. The page
+of a file the call stored, taken from core's record of the call. The page
 shows an image artifact from /api/artifacts/<plugin>/<id>. It replaces v2's field; v3's tool_names
 is a separate change and is untouched.
 v5: /api/protocol gained "screens" ({memory, pictures}): the page shows the Memory and Pictures

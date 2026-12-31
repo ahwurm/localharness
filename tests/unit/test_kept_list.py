@@ -11,6 +11,7 @@ from localharness.agent.gate_types import GateSettings
 from localharness.agent.loop import AgentLoop
 from localharness.agent.verdict import GateContext
 from localharness.channels.terminal import arm_lines
+from localharness.core.artifacts import CallRecord
 from localharness.core.run_folder import Written, begin, end, end_kept_turn, goes, kept_line, kept_names, note_written
 from localharness.orchestrator.task_flow.panel import compose_request
 
@@ -57,7 +58,8 @@ def loop_for(gate, name="root", note=None):
 
 
 async def call(loop, name, **arguments):
-    await loop._dispatch_tool(SimpleNamespace(agent_id=loop._config.name), SimpleNamespace(name=name, arguments=arguments))
+    await loop._dispatch_tool(SimpleNamespace(agent_id=loop._config.name), SimpleNamespace(name=name, arguments=arguments),
+                              CallRecord())
 
 
 def test_the_first_write_of_a_path_fixes_its_turn(world):

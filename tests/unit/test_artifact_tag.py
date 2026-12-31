@@ -8,9 +8,12 @@ from pathlib import Path
 import pytest
 
 import localharness.core.artifacts as artifacts
+from localharness.agent.loop import Session
 from localharness.core.artifacts import CORE_PRODUCER, CallRecord, artifact_root, recording, write_artifact
-
-PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)
+from localharness.core.types import human_message
+from localharness.tools.base import Tool
+from tests.unit import artifact_support
+from tests.unit.artifact_support import PNG, ActTool, loop_of, observe, observed, registry_of
 
 
 def _store(state: Path, plugin: str = CORE_PRODUCER):
@@ -118,3 +121,138 @@ def test_a_call_inside_a_call_gives_the_outer_one_back(tmp_path):
             first = _store(tmp_path)
         second = _store(tmp_path)
     assert (inner.made, outer.made) == ([first], [second])
+
+
+def _then(answer, *stores):
+    """An act that makes each store and returns `answer`."""
+    def act():
+        for made in stores:
+            made()
+        return answer
+    return act
+
+
+def _saver(state: Path, into: list, plugin: str = "image"):
+    return lambda: into.append(artifact_support.store(state, plugin))
+
+
+async def test_the_events_tag_is_the_stored_files_and_not_what_the_metadata_names(bus, tmp_path):
+    made = []
+    with recording(CallRecord("image")):
+        other, _ = _store(tmp_path, "image")
+    event = await observe(bus, _then(Tool.ok(None, "Saved.", artifact=other.model_dump()), _saver(tmp_path, made)))
+    assert event.artifact == made[0][0] != other
+    assert event.output.startswith(f"[artifact {made[0][0].id} — ") and other.id not in event.output
+
+
+async def test_metadata_alone_gives_no_tag(bus, tmp_path):
+    with recording(CallRecord("image")):
+        ref, _ = _store(tmp_path, "image")
+    event = await observe(bus, _then(Tool.ok(None, "Saved.\nTwice.", artifact=ref.model_dump())))
+    assert event.artifact is None and event.output == "Saved.\nTwice."
+
+
+@pytest.mark.parametrize("runs,stores", [("image", "core"), ("image", "drawing"), (None, "image")])
+async def test_a_file_stored_under_another_name_gives_no_tag(bus, tmp_path, caplog, runs, stores):
+    event = await observe(bus, _then("Saved.\nTwice.", _saver(tmp_path, [], stores)), plugin=runs)
+    assert event.artifact is None and event.error is None and event.output == "Saved.\nTwice."
+    assert f"it was stored as '{stores}' in a call of '{runs or 'core'}'" in " ".join(_warnings(caplog))
+
+
+async def test_cores_own_tool_stores_under_core(bus, tmp_path):
+    made = []
+    event = await observe(bus, _then("Saved.", _saver(tmp_path, made, "core")), plugin=None)
+    assert event.artifact == made[0][0] and event.artifact.plugin == "core"
+
+
+async def test_a_file_stored_from_a_bare_executor_gives_no_tag(bus, tmp_path, caplog):
+    async def act():
+        await asyncio.get_running_loop().run_in_executor(None, _saver(tmp_path, [], "image"))
+        return "Saved."
+
+    event = await observe(bus, act)
+    assert event.artifact is None and event.output == "Saved."
+    assert "no tool call is open" in " ".join(_warnings(caplog))
+
+
+async def test_a_file_stored_in_a_thread_that_keeps_the_context_gives_the_tag(bus, tmp_path):
+    made = []
+
+    async def act():
+        await asyncio.to_thread(_saver(tmp_path, made))
+        return "Saved."
+
+    assert (await observe(bus, act)).artifact == made[0][0]
+
+
+class NoLookup:
+    """A registry whose tools' schemas cannot be read; `raises` makes the lookup itself fail."""
+
+    def __init__(self, act, raises: bool = False):
+        self._act = act
+        if raises:
+            self.lookup_tool = self._lookup
+
+    def _lookup(self, *_a):
+        raise RuntimeError("no such luck")
+
+    def global_tools(self):
+        return []
+
+    def get_tools_for_agent(self, *_a):
+        return {}
+
+    async def dispatch(self, *_a):
+        return Tool.ok(None, self._act())
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("plugin", ["image", "core"])
+async def test_a_registry_that_cannot_look_a_tool_up_counts_it_as_cores(bus, tmp_path, raises, plugin):
+    made = []
+    registry = NoLookup(_then("Saved.", _saver(tmp_path, made, plugin)), raises)
+    await loop_of(bus, registry, ("draw",)).run_turn("go")
+    event = observed(bus)
+    assert event.error is None and made[0][1].read_bytes() == PNG
+    assert event.artifact == (made[0][0] if plugin == "core" else None)
+
+
+async def test_the_first_of_two_files_is_the_tag(bus, tmp_path):
+    made = []
+    event = await observe(bus, _then("Saved.", _saver(tmp_path, made), _saver(tmp_path, made)))
+    assert len(made) == 2 and event.artifact == made[0][0]
+    assert made[0][0].id in event.output and made[1][0].id not in event.output
+
+
+async def test_a_failed_call_that_stored_a_file_has_no_tag(bus, tmp_path):
+    made = []
+    event = await observe(bus, _then(Tool.err(None, "it broke"), _saver(tmp_path, made)))
+    assert made and event.artifact is None and event.output == "[tool error] it broke"
+
+
+@pytest.mark.parametrize("said,note", [
+    ("Saved:\n  8x8,\tred\n", "Saved: 8x8, red"),
+    ("x" * 240, "x" * 240),
+    ("x" * 241, "x" * 239 + "…"),
+    ("", None),
+    (" \n ", None),
+])
+async def test_the_tools_own_words_are_one_short_line(bus, tmp_path, said, note):
+    made = []
+    lines = (await observe(bus, _then(said, _saver(tmp_path, made)))).output.split("\n")
+    assert lines[2] == f"at {made[0][1]}" and lines[3:] == ([note] if note else [])
+
+
+async def test_a_step_gives_the_same_stub(bus, tmp_path):
+    made = []
+    act = lambda: made.append(artifact_support.store(tmp_path, data=b"a,b\n1,2\n", mime="text/csv")) or "Saved."  # noqa: E731
+    registry = await registry_of(ActTool("draw", act), held=("read",))
+    session = Session(agent_id="root", session_id="s", messages=[human_message("go", "request", turn=1)])
+    result = await loop_of(bus, registry, ("draw",)).step(session)
+    [(ref, path)] = made
+    assert result.tool_calls_executed == 1 and session.messages[-1]["content"] == (
+        f"[artifact {ref.id} — text/csv · 8 bytes · sha256 {ref.digest[:8]} of the file]\n"
+        "2 lines · modified 2026-12-31 14:15 UTC\n"
+        f"at {path}\n"
+        "summary (of the whole file):\nfirst: a,b 1,2\nlast: a,b 1,2\n"
+        "Look closer: read that path.\nSaved.")

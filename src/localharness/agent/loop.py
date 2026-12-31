@@ -14,6 +14,7 @@ import math
 import re
 import time
 import uuid
+from collections.abc import Collection
 from datetime import datetime
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -40,8 +41,10 @@ from localharness.core.types import (
     provider_messages,
     result_digest,
 )
+from localharness.core.caps import Caps
 from localharness.core.content import redact_images, text_of, text_part
 from localharness.core.fence import fence_project_text
+from localharness.core.private_files import open_regular
 from localharness.core.run_folder import SCRATCH_SENTENCE, end_kept_turn, kept_line, kept_names, note_written, told
 from localharness.core.sanitize import one_line
 from localharness.agent.context import (
@@ -49,7 +52,7 @@ from localharness.agent.context import (
 from localharness.agent.context import (
     BUDGET_NOTE_PREFIX, ActiveReferenceError, ActiveReferenceOverflow, repeats,
 )
-from localharness.plugins.api import ContextBudget
+from localharness.plugins.api import CORE_PRODUCER, ContextBudget
 from localharness.tools.base import ToolResult
 from localharness.tools.builtin.agent_tool import FOREGROUND, resolved
 from localharness.tools.capabilities import CoResidenceError, fetches
@@ -59,6 +62,7 @@ if TYPE_CHECKING:
     from localharness.agent.affordance import Affordances
     from localharness.config.models import ChildBudget
     from localharness.config.project_records import ProjectInstructions
+    from localharness.core.artifacts import CallRecord
     from localharness.orchestrator.task_flow.panel import Panel
     from localharness.provider.lifecycle import ServerRecovery
 
@@ -1897,19 +1901,41 @@ class AgentLoop:
 
         return walk(node)
 
-    async def _dispatch_tool(self, session: Session, tool_call: Any) -> Any:
-        """Dispatch one allowed call, then record the saved pages it read and the files it wrote."""
+    def _stub(self, record: CallRecord, held: Collection[str]) -> list[str]:
+        """The lines that stand for what the call stored; `held` is what the agent was offered."""
+        from localharness.core.artifacts import look_closer, read_bounded, stub_head, stub_tail
+        from localharness.tools.secret_files import is_secret
+
+        ref, path = record.made[0]
+        head, _ = stub_head(ref, path)
+        if ref.kind == "image":
+            return [head, *stub_tail(path, None, None)]
+        text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
+        settings = getattr(self._gate, "settings", None)
+        shown = "read" in held and settings is not None and not is_secret(path, settings, path.anchor)
+        return [head, *stub_tail(path, text, "the whole file" if shown else None, self._mask() or str),
+                *filter(None, [look_closer(held)])]
+
+    async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
+        """Dispatch one allowed call, record the saved pages it read and the files it wrote, and put a stub over what it stored."""
+        from localharness.core.artifacts import recording
+
+        with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's, so no plugin's file is accepted
+            lookup = getattr(self._tools, "lookup_tool", None)
+            schema = lookup(tool_call.name, self._config.name, self._config.division or "", self._config.tools).info()
+            record.producer = schema.source_plugin or CORE_PRODUCER
         if schema_of := getattr(self._tools, "schema_of", None):  # test fakes may lack it
             self.fetched |= fetches(schema_of(tool_call.name), tool_call.arguments)
         token = DISPATCHING.set(session.agent_id)
         try:
-            result = await self._tools.dispatch(
-                tool_call.name,
-                tool_call.arguments,
-                self._config.name,
-                self._config.division or "",
-                self._config.tools,
-            )
+            with recording(record):
+                result = await self._tools.dispatch(
+                    tool_call.name,
+                    tool_call.arguments,
+                    self._config.name,
+                    self._config.division or "",
+                    self._config.tools,
+                )
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 self._note_paths(session, tool_call, {})
@@ -1920,6 +1946,15 @@ class AgentLoop:
             result = result.model_copy(update={"output": f"{FOREGROUND}\n{result.output}"})
         self.fetched |= bool(result.metadata.get("fetched"))
         self._note_paths(session, tool_call, result.metadata)
+        if record.made and result.success:
+            try:
+                lines = await asyncio.to_thread(self._stub, record, session.resolved_tool_names or ())
+                note = one_line(result.output)
+                if len(note) > Caps.FINDING:
+                    note = note[:Caps.FINDING - 1] + "…"
+                result = result.model_copy(update={"output": "\n".join([*lines, *filter(None, [note])])})
+            except Exception as exc:  # noqa: BLE001 — the tool's own words stand
+                log.warning("no stub for artifact %s: %s", record.made[0][0].id, exc)
         return result
 
     def _note_paths(self, session: Session, tool_call: Any, metadata: dict) -> None:
@@ -2194,8 +2229,8 @@ class AgentLoop:
             is_context_overflow,
             server_unavailable,
         )
-        from localharness.core.events import DELEGATION_WORDS, Action, AffordanceCued, ArtifactRef, DelegationStatus, Observation, Escalation, Heartbeat, TaskComplete, ParseFailed, StuckRecovered
-        from pydantic import ValidationError
+        from localharness.core.artifacts import CallRecord
+        from localharness.core.events import DELEGATION_WORDS, Action, AffordanceCued, DelegationStatus, Observation, Escalation, Heartbeat, TaskComplete, ParseFailed, StuckRecovered
         self._presence_penalty_next = None  # a degenerate retry's penalty lasts one turn
         self._thinking_off_next = False  # so does a reasoning cut's thinking-off retry
 
@@ -3112,7 +3147,7 @@ class AgentLoop:
                 outside = False
                 result_truncated = False
                 original_length: int | None = None
-                artifact: ArtifactRef | None = None
+                record = CallRecord()
                 delegation_status: DelegationStatus | None = None
                 if refusal is not None:
                     result_content = self._refused_text(refusal)
@@ -3121,7 +3156,7 @@ class AgentLoop:
                     cut = budget.cut(session)
                     try:
                         async with cut:
-                            result = await self._dispatch_tool(session, tool_call)
+                            result = await self._dispatch_tool(session, tool_call, record)
                         is_error = not result.success
                         outside = bool(result.metadata.get("outside"))
                         # Error results carry their message in .error with output "" —
@@ -3135,14 +3170,6 @@ class AgentLoop:
                         if result.success and result.truncated:
                             result_truncated = True
                             original_length = result.original_length
-                        # The one place a ToolResult becomes an Observation: a typed artifact rides
-                        # the wire only after validation; anything else a tool puts there is dropped.
-                        raw = result.metadata.get("artifact") if result.success else None
-                        if raw is not None:
-                            try:
-                                artifact = ArtifactRef.model_validate(raw)
-                            except (ValidationError, TypeError, ValueError):
-                                log.debug("dropped invalid artifact metadata from %s", tool_call.name)
                         status = result.metadata.get("status") if result.success else None
                         if tool_call.name in DELEGATE_TOOLS and isinstance(status, str) and status in DELEGATION_WORDS:
                             delegation_status = status
@@ -3170,7 +3197,7 @@ class AgentLoop:
                     truncated=result_truncated,
                     original_length=original_length if result_truncated else len(result_content),
                     error=result_content if is_error else None,
-                    artifact=artifact,
+                    artifact=record.made[0][0] if record.made and not is_error else None,
                     delegation_status=delegation_status,
                 ))
 
@@ -3851,6 +3878,8 @@ class AgentLoop:
 
     async def _step(self, session: Session, on_token: Callable | None = None) -> StepResult:
         """`step`'s body."""
+        from localharness.core.artifacts import CallRecord
+
         # Guardrail checks
         if self._kill.is_killed():
             session.terminated_reason = "kill_file"
@@ -3884,6 +3913,7 @@ class AgentLoop:
                 tool_config = self._config.tools
                 tool_schemas_dict = self._tools.get_tools_for_agent(agent_id, division_id, tool_config)
                 tool_schemas = list(tool_schemas_dict.values())
+                session.resolved_tool_names = sorted(tool_schemas_dict)
             except CoResidenceError:
                 raise  # capability floor must fail LOUD, never be swallowed into an empty toolset
             except Exception:
@@ -4001,7 +4031,7 @@ class AgentLoop:
             success = outside = False
             if self._tools is not None:
                 try:
-                    result = await self._dispatch_tool(session, tool_call)
+                    result = await self._dispatch_tool(session, tool_call, CallRecord())
                     result_content = result.output
                     success = result.success
                     outside = bool(result.metadata.get("outside"))

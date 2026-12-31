@@ -233,7 +233,8 @@ class GenerateImageTool(Tool):
                 "IS available in this harness through this tool. Use it for any request for "
                 "an image, picture, art, or logo; never claim image generation is "
                 "unavailable, and never hand-craft SVG or screenshots instead. Takes ~half "
-                "a minute and returns the saved PNG's file path."
+                "a minute. This call delivers the picture or its path to the person. The "
+                "result names the file and its path."
             ),
             parameters={
                 "type": "object",
@@ -300,8 +301,7 @@ class GenerateImageTool(Tool):
         path = (root / f"{ref.id}{TYPES[mime][1]}").absolute()
         note = f" ({count} images generated; saved the first)" if count > 1 else ""
         return self.ok(
-            f"Image saved: artifact {ref.id}, {path} ({w}x{h}, seed {seed}, {steps} steps, "
-            f"{elapsed:.1f}s){note}",
-            artifact=ref.model_dump(), path=str(path), width=w, height=h, steps=steps,
+            f"Image saved: {w}x{h}, seed {seed}, {steps} steps, {elapsed:.1f}s{note}",
+            path=str(path), width=w, height=h, steps=steps,
             seed=seed, template=tpl_name,
         )
