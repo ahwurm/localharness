@@ -27,7 +27,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, Mapping, NamedTuple, Protocol
+from typing import AbstractSet, Any, AsyncIterator, Awaitable, BinaryIO, Callable, NamedTuple, Protocol
 
 import structlog
 
@@ -42,7 +42,7 @@ from localharness.channels.base import (
     sanitize_for_display,
 )
 from localharness.channels.errors import ChannelStartError
-from localharness.core.artifacts import UNREADABLE, ArtifactRefused, Found, format_size, locate, read
+from localharness.core.artifacts import UNREADABLE, ArtifactRefused, format_size, locate_and_read
 from localharness.core.bus import EventBus
 from localharness.core.content import image_label
 from localharness.core.events import (
@@ -86,11 +86,6 @@ LOCK_HELD_LINE = ("{channel} is already answered by session {pid}. If that is th
                   "it back in 30 seconds). Otherwise end that session.")
 LOCK_FAILED_LINE = "{channel}: cannot lock {path}: {why}. A session never answers {channel} without that lock."
 _UNDELIVERED = object()
-
-
-def _checked(roots: Mapping[str, Path], ref: ArtifactRef) -> tuple[Found, bytes]:
-    found = locate(roots, ref.plugin, ref.id)
-    return found, read(found, ref.digest)
 
 
 def session_lock(config_dir: Path, channel: str) -> BinaryIO:
@@ -1117,7 +1112,8 @@ class DispatchChannel(ChannelAdapter):
         """Why the artifact did not go out, or None when it did or the owner's cap dropped it."""
         try:
             found, data = await asyncio.wait_for(
-                asyncio.to_thread(_checked, self.artifact_roots, ref), deadline - time.monotonic())
+                asyncio.to_thread(locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest),
+                deadline - time.monotonic())
         except ArtifactRefused as refused:
             return refused.why
         except TimeoutError:

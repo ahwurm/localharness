@@ -175,7 +175,7 @@ async def test_a_failed_or_slow_upload_is_one_line_with_the_size(fake, tmp_path,
 
 async def test_a_check_that_outlasts_the_deadline_could_not_be_read(fake, tmp_path, monkeypatch):
     monkeypatch.setattr("localharness.dispatch.channel.ARTIFACT_DEADLINE_S", 0.05)
-    monkeypatch.setattr("localharness.dispatch.channel.locate", lambda *_: time.sleep(0.3))
+    monkeypatch.setattr("localharness.dispatch.channel.locate_and_read", lambda *_: time.sleep(0.3))
     ch, sd = await _answering(fake, tmp_path)
     ref = _missing(sd)
     await ch.on_observation(_obs(ref))

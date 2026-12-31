@@ -60,7 +60,7 @@ from localharness.core.caps import Caps, capped
 from localharness.core.sanitize import visible_text
 from localharness.core.run_folder import goes, is_private, kept_names
 from localharness.channels.input_router import FORCE_PREFIX
-from localharness.core.artifacts import ArtifactRefused, locate, read
+from localharness.core.artifacts import ArtifactRefused, locate_and_read
 from localharness.core.events import (
     ArtifactRef,
     DELEGATION_WORDS,
@@ -2525,13 +2525,9 @@ class TerminalChannel(ChannelAdapter):
             await self._say_where(event.artifact)
 
     async def _say_where(self, ref: ArtifactRef) -> None:
-        def checked() -> Path:
-            found = locate(self.artifact_roots, ref.plugin, ref.id)
-            read(found, ref.digest)
-            return found.path
-
         try:
-            line = f"artifact: {visible_text(await asyncio.to_thread(checked))}"
+            found, _ = await asyncio.to_thread(locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest)
+            line = f"artifact: {visible_text(found.path)}"
         except ArtifactRefused as exc:
             line = ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why)
         await self._print_notice_line(line, soft_wrap=True)

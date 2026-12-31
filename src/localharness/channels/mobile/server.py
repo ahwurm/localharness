@@ -57,10 +57,8 @@ from localharness.core.artifacts import (
     WRONG_COPY,
     WRONG_TYPE,
     ArtifactRefused,
-    Found,
     check_entry,
-    locate,
-    read,
+    locate_and_read,
     stem_candidates,
 )
 from localharness.core.content import MAX_IMAGE_BYTES, ImageError, image_part
@@ -994,12 +992,9 @@ class MobileServer:
         if not ARTIFACT_ID_RE.fullmatch(artifact_id):
             return PlainTextResponse("not found", status_code=404)
 
-        def checked() -> tuple[Found, bytes]:
-            found = locate(roots, plugin, artifact_id)
-            return found, read(found, request.query_params.get("digest"))
-
         try:
-            found, data = await asyncio.to_thread(checked)
+            found, data = await asyncio.to_thread(
+                locate_and_read, roots, plugin, artifact_id, request.query_params.get("digest"))
         except ArtifactRefused as exc:
             return PlainTextResponse(ARTIFACT_FAILED_LINE.format(id=artifact_id, why=exc.why),
                                      status_code=ARTIFACT_STATUS[exc.why])
