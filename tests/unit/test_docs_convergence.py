@@ -452,7 +452,8 @@ def test_model_switch_doc_bites():
 
 
 DENY_CLASS_NEEDLES = (
-    "except each agent's `tasks/` and `sessions/` folders", "never asked, in every mode",
+    "It also refuses `run/` folders (bar this session's `scratch/`) and the agent's own writes to `artifacts/` "
+    "(not a script's). Nothing else there is protected.", "never asked, in every mode",
     "lands under `agents/<name>/tasks/` or `agents/<name>/sessions/`", "the delete or move of `agents/<name>` itself",
     "Nothing above those folders is refused", "not a barrier", "write forms that name no static target under those folders",
     "a non-recursive `chmod` at any target")
