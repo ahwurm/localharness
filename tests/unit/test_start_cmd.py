@@ -1295,6 +1295,49 @@ async def test_start_does_not_abort_on_a_fabricated_probe_window(tmp_path, monke
         "an undiscovered window must disclose (config wins), never hard-fail"
 
 
+async def test_start_keeps_the_capability_probes_window_when_the_entry_is_still_loading(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from localharness.cli import start_cmd
+
+    _stub_start_boundaries(tmp_path, monkeypatch)
+    (tmp_path / "config.yaml").write_text(
+        "version: '1'\n"
+        "provider:\n"
+        "  provider_type: vllm\n"
+        "  base_url: http://localhost:8000/v1\n"
+        "  default_model: test-model\n"
+        "  api_key: none\n"
+    )
+
+    async def _probe(llm, max_retries=3, delay=2.0):
+        return (True, "native", 51_200, None)
+    monkeypatch.setattr("localharness.cli.start_cmd._probe_llm", _probe)
+
+    def _get(url, timeout=0, **kw):
+        if url != "http://localhost:8000/v1/models":
+            raise httpx.ConnectError("refused")
+        return SimpleNamespace(json=lambda: {"data": [{"id": "test-model", "loaded": False}]})
+    monkeypatch.setattr(httpx, "get", _get)
+
+    slept: list[float] = []
+    monkeypatch.setattr("localharness.agent.context.time",
+                        SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append))
+    served: list[int | None] = []
+    real = start_cmd._effective_max_context
+
+    def _record(window, configured):
+        served.append(window)
+        return real(window, configured)
+    monkeypatch.setattr(start_cmd, "_effective_max_context", _record)
+
+    await start_cmd._start_async(None, False, False, str(tmp_path))
+
+    assert served[0] == 51_200 and sum(slept) == 15.0
+
+
 async def test_factory_default_budget_autofits_on_the_reference_window(tmp_path, monkeypatch):
     """#127: served == DEFAULT_MAX_CONTEXT_TOKENS (the documented reference setup) means the
     untouched factory default can never satisfy config <= served-reserve — the guard aborted

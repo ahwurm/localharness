@@ -5,6 +5,8 @@ doctor's meta fallback for any provider type, and probe_served_window as its ser
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -21,13 +23,18 @@ class _Resp:
         return self._body
 
 
-def _serve(monkeypatch, bodies: dict[str, object]) -> list[tuple[str, dict]]:
-    """Fake httpx.get: answer each url from `bodies` (an exception value is raised), log every call."""
+def _serve(monkeypatch, bodies: dict[str, object], timeouts: list[float] | None = None) -> list[tuple[str, dict]]:
+    """Fake httpx.get: answer each url from `bodies` (an exception value is raised, a non-empty list is
+    one body a call with the last one repeating), log every call."""
     calls: list[tuple[str, dict]] = []
 
     def _get(url, timeout=0, **kw):
         calls.append((url, kw))
+        if timeouts is not None:
+            timeouts.append(timeout)
         body = bodies.get(url, {})
+        if isinstance(body, list) and body:
+            body = body.pop(0) if len(body) > 1 else body[0]
         if isinstance(body, Exception):
             raise body
         return _Resp(body)
@@ -311,3 +318,64 @@ def test_sampling_other_runtimes_leave_it_none(monkeypatch, tmp_path):
         calls = _serve(monkeypatch, {**bodies, "http://h:8000/props": body})
         assert probe_window(base, "m", ptype).sampling is None
         assert not any(u.endswith("/props") for u, _ in calls)
+
+
+# --- a local server that lists the model with loaded: false is asked again -----------------------
+
+LOCAL = "http://localhost:8000/v1"
+LOADING = {"data": [{"id": "m", "loaded": False, "context_length": 51200}]}
+LOADED = {"data": [{"id": "m", "loaded": True, "max_model_len": 131072, "context_length": 51200}]}
+
+
+def _clock(monkeypatch) -> list[float]:
+    """A clock only `sleep` moves; returns the sleeps."""
+    slept: list[float] = []
+    monkeypatch.setattr(ctxmod, "time", SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append))
+    return slept
+
+
+def test_the_window_is_the_loaded_entrys_once_a_local_server_says_so(monkeypatch):
+    slept, timeouts = _clock(monkeypatch), []
+    _serve(monkeypatch, {f"{LOCAL}/models": [LOADING, LOADED]}, timeouts)
+    assert probe_window(LOCAL, "m", "vllm") == WindowProbe(131072, 131072)
+    assert timeouts == [30.0, 3.0] and slept == [1.0]
+
+
+def test_a_model_still_loading_after_15_seconds_is_read_as_it_stands(monkeypatch):
+    slept = _clock(monkeypatch)
+    _serve(monkeypatch, {f"{LOCAL}/models": LOADING})
+    assert probe_window(LOCAL, "m", "vllm") == WindowProbe(51200, 51200)
+    assert sum(slept) == 15.0
+
+
+@pytest.mark.parametrize("field", [{}, {"loaded": None}, {"loaded": 0}])
+def test_only_a_literal_false_starts_the_wait(monkeypatch, field):
+    slept, timeouts = _clock(monkeypatch), []
+    _serve(monkeypatch, {f"{LOCAL}/models": {"data": [{"id": "m", "max_model_len": 8192, **field}]}}, timeouts)
+    assert probe_window(LOCAL, "m", "vllm") == WindowProbe(8192, 8192)
+    assert timeouts == [30.0] and slept == []
+
+
+def test_a_remote_address_is_asked_once_with_3_seconds(monkeypatch):
+    slept, timeouts = _clock(monkeypatch), []
+    _serve(monkeypatch, {"http://h:8000/v1/models": [LOADING, LOADED]}, timeouts)
+    assert probe_window("http://h:8000/v1", "m", "vllm") == WindowProbe(51200, 51200)
+    assert timeouts == [3.0] and slept == []
+
+
+def test_the_wait_passes_over_a_failed_request_and_a_reply_without_the_entry(monkeypatch):
+    slept = _clock(monkeypatch)
+    _serve(monkeypatch, {f"{LOCAL}/models": [LOADING, httpx.ConnectError("x"), {"error": "busy"}, LOADED]})
+    assert probe_window(LOCAL, "m", "vllm") == WindowProbe(131072, 131072)
+    assert slept == [1.0, 1.0, 1.0]
+
+
+@pytest.mark.parametrize("body", [
+    [[{"id": "m"}]],
+    {"data": ["m"]},
+    {"data": [{"id": "m", "meta": "oops"}]},
+])
+def test_a_malformed_reply_from_a_local_server_is_unknown_not_a_raise(monkeypatch, body):
+    _clock(monkeypatch)
+    _serve(monkeypatch, {f"{LOCAL}/models": body})
+    assert probe_window(LOCAL, "m", "vllm") == WindowProbe(None, None)
