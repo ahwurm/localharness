@@ -80,6 +80,7 @@ from localharness.core.events import (
     PENDING_APPROVED_NUDGE,
     PENDING_DENIED_NUDGE,
     Action,
+    ArtifactRef,
     Escalation,
     InstructionsChanged,
     NarrowingNotice,
@@ -1308,17 +1309,7 @@ class AcpChannel(ChannelAdapter):
         content = [tool_content(text_block(output))] if output else []
         try:
             if ref := event.artifact:
-                try:
-                    found, _ = await asyncio.to_thread(
-                        locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest)
-                except ArtifactRefused as exc:
-                    content.append(tool_content(text_block(ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why))))
-                else:
-                    link = resource_link_block(
-                        found.path.name, found.path.as_uri(), mime_type=found.mime, size=found.size)
-                    if ref.digest:  # field_meta is sent as _meta
-                        link = link.model_copy(update={"field_meta": {"localharness.digest": ref.digest}})
-                    content.append(tool_content(link))
+                content.append(await self._artifact_item(ref))
         finally:  # a cancel or the bus's time limit during the check still sends the result
             await self._update(
                 update_tool_call(
@@ -1328,6 +1319,17 @@ class AcpChannel(ChannelAdapter):
                     raw_output=output or None,
                 )
             )
+
+    async def _artifact_item(self, ref: ArtifactRef) -> Any:
+        """The link to the stored file `ref` names, or the line that says why there is none."""
+        try:
+            found, _ = await asyncio.to_thread(locate_and_read, self.artifact_roots, ref.plugin, ref.id, ref.digest)
+        except ArtifactRefused as exc:
+            return tool_content(text_block(ARTIFACT_FAILED_LINE.format(id=ref.id, why=exc.why)))
+        link = resource_link_block(found.path.name, found.path.as_uri(), mime_type=found.mime, size=found.size)
+        if ref.digest:  # field_meta is sent as _meta
+            link = link.model_copy(update={"field_meta": {"localharness.digest": ref.digest}})
+        return tool_content(link)
 
     # ------------------------------------------------------------ ChannelAdapter output
 
