@@ -4,6 +4,20 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
+## [Unreleased]
+
+### Fixed
+- **A short model load no longer ends a turn** — a token count waited 10 seconds for `/tokenize`, and at the terminal the turn ended after two tries with "it may have been stopped; restart it" while the server was up. On a local endpoint a count now waits 30 seconds a try and 90 in all. If no answer comes and someone is at the terminal, the turn ends and says the server accepted the request and did not answer, and is probably still loading. With nobody there the turn keeps asking, as before. A start that meets the same silence says so and exits, where a server of an unknown type used to start on approximate counting; a `/model` says so and keeps counting with the previous model. A remote endpoint is as before (#214, reported by @carlos1112-afk).
+- **The context budget is no longer fitted to a model that is still warming up** — when an OpenAI-compatible server at a local address lists the model with `loaded: false`, the window probe waits up to 15 seconds for it (#214, reported by @carlos1112-afk).
+
+### Known limitations
+- **While a count waits, the terminal and the phone do not respond:** Esc, the status line and the phone's cancel do nothing for as long as the load lasts, at most 90 seconds for one count, and no line says that the harness is waiting. A server that answers every count slowly holds them for longer.
+- **With nobody at the machine a turn keeps asking** for up to about 78 minutes or its time limit, where it gave up after about eight minutes before.
+- **A model still listed with `loaded: false` after the 15 seconds is read as before,** and the window is not read again in that session.
+- **A model server at a LAN address keeps the 10 seconds** and still says it may have been stopped.
+- **After a `/model` whose token count got no answer, `/model` on the same model does not try again:** switch to another model and back, or restart.
+- **The window fix is unproven on the reporter's server.**
+
 ## [0.41.3] — 2026-12-28
 
 Two fixes for Windows, where the permission gate and the file tools now read a path the way Git's bash and Windows open it, and one for macOS, where a stop that lands while the server process is in an exec is no longer refused.
