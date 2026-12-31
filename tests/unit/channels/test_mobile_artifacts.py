@@ -295,7 +295,7 @@ async def test_a_projects_folder_is_the_one_served_before_a_session(tmp_path, mo
     monkeypatch.setattr(mobile_cmd, "resolve_workspace_layer", layer)
     server = await _really_served(tmp_path, monkeypatch)
     assert server.channel.artifact_roots == core_roots(tmp_path / "project" / ".localharness")
-    assert asked == [{"interactive": False}]  # read without asking
+    assert asked == [{"interactive": False, "quiet": True}]  # read without asking or saying
 
 
 async def test_a_replay_has_no_roots(tmp_path, monkeypatch):

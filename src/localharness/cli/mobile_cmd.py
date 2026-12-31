@@ -500,7 +500,7 @@ async def _serve(
         from localharness.core.artifacts import core_roots
 
         channel = MobileChannel(bus=EventBus(), config={})
-        folder = await asyncio.to_thread(resolve_workspace_layer, config_dir, interactive=False)
+        folder = await asyncio.to_thread(resolve_workspace_layer, config_dir, interactive=False, quiet=True)
         channel.artifact_roots = channel.first_roots = core_roots(folder or resolve_config_dir(config_dir))
         ending: list[asyncio.Future] = []
         for place in (await asyncio.to_thread(run_home, config_dir), resolve_config_dir(config_dir).resolve()):
