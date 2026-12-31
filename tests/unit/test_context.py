@@ -131,12 +131,12 @@ def test_token_counter_remote_path_and_cache(monkeypatch):
     from localharness.agent import context as ctxmod
     calls = {"n": 0}
 
-    def fake_remote(self, text):
+    def fake_remote(self, text, until):
         calls["n"] += 1
         return 999  # server-truth count, distinct from any tiktoken value
 
     monkeypatch.setattr(ctxmod.TokenCounter, "_remote_count", fake_remote)
-    monkeypatch.setattr(ctxmod.TokenCounter, "_remote_count_messages", lambda self, m, t: 7)
+    monkeypatch.setattr(ctxmod.TokenCounter, "_remote_count_messages", lambda self, m, t, until: 7)
     tc = ctxmod.TokenCounter(base_url="http://localhost:8000/v1", model="qwen")
     assert tc._tokenize_url == "http://localhost:8000/tokenize"  # /v1 stripped, root path
     n1 = calls["n"]  # probe consumed one call
@@ -194,6 +194,135 @@ def _patch_urlopen(monkeypatch, handler):
         return _Resp(handler(req.full_url))
 
     _patch_open(monkeypatch, fake_urlopen)
+
+
+def _patch_slow_server(monkeypatch, answers_at=float("inf")):
+    """A server that takes every POST and answers none before `answers_at`, on a fake clock."""
+    from types import SimpleNamespace
+    from localharness.agent import context as ctxmod
+
+    now, posts = [0.0], []
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"count": 3, "tokens": [1, 2, 3], "prompt": "p"}'
+
+    def fake_urlopen(req, timeout=0):
+        posts.append((req.full_url, timeout))
+        if now[0] + timeout < answers_at:
+            now[0] += timeout
+            raise TimeoutError("timed out")
+        now[0] = max(now[0], answers_at)
+        return _Resp()
+
+    monkeypatch.setattr(ctxmod, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    _patch_open(monkeypatch, fake_urlopen)
+    return posts
+
+
+def _vllm_counter(monkeypatch, base_url="http://localhost:8000/v1"):
+    from localharness.agent.context import TokenCounter
+    _patch_vllm_server(monkeypatch, [])
+    return TokenCounter(base_url=base_url, model="qwen", provider_type="vllm")
+
+
+@pytest.mark.parametrize("answers_at, tries", [(14, 1), (40, 2)])
+def test_a_count_on_a_local_server_waits_until_it_answers(monkeypatch, answers_at, tries):
+    tc = _vllm_counter(monkeypatch)
+    posts = _patch_slow_server(monkeypatch, answers_at)
+    assert tc.count("a load is under way") == 3
+    assert [t for _, t in posts] == [30.0] * tries
+
+
+@pytest.mark.parametrize("wait, tries", [(90.0, 3), (60.0, 2)])
+def test_a_count_nobody_answers_says_the_server_took_it(monkeypatch, wait, tries):
+    from localharness.agent import context as ctxmod
+    from localharness.provider.client import ProviderUnansweredError
+
+    monkeypatch.setattr(ctxmod, "COUNT_WAIT_SECONDS", wait)
+    tc = _vllm_counter(monkeypatch)
+    posts = _patch_slow_server(monkeypatch)
+    with pytest.raises(ProviderUnansweredError) as ei:
+        tc.count("the server never answers")
+    assert str(ei.value) == (
+        f"The model server at http://localhost:8000/tokenize accepted the request and did not "
+        f"answer within {wait:g} s. It is probably still loading a model: leave it running and "
+        f"try again. If it happens again, check the server."
+    )
+    assert isinstance(ei.value.cause, TimeoutError)
+    assert [t for _, t in posts] == [30.0] * tries
+
+
+@pytest.mark.parametrize("failure, error, words", [
+    ("refused", "ProviderConnectionError", "may have been stopped"),
+    ("connect timeout", "ProviderConnectionError", "may have been stopped"),
+    ("reset", "ProviderConnectionError", "may have been stopped"),
+    ("http 400", "RuntimeError", "failed mid-session"),
+])
+def test_a_count_that_is_not_left_unanswered_gets_one_try(monkeypatch, failure, error, words):
+    import urllib.error
+
+    tc = _vllm_counter(monkeypatch)
+    posts = []
+
+    def fail(req, timeout=0):
+        posts.append(timeout)
+        raise {
+            "refused": urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+            "connect timeout": urllib.error.URLError(TimeoutError("timed out")),
+            "reset": ConnectionResetError(104, "Connection reset by peer"),
+            "http 400": urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, None),
+        }[failure]
+
+    _patch_open(monkeypatch, fail)
+    with pytest.raises(Exception, match=words) as ei:
+        tc.count("fresh text")
+    assert type(ei.value).__name__ == error
+    assert posts == [30.0]
+
+
+def test_a_count_ends_at_a_refusal_that_follows_a_silence(monkeypatch):
+    import urllib.error
+    from localharness.provider.client import ProviderConnectionError
+
+    tc = _vllm_counter(monkeypatch)
+    answers = [TimeoutError("timed out"),
+               urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))]
+    posts = []
+
+    def fail(req, timeout=0):
+        posts.append(timeout)
+        raise answers[len(posts) - 1]
+
+    _patch_open(monkeypatch, fail)
+    with pytest.raises(ProviderConnectionError, match="may have been stopped") as ei:
+        tc.count("fresh text")
+    assert type(ei.value) is ProviderConnectionError
+    assert len(posts) == 2
+
+
+def test_a_count_on_a_remote_server_gets_one_try_of_ten_seconds(monkeypatch):
+    from localharness.provider.client import ProviderConnectionError
+
+    tc = _vllm_counter(monkeypatch, "http://192.0.2.7:8000/v1")
+    posts = _patch_slow_server(monkeypatch)
+    with pytest.raises(ProviderConnectionError, match="may have been stopped") as ei:
+        tc.count("fresh text")
+    assert type(ei.value) is ProviderConnectionError
+    assert [t for _, t in posts] == [10.0]
+
+
+@pytest.mark.parametrize("answers_at, left", [(80, 10.0), (89.5, 1.0)])
+def test_both_posts_of_a_llamacpp_message_count_share_one_wait(monkeypatch, answers_at, left):
+    from localharness.agent.context import TokenCounter
+
+    _patch_llama_server(monkeypatch, [])
+    tc = TokenCounter(base_url="http://localhost:8080/v1", model="qwen", provider_type="llamacpp")
+    posts = _patch_slow_server(monkeypatch, answers_at)
+    assert tc.count_messages([{"role": "user", "content": "hi"}]) == 3
+    assert [(url.rsplit("/", 1)[1], t) for url, t in posts] == (
+        [("apply-template", 30.0)] * 3 + [("tokenize", left)])
 
 
 def test_token_counter_vllm_ok_uses_exact_no_warning(monkeypatch, caplog):
@@ -307,7 +436,7 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
     import urllib.error
     import urllib.request
     from localharness.agent import context as ctxmod
-    from localharness.provider.client import ProviderConnectionError
+    from localharness.provider.client import ProviderConnectionError, ProviderUnansweredError
 
     captured: list = []
     _patch_llama_server(monkeypatch, captured)
@@ -324,10 +453,8 @@ def test_token_counter_dead_server_raises_connection_error_with_cause(monkeypatc
     assert "Connection refused" in str(ei.value)
     assert isinstance(ei.value.cause, urllib.error.URLError)
 
-    def silent(req, timeout=0):
-        raise TimeoutError("timed out")
-    _patch_open(monkeypatch, silent)
-    with pytest.raises(ProviderConnectionError) as ei3:
+    _patch_slow_server(monkeypatch)
+    with pytest.raises(ProviderUnansweredError, match="accepted the request and did not answer") as ei3:
         tc.count("fresh text, the server never answers")
     assert isinstance(ei3.value.cause, TimeoutError)
 
@@ -665,7 +792,7 @@ async def test_build_messages_never_routes_fragments_through_exact_renderer(monk
     tc = ctxmod.TokenCounter(base_url="http://localhost:8000/v1", model="qwen", provider_type="vllm")
     assert tc._messages_exact
 
-    def boom(self, messages, tools):
+    def boom(self, messages, tools, until):
         raise AssertionError("budget spine dialed the exact message renderer on a fragment")
     monkeypatch.setattr(ctxmod.TokenCounter, "_remote_count_messages", boom)
 
@@ -1799,8 +1926,8 @@ def test_rebind_failure_restores_prior_binding_and_count_survives(monkeypatch):
     contract) but the state is restored BEFORE it raises, so the session stays usable."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 5)
-    monkeypatch.setattr(TokenCounter, "_remote_count_messages", lambda self, m, t: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 5)
+    monkeypatch.setattr(TokenCounter, "_remote_count_messages", lambda self, m, t, until: 7)
     tc = TokenCounter(base_url="http://localhost:8000/v1", model="model-a", provider_type="vllm")
     assert tc._mode == "vllm" and tc._model == "model-a"
     assert tc._messages_exact
@@ -1808,7 +1935,7 @@ def test_rebind_failure_restores_prior_binding_and_count_survives(monkeypatch):
     tc.count("prime the cache")  # counts cached under model-a's tokenizer
 
     # Re-probe now fails for the new model on a KNOWN runtime → rebind must raise…
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: None)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: None)
     with pytest.raises(RuntimeError):
         tc.rebind(base_url="http://localhost:8000/v1", model="model-b", provider_type="vllm")
 
@@ -1819,7 +1946,7 @@ def test_rebind_failure_restores_prior_binding_and_count_survives(monkeypatch):
     assert tc._messages_exact  # message-level capability restored with the rest
 
     # The #30 symptom was count() raising on EVERY later turn. The restored exact binding answers.
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 5)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 5)
     assert tc.count("a later turn") == 5
 
 

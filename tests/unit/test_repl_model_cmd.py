@@ -361,7 +361,7 @@ async def test_model_hotswap_rebinds_token_counter(tmp_path, monkeypatch):
     from localharness.agent.context import TokenCounter
 
     # Offline: the /tokenize probe always answers, so exact mode locks with no live call.
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     assert tc._model == "model-a"
     tc.count("prime the cache")  # populate the content-hash cache under model-a
@@ -395,7 +395,7 @@ async def test_model_managed_restart_rebinds_token_counter(tmp_path, monkeypatch
     from localharness.agent.context import TokenCounter
     from localharness.provider import server as managed_server
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 3)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 3)
     offer_primary_as(monkeypatch, "cached-b")
     monkeypatch.setattr(managed_server, "stop_server", lambda cfg, launch="binary", **kw: True)
     monkeypatch.setattr(managed_server, "start_server", lambda cfg, cmd, **kw: 1234)
@@ -624,7 +624,7 @@ async def test_model_hotswap_rebind_failure_discloses_and_stays_usable(tmp_path,
     next count() does not raise-every-turn (the shipped brick reported as a successful swap)."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     tc.count("prime")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc)
@@ -632,7 +632,7 @@ async def test_model_hotswap_rebind_failure_discloses_and_stays_usable(tmp_path,
     # Isolate the rebind failure: no window info in this test.
     monkeypatch.setattr("localharness.agent.context.probe_served_window", lambda *a, **k: None)
     # The re-probe fails for the new model on a KNOWN runtime → rebind raises internally.
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: None)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: None)
 
     await repl._handle_slash("/model model-b")
 
@@ -645,7 +645,7 @@ async def test_model_hotswap_rebind_failure_discloses_and_stays_usable(tmp_path,
     # Counter restored to the prior, consistent binding.
     assert tc._model == "model-a"
     # NEXT count() does not raise-every-turn — the prior exact binding answers again.
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     assert tc.count("a later turn") == 7
 
 
@@ -657,7 +657,7 @@ async def test_model_hotswap_refits_context_window_budget(tmp_path, monkeypatch)
     would put the double reserve back at runtime, contradicting what init writes."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc, max_ctx=131_072)
 
@@ -676,7 +676,7 @@ async def test_model_hotswap_leaves_an_unconfigured_cap_uncapped(tmp_path, monke
     window's end is the only bound, exactly as it was before the swap."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc, max_ctx=131_072)
     assert agent._llm.config.max_tokens is None  # the shipped default, uncapped
@@ -704,7 +704,7 @@ async def test_model_hotswap_clamps_a_configured_cap_and_restores_it(tmp_path, m
     re-run from the agent's config each time, never ratcheted down for the rest of the session."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc, max_ctx=131_072)
     agent._config = SimpleNamespace(max_tokens=4_096)   # the configured rung the refit reads
@@ -731,7 +731,7 @@ async def test_model_hotswap_window_probe_failure_discloses(tmp_path, monkeypatc
     (at least parity with the managed 're-run init' hint) — never a silent stale budget."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc, max_ctx=131_072)
 
@@ -753,7 +753,7 @@ async def test_refresh_token_counter_runs_off_loop(tmp_path, monkeypatch):
 
     assert asyncio.iscoroutinefunction(OrchestratorREPL._refresh_token_counter)
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(tmp_path, tc)
     monkeypatch.setattr("localharness.agent.context.probe_served_window", lambda *a, **k: 32_768)
@@ -1446,7 +1446,7 @@ async def test_model_hotswap_refit_honors_a_per_model_context_pin(tmp_path, monk
     the swap refits to the probe's 32K window; with it the pinned budget wins and is disclosed."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(
         tmp_path, tc, max_ctx=131_072, overrides={"model-b": 24_000}
@@ -1468,7 +1468,7 @@ async def test_model_hotswap_refit_unchanged_when_no_pin_matches(tmp_path, monke
     (exact-name match only; no globbing, no accidental cross-model pinning)."""
     from localharness.agent.context import TokenCounter
 
-    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text: 7)
+    monkeypatch.setattr(TokenCounter, "_remote_count", lambda self, text, until: 7)
     tc = TokenCounter(base_url="http://localhost:8081/v1", model="model-a", provider_type="vllm")
     repl, channel, agent, ctx = _repl_with_ctx(
         tmp_path, tc, max_ctx=131_072, overrides={"some-other-model": 24_000}

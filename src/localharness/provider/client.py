@@ -131,6 +131,10 @@ class ProviderConnectionError(ProviderError):
     """TCP connection could not be established."""
 
 
+class ProviderUnansweredError(ProviderConnectionError):
+    """The server accepted the request and did not answer."""
+
+
 class ProviderTimeoutError(ProviderError):
     """Request exceeded timeout_seconds."""
 

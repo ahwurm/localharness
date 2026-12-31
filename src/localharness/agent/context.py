@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import time
 import urllib.request
 import warnings
 from collections import OrderedDict
@@ -32,6 +33,16 @@ log = logging.getLogger("localharness.agent.context")
 # Runtimes that serve an exact /tokenize. provider_type picks which contract to try FIRST;
 # both are always attempted, so a stale provider_type degrades to a warning, never a failure.
 _EXACT_SHAPES = ("vllm", "llamacpp")
+
+# A local server loading or swapping a model holds an accepted count for 11-14 s (measured); a
+# swap can run twice in a row.
+COUNT_TRY_SECONDS = 30.0
+COUNT_WAIT_SECONDS = 90.0
+_UNANSWERED = (
+    "The model server at {url} accepted the request and did not answer within {seconds:g} s. "
+    "It is probably still loading a model: leave it running and try again. If it happens again, "
+    "check the server."
+)
 
 RESPONSE_RESERVE_TOKENS: int = 4096
 
@@ -959,6 +970,7 @@ class TokenCounter:
         if root.endswith("/v1"):
             root = root[: -len("/v1")]
         self._tokenize_url = f"{root}/tokenize"
+        until = self._deadline()
         # Probe the runtime's /tokenize contract. Known llama.cpp speaks {content}->{tokens};
         # vLLM speaks {model,prompt}->{count}. provider_type ORDERS this probe, it never
         # narrows it: a config that has drifted from the running server (vLLM swapped for
@@ -973,7 +985,7 @@ class TokenCounter:
         )
         for shape in shapes:
             self._mode = shape
-            if self._remote_count("token") is not None:
+            if self._remote_count("token", until) is not None:
                 if ptype in _EXACT_SHAPES and shape != ptype:
                     log.warning(
                         "provider_type=%s but %s/tokenize speaks the %s contract — counting "
@@ -985,7 +997,7 @@ class TokenCounter:
                 # answer the content shape but not this — probe once so count_messages
                 # degrades to the summed estimate instead of failing every call.
                 self._messages_exact = (
-                    self._remote_count_messages([{"role": "user", "content": "x"}], None)
+                    self._remote_count_messages([{"role": "user", "content": "x"}], None, until)
                     is not None
                 )
                 if not self._messages_exact:
@@ -1065,7 +1077,18 @@ class TokenCounter:
         /tokenize, or an unknown runtime's probe found none) — `start` surfaces a warning."""
         return self._mode == "approximate"
 
-    def _post_json(self, url: str, payload: dict) -> dict | None:
+    def _deadline(self) -> float | None:
+        """When a whole count stops waiting; None off this machine, where a POST gets one try."""
+        from localharness.provider.detector import is_local_endpoint
+        if not is_local_endpoint(self._tokenize_url or ""):
+            return None
+        return time.monotonic() + COUNT_WAIT_SECONDS
+
+    def _unanswered(self) -> bool:
+        """True when the last POST, on this machine, was accepted and got no reply."""
+        return isinstance(self._last_post_exc, TimeoutError) and self._deadline() is not None
+
+    def _post_json(self, url: str, payload: dict, until: float | None = None) -> dict | None:
         """POST JSON, return the parsed JSON reply, or None on ANY failure — callers decide
         whether a miss is a probe result (degrade) or a mid-session error (raise). The failure
         CAUSE is kept on _last_post_error so mid-session raises can name it — a dead server
@@ -1074,46 +1097,50 @@ class TokenCounter:
         import json as _json
         import urllib.error
         import urllib.request
-        self._last_post_error = None
-        self._last_post_exc = None
-        try:
-            body = _json.dumps(payload).encode("utf-8")
-            from urllib.parse import urlsplit
-            keyed = self._auth if urlsplit(url).netloc == self._auth_netloc else {}
-            req = urllib.request.Request(
-                url, data=body, headers={"Content-Type": "application/json", **keyed}
-            )
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=10.0) as resp:
-                data = _json.loads(resp.read().decode("utf-8"))
-            if isinstance(data, dict):
-                return data
-            self._last_post_error = f"non-object JSON reply from {url}"
-            return None
-        except Exception as exc:
-            said = ""
-            if isinstance(exc, urllib.error.HTTPError):
-                # The server ANSWERED and refused — its body says WHY (#141: "model name is
-                # missing from the request"). Without it the operator only sees "400".
-                try:
-                    said = f" — server said: {exc.read().decode('utf-8', 'replace').strip()[:300]}"
-                except Exception:
-                    said = ""
-            key = self._auth.get("Authorization", "").removeprefix("Bearer ")
-            text = f"{type(exc).__name__}: {exc}{said} (POST {url})"
-            self._last_post_error = text.replace(key, "***") if key else text
-            self._last_post_exc = exc
-            return None
+        while True:
+            self._last_post_error = None
+            self._last_post_exc = None
+            timeout = 10.0 if until is None else max(1.0, min(COUNT_TRY_SECONDS, until - time.monotonic()))
+            try:
+                body = _json.dumps(payload).encode("utf-8")
+                from urllib.parse import urlsplit
+                keyed = self._auth if urlsplit(url).netloc == self._auth_netloc else {}
+                req = urllib.request.Request(
+                    url, data=body, headers={"Content-Type": "application/json", **keyed}
+                )
+                with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as resp:
+                    data = _json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict):
+                    return data
+                self._last_post_error = f"non-object JSON reply from {url}"
+                return None
+            except Exception as exc:
+                said = ""
+                if isinstance(exc, urllib.error.HTTPError):
+                    # The server ANSWERED and refused — its body says WHY (#141: "model name is
+                    # missing from the request"). Without it the operator only sees "400".
+                    try:
+                        said = f" — server said: {exc.read().decode('utf-8', 'replace').strip()[:300]}"
+                    except Exception:
+                        said = ""
+                key = self._auth.get("Authorization", "").removeprefix("Bearer ")
+                text = f"{type(exc).__name__}: {exc}{said} (POST {url})"
+                self._last_post_error = text.replace(key, "***") if key else text
+                self._last_post_exc = exc
+                # urlopen wraps what fails before the connection is accepted in URLError, so a
+                # bare TimeoutError is a server that took the request and stayed silent.
+                if until is None or not isinstance(exc, TimeoutError) or time.monotonic() >= until:
+                    return None
 
     def _tokenize_failure(self, what: str) -> Exception:
-        """Build the mid-session fail-loud error for a counting miss. Transport-level causes
-        (connection refused / reset / timeout — the server was killed or restarted underneath
-        the session) become ProviderConnectionError so the agentic loop surfaces "model server
-        unreachable" calmly, on the same llm_error path as a failed completion — NOT an
-        internal-error traceback (live 2026-08-10: llama-server took two SIGINTs mid-turn and
-        the resulting spew read as a harness bug). Everything else — an HTTP status, bad JSON,
-        a foreign reply shape — stays RuntimeError: the server is talking, the contract isn't
-        being met, and that IS a bug to fail loud on. Either way: never approximate."""
+        """The error for a counting miss, by what was seen; never an approximate number."""
         import urllib.error
+        if self._unanswered():
+            from localharness.provider.client import ProviderUnansweredError
+            return ProviderUnansweredError(
+                _UNANSWERED.format(url=self._tokenize_url, seconds=COUNT_WAIT_SECONDS),
+                cause=self._last_post_exc,
+            )
         cause = self._last_post_error or "unrecognized reply shape"
         if isinstance(self._last_post_exc, OSError) and not isinstance(
             self._last_post_exc, urllib.error.HTTPError  # HTTPError = the server ANSWERED
@@ -1130,7 +1157,7 @@ class TokenCounter:
             f"refusing to substitute an approximate count."
         )
 
-    def _remote_count(self, text: str) -> int | None:
+    def _remote_count(self, text: str, until: float | None) -> int | None:
         """Exact server-side count, or None on ANY failure. Shape follows self._mode:
         "llamacpp" POSTs {"content"} and reads len("tokens") (llama-server has no "count"
         field); otherwise POSTs {"model","prompt"} and reads "count" (vLLM contract).
@@ -1143,14 +1170,14 @@ class TokenCounter:
         if not self._tokenize_url:
             return None
         if self._mode == "llamacpp":
-            data = self._post_json(self._tokenize_url, {"content": text, "model": self._model})
+            data = self._post_json(self._tokenize_url, {"content": text, "model": self._model}, until)
             tokens = data.get("tokens") if data else None
             return len(tokens) if isinstance(tokens, list) else None
-        data = self._post_json(self._tokenize_url, {"model": self._model, "prompt": text})
+        data = self._post_json(self._tokenize_url, {"model": self._model, "prompt": text}, until)
         return _as_count(data.get("count") if data else None)
 
     def _remote_count_messages(
-        self, messages: list[dict], tools: list[dict] | None
+        self, messages: list[dict], tools: list[dict] | None, until: float | None
     ) -> int | None:
         """Message-level exact count from the server's own chat-template render, or None on
         any failure. vLLM: /tokenize messages-mode applies the template (+tools block)
@@ -1168,20 +1195,21 @@ class TokenCounter:
             if tools:
                 payload["tools"] = tools
             root = self._tokenize_url.removesuffix("/tokenize")
-            data = self._post_json(f"{root}/apply-template", payload)
+            data = self._post_json(f"{root}/apply-template", payload, until)
             prompt = data.get("prompt") if data else None
             if not isinstance(prompt, str) or not prompt:
                 return None
             data = self._post_json(
                 self._tokenize_url,
                 {"content": prompt, "add_special": True, "model": self._model},
+                until,
             )
             tokens = data.get("tokens") if data else None
             return len(tokens) if isinstance(tokens, list) else None
         payload = {"model": self._model, "messages": messages, "add_generation_prompt": True}
         if tools:
             payload["tools"] = tools
-        data = self._post_json(self._tokenize_url, payload)
+        data = self._post_json(self._tokenize_url, payload, until)
         return _as_count(data.get("count") if data else None)
 
     def count(self, text: str) -> int:
@@ -1196,7 +1224,7 @@ class TokenCounter:
             n = self._gguf.count(text)
         elif self._mode in ("vllm", "llamacpp"):
             # Live mode: the server tokenizer is the only source of truth. Fail loud on a miss.
-            n = self._remote_count(text)
+            n = self._remote_count(text, self._deadline())
             if n is None:
                 raise self._tokenize_failure("/tokenize call")
         else:
@@ -1255,7 +1283,7 @@ class TokenCounter:
         cached = self._cache.get(key)
         if cached is not None:
             return cached + pictures
-        n = self._remote_count_messages(messages, tools)
+        n = self._remote_count_messages(messages, tools, self._deadline())
         if n is None:
             raise self._tokenize_failure("message-level tokenize")
         if len(self._cache) < 50_000:
