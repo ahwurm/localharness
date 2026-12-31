@@ -255,7 +255,7 @@ def foreign_incumbent_line(
         holder, port=port, form="imperative", served=incumbent.served, target=target.name)
 
 
-LATE_TOOLS = frozenset({"agent", "task"})
+LATE_TOOLS = frozenset({"agent", "task", "export"})
 
 
 async def launch_floor(agent_config: Any, skills: tuple = (), *, root: Path | None = None,
