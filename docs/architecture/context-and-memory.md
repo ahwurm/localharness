@@ -10,7 +10,7 @@ The window holds the system prompt, the tool schemas, the conversation, and room
 
 ## How it works
 
-**Counting** (`TokenCounter`): counts with the served model's own tokenizer so budgets match the server. vLLM and llama.cpp answer through `/tokenize`; Ollama and LM Studio are counted from the model's local GGUF vocabulary. Otherwise a labeled approximate estimate, inflated by `APPROX_TOKENIZE_SAFETY_FACTOR` (1.5), makes compaction fire early, not late.
+**Counting** (`TokenCounter`): counts with the served model's own tokenizer so budgets match the server. vLLM and llama.cpp answer through `/tokenize`; Ollama and LM Studio are counted from the model's local GGUF vocabulary. Otherwise a labeled approximate estimate, inflated by `APPROX_TOKENIZE_SAFETY_FACTOR` (1.5), makes compaction fire early, not late. A local model server can hold a count while it loads a model. LocalHarness waits up to 90 seconds, and with someone at the terminal it then ends the turn and says that the server did not answer.
 
 **The budget** (`TokenBudget`): history may fill the window minus a reply reserve, 4,096 tokens on a normal window. Every trigger below is a fraction of that usable space. `probe_window` reads the served window from the runtime, and `ContextManager.window_overflow` lowers the window for the session if the server refuses a request as too large.
 
