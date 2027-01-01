@@ -354,13 +354,14 @@ async def test_python_exec_naming_the_folder_marks(make):
     assert r.marked() is not None
 
 
-async def test_the_downloads_folder_in_other_letters_marks_its_reader_and_a_listing_does_not(make):
+async def test_the_downloads_folder_in_other_letters_marks_its_reader_and_only_its_usual_spelling_is_listed_unmarked(make):
     r = await make("auto", asker=Asker())
     folder = ".LocalHarness/downloads"
     (r.ws / folder).mkdir(parents=True, exist_ok=True)
     (r.ws / folder / "a.md").write_bytes(b"page a\n")
     await r.run(sh(f"ls {folder}"))
-    assert r.marked() is None
+    assert (r.marked() is None) == (os.path.realpath(r.ws / folder) == str(r.ws / SAVED))
+    r.gate.reset_context_state()
     for call in (("read", {"path": str(r.ws / folder / "a.md")}), sh(f"cat {folder}/*.md"),
                  ("python_exec", {"code": f"print(open('{folder}/a.md').read())"})):
         await r.run(call)

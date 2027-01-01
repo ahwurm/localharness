@@ -2206,7 +2206,7 @@ def _shell_paths(
     for segment in classify_shell(command, settings).segments:
         for word in (*segment.argv, *segment.read_targets):
             path = _resolve(word, anchor, tool=False)
-            if path is not None and tuple(map(folded, path.parts[-2:])) != DOWNLOADS:
+            if path is not None and path.parts[-2:] != DOWNLOADS:  # as spelled: a folded exemption would lose a mark
                 read.append(path)
             elif path is None and folder in folded(word):
                 read.append(Path(word))

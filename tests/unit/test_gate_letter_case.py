@@ -86,7 +86,9 @@ IN_PROJECT = (
     ".localharness/agents/a/tasks/t/plan.md", ".localharness/artifacts/core/x", ".localharness/downloads/a.md",
     "cfg/artifacts/x.csv", "cfg/.localharness/artifacts/core/x", "cfg/a/.git/hooks/pre-commit", "artifacts/x.csv",
 )
-AS_TYPED = (".LocalHarness/r/.git/hooks/pre-commit", ".LocalHarness/sub/.localharness/artifacts/core/x", ".LocalHarness/plugins/x.pem")
+NESTED_DOWNLOADS = ".localharness/downloads/site/.LocalHarness/downloads"
+AS_TYPED = (".LocalHarness/r/.git/hooks/pre-commit", ".LocalHarness/sub/.localharness/artifacts/core/x", ".LocalHarness/plugins/x.pem",
+            NESTED_DOWNLOADS)
 IN_CONFIG = ("config.yaml", "plugins/x.py", "agents/a/sessions/x", "artifacts/core/x", "run/r1/x", "notes.md", "sub/.git/config")
 IN_HOME = (".ssh/authorized_keys", ".zshrc", "elsewhere/x", "runs/r1/scratch/out/x")
 SYSTEM = ("/etc/hosts", "/Applications/x", "/var/tmp/x")
@@ -203,6 +205,14 @@ def test_no_mark_and_no_secret_file_is_lost_with_the_fold(home, project, config)
         before = found()
     now = found()
     assert all(before) and all(was <= new for was, new in zip(before, now))
+
+
+@pytest.mark.parametrize("mode", ("auto", "unattended"))
+def test_inline_code_asks_after_a_read_of_a_downloads_folder_inside_another(home, mode):
+    ctx, marks, read = context(home / "proj", mode=mode), taint.Taint(), params("bash_exec", f"cat {NESTED_DOWNLOADS}")
+    marks.note_read("a", "bash_exec", call_paths("bash_exec", read, None, ctx, SETTINGS)[0])
+    marked = replace(ctx, tainted_by=marks.source("a"), written=partial(marks.written, "a"))
+    assert ask(marked, "bash_exec", "python3 -c 'print(1)'").verdict is Verdict.ASK
 
 
 @pytest.mark.parametrize("mode", ("guarded", "auto"))
