@@ -27,10 +27,9 @@ def make_ctx(workspace: Path, **kw) -> GateContext:
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
-    home = (tmp_path / "home").resolve()
-    (home / ".localharness").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
+def ws(tmp_path, monkeypatch, fake_home):
+    home = fake_home((tmp_path / "home").resolve(), clear_overrides=False)
+    (home / ".localharness").mkdir()
     monkeypatch.setenv("LOCALHARNESS_DIR", str(home / ".localharness"))
     workspace = (home / "proj").resolve()
     workspace.mkdir()
