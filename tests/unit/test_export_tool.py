@@ -290,7 +290,8 @@ async def test_what_is_refused_by_name_is_refused_in_the_scratch_too(ws, run):
 
 @pytest.mark.parametrize("name", [".localharness/a.txt", ".LocalHarness/a.txt", ".agents/a.md", "sub/.agents/skills/a.md"])
 async def test_a_file_in_a_harness_folder_is_refused(ws, name):
-    await refused(session(ws), ws, put(ws / name), OWN)
+    path = put(ws / name)  # on a disk that ignores case `.LocalHarness` is `.localharness`, and the sentence says so
+    await refused(session(ws), ws, path, OWN.replace("{full}", str(path.resolve())))
 
 
 async def test_a_config_folder_of_another_name_is_refused_and_exported_when_it_is_no_config_folder(ws):
