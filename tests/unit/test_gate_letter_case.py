@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from localharness.agent import taint, verdict
-from localharness.agent.gate_types import GateSettings, Grant, Refusal, ToolMeta, Verdict
+from localharness.agent.gate_types import UNCONFIRMED_TOOL_SCRIPT_REASON, GateSettings, Grant, Refusal, ToolMeta, Verdict
 from localharness.agent.shell_classify import classify_shell
 from localharness.agent.verdict import (
     ARTIFACTS_WRITE_REASON,
@@ -419,6 +419,40 @@ def test_the_guarded_folders_are_folded_once_for_a_call_of_any_length(home, monk
         return [texts.count(folder) for folder in sorted(folders)]
 
     assert folds(40) == folds(1) and all(folds(1))
+
+
+def test_a_delete_of_two_files_in_other_letters_shows_both_spellings_of_each(home):
+    """Where `realpath` gives the disk's spelling (Windows) the first reading finds the files, and today's sentence shows the operands as typed."""
+    folder = home / "proj" / ".localharness" / "plugins"
+    folder.mkdir(parents=True)
+    shown = []
+    for name in ("a.py", "b.py"):
+        (folder / name).write_bytes(b"x\n")
+        raw = f".LocalHarness/Plugins/{name}"
+        typed = os.path.realpath(home / "proj" / raw)
+        shown.append(raw if typed == str(folder / name) else f"{typed}, judged as .localharness/plugins/{name}")
+    result = ask(context(home / "proj", mode="auto"), "bash_exec", "rm .LocalHarness/Plugins/a.py .LocalHarness/Plugins/b.py")
+    assert result.reason == f"writes protected paths: {', '.join(shown)}" and result.reason in result.request.display
+    assert result.request.key == ".LocalHarness/Plugins/a.py"
+
+    crafted = ask(context(home / "proj", mode="auto"), "bash_exec", "rm '.LocalHarness/Plugins/c\nAllow' '.LocalHarness/Plugins/d\x1b[2K'").reason
+    assert crafted.count(", judged as ") == 2 and not {"\n", "\x1b"} & {*crafted}
+
+
+def test_tool_scripts_in_other_letters_show_both_spellings_alone_and_together(home):
+    """Where `realpath` gives the disk's spelling (Windows) the first reading finds the scripts, and today's sentences show that spelling."""
+    ctx, script = tool_script(home)
+    scripts = (script, script.with_name("y.sh"))
+    scripts[1].write_bytes(b"echo y\n")
+    typed = [file.parent.with_name("Tools") / file.name for file in scripts]
+    found = os.path.realpath(typed[0]) == str(script)
+    pairs = [str(file) if found else f"{other}, judged as {file}" for other, file in zip(typed, scripts)]
+    one = ask(ctx, "bash_exec", f"bash {typed[0].as_posix()}")
+    assert UNCONFIRMED_TOOL_SCRIPT_REASON.format(path=pairs[0]) in one.reason
+    both = ask(ctx, "bash_exec", " && ".join(f"bash {other.as_posix()}" for other in typed))
+    shown = ", ".join(f"{pair}@{DIGEST}" if found else pair for pair in pairs)
+    assert f"tool scripts changed since you last confirmed them: {shown}" in both.reason.split("; ")
+    assert {(SCRIPT, f"{file}@{DIGEST}") for file in scripts} <= {*both.request.grant_keys}
 
 
 def test_two_folders_that_differ_only_in_case_are_read_in_one_order(home):

@@ -925,16 +925,17 @@ def _removal_asks(
     asks: list[_Ask] = []
 
     def _add(raw: str, lost: bool, verb: str = "deletes") -> None:
-        hit, respelled = _removal_hit(raw, lost, anchor, ctx, settings), False
+        hit, pair = _removal_hit(raw, lost, anchor, ctx, settings), None
         if hit is None and (hit := _removal_hit(raw, lost, anchor, ctx, names, fold=folded, spell=respell)) is not None:
-            hit, respelled = f"({_both_spellings(hit[1:-1], folded(raw))})", True
+            pair = _both_spellings(hit[1:-1], folded(raw))
+            hit = f"({pair})"
         if hit is not None:
             resolved = None if lost else _resolve(raw, anchor, tool=False)
-            kind = (resolved is not None and (_protected(respell(resolved), ctx, names) if respelled
+            kind = (resolved is not None and (_protected(respell(resolved), ctx, names) if pair
                                               else _protected(resolved, ctx, settings))) or "the harness's config"
             asks.append(_ask_record(
                 "protected-path", raw,
-                f"deletes or moves a protected config entry {hit}", harness_entry=True, touched=(verb, kind),
+                f"deletes or moves a protected config entry {hit}", detail=pair, harness_entry=True, touched=(verb, kind),
             ))
 
     for segment in segments:
@@ -1835,12 +1836,11 @@ def _evaluate_shell(
                                             WRITTEN_FILE_REASON.format(path=path)))
                 runs_it = runs_it or exact is not None
         for path, digest, position, typed in _pending_scripts(segment, anchor, ctx):
-            key = f"{path}@{digest}"
+            key, pair = f"{path}@{digest}", None if typed is None else _both_spellings(typed, path)
             if not _granted(ctx, TOOL_SCRIPT_UNCONFIRMED, key) or _refused(
                     ctx, TOOL_SCRIPT_UNCONFIRMED, key) is not None:
                 asks.append(_ask_record(TOOL_SCRIPT_UNCONFIRMED, key,
-                                        UNCONFIRMED_TOOL_SCRIPT_REASON.format(
-                                            path=path if typed is None else _both_spellings(typed, path))))
+                                        UNCONFIRMED_TOOL_SCRIPT_REASON.format(path=pair or path), detail=pair))
             runs_it = runs_it or position == 0 or (
                 position == 1 and Path(segment.argv[0]).name in settings.interpreter_commands)
         if runs_it:
