@@ -1080,10 +1080,11 @@ def _granted(ctx: GateContext, klass: str, key: str) -> bool:
 
 
 def _ordered_unique(asks: list[_Ask]) -> list[_Ask]:
-    """Deduplicate on ``(klass, key)`` and sort by :data:`ASK_SEVERITY_ORDER` (stable)."""
+    """Deduplicate on ``(klass, key)``, a harness entry's ask before another, and sort by :data:`ASK_SEVERITY_ORDER` (stable)."""
     seen: dict[tuple[str, Optional[str]], _Ask] = {}
     for ask in asks:
-        seen.setdefault((ask.klass, ask.key), ask)
+        if not (known := seen.get((ask.klass, ask.key))) or ask.harness_entry and not known.harness_entry:
+            seen[ask.klass, ask.key] = ask
     order = {klass: i for i, klass in enumerate(ASK_SEVERITY_ORDER)}
     return sorted(seen.values(), key=lambda a: order.get(a.klass, len(order)))
 

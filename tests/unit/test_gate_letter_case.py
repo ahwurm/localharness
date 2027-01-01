@@ -346,6 +346,13 @@ def test_a_disposable_machine_refuses_a_harness_file_in_any_letter_case(home):
             Verdict.DENY, DISPOSABLE_PROTECTED_REASON.format(path=workspace / ".localharness" / "plugins" / "x.pem")), name
 
 
+@pytest.mark.parametrize("name", (".agents/Hooks/x.pem", ".agents/hooks/x.pem", ".agents/HOOKS/x.pem"))
+def test_a_disposable_machine_refuses_a_harness_file_that_another_rule_protects_too(home, name):
+    settings = replace(SETTINGS, protected_config_dir_entries=(*SETTINGS.protected_config_dir_entries, "Hooks"))
+    result = ask(context(home / "proj", disposable=True), "write", name, settings)
+    assert result.verdict is Verdict.DENY and result.reason.endswith(DISPOSABLE_PROTECTED_REASON.partition("}")[2])
+
+
 @pytest.mark.parametrize("folder", ("Ana/Cfg", "ANA/CFG"))
 def test_a_private_session_does_not_write_its_config_folder_in_any_letter_case(home, folder):
     for mode in MODES[:4]:
