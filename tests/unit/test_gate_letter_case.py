@@ -375,6 +375,22 @@ def test_an_added_ask_shows_both_spellings(home):
         assert ", judged as " in request.reason and not {"\n", "\x1b"} & {*request.reason}
 
 
+@pytest.mark.parametrize("command", ("rm {}", "python3 gen.py {}"))
+def test_the_guarded_folders_are_folded_once_for_a_call_of_any_length(home, monkeypatch, command):
+    texts: list[str] = []
+    fold = verdict.folded
+    monkeypatch.setattr(verdict, "folded", lambda text: texts.append(text) or fold(text))
+    ctx, _ = tool_script(home)
+    folders = {str(home / rest) for rest in (".ssh", ".localharness", ".localharness/tools", "proj")}
+
+    def folds(operands: int) -> list[int]:
+        texts.clear()
+        ask(ctx, "bash_exec", command.format(" ".join(f"Sub/F{n}.txt" for n in range(operands))))
+        return [texts.count(folder) for folder in sorted(folders)]
+
+    assert folds(40) == folds(1) and all(folds(1))
+
+
 def test_two_folders_that_differ_only_in_case_are_read_in_one_order(home):
     for index in range(16):
         ctx = context(home / f"work{index}", config_dir=home / f"Work{index}")
