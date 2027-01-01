@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from itertools import accumulate, takewhile
 
-from localharness.core.artifacts import WHOLE_FILE
+from localharness.core.stubs import WHOLE_FILE
 from localharness.tools.builtin.grep_tool import BINARY_SNIFF_BYTES
 from localharness.tools.builtin.paths import FileTooLarge, read_user_file, resolve_user_path
 

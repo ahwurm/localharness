@@ -1908,7 +1908,8 @@ class AgentLoop:
     def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
               held: Collection[str]) -> tuple[str, list[str]]:
         """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
-        from localharness.core.artifacts import WHOLE_FILE, look_closer, part_shown, read_bounded, stub_head, stub_tail, with_handle
+        from localharness.core.artifacts import read_bounded
+        from localharness.core.stubs import WHOLE_FILE, look_closer, part_shown, stub_head, stub_tail, with_handle
         from localharness.tools.builtin.paths import read_user_file, user_path
         from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
         from localharness.tools.secret_files import is_secret
@@ -1954,7 +1955,8 @@ class AgentLoop:
 
     async def _dispatch_tool(self, session: Session, tool_call: Any, record: CallRecord) -> Any:
         """Dispatch one allowed call, record the saved pages it read and the files it wrote, and add the stub of what it stored or loaded."""
-        from localharness.core.artifacts import clean_then_mask, recording, stub_head
+        from localharness.core.artifacts import recording
+        from localharness.core.stubs import clean_then_mask, stub_head
 
         tool = None
         with contextlib.suppress(Exception):  # an unreadable schema: the record stays core's and untrusted

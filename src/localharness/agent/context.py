@@ -528,7 +528,7 @@ def _tool_call_ids_named(messages: list[Message], names: frozenset[str]) -> set[
 
 def _out_of_view_note(stubbed: dict[str, str | None], messages: list[Message], max_context_tokens: int) -> str:
     """One tail line naming the index entries `messages` no longer show, oldest first; empty when all are in view."""
-    from localharness.core.artifacts import is_picture_entry
+    from localharness.core.stubs import is_picture_entry
 
     shown_calls = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
     entries = [entry for entry, call in stubbed.items() if call is None or call not in shown_calls]
@@ -695,7 +695,7 @@ def _past_newest(items: list, keep_last: int) -> list:
 
 def _stub_text(line: str, tail: list[str], handle: str, tools: Collection[str], body: str, note: str = "") -> str | None:
     """`line` with the stamp's `tail` under it, or None when that is no shorter than `body`."""
-    from localharness.core.artifacts import with_handle
+    from localharness.core.stubs import with_handle
 
     text = "\n".join([line, *with_handle(tail, handle, tools, note)])
     return text if len(text) < len(body) else None
@@ -731,7 +731,7 @@ def _evict_large_tool_results(
     `result_origin` (SAFE-03): memory recall (#140) declares untrusted — restorable and
     verb-readable, never exec-bindable. A body no tool vouches for (no lookup wired, or its
     assistant call compacted away) is untrusted."""
-    from localharness.core.artifacts import stub_head
+    from localharness.core.stubs import stub_head
 
     # tool_call_ids that resolve to web tools — those go through the web path, skip here.
     meta = _call_meta(messages)
@@ -802,7 +802,7 @@ def _evict_written_bodies(
     tools: Collection[str] = (),
 ) -> list[Message]:
     """Request view only: a big body in the arguments of a `write` or `edit` that succeeded becomes its stub past the newest `keep_last`."""
-    from localharness.core.artifacts import WRITTEN_NOTE, WRITTEN_STUB_PREFIX, stub_head
+    from localharness.core.stubs import WRITTEN_NOTE, WRITTEN_STUB_PREFIX, stub_head
 
     written: list[tuple[int, int, str, dict, list[str]]] = []
     for i, m in enumerate(messages):

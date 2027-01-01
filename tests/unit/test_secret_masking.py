@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from localharness.core.artifacts import WRITTEN_STUB_PREFIX, stub_head
 from localharness.core.masking import MIN_VALUE_CHARS, Masker, exempt, parse
+from localharness.core.stubs import WRITTEN_STUB_PREFIX, stub_head
 from localharness.tools.base import ToolResult
 
 KEY = "sk-live-abcdef123456"
