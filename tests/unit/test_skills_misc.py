@@ -140,10 +140,11 @@ def test_a_write_under_localharness_skills_is_an_ungrantable_protected_ask(proje
         pytest.param(".agents/skill/x", Verdict.ALLOW, id="shorter-name"),
         pytest.param(".agents/notes.md", Verdict.ALLOW, id="sibling-file"),
         pytest.param("sub/.agents/skills/x", Verdict.ALLOW, id="not-at-a-container-root"),
+        pytest.param("sub/.Agents/Skills/x", Verdict.ALLOW, id="not-at-a-container-root-in-any-letter-case"),
         pytest.param(".agents/./skills/x/SKILL.md", Verdict.ASK, id="dot-part"),
         pytest.param(".agents//skills/x/SKILL.md", Verdict.ASK, id="doubled-slash"),
         pytest.param(".agents/skills/../notes.md", Verdict.ALLOW, id="dotdot-out"),
-        pytest.param(".Agents/Skills/x", Verdict.ALLOW, id="case-is-exact"),
+        pytest.param(".Agents/Skills/x", Verdict.ASK, id="any-letter-case"),
     ],
 )
 def test_agents_skills_is_protected_exactly_at_a_container_root(project, global_dir, tail, verdict) -> None:

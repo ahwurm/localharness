@@ -5,9 +5,15 @@ import os
 import posixpath
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from localharness.tools.base import UnsupportedPath
+
+
+def folded(text: str) -> str:
+    """`text` as a disk that ignores letter case and the form of an accent compares it."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
 class FileTooLarge(Exception):

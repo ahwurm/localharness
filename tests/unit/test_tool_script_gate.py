@@ -366,6 +366,42 @@ def test_guarded_asks_about_an_unconfirmed_script_by_path_and_content(g, proj):
     assert str(script) in request.reason and "localharness start" in request.reason
 
 
+def _classes(result) -> set[str]:
+    return {klass for klass, _ in result.request.asks} if result.request else set()
+
+
+def test_an_unconfirmed_script_in_other_letters_asks_and_says_which_one_it_was_taken_for(g, proj):
+    script = _script(g, "x.sh").resolve()
+    typed = script.parent.with_name("Tools") / "x.sh"
+
+    result = _shell(f"bash {typed.as_posix()}", _ctx(proj))
+
+    assert result.verdict is Verdict.ASK and CLASS in _classes(result)
+    assert (CLASS, f"{script}@{DIGEST}") in result.request.grant_keys
+    shown = f"{typed}, judged as {script}" if str(typed.resolve()) != str(script) else str(script)
+    assert shown in result.reason
+
+
+def test_a_confirmed_script_with_a_capital_in_its_name_does_not_ask_again(g, proj, monkeypatch):
+    script = _script(g, "Deploy.sh").resolve()
+    _adopt(g, monkeypatch)
+
+    assert CLASS not in _classes(_shell(f"bash {script.as_posix()}", _ctx(proj, pending=trust.tool_script_pending)))
+
+
+def test_an_always_on_a_script_does_not_stand_for_its_name_in_other_letters(g, proj):
+    script = _script(g, "x.sh").resolve()
+    typed = script.parent.with_name("Tools") / "x.sh"
+    ctx = _ctx(proj, grants=_granting((CLASS, f"{script}@{DIGEST}")))
+
+    assert _shell(f"bash {script.as_posix()}", ctx).verdict is Verdict.ALLOW
+    result = _shell(f"bash {typed.as_posix()}", ctx)
+    if str(typed.resolve()) != str(script):
+        assert _asked(result)[:2] == (Verdict.ASK, "shell-unfamiliar")
+    else:
+        assert result.verdict is Verdict.ALLOW
+
+
 def test_an_always_on_the_interpreter_never_covers_the_script(g, proj):
     script = _script(g, "a.py").resolve()
     ctx = _ctx(proj, grants=_granting(("shell-unfamiliar", "python3 <script>")))

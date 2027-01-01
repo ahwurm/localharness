@@ -7,7 +7,7 @@ import os
 import stat
 import subprocess
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from localharness.agent.gate_types import GateSettings
@@ -20,6 +20,7 @@ from localharness.tools.builtin.grep_tool import (
     SCAN_TIME_BUDGET_S,
     _iter_candidate_files,
 )
+from localharness.tools.builtin.paths import folded
 
 log = logging.getLogger(__name__)
 
@@ -36,13 +37,17 @@ def is_secret(path: str | Path, settings: GateSettings, workspace: str | Path) -
     written = Path(path).expanduser()
     forms = {Path(os.path.abspath(written)), _resolved(written)}
     bases = [b for raw in settings.secret_paths_home for b in (Path(raw).expanduser(), *_home_protected_bases(raw))]
-    if any(_within(b, f) for b in bases for f in forms):
-        return True
     root = Path(workspace).expanduser()
-    return any(
-        _within(r, f) and any(fnmatch.fnmatch(part, pat) for part in f.relative_to(r).parts
-                              for pat in settings.secret_paths_workspace)
-        for r in (root, _resolved(root)) for f in forms)
+    roots = (root, _resolved(root))
+
+    def listed(spell: Callable[[str], str]) -> bool:
+        files, homes, tops = ([Path(spell(str(p))) for p in paths] for paths in (forms, bases, roots))
+        patterns = tuple(map(spell, settings.secret_paths_workspace))
+        return any(_within(b, f) for b in homes for f in files) or any(
+            _within(r, f) and any(fnmatch.fnmatch(part, pat) for part in f.relative_to(r).parts for pat in patterns)
+            for r in tops for f in files)
+
+    return listed(str) or listed(folded)  # both: a folded pattern can match less (`[!A-Z]*`)
 
 
 def read_secret(path: str) -> str | None:

@@ -1,6 +1,8 @@
 """Secret masking through the real registry, tools, ContentStore and AgentLoop."""
 from __future__ import annotations
 
+import dataclasses
+import fnmatch
 import json
 import os
 import subprocess
@@ -230,6 +232,18 @@ def test_the_secret_path_list_matches_written_and_resolved_forms_in_every_mode(t
     assert is_secret(ws / "sub" / ".env.local", auto, ws)
     assert is_secret("~/.aws/credentials", auto, ws) and not is_secret("~/.bashrc", auto, ws)
     assert not is_secret(ws / "plain.txt", auto, ws)
+
+
+def test_a_secret_name_is_secret_in_any_letter_case_and_a_pattern_keeps_what_it_matched(tmp_path, monkeypatch):
+    _point_home_at(monkeypatch, tmp_path / "home")
+    ws, settings = tmp_path / "ws", GateSettings()
+    for path in (ws / ".ENV", ws / "sub" / "SERVER.KEY", "~/.AWS/credentials"):
+        assert is_secret(path, settings, ws), path
+    assert not is_secret(ws / "ENVIRONMENT.txt", settings, ws)
+    lower_first = "[!A-Z]*"
+    only = dataclasses.replace(settings, secret_paths_workspace=(lower_first,))
+    for name in ("notes.txt", "Notes.txt", "1.txt"):
+        assert is_secret(ws / name, only, ws) is fnmatch.fnmatch(name, lower_first), name
 
 
 def git(ws: Path, *args: str) -> None:
