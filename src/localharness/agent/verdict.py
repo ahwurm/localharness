@@ -71,7 +71,7 @@ from localharness.core.run_folder import SCRATCH_VAR, TMP_DIR, TMP_VAR
 from localharness.core.sanitize import one_line
 from localharness.tools.base import GateFamily
 from localharness.tools.builtin.paths import (
-    git_bash_home, git_bash_path, is_device_path, unsupported_reason, without_device_prefix,
+    folded, git_bash_home, git_bash_path, is_device_path, unsupported_reason, without_device_prefix,
 )
 
 GrantLookup = Callable[[Path, str, str], Optional[Grant]]
@@ -442,8 +442,8 @@ class GateContext:
     config folders the gate knows are always guarded."""
     tainted_by: Optional[str] = None
     """The saved page(s) the calling agent has read, as the ask line names them; None when it has read none."""
-    written: Optional[Callable[[Path], Optional[str]]] = None
-    """The digest of a file the calling agent wrote since it read saved pages, or None."""
+    written: Optional[Callable[..., Optional[str]]] = None
+    """The digest of a file the calling agent wrote since it read saved pages, or None; ``any_case=True`` finds it in other letters."""
     run: Optional[Path] = None
     """This session's run folder, wherever it was made."""
     scratch: Optional[Path] = None
@@ -590,6 +590,33 @@ def _within(base: Optional[Path], path: Path) -> bool:
     if base is None:
         return False
     return path == base or base in path.parents
+
+
+def _respelled(path: Path, folder: Path) -> Optional[Path]:
+    """``path`` with the folder's part as ``folder`` spells it and the rest folded, or None when it is not below it in any letter case."""
+    low = Path(folded(str(path)))
+    return folder.joinpath(*low.parts[len(folder.parts):]) if _within(Path(folded(str(folder))), low) else None
+
+
+def _second_judgement(ctx: GateContext, settings: GateSettings) -> tuple[Callable[[Path], Path], GateSettings]:
+    """How the rules spell a path, and the settings with their names folded: a disk that ignores letter case opens one file for both."""
+    own = (*ctx.state_dirs, ctx.workspace, ctx.boundary, ctx.scratch, *settings.protected_paths_system)
+    folders = sorted({*_config_dirs(ctx), *(b for raw in settings.protected_paths_home for b in _home_protected_bases(raw)),
+                      *(Path(os.path.realpath(os.path.expanduser(f))) for f in own if f is not None)},
+                     key=lambda f: (-len(f.parts), str(f)))
+    names = replace(settings, **{name: tuple(map(folded, getattr(settings, name)))
+                                 for name in ("protected_paths_workspace", "protected_config_dir_entries")})
+    return (lambda path: next((p for f in folders if (p := _respelled(path, f)) is not None),
+                              Path(folded(str(path))))), names
+
+
+def _readings(path: Optional[Path], respell: Callable[[Path], Path]) -> tuple[Optional[Path], ...]:
+    """``path`` as spelled, then as the rules spell it when that is another text (on Windows the two are equal as paths)."""
+    return (path,) if path is None or str(ruled := respell(path)) == str(path) else (path, ruled)
+
+
+def _both_spellings(typed: object, ruled: object) -> str:
+    return f"{one_line(str(typed))}, judged as {one_line(str(ruled))}"
 
 
 def _config_dir_verdict(
@@ -823,7 +850,8 @@ def _may_name_a_protected_entry(component: str, settings: GateSettings) -> bool:
 
 
 def _removal_hit(
-    raw: str, directory_lost: bool, anchor: Optional[Path], ctx: GateContext, settings: GateSettings
+    raw: str, directory_lost: bool, anchor: Optional[Path], ctx: GateContext, settings: GateSettings,
+    *, fold: Callable[[str], str] = str, spell: Callable[[Path], Path] = lambda path: path,
 ) -> Optional[str]:
     """The reason a plain delete or move-away of ``raw`` asks, or None (see :func:`_removal_asks`).
 
@@ -842,33 +870,33 @@ def _removal_hit(
                if any(char in comp for char in _GLOB_OR_VARIABLE_CHARS)]
     protected_names = settings.protected_config_dir_entries
     if directory_lost and not absolute:
-        return f"({raw}, unresolved)" if any(c in protected_names for c in comps) else None
+        return f"({raw}, unresolved)" if any(fold(c) in protected_names for c in comps) else None
     if not tainted:
         resolved = _resolve(raw, anchor, tool=False)
         if resolved is None:
-            return f"({raw}, unresolved)" if any(c in protected_names for c in comps) else None
-        return f"({resolved})" if _protected_config_entry(resolved, ctx, settings) else None
+            return f"({raw}, unresolved)" if any(fold(c) in protected_names for c in comps) else None
+        return f"({resolved})" if _protected_config_entry(spell(resolved), ctx, settings) else None
     first = tainted[0]
     base = _resolve(str(PurePosixPath(*comps[:first])), anchor, tool=False) if first else None
     if base is None:
         # Genuinely unknown base: a literal `.localharness` followed by something that could be an entry.
         for index, comp in enumerate(comps):
-            if comp == WORKSPACE_DIR_NAME and (
-                index == len(comps) - 1 or _may_name_a_protected_entry(comps[index + 1], settings)
+            if fold(comp) == WORKSPACE_DIR_NAME and (
+                index == len(comps) - 1 or _may_name_a_protected_entry(fold(comps[index + 1]), settings)
             ):
                 return f"({raw}, unresolved)"
         return None
-    parts = _below_config_folder(base, ctx)
+    parts = _below_config_folder(spell(base), ctx)
     if parts is None:
         return None
     if parts:
         return f"({raw})" if parts[0] in protected_names else None
-    return f"({raw})" if _may_name_a_protected_entry(comps[first], settings) else None
+    return f"({raw})" if _may_name_a_protected_entry(fold(comps[first]), settings) else None
 
 
 def _removal_asks(
     segments, anchor: Optional[Path], ctx: GateContext, settings: GateSettings,
-    siblings=(),
+    respell: Callable[[Path], Path], names: GateSettings, siblings=(),
 ) -> list[_Ask]:
     """The ``protected-path`` ask for a plain ``rm`` / ``unlink`` / ``rmdir`` / ``mv``-away of a
     protected config-folder entry, or of the folder itself (Phase 11, CR-01 it2 and WR-08 it3;
@@ -889,10 +917,13 @@ def _removal_asks(
     asks: list[_Ask] = []
 
     def _add(raw: str, lost: bool, verb: str = "deletes") -> None:
-        hit = _removal_hit(raw, lost, anchor, ctx, settings)
+        hit, respelled = _removal_hit(raw, lost, anchor, ctx, settings), False
+        if hit is None and (hit := _removal_hit(raw, lost, anchor, ctx, names, fold=folded, spell=respell)) is not None:
+            hit, respelled = f"({_both_spellings(hit[1:-1], folded(raw))})", True
         if hit is not None:
             resolved = None if lost else _resolve(raw, anchor, tool=False)
-            kind = (resolved is not None and _protected(resolved, ctx, settings)) or "the harness's config"
+            kind = (resolved is not None and (_protected(respell(resolved), ctx, names) if respelled
+                                              else _protected(resolved, ctx, settings))) or "the harness's config"
             asks.append(_ask_record(
                 "protected-path", raw,
                 f"deletes or moves a protected config entry {hit}", harness_entry=True, touched=(verb, kind),
@@ -1262,6 +1293,23 @@ def _target_asks(
     return asks
 
 
+def _respelled_asks(
+    ctx: GateContext, settings: GateSettings, respell: Callable[[Path], Path], names: GateSettings,
+    targets: tuple[tuple[str, Optional[Path]], ...], verb: str,
+) -> list[_Ask]:
+    """The asks for the targets that only their second reading finds protected, or finds to be a harness entry."""
+    asks: list[_Ask] = []
+    for raw, path in targets:
+        ruled = None if path is None else respell(path)
+        if ruled is None or not _protected(ruled, ctx, names) or (_protected(path, ctx, settings) and (
+                _protected_config_entry(path, ctx, settings) or not _protected_config_entry(ruled, ctx, names))):
+            continue
+        shown = str(path) if str(ruled) == str(path) else _both_spellings(path, ruled)
+        asks += [replace(ask, reason=f"writes a protected path ({shown})", detail=shown)
+                 for ask in _target_asks(ctx, names, ((raw, ruled),), verb)]
+    return asks
+
+
 def _run_variables_held(command: str, segments: Iterable[ShellSegment]) -> bool:
     """Do ``$LOCALHARNESS_SCRATCH`` and ``$TMPDIR`` still hold what the bash tool set: every mention only reads them, unquoted, and no builtin that sets a variable by a computed name runs?"""
     unquoted = re.sub(r"'[^']*'", "", command)
@@ -1464,20 +1512,21 @@ def _no_trace_reason(word: str, place: Optional[Path], ctx: GateContext, removal
 
 
 def _private_deny(
-    targets: Iterable[tuple[str, bool]], anchor: Optional[Path], ctx: GateContext, *, tool: bool
+    targets: Iterable[tuple[str, bool]], anchor: Optional[Path], ctx: GateContext, respell: Callable[[Path], Path], *, tool: bool
 ) -> Optional[VerdictResult]:
     """DENY for the first ``(target, is_removal)`` that lands in harness state or another session's run folder, in every mode and ahead of every ask."""
     for raw, removal in targets:
-        for path in _named_file(raw, anchor, tool=tool):
-            if not removal and under_downloads(path):
-                return VerdictResult(Verdict.DENY, DOWNLOADS_MCP_WRITE_REASON if under_downloads(path, ("mcp",)) else DOWNLOADS_WRITE_REASON)
-            reason = _private_reason(path, ctx, removal)
-            if reason is not None:
-                return VerdictResult(Verdict.DENY, reason)
-            if _in_run_folder(path, ctx):
-                return _run_denial(ctx)
-            if ctx.leaves_no_trace and (reason := _no_trace_reason(raw, path, ctx, removal)) is not None:
-                return VerdictResult(Verdict.DENY, reason)
+        for named in _named_file(raw, anchor, tool=tool):
+            if not removal and under_downloads(named):
+                return VerdictResult(Verdict.DENY, DOWNLOADS_MCP_WRITE_REASON if under_downloads(named, ("mcp",)) else DOWNLOADS_WRITE_REASON)
+            for path in _readings(named, respell):
+                reason = _private_reason(path, ctx, removal)
+                if reason is not None:
+                    return VerdictResult(Verdict.DENY, reason)
+                if _in_run_folder(path, ctx):
+                    return _run_denial(ctx)
+                if ctx.leaves_no_trace and (reason := _no_trace_reason(raw, path, ctx, removal)) is not None:
+                    return VerdictResult(Verdict.DENY, reason)
     return None
 
 
@@ -1540,10 +1589,11 @@ def _evaluate_write(
             grantable=False, detail=bad,
         )], salient="")
     raw = _write_target(tool_name, params)
+    respell, names = _second_judgement(ctx, settings)
     if raw:
         if (refused := unsupported_reason(raw)) is not None:  # what the file tools refuse as typed, the gate refuses
             return VerdictResult(Verdict.DENY, refused)
-        denied = _private_deny(((raw, False),), Path(ctx.workspace), ctx, tool=True) or _run_text_deny((raw,), ctx)
+        denied = _private_deny(((raw, False),), Path(ctx.workspace), ctx, respell, tool=True) or _run_text_deny((raw,), ctx)
         if denied is not None:
             return denied
     target = ((raw, _resolve(raw, ctx.workspace, tool=True)),) if raw else ((MISSING_TARGET_DISPLAY, None),)
@@ -1555,13 +1605,15 @@ def _evaluate_write(
             asks.append(_ask_record(
                 "edit-unreviewed", key, "this channel shows no diff to review the edit in",
             ))
+    asks += _respelled_asks(ctx, settings, respell, names, target, "edits")
     if not asks:
         return VerdictResult(Verdict.ALLOW, "in-workspace edit")
     return _decide(ctx, tool_name, params, asks, salient=salient)
 
 
 def _auto_blacklisted(
-    segment, anchor: Optional[Path], ctx: GateContext, settings: GateSettings
+    segment, anchor: Optional[Path], ctx: GateContext, settings: GateSettings,
+    respell: Callable[[Path], Path], names: GateSettings,
 ) -> Optional[str]:
     """Which :class:`~localharness.agent.gate_types.AutoBlacklist` entry this segment hits, if any.
 
@@ -1612,7 +1664,7 @@ def _auto_blacklisted(
         return signature
     for raw in segment.destructive_targets:
         resolved = _resolve(raw, anchor, tool=False)
-        if resolved is None or _protected(resolved, ctx, settings):
+        if resolved is None or _protected(resolved, ctx, settings) or _protected(respell(resolved), ctx, names):
             return signature
         if not _within(Path(boundary), resolved):
             return signature
@@ -1620,13 +1672,14 @@ def _auto_blacklisted(
 
 
 def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
-                     ctx: GateContext) -> list[tuple[Path, str, int]]:
+                     ctx: GateContext) -> list[tuple[Path, str, int, Optional[Path]]]:
     """The machine tools-folder scripts this segment names (any argv word, the program included)
     whose current content was never confirmed, each with that content's short digest and the
-    word's position in argv. A word holding a variable, glob or substitution cannot be resolved and
-    is not recognised, and a relative word resolves against the call's anchor, not a `cd` earlier
-    in the same command (both named in SECURITY.md). A file that does not exist yet — written by
-    the same command that runs it — is not recognised either."""
+    word's position in argv; one found only in other letters has position -1 and, last, the path as
+    typed. A word holding a variable, glob or substitution cannot be resolved and is not recognised,
+    and a relative word resolves against the call's anchor, not a `cd` earlier in the same command
+    (both named in SECURITY.md). A file that does not exist yet — written by the same command that
+    runs it — is not recognised either."""
     if ctx.script_pending is None or not segment.argv:
         return []
     tools = (ctx.config_dir or global_config_dir()) / "tools"
@@ -1635,7 +1688,7 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
     except (OSError, ValueError, RuntimeError):
         return []
     entry_root = Path(os.path.abspath(tools))
-    found: list[tuple[Path, str, int]] = []
+    found: list[tuple[Path, str, int, Optional[Path]]] = []
     words = (segment.program or segment.argv[0], *segment.argv[1:])
     for position, word in enumerate(words):
         path = _resolve(word, anchor, tool=False)
@@ -1643,15 +1696,21 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
             continue
         # Judged where it resolves, else by its own entry: a symlink in the tools folder to a file
         # elsewhere is still a tool script (resolving first let it run as an ordinary command).
-        named = path if _within(root, path) else _entry(word, anchor, tool=False)
+        entry = _entry(word, anchor, tool=False)
+        named = path if _within(root, path) else entry
+        typed = None
         try:
             is_script = named is not None and (named is path or _within(entry_root, named)) \
                 and path.is_file()
+            if not is_script:
+                typed, named = next(((file, again) for file, folder in ((path, root), (entry, entry_root))
+                                     if file is not None and (again := _respelled(file, folder)) is not None and again.is_file()),
+                                    (None, None))
         except OSError:
             continue
-        digest = ctx.script_pending(named) if is_script else None
+        digest = ctx.script_pending(named) if named is not None else None
         if digest is not None:
-            found.append((named, digest, position))
+            found.append((named, digest, position if typed is None else -1, typed))
     return found
 
 
@@ -1699,13 +1758,15 @@ def _evaluate_shell(
     non_read_only = tuple(s for s in classified.segments if not s.read_only)
 
     anchor = _shell_anchor(tool_name, params, ctx)
+    respell, names = _second_judgement(ctx, settings)
     words = tuple(_shell_words(classified.segments, anchor))
     denied = _private_deny(((w, kind == "removal") for w, kind in words if kind in ("write", "removal")), anchor, ctx,
-                           tool=False) or _run_text_deny((w for w, _ in words), ctx
+                           respell, tool=False) or _run_text_deny((w for w, _ in words), ctx
                            ) or _own_cli_denies(classified.segments, command, settings)
     if denied is None and ctx.leaves_no_trace:
         reason = next((r for w, kind in words if kind != "source"
-                       and (r := _no_trace_reason(w, _resolve(w, anchor, tool=False), ctx, named=True))), None)
+                       for place in _readings(_resolve(w, anchor, tool=False), respell)
+                       if (r := _no_trace_reason(w, place, ctx, named=True))), None)
         denied = reason and VerdictResult(Verdict.DENY, reason)
     if denied is not None:
         return denied
@@ -1718,7 +1779,7 @@ def _evaluate_shell(
     destructive = {s.signature for s in classified.segments if s.destructive}
     for signature in sorted(destructive):
         entries = [
-            _auto_blacklisted(segment, anchor, ctx, settings)
+            _auto_blacklisted(segment, anchor, ctx, settings, respell, names)
             for segment in classified.segments
             if segment.destructive and segment.signature == signature
         ]
@@ -1735,14 +1796,16 @@ def _evaluate_shell(
     # a target it names only relative to somewhere unknown: it is judged unresolvable, outside the
     # boundary (PRD §3.2 step 8, WR-53), not as the workspace-relative name it is spelled as.
     held = ctx.scratch is not None and _run_variables_held(command, classified.segments)
-    asks += _target_asks(ctx, settings, tuple(
+    targets = tuple(
         (target, (_run_spelled(target, ctx) if held else None)
          or (None if segment.unresolvable_write else _resolve(target, anchor, tool=False)))
         for segment in classified.segments
         for target in segment.write_targets
-    ), "runs a command that changes")
+    )
+    asks += _target_asks(ctx, settings, targets, "runs a command that changes")
+    asks += _respelled_asks(ctx, settings, respell, names, targets, "runs a command that changes")
 
-    asks += _removal_asks(non_read_only, anchor, ctx, settings, classified.segments)
+    asks += _removal_asks(non_read_only, anchor, ctx, settings, respell, names, classified.segments)
     asks += _move_asks(non_read_only, anchor, ctx, command, held)
 
     for segment in classified.segments:
@@ -1754,18 +1817,20 @@ def _evaluate_shell(
     for segment in non_read_only:
         runs_it = False
         for path in _run_paths(segment, anchor, settings) if ctx.tainted_by and ctx.written else ():
-            if (digest := ctx.written(path)) is not None:
+            exact = ctx.written(path)
+            if (digest := exact or ctx.written(path, any_case=True)) is not None:
                 key = f"{path}@{digest}"
                 if not _granted(ctx, TOOL_SCRIPT_UNCONFIRMED, key):
                     asks.append(_ask_record(TOOL_SCRIPT_UNCONFIRMED, key,
                                             WRITTEN_FILE_REASON.format(path=path)))
-                runs_it = True
-        for path, digest, position in _pending_scripts(segment, anchor, ctx):
+                runs_it = runs_it or exact is not None
+        for path, digest, position, typed in _pending_scripts(segment, anchor, ctx):
             key = f"{path}@{digest}"
             if not _granted(ctx, TOOL_SCRIPT_UNCONFIRMED, key) or _refused(
                     ctx, TOOL_SCRIPT_UNCONFIRMED, key) is not None:
                 asks.append(_ask_record(TOOL_SCRIPT_UNCONFIRMED, key,
-                                        UNCONFIRMED_TOOL_SCRIPT_REASON.format(path=path)))
+                                        UNCONFIRMED_TOOL_SCRIPT_REASON.format(
+                                            path=path if typed is None else _both_spellings(typed, path))))
             runs_it = runs_it or position == 0 or (
                 position == 1 and Path(segment.argv[0]).name in settings.interpreter_commands)
         if runs_it:
@@ -2141,9 +2206,9 @@ def _shell_paths(
     for segment in classify_shell(command, settings).segments:
         for word in (*segment.argv, *segment.read_targets):
             path = _resolve(word, anchor, tool=False)
-            if path is not None and path.parts[-2:] != DOWNLOADS:
+            if path is not None and tuple(map(folded, path.parts[-2:])) != DOWNLOADS:
                 read.append(path)
-            elif path is None and folder in word:
+            elif path is None and folder in folded(word):
                 read.append(Path(word))
             elif path is None and anchor is not None and under_downloads(anchor):
                 read.append(anchor)
@@ -2164,7 +2229,7 @@ def call_paths(
         elif tool_name in SHELL_COMMAND_PARAMS and isinstance(command := params.get("command"), str):
             shell_read, shell_written = _shell_paths(command, params, ctx, settings)
             read, written = read + shell_read, written + shell_written
-        elif tool_name == "python_exec" and "/".join(DOWNLOADS) in str(params.get("code", "")):
+        elif tool_name == "python_exec" and "/".join(DOWNLOADS) in folded(str(params.get("code", ""))):
             read.append(Path(*DOWNLOADS))
         return tuple(read), tuple(written)
     except Exception:  # noqa: BLE001 — what this cannot read marks nothing

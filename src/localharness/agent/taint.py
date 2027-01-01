@@ -11,7 +11,7 @@ from typing import Iterable, Optional
 
 from localharness.agent.gate_types import TOOL_SCRIPT_UNCONFIRMED
 from localharness.config.paths import WORKSPACE_DIR_NAME
-from localharness.tools.builtin.paths import resolve_user_path
+from localharness.tools.builtin.paths import folded, resolve_user_path
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def under_downloads(path: str | Path, sub: tuple[str, ...] = ()) -> bool:
         parts = resolve_user_path(str(path)).parts
     except (OSError, ValueError, RuntimeError):
         parts = Path(path).parts
-    want = (*DOWNLOADS, *sub)
+    parts, want = tuple(map(folded, parts)), (*DOWNLOADS, *sub)
     return any(parts[i:i + len(want)] == want for i in range(len(parts) - len(want) + 1))
 
 
@@ -105,9 +105,9 @@ class Taint:
         state = self._agents.get(agent_id)
         return next(iter(state.repliers), None) if state else None
 
-    def written(self, agent_id: str, path: Path | str) -> Optional[str]:
-        state = self._agents.get(agent_id)
-        return state.written.get(os.path.realpath(path)) if state else None
+    def written(self, agent_id: str, path: Path | str, any_case: bool = False) -> Optional[str]:
+        state, real, spell = self._agents.get(agent_id), os.path.realpath(path), folded if any_case else str
+        return next((digest for file, digest in state.written.items() if spell(file) == spell(real)), None) if state else None
 
     def inherit(self, parent: str, child: str) -> None:
         if (state := self._agents.get(parent)) is not None:

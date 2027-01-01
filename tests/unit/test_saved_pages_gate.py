@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 import json
+import os
 import re
 
 from localharness.agent.context import ContentStore, ContextManager, _evict_large_tool_results
@@ -351,6 +352,29 @@ async def test_python_exec_naming_the_folder_marks(make):
     assert r.marked() is None
     await r.run(("python_exec", {"code": f"print(open('{SAVED}/a.md').read())"}))
     assert r.marked() is not None
+
+
+async def test_the_downloads_folder_in_other_letters_marks_its_reader_and_a_listing_does_not(make):
+    r = await make("auto", asker=Asker())
+    folder = ".LocalHarness/downloads"
+    (r.ws / folder).mkdir(parents=True, exist_ok=True)
+    (r.ws / folder / "a.md").write_bytes(b"page a\n")
+    await r.run(sh(f"ls {folder}"))
+    assert r.marked() is None
+    for call in (("read", {"path": str(r.ws / folder / "a.md")}), sh(f"cat {folder}/*.md"),
+                 ("python_exec", {"code": f"print(open('{folder}/a.md').read())"})):
+        await r.run(call)
+        assert r.marked() is not None, call
+        r.gate.reset_context_state()
+
+
+async def test_a_script_a_marked_agent_wrote_asks_when_it_is_run_in_other_letters(make):
+    r = await make("auto", asker=Asker())
+    await r.read("a.md")
+    await r.run(("write", {"path": "Run.sh", "content": "echo hi\n"}), sh("bash run.sh"))
+    assert r.shell.ran == [] and len(r.gate.pending) == 1
+    (parked,) = r.gate.pending.values()
+    assert WRITTEN_FILE_REASON.format(path=os.path.realpath(r.ws / "run.sh")) in parked.request.display
 
 
 async def test_an_evicted_download_read_marks_again_through_tool_result_get_and_chunk(make):

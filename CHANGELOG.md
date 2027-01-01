@@ -31,6 +31,9 @@ All notable changes to LocalHarness are documented here. The format follows
 - **For plugin authors, the list of artifact types is now `TYPES`** — `ARTIFACT_MIMES`, the three picture types a plugin could import from `localharness.core.events`, is replaced by `TYPES`, which also lists the plain text, CSV and Markdown types and gives each type its kind and suffix.
 - **A plugin named `core` is refused** — that is the harness's own name on what it stores, so no plugin's files can pass as the harness's; rename the plugin.
 
+### Fixed
+- **A protected file named in other letters no longer gets past the permission gate** — on a Mac `~/.SSH/authorized_keys`, `.GIT/hooks/pre-commit` and `.LocalHarness/artifacts/` are the same files as the lower-case names, and a write, a delete or a move that used such a spelling could pass unasked; on Windows that held for some names that did not exist yet. The gate now refuses or asks as it does for the usual name, `.ENV` is masked like `.env`, and a page read from `.LocalHarness/downloads/` counts as text from the web. An accent typed as two characters no longer gets past it either. Linux does the same, though such a name is a separate file there: a write under `.Agents/Skills/` now asks, and a file you call `SERVER.KEY` is masked, cannot be exported and is asked about in `guarded`. On a Mac, and likely on Windows, a program named in capitals (`CP`) is still not recognised.
+
 ## [0.42.0] — 2027-01-01
 
 A second search route: with the browser plugin on, the researcher and the verifier can also search Bing through the headless browser, so search does not rest on one route. `web_search` is unchanged.

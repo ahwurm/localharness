@@ -23,6 +23,7 @@ build for 3.15 yet. Use `uv sync --extra dev --python 3.14`.
 | Finding a server that is already running | The harness can use one by its address, but cannot tell which process or model file is behind it. |
 | Browser plugin | Supported. It looks for Chrome in `/Applications`. |
 | Pasting an image | Supported. It uses `pngpaste` when you have it, and otherwise what macOS ships. |
+| Names in other letters | A Mac's disk takes `.GIT` and `.git` as one name, and so does the permission gate. It does not recognise a program named in capitals (`CP`, `RM`), so such a command gets past its refusals and its asks. `permissions.deny_patterns` match the text as typed, so `write(*/.env)` does not stop a write to `.ENV`. |
 
 ## What to test in an update
 
