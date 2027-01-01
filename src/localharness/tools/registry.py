@@ -53,7 +53,7 @@ def _strings(node: Any) -> Iterator[str]:
 
 def _refuse_a_written_mask(masker: "Masker") -> Callable:
     """Refuse a masked value written back, and in any tool's argument the stub of a body already written."""
-    from localharness.core.artifacts import WRITTEN_STUB_RE  # at module level this is a cycle
+    from localharness.core.stubs import WRITTEN_STUB_RE  # at module level this is a cycle
 
     def hook(*, name: str, arguments: dict[str, Any], **_: Any) -> None:
         if any(map(WRITTEN_STUB_RE.search, _strings(arguments))):

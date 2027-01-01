@@ -19,10 +19,11 @@ from localharness.agent.context import (
 from localharness.agent.gate_types import GateOutcome, GateSettings
 from localharness.agent.loop import Session
 from localharness.config.models import AgentConfig
-from localharness.core.artifacts import (
-    CallRecord, is_picture_entry, look_closer, part_shown, peek, stated_type, stub_head, stub_tail)
+from localharness.core.artifacts import CallRecord, stated_type
 from localharness.core.events import TYPES, Action, ArtifactRef
 from localharness.core.masking import Masker
+from localharness.core.stubs import (
+    WRITTEN_STUB_RE, is_picture_entry, look_closer, part_shown, peek, stub_head, stub_tail)
 from localharness.core.types import result_digest
 from localharness.tools.base import ToolResult
 from localharness.tools.builtin.cruncher_exec import UntrustedHandleError, bind_clean_origin_bodies
@@ -866,7 +867,7 @@ async def test_the_first_line_of_every_written_stub_is_what_is_refused(bus, name
     history = [{"role": "assistant", "content": "", "tool_calls": [call]},
                {"role": "tool", "tool_call_id": "c", "content": "ok", "_lh": {"outcome": {"ok": True, "stub": ["", "file · 1 bytes"]}}}]
     head = _arguments(context._evict_written_bodies(history, ContentStore(), keep_last=0))[0]["content"].split("\n")[0]
-    assert artifacts.WRITTEN_STUB_RE.fullmatch(head)
+    assert WRITTEN_STUB_RE.fullmatch(head)
 
 
 async def test_a_written_body_comes_back_by_its_handle_and_is_never_trusted(bus, tmp_path):

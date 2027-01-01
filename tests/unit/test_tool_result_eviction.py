@@ -20,7 +20,7 @@ from localharness.agent.context import (
     _evict_large_tool_results,
     _out_of_view_note,
 )
-from localharness.core.artifacts import is_picture_entry
+from localharness.core.stubs import is_picture_entry
 from localharness.tools.builtin.tool_result_get_tool import ToolResultGetTool
 from tests.unit.artifact_support import _run
 

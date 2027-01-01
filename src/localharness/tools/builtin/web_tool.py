@@ -24,8 +24,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from localharness.core.artifacts import peek
 from localharness.core.run_folder import is_private
+from localharness.core.stubs import peek
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 from localharness.tools.builtin import netguard
 

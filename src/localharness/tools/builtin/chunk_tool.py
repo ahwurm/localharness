@@ -7,8 +7,8 @@ chunk can never relaunder attacker bytes into a trusted exec. The cruncher reads
 (tool_result_get) and processes it independently, then combines — over-window reduce without ever
 holding the whole body in one window."""
 from localharness.agent.context import ContentStore
-from localharness.core.artifacts import clean_then_mask
 from localharness.core.sanitize import one_line
+from localharness.core.stubs import clean_then_mask
 from localharness.tools.base import Tool, ToolResult, ToolSchema
 
 _DEFAULT_MAX_CHARS = 12_000
