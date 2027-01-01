@@ -228,16 +228,28 @@ def test_the_answers_a_folded_comparison_once_lowered_are_kept(home, mode):
         assert ask(ctx, "write", "cfg/a/.git/hooks/pre-commit").verdict is Verdict.ASK
 
 
+def asks_of(typed: Path, file: Path) -> set[str]:
+    """What `bash typed` asks about: `file`, and the command itself when only the fold finds the file. Where `realpath`
+    gives the disk's spelling (Windows) the file is found as spelled and its ask stands for the command, as with the usual name."""
+    return {SCRIPT} if os.path.realpath(typed) == os.path.realpath(file) else {SCRIPT, "shell-unfamiliar"}
+
+
 def test_a_file_a_marked_agent_wrote_asks_when_run_in_other_letters(home):
+    """Linux and macOS prove the fold; Windows, whose first reading finds the file, proves only that it asks."""
     ctx = written_file(home)
-    reason = WRITTEN_FILE_REASON.format(path=os.path.realpath(ctx.workspace / "run.sh"))
-    assert reason in ask(ctx, "bash_exec", "bash run.sh").reason
+    typed = ctx.workspace / "run.sh"
+    result = ask(ctx, "bash_exec", "bash run.sh")
+    assert WRITTEN_FILE_REASON.format(path=os.path.realpath(typed)) in result.reason
+    assert asked(result) == asks_of(typed, ctx.workspace / "Run.sh")
+    assert asked(ask(ctx, "bash_exec", "bash Run.sh")) == {SCRIPT}
 
 
 def test_a_tool_script_in_other_letters_asks_for_the_script_and_for_the_command(home):
+    """Linux and macOS prove the fold; Windows, whose first reading finds the script, proves only that it asks."""
     ctx, script = tool_script(home)
-    other = (script.parent.with_name("Tools") / "x.sh").as_posix()
-    assert SCRIPT in asked(ask(ctx, "bash_exec", f"bash {other}"))
+    typed = script.parent.with_name("Tools") / "x.sh"
+    assert asked(ask(ctx, "bash_exec", f"bash {typed.as_posix()}")) == asks_of(typed, script)
+    assert asked(ask(ctx, "bash_exec", f"bash {script.as_posix()}")) == {SCRIPT}
 
 
 WRITES = (("write", "{p}"), ("edit", "{p}"), ("bash_exec", "echo x > {p}"), ("bash_exec", "mv a {p}"))
