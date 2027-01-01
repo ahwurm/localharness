@@ -1729,11 +1729,12 @@ async def test_an_exported_file_reaches_the_client_as_one_checked_link(tmp_path,
     assert said.content.text == update.raw_output and update.raw_output.endswith(
         f"Exported {tmp_path / 'project' / 'report.csv'}. To change it, edit that file and export again.")
     [copy] = (state / "artifacts" / "core").iterdir()
+    rows = (tmp_path / "project" / "report.csv").read_bytes()  # `write` ends a line with \r\n on Windows
     wire = _dumped(link)
     assert set(wire) == {"type", "name", "uri", "mimeType", "size", "_meta"}
-    assert (wire["type"], wire["name"], wire["mimeType"], wire["size"]) == ("resource_link", copy.name, "text/csv", len(ROWS))
-    assert _file_of(wire["uri"]) == copy.absolute() and copy.read_bytes() == ROWS
-    assert wire["_meta"] == {"localharness.digest": hashlib.sha256(ROWS).hexdigest()}
+    assert (wire["type"], wire["name"], wire["mimeType"], wire["size"]) == ("resource_link", copy.name, "text/csv", len(rows))
+    assert _file_of(wire["uri"]) == copy.absolute() and copy.read_bytes() == rows
+    assert wire["_meta"] == {"localharness.digest": hashlib.sha256(rows).hexdigest()}
 
 
 async def test_a_helpers_file_is_linked_once_on_the_helpers_own_call(tmp_path):
