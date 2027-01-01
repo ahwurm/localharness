@@ -215,6 +215,17 @@ def test_inline_code_asks_after_a_read_of_a_downloads_folder_inside_another(home
     assert ask(marked, "bash_exec", "python3 -c 'print(1)'").verdict is Verdict.ASK
 
 
+@pytest.mark.parametrize("command", ("ls", "cat"))
+def test_a_downloads_folder_marks_nobody_in_any_letter_case_unless_it_is_inside_another(home, command):
+    ctx = context(home / "proj")
+
+    def marks(path: str) -> bool:
+        return any(map(taint.under_downloads, call_paths("bash_exec", params("bash_exec", f"{command} {path}"), None, ctx, SETTINGS)[0]))
+
+    assert not any(map(marks, (".localharness/downloads", ".LocalHarness/downloads", ".LOCALHARNESS/DOWNLOADS")))
+    assert all(map(marks, (NESTED_DOWNLOADS, NESTED_DOWNLOADS.lower(), NESTED_DOWNLOADS.upper())))
+
+
 @pytest.mark.parametrize("mode", ("guarded", "auto"))
 def test_the_answers_a_folded_comparison_once_lowered_are_kept(home, mode):
     workspace = home / "proj"
