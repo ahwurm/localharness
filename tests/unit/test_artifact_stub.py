@@ -720,7 +720,8 @@ async def test_under_half_full_a_read_gives_way_and_a_shell_output_does_not(bus,
 async def test_under_half_full_the_newest_three_stay_whole_however_much_of_the_window_they_take(bus, tmp_path):
     loop, _ = await _run(bus, *_reads(tmp_path, text=("x" * 200 + "\n") * 240))
     assert [*map(_stubbed, _results(await _packed(loop, full=0.4)))] == [True, False, False, False]
-    assert [*map(_stubbed, _results(await _packed(loop, full=0.55)))] == [True, True, True, False]
+    # a quarter of this window is less than two reads, counted by cl100k or by the byte estimate that stands in for it
+    assert [*map(_stubbed, _results(await _packed(loop, full=0.75)))] == [True, True, True, False]
 
 
 async def test_the_same_read_again_stays_whole_under_half_full_and_the_next_page_does_not(bus, tmp_path):
