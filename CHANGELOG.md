@@ -4,10 +4,22 @@ All notable changes to LocalHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: interfaces may change).
 
-## [Unreleased]
+## [0.42.0] — 2027-01-01
+
+A second search route: with the browser plugin on, the researcher and the verifier can also search Bing through the headless browser, so search does not rest on one route. `web_search` is unchanged.
 
 ### Added
-- With the browser plugin on, the web researcher and the search verifier also have `browser_search`, which reads Bing in the headless browser (about 10 to 15 s), so search does not rest on one route. `web_search` is unchanged.
+- **With the browser plugin on, search does not rest on one route** — the web researcher and the search verifier also have `browser_search`, which reads Bing in the headless browser (about 10 to 15 s). `web_search` is unchanged.
+
+### Known limitations
+- **A default install still depends on `ddgs` alone:** the tool exists only with the browser plugin on.
+- **It is not offered while `LOCALHARNESS_SEARXNG_URL` is set.**
+- **It is slower:** a search takes about 10 to 15 s, against about 2 s for `web_search`.
+- **Bing never says that nothing matched** and can list unrelated results; on one technical query of ten it gave general pages where `web_search` answered on topic.
+- **Searches run one at a time:** a second search waits its turn.
+- **It was checked on one network on one day, on Linux:** Bing may refuse tomorrow what it answers today.
+- **No other search site is read.**
+- **The known limitations of 0.41.4 stand.**
 
 ## [0.41.4] — 2026-12-31
 
