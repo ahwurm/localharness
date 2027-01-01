@@ -1905,49 +1905,57 @@ class AgentLoop:
 
         return walk(node)
 
-    def _stub(self, record: CallRecord, tool: Any, tool_call: Any, result: ToolResult,
-              held: Collection[str]) -> tuple[str, list[str]]:
-        """The index entry and the lines of what the call stored or loaded, or for a `read`, `write` or `edit` no entry and `ToolOutcome.stub`; `held` is what the agent was offered."""
-        from localharness.core.artifacts import read_bounded
-        from localharness.core.stubs import WHOLE_FILE, look_closer, part_shown, stub_head, stub_tail, with_handle
-        from localharness.tools.builtin.paths import read_user_file, user_path
-        from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
+    def _cover_of(self, cover: str, path: Path, *typed: str) -> str | None:
+        """`cover`, or None for a secret file, which gets no summary, judged as resolved and as `typed`."""
+        from localharness.tools.builtin.paths import user_path
         from localharness.tools.secret_files import is_secret
 
-        mask, settings = self._mask() or str, getattr(self._gate, "settings", None)
+        settings = getattr(self._gate, "settings", None)
+        # the file tools resolve links, and the secret name can be the link's own
+        paths = (path, *[Path(os.path.abspath(Path(user_path(t)).expanduser())) for t in typed])
+        return None if settings is None or any(is_secret(p, settings, p.anchor) for p in paths) else cover
 
-        def cover_of(path: Path, cover: str) -> str | None:
-            # the file tools resolve links, and the secret name can be the link's own
-            typed = () if record.made else (Path(os.path.abspath(Path(user_path(tool_call.arguments["path"])).expanduser())),)
-            return None if settings is None or any(is_secret(p, settings, p.anchor) for p in (path, *typed)) else cover
+    def _stub(self, record: CallRecord, tool_call: Any, result: ToolResult, held: Collection[str]) -> tuple[str, list[str]]:
+        """The index entry and the lines shown now for what the call stored or loaded; `held` is what the agent was offered."""
+        from localharness.core.artifacts import read_bounded
+        from localharness.core.stubs import WHOLE_FILE, look_closer, stub_head, stub_tail, with_handle
 
+        mask = self._mask() or str
         if record.made:
             ref, path = record.made[0]
             head, entry = stub_head(ref, path, mask=mask)
             if ref.kind == "image":
                 return entry, [head, *stub_tail(path, None, None, mask)]
             text = read_bounded(open_regular(path, nofollow=True)).decode("utf-8", "replace")
-            cover = cover_of(path, WHOLE_FILE) if "read" in held else None
+            cover = self._cover_of(WHOLE_FILE, path) if "read" in held else None
             return entry, [head, *stub_tail(path, text, cover, mask), *filter(None, [look_closer(held)])]
-        hooked = getattr(tool, "file_read_hook", None) is not None
-        if body := written_body(tool_call.name, tool_call.arguments):
-            path = Path(result.metadata["path"])
-            cover = ("the new text only" if tool_call.name == "edit" else
-                     "the appended text only" if tool_call.arguments.get("mode") == "append" else WHOLE_FILE)
-            lines = None if hooked else len(read_user_file(path, MAX_READ_BYTES).decode("utf-8", "replace").splitlines())
-            return "", ["", *stub_tail(path, body, cover_of(path, cover), mask, of="body written", lines=lines, hooked=hooked)]
-        path = Path(result.metadata["paths"][0])
-        if tool_call.name == "read":
-            text, cover = unnumbered(result)
-            return "", [part_shown(cover), *stub_tail(
-                path, text, cover_of(path, cover), mask, of="text read",
-                lines=None if hooked else result.metadata["total_lines"], hooked=hooked)]
-        handle = result.metadata["doc_handle"]
+        path, handle = Path(result.metadata["paths"][0]), result.metadata["doc_handle"]
         if (body := self._ctx._content_store.get(handle)) is None:
             raise LookupError(f"the store holds no {handle}")
         _, entry = stub_head(what=f"load_document {mask(visible_text(path))}", tokens=len(body) // APPROX_CHARS_PER_TOKEN, handle=handle)
-        tail = stub_tail(path, body, cover_of(path, WHOLE_FILE), mask, of="text loaded", lines=result.metadata["lines"])
+        cover = self._cover_of(WHOLE_FILE, path, tool_call.arguments["path"])
+        tail = stub_tail(path, body, cover, mask, of="text loaded", lines=result.metadata["lines"])
         return entry, with_handle(tail, handle, {*held} - {"agent"})  # the receipt names the cruncher
+
+    def _stamp_lines(self, tool: Any, tool_call: Any, result: ToolResult) -> list[str]:
+        """`ToolOutcome.stub` for a `read`, `write` or `edit`: the lines kept for when its text is evicted."""
+        from localharness.core.stubs import WHOLE_FILE, part_shown, stub_tail
+        from localharness.tools.builtin.paths import read_user_file
+        from localharness.tools.builtin.read_tool import MAX_READ_BYTES, unnumbered
+
+        mask, typed = self._mask() or str, tool_call.arguments["path"]
+        hooked = getattr(tool, "file_read_hook", None) is not None
+        if tool_call.name == "read":
+            path = Path(result.metadata["paths"][0])
+            text, cover = unnumbered(result)
+            return [part_shown(cover), *stub_tail(
+                path, text, self._cover_of(cover, path, typed), mask, of="text read",
+                lines=None if hooked else result.metadata["total_lines"], hooked=hooked)]
+        path, body = Path(result.metadata["path"]), written_body(tool_call.name, tool_call.arguments)
+        cover = ("the new text only" if tool_call.name == "edit" else
+                 "the appended text only" if tool_call.arguments.get("mode") == "append" else WHOLE_FILE)
+        lines = None if hooked else len(read_user_file(path, MAX_READ_BYTES).decode("utf-8", "replace").splitlines())
+        return ["", *stub_tail(path, body, self._cover_of(cover, path, typed), mask, of="body written", lines=lines, hooked=hooked)]
 
     def _list_stub(self, entry: str, call_id: str | None) -> None:
         if (store := getattr(self._ctx, "_content_store", None)) is not None:
@@ -1989,13 +1997,14 @@ class AgentLoop:
         self.fetched |= bool(result.metadata.get("fetched"))
         self._note_paths(session, tool_call, result.metadata)
         text = result.output if tool_call.name == "read" else written_body(tool_call.name, tool_call.arguments)
-        if (record.made or tool_call.name == "load_document" or len(text) > TOOL_EVICT_FLOOR_CHARS) and result.success:
+        shown_now = record.made or tool_call.name == "load_document"
+        if (shown_now or len(text) > TOOL_EVICT_FLOOR_CHARS) and result.success:
             try:
-                entry, lines = await asyncio.to_thread(
-                    self._stub, record, tool, tool_call, result, session.resolved_tool_names or ())
-                if not entry:
-                    record.stub = lines
+                if not shown_now:
+                    record.stub = await asyncio.to_thread(self._stamp_lines, tool, tool_call, result)
                     return result
+                entry, lines = await asyncio.to_thread(
+                    self._stub, record, tool_call, result, session.resolved_tool_names or ())
                 if record.made:
                     note = one_line(clean_then_mask(result.output, self._mask() or str))
                     if len(note) > Caps.FINDING:
