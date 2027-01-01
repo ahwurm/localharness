@@ -592,10 +592,13 @@ def _within(base: Optional[Path], path: Path) -> bool:
     return path == base or base in path.parents
 
 
-def _respelled(path: Path, folder: Path) -> Optional[Path]:
-    """``path`` with the folder's part as ``folder`` spells it and the rest folded, or None when it is not below it in any letter case."""
-    low = Path(folded(str(path)))
-    return folder.joinpath(*low.parts[len(folder.parts):]) if _within(Path(folded(str(folder))), low) else None
+def _folded_parts(path: Path) -> tuple[str, ...]:
+    return Path(folded(str(path))).parts
+
+
+def _respelled(low: tuple[str, ...], folder: Path, below: tuple[str, ...]) -> Optional[Path]:
+    """The path of the folded parts ``low`` with the folder's part as ``folder`` spells it, or None when it is not below ``below``, the folder's folded parts."""
+    return folder.joinpath(*low[len(below):]) if low[:len(below)] == below else None
 
 
 def _second_judgement(ctx: GateContext, settings: GateSettings) -> tuple[Callable[[Path], Path], GateSettings]:
@@ -606,8 +609,13 @@ def _second_judgement(ctx: GateContext, settings: GateSettings) -> tuple[Callabl
                      key=lambda f: (-len(f.parts), str(f)))
     names = replace(settings, **{name: tuple(map(folded, getattr(settings, name)))
                                  for name in ("protected_paths_workspace", "protected_config_dir_entries")})
-    return (lambda path: next((p for f in folders if (p := _respelled(path, f)) is not None),
-                              Path(folded(str(path))))), names
+    guarded = [(folder, _folded_parts(folder)) for folder in folders]
+
+    def respell(path: Path) -> Path:
+        low = _folded_parts(path)
+        return next((p for folder, below in guarded if (p := _respelled(low, folder, below)) is not None), Path(*low))
+
+    return respell, names
 
 
 def _readings(path: Optional[Path], respell: Callable[[Path], Path]) -> tuple[Optional[Path], ...]:
@@ -1688,6 +1696,7 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
     except (OSError, ValueError, RuntimeError):
         return []
     entry_root = Path(os.path.abspath(tools))
+    roots = [(folder, _folded_parts(folder)) for folder in (root, entry_root)]
     found: list[tuple[Path, str, int, Optional[Path]]] = []
     words = (segment.program or segment.argv[0], *segment.argv[1:])
     for position, word in enumerate(words):
@@ -1703,9 +1712,9 @@ def _pending_scripts(segment: ShellSegment, anchor: Optional[Path],
             is_script = named is not None and (named is path or _within(entry_root, named)) \
                 and path.is_file()
             if not is_script:
-                typed, named = next(((file, again) for file, folder in ((path, root), (entry, entry_root))
-                                     if file is not None and (again := _respelled(file, folder)) is not None and again.is_file()),
-                                    (None, None))
+                typed, named = next(((file, again) for file, (folder, below) in zip((path, entry), roots)
+                                     if file is not None and (again := _respelled(_folded_parts(file), folder, below)) is not None
+                                     and again.is_file()), (None, None))
         except OSError:
             continue
         digest = ctx.script_pending(named) if named is not None else None
