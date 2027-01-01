@@ -291,6 +291,24 @@ def test_the_fill_skips_pruned_folders_finds_hidden_files_and_does_not_hang_on_a
         f"FOUND=[masked FOUND, 20 chars]\nSKIPPED={KEY}\nSKIPPED2={KEY}")
 
 
+def test_the_fill_folds_the_secret_list_once_and_each_file_once(tmp_path, monkeypatch):
+    _point_home_at(monkeypatch, tmp_path / "home")
+    ws, settings, folds = (tmp_path / "ws").resolve(), GateSettings(), []
+    ws.mkdir()
+    files = [ws / f"F{i}.txt" for i in range(5)]
+    for file in files:
+        file.write_text("x")
+    fold = secret_files.folded
+    monkeypatch.setattr(secret_files, "folded", lambda text: folds.append(text) or fold(text))
+    fill(Masker(), settings, ws)
+    assert [folds.count(str(file)) for file in files] == [1] * 5
+    assert [folds.count(pattern) for pattern in settings.secret_paths_workspace] == [1] * len(settings.secret_paths_workspace)
+    (ws / "F5.txt").write_text("x")
+    before = len(folds)
+    fill(Masker(), settings, ws)
+    assert len(folds) == 2 * before + 1
+
+
 def test_a_fill_that_hits_the_file_cap_says_so_once(tmp_path, monkeypatch, caplog):
     _point_home_at(monkeypatch, tmp_path / "home")
     ws = tmp_path / "ws"
