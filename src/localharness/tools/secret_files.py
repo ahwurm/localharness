@@ -32,22 +32,30 @@ def _resolved(path: Path) -> Path:
         return Path(os.path.abspath(path))
 
 
-def is_secret(path: str | Path, settings: GateSettings, workspace: str | Path) -> bool:
-    """Whether `path`, as written or resolved, is on the secret-path list; the list applies in every mode."""
-    written = Path(path).expanduser()
-    forms = {Path(os.path.abspath(written)), _resolved(written)}
+def secret_test(settings: GateSettings, workspace: str | Path) -> Callable[[str | Path], bool]:
+    """:func:`is_secret` for many paths: the listed folders are resolved, and the list folded, once."""
     bases = [b for raw in settings.secret_paths_home for b in (Path(raw).expanduser(), *_home_protected_bases(raw))]
     root = Path(workspace).expanduser()
     roots = (root, _resolved(root))
+    lists = [(spell, [Path(spell(str(b))) for b in bases], [Path(spell(str(r))) for r in roots],
+              tuple(map(spell, settings.secret_paths_workspace)))
+             for spell in (str, folded)]  # both: a folded pattern can match less (`[!A-Z]*`)
 
-    def listed(spell: Callable[[str], str]) -> bool:
-        files, homes, tops = ([Path(spell(str(p))) for p in paths] for paths in (forms, bases, roots))
-        patterns = tuple(map(spell, settings.secret_paths_workspace))
-        return any(_within(b, f) for b in homes for f in files) or any(
-            _within(r, f) and any(fnmatch.fnmatch(part, pat) for part in f.relative_to(r).parts for pat in patterns)
-            for r in tops for f in files)
+    def secret(path: str | Path) -> bool:
+        written = Path(path).expanduser()
+        forms = {Path(os.path.abspath(written)), _resolved(written)}
+        return any(
+            any(_within(b, f) for b in homes) or any(
+                _within(r, f) and any(fnmatch.fnmatch(part, pat) for part in f.relative_to(r).parts for pat in patterns)
+                for r in tops)
+            for spell, homes, tops, patterns in lists for f in [Path(spell(str(form))) for form in forms])
 
-    return listed(str) or listed(folded)  # both: a folded pattern can match less (`[!A-Z]*`)
+    return secret
+
+
+def is_secret(path: str | Path, settings: GateSettings, workspace: str | Path) -> bool:
+    """Whether `path`, as written or resolved, is on the secret-path list; the list applies in every mode."""
+    return secret_test(settings, workspace)(path)
 
 
 def read_secret(path: str) -> str | None:
@@ -94,13 +102,14 @@ def fill(masker: Masker, settings: GateSettings, root: str | Path, config_secret
     masker.add_config(config_secrets)
     tracked, changed = _tracked_unchanged(root)
     deadline, seen, read = time.monotonic() + SCAN_TIME_BUDGET_S, set(), 0
+    secret = secret_test(settings, root)
     for n, (path, home) in enumerate(_visited(settings, root)):
         if n >= SCAN_FILE_CAP or time.monotonic() >= deadline:
             log.warning("secret files: stopped after reading %d; the rest are not masked", read)
             break
         try:
             real = os.path.realpath(path)
-            if real in seen or not (home or is_secret(path, settings, root)):
+            if real in seen or not (home or secret(path)):
                 continue
             if not home and exempt(os.path.relpath(path, root), tracked, changed):
                 continue
