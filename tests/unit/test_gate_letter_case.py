@@ -387,6 +387,8 @@ def test_a_private_session_does_not_write_its_config_folder_in_any_letter_case(h
 
 
 def test_an_added_ask_shows_both_spellings(home):
+    """Nothing named here is on the disk, so only the fold finds it, on every system, but for `.GIT` where `fnmatch`
+    ignores letter case (Windows): the first reading finds that one, and today's sentence shows it as typed."""
     workspace = home / "proj"
     ctx = context(workspace, mode="auto")
     typed, usual = workspace / ".GIT" / "Hooks" / "Pre-Commit", workspace / ".git" / "hooks" / "pre-commit"
@@ -422,7 +424,11 @@ def test_the_guarded_folders_are_folded_once_for_a_call_of_any_length(home, monk
 
 
 def test_a_delete_of_two_files_in_other_letters_shows_both_spellings_of_each(home):
-    """Where `realpath` gives the disk's spelling (Windows) the first reading finds the files, and today's sentence shows the operands as typed."""
+    """Before the folder exists only the fold finds the files, on every system. Once it does, and `realpath` gives the disk's
+    spelling (Windows), the first reading finds them, and today's sentence shows the operands as typed."""
+    crafted = ask(context(home / "proj", mode="auto"), "bash_exec", "rm '.LocalHarness/Plugins/c\nAllow' '.LocalHarness/Plugins/d\x1b[2K'").reason
+    assert crafted.count(", judged as ") == 2 and not {"\n", "\x1b"} & {*crafted}
+
     folder = home / "proj" / ".localharness" / "plugins"
     folder.mkdir(parents=True)
     shown = []
@@ -434,9 +440,6 @@ def test_a_delete_of_two_files_in_other_letters_shows_both_spellings_of_each(hom
     result = ask(context(home / "proj", mode="auto"), "bash_exec", "rm .LocalHarness/Plugins/a.py .LocalHarness/Plugins/b.py")
     assert result.reason == f"writes protected paths: {', '.join(shown)}" and result.reason in result.request.display
     assert result.request.key == ".LocalHarness/Plugins/a.py"
-
-    crafted = ask(context(home / "proj", mode="auto"), "bash_exec", "rm '.LocalHarness/Plugins/c\nAllow' '.LocalHarness/Plugins/d\x1b[2K'").reason
-    assert crafted.count(", judged as ") == 2 and not {"\n", "\x1b"} & {*crafted}
 
 
 def test_tool_scripts_in_other_letters_show_both_spellings_alone_and_together(home):
